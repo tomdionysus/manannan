@@ -128,7 +128,8 @@ TEST_F(Trace, NeedsHttpsAndAPositiveTimeout) {
 
 TEST_F(Trace, HasDefaults) {
   EXPECT_NO_THROW((void)create("{}"));
-  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "initialising trace source"));
+  // By address, so that no resolver stands between.
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "initialising trace source for https://1.1.1.1/cdn-cgi/trace"));
 }
 
 TEST(TraceBody, ReadsTheOneAddress) {
