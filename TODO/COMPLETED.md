@@ -3,6 +3,23 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.4.1, a security release, 2026-11-30 (main c84700d, tag 0.4.1)
+
+- The owner's RSA audit (a possible break of RSA-2048): Manannan's code,
+  the apt signing key and both nodes' SSH were clean; the address source's
+  endpoint served only RSA. Rulings are Decisions 20 to 23.
+- cloudflare_trace: the address from a trace endpoint over HTTPS with no
+  RSA anywhere (ECDSA and EdDSA signatures only at the handshake, and the
+  verified chain checked before any of the answer is read). Packaged
+  default; amazon_check_ip kept, documented as RSA-bound.
+- Gates on claimed Pis: release, clang, ASan+UBSan and TSan (clang 19)
+  100 of 100; tidy and check clean; package consumer OK; coverage 99.4% of
+  lines, the new plugin 100%; fuzz 120 s per target, all clean. A live
+  read of the real endpoint on a build Pi gave the nodes' address.
+- Packages from a fresh clone of the tag on trixie arm64: the package
+  build's tests 100 of 100, lintian clean, staged in
+  incoming/manannan/0.4.1.
+
 ## Zone files, 2026-11-24
 
 - manannan/dns/zone_file: parse_zone_file (RFC 1035 5, $ORIGIN, $TTL,
