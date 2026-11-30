@@ -2,20 +2,20 @@
 
 ## Resume here
 
-0.4.0 is released and running: the apt repository serves it and both
-production nodes run it, migrated and checked (TODO/COMPLETED.md). The
-0.4.x line takes fixes only until 0.5.0.
+0.4.2 is released and runs on all three production nodes: the address
+comes from Cloudflare's trace endpoint by address, with no RSA in the path
+(Decisions 20 and 21). The 0.4.x line takes fixes only until 0.5.0.
 
 0.5.0 is the design in TODO/2026-11-23-clustered-dns-spec.md (section 13
-the build order, section 15 the owner's answers). The section 14 requests
-went to the sibling projects on the owner's go; their answers are below.
-The DNS wire format, the query engine and zone files (manannan/dns) are
-on develop, ahead of the order because they need nothing from the stack.
-The DNSSEC core is on feature/dnssec-core, its gate pending. 0.4.1, the
-security release of Decision 21, is released and runs on all three nodes. Step 1 (on the stack) waits for Dagda 0.5.0, the
-group's top priority, and pins Dannan 0.12.3. **The 0.5.0 release needs
-Dannan 0.13.0** (about 2026-12-05: the HTTP server core, the DNS client and
-the four smaller asks) and Dagda's lease-bound secret (Decision 19).
+the build order, section 15 the owner's answers). On develop already, ahead
+of the order because they need nothing from the stack: the DNS wire format,
+the query engine, zone files and the DNSSEC core (manannan/dns).
+
+Step 1 (on the stack) is unblocked: Dagda 0.5.0 was tagged on 2026-11-29
+(0.5.1 fixes are in progress there), and the pin is Dannan 0.12.3. **The
+0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
+core, the DNS client and the four smaller asks) and Dagda's lease-bound
+secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 
 ## Principles
 
