@@ -3,6 +3,24 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.4.2 and the DNSSEC core, 2026-11-30 (main 291c28d, tag 0.4.2)
+
+- 0.4.2: cloudflare_trace's default endpoint is https://1.1.1.1/cdn-cgi/trace,
+  named by the address its certificate covers, so a resolver that answers
+  for one.one.one.one itself cannot stop the source; the source logs its
+  endpoint at start. Gates on a claimed Pi: clang, ASan+UBSan and TSan
+  (clang 19) 100 of 100, tidy and check clean, package consumer OK,
+  coverage 99.4% (the plugin 100%), fuzz clean. Packages from a fresh
+  clone of the tag: 100 of 100, lintian clean, staged in
+  incoming/manannan/0.4.2.
+- The DNSSEC core squashed onto develop (378a957): canonical form, Ed25519
+  RRSIGs, NSEC and NSEC3 signing, RSA refused in zones and in DS making.
+  Gates: clang, ASan+UBSan and TSan 200 of 200, tidy and check clean,
+  coverage 99.4% (the misses gcov's closing-brace artefacts), seven fuzz
+  targets clean.
+- The CloudFront certificates the audit found were moved to ECDSA by the
+  owner and checked from outside.
+
 ## 0.4.1 on all three nodes, 2026-11-30
 
 - The owner uploaded 0.4.1 (with tomcully-apt/release.sh, written for him
