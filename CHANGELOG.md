@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 0.4.2
+
+- `cloudflare_trace` reaches its default endpoint by address,
+  `https://1.1.1.1/cdn-cgi/trace`, whose certificate covers it, so no
+  resolver stands between. A resolver that answered for one.one.one.one
+  itself made the source refuse every cycle. An `endpoint` set in the
+  configuration is unchanged.
+
 ## 0.4.1
 
 Security: the address source can now be trusted without RSA.

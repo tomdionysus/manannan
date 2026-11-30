@@ -133,11 +133,13 @@ over HTTPS with no RSA anywhere: the handshake offers only ECDSA and EdDSA
 signatures, and the answer is refused unless every certificate in the
 verified chain has an ECDSA or EdDSA key and signature. The address becomes
 the published record, so an answer that cannot be trusted that far is never
-used.
+used. The default endpoint is named by its address, which its certificate
+covers: some resolvers answer for Cloudflare's names themselves, and a
+source reached through one of them is refused.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `endpoint` | `https://one.one.one.one/cdn-cgi/trace` | An `https://` URL answering `key=value` lines with one `ip=` |
+| `endpoint` | `https://1.1.1.1/cdn-cgi/trace` | An `https://` URL answering `key=value` lines with one `ip=` |
 | `ca_file` | the system's roots | PEM file of the roots to trust instead |
 | `timeout_seconds` | `10` | |
 

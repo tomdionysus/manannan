@@ -4,8 +4,8 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The public IPv4 address from a trace endpoint (one.one.one.one's by
-// default), over HTTPS with no RSA anywhere: the handshake offers only
+// The public IPv4 address from a trace endpoint (Cloudflare's, reached by
+// its address 1.1.1.1 by default, so that no resolver stands between), over HTTPS with no RSA anywhere: the handshake offers only
 // ECDSA and EdDSA signatures, and before any of the answer is read the
 // verified certificate chain is checked to hold no key or signature but
 // ECDSA or EdDSA. A forged answer would be published as the address, so an
@@ -53,13 +53,13 @@ std::size_t append_data(char* data, std::size_t size, std::size_t count, void* t
 class CloudflareTrace final : public manannan::SourcePlugin {
  public:
   CloudflareTrace(const YAML::Node& config, std::shared_ptr<manannan::loggers::Logger> logger)
-      : _endpoint(config["endpoint"].as<std::string>("https://one.one.one.one/cdn-cgi/trace")),
+      : _endpoint(config["endpoint"].as<std::string>("https://1.1.1.1/cdn-cgi/trace")),
         _ca_file(config["ca_file"].as<std::string>("")),
         _timeout(config["timeout_seconds"].as<long>(10)),
         _logger(std::move(logger)) {
     if (_timeout <= 0) throw std::runtime_error("timeout_seconds must be positive");
     if (_endpoint.rfind("https://", 0) != 0) throw std::runtime_error("endpoint must be an https:// URL");
-    _logger->debug("initialising trace source");
+    _logger->debug("initialising trace source for " + _endpoint);
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) throw std::runtime_error("cannot initialise libcurl");  // LCOV_EXCL_LINE
   }
   ~CloudflareTrace() override {
