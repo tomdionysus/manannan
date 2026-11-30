@@ -31,7 +31,9 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
 target_link_libraries(manannan_core PUBLIC manannan_api ${CMAKE_DL_LIBS} PRIVATE manannan_warnings)
 
 # The DNS server's core: the wire format, zones and the query engine.
+find_package(OpenSSL REQUIRED)
 add_library(manannan_dns STATIC
+  dns/dnssec.cpp
   dns/engine.cpp
   dns/message.cpp
   dns/name.cpp
@@ -39,7 +41,7 @@ add_library(manannan_dns STATIC
   dns/zone.cpp
   dns/zone_file.cpp)
 target_include_directories(manannan_dns PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(manannan_dns PRIVATE manannan_warnings)
+target_link_libraries(manannan_dns PRIVATE OpenSSL::Crypto manannan_warnings)
 
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_core manannan_warnings)

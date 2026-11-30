@@ -46,6 +46,14 @@ inline constexpr std::uint16_t rt = 21;
 inline constexpr std::uint16_t aaaa = 28;
 inline constexpr std::uint16_t srv = 33;
 inline constexpr std::uint16_t opt = 41;
+inline constexpr std::uint16_t ds = 43;
+inline constexpr std::uint16_t rrsig = 46;
+inline constexpr std::uint16_t nsec = 47;
+inline constexpr std::uint16_t dnskey = 48;
+inline constexpr std::uint16_t nsec3 = 50;
+inline constexpr std::uint16_t nsec3param = 51;
+inline constexpr std::uint16_t cds = 59;
+inline constexpr std::uint16_t cdnskey = 60;
 inline constexpr std::uint16_t any = 255;
 inline constexpr std::uint16_t caa = 257;
 }  // namespace rr_type
@@ -141,6 +149,8 @@ bool rdata_well_formed(std::uint16_t type, std::span<const std::uint8_t> rdata);
 // The first name in a well-formed RDATA of a type that holds names: the
 // target of NS, CNAME, PTR, MX and SRV, the primary server of SOA.
 std::optional<Name> rdata_name(std::uint16_t type, std::span<const std::uint8_t> rdata);
+// Where each name starts in well-formed RDATA of a type that holds names.
+std::vector<std::size_t> rdata_name_offsets(std::uint16_t type, std::span<const std::uint8_t> rdata);
 
 enum class ParseError {
   none,

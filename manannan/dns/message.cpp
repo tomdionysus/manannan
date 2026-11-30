@@ -211,6 +211,20 @@ std::optional<Name> rdata_name(std::uint16_t type, std::span<const std::uint8_t>
   return std::nullopt;
 }
 
+std::vector<std::size_t> rdata_name_offsets(std::uint16_t type, std::span<const std::uint8_t> rdata) {
+  std::vector<std::size_t> offsets;
+  std::size_t pos = 0;
+  for (const Field field : layout(type)) {
+    if (field == Field::name) {
+      offsets.push_back(pos);
+      pos += name_length(rdata.subspan(pos));
+    } else {
+      pos += fixed_octets(field);
+    }
+  }
+  return offsets;
+}
+
 std::uint16_t full_rcode(const Message& message) {
   const std::uint16_t high = message.edns ? static_cast<std::uint16_t>(message.edns->extended_rcode << 4) : 0;
   return static_cast<std::uint16_t>(high | message.header.rcode);
