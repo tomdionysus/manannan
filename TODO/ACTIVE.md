@@ -132,7 +132,8 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 1. Push main, develop and the 0.4.1 tag.
 2. The apt upload of incoming/manannan/0.4.1.
-3. On his go, each node in turn: apt upgrade to 0.4.1, switch the source
+3. Go given 2026-11-30, after the upload: each of the three production
+   nodes in turn (the third joined on 2026-11-24): apt upgrade to 0.4.1, switch the source
    to cloudflare_trace (docs/running.md, "Changing the source"), one cycle
    at debug showing the address read, back to info.
 4. The two CloudFront certificates (Decision 20; the steps are in the
