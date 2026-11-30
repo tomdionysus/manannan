@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.4.1 on all three nodes, 2026-11-30
+
+- The owner uploaded 0.4.1 (with tomcully-apt/release.sh, written for him
+  this day: publish, ask, upload pool first, check the live index and
+  signature). Each node in turn: /etc/manannan backed up to
+  /root/manannan-pre041-<stamp>, apt upgrade (configuration kept), the
+  source switched to cloudflare_trace, one cycle at debug, back to info.
+  Every record read back as current from the new source; no credential in
+  any journal.
+- The third production node (on Manannan since 2026-11-24) was not in this
+  project's notes; it is now. Its site's resolver hijacks one.one.one.one,
+  so the source refused there until its endpoint was set to
+  https://1.1.1.1/cdn-cgi/trace, which works.
+
 ## 0.4.1, a security release, 2026-11-30 (main c84700d, tag 0.4.1)
 
 - The owner's RSA audit (a possible break of RSA-2048): Manannan's code,
