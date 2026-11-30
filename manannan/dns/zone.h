@@ -43,7 +43,8 @@ class Zone {
   // below `origin`; the apex holds exactly one SOA and at least one NS; no
   // CNAME shares its owner with other data or sits at the apex (RFC 1034
   // 3.6.2, RFC 2181 10.1); every record's RDATA is well formed for the types
-  // that hold names. The RRset's TTL is the lowest of its records' (RFC 2181
+  // that hold names; no DNSKEY, CDNSKEY, RRSIG, DS or CDS names an RSA
+  // algorithm. The RRset's TTL is the lowest of its records' (RFC 2181
   // 5.2), and a repeated record is kept once (RFC 2181 5).
   Zone(const Name& origin, const std::vector<Record>& records);
   Zone(const Zone&) = delete;

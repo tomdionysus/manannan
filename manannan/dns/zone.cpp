@@ -7,8 +7,11 @@
 #include "manannan/dns/zone.h"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <utility>
+
+#include "manannan/dns/dnssec.h"
 
 namespace manannan::dns {
 namespace {
@@ -16,6 +19,23 @@ namespace {
 std::string key(const Name& name) {
   const Name lowered = name.lowered();
   return std::string(lowered.wire().begin(), lowered.wire().end());
+}
+
+// The DNSSEC algorithm a record names, where its type names one.
+std::optional<std::uint8_t> dnssec_algorithm(const Record& record) {
+  switch (record.type) {
+    case rr_type::dnskey:
+    case rr_type::cdnskey:
+      if (record.rdata.size() > 3) return record.rdata[3];
+      return std::nullopt;
+    case rr_type::rrsig:
+    case rr_type::ds:
+    case rr_type::cds:
+      if (record.rdata.size() > 2) return record.rdata[2];
+      return std::nullopt;
+    default:
+      return std::nullopt;
+  }
 }
 
 // Types that exist only in messages, never in a zone (RFC 6895 3.1).
@@ -38,6 +58,9 @@ Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(ori
     if (!record.name.is_subdomain_of(origin)) refuse(record.name, "outside the zone " + origin.to_text());
     if (is_meta_type(record.type)) refuse(record.name, "type " + std::to_string(record.type) + " cannot be held in a zone");
     if (!rdata_well_formed(record.type, record.rdata)) refuse(record.name, "malformed RDATA for type " + std::to_string(record.type));
+    if (const auto algorithm = dnssec_algorithm(record); algorithm && is_rsa_algorithm(*algorithm)) {
+      refuse(record.name, "RSA is refused: type " + std::to_string(record.type) + " names algorithm " + std::to_string(*algorithm));
+    }
 
     std::vector<RRset>& rrsets = _nodes[key(record.name)].rrsets;
     auto at = std::lower_bound(rrsets.begin(), rrsets.end(), record.type, [](const RRset& rrset, std::uint16_t type) { return rrset.type < type; });
@@ -54,7 +77,11 @@ Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(ori
   if (_soa == nullptr || _soa->rdatas.size() != 1) refuse(origin, "the apex needs exactly one SOA record");
   if (apex.get(rr_type::ns) == nullptr) refuse(origin, "the apex needs NS records");
   for (const auto& [name, node] : _nodes) {
-    if (node.get(rr_type::cname) != nullptr && node.rrsets.size() > 1) refuse(node.rrsets.front().owner, "a CNAME cannot share its owner with other data");
+    // RRSIG and NSEC may sit beside a CNAME (RFC 4035 2.5).
+    const auto others = std::count_if(node.rrsets.begin(), node.rrsets.end(), [](const RRset& rrset) {
+      return rrset.type != rr_type::cname && rrset.type != rr_type::rrsig && rrset.type != rr_type::nsec;
+    });
+    if (node.get(rr_type::cname) != nullptr && others > 0) refuse(node.rrsets.front().owner, "a CNAME cannot share its owner with other data");
   }
 }
 

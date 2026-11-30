@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <initializer_list>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -103,6 +104,29 @@ TEST(DnsZone, RefusesWhatCannotBeServed) {
   expect_refused(with(apex(), {record("www.example.com", 128, 60, {})}), "type 128");
   expect_refused(with(apex(), {record("www.example.com", rr_type::a, 60, {1, 2, 3})}), "malformed RDATA");
   expect_refused(with(apex(), {record("www.example.com", rr_type::ns, 60, {0xc0, 0x0c})}), "malformed RDATA");
+}
+
+TEST(DnsZone, RefusesRsa) {
+  const std::vector<std::uint8_t> key(64, 1);
+  for (const std::uint8_t algorithm : std::initializer_list<std::uint8_t>{1, 5, 7, 8, 10}) {
+    std::vector<std::uint8_t> dnskey{1, 1, 3, algorithm};
+    dnskey.insert(dnskey.end(), key.begin(), key.end());
+    std::vector<std::uint8_t> by_algorithm{0, 1, algorithm, 2};  // DS: tag, algorithm, digest type
+    by_algorithm.resize(36, 1);
+    std::vector<std::uint8_t> rrsig{0, 6, algorithm, 2};  // RRSIG: type covered, algorithm, labels
+    rrsig.resize(19 + 64, 0);
+    for (const auto& [type, rdata] : std::vector<std::pair<std::uint16_t, std::vector<std::uint8_t>>>{
+             {rr_type::dnskey, dnskey}, {rr_type::cdnskey, dnskey}, {rr_type::ds, by_algorithm}, {rr_type::cds, by_algorithm}, {rr_type::rrsig, rrsig}}) {
+      expect_refused(with(apex(), {record("example.com", type, 60, rdata)}),
+                     "RSA is refused: type " + std::to_string(type) + " names algorithm " + std::to_string(algorithm));
+    }
+  }
+  // Ed25519 is served; RDATA too short to name an algorithm is not judged here.
+  std::vector<std::uint8_t> ed25519{1, 1, 3, 15};
+  ed25519.resize(36, 1);
+  const Zone zone(dns_name("example.com"), with(apex(), {record("example.com", rr_type::dnskey, 60, ed25519), record("example.com", rr_type::ds, 60, {0, 1}),
+                                                         record("example.com", rr_type::cdnskey, 60, {0, 1, 3})}));
+  EXPECT_NE(zone.find(dns_name("example.com"))->get(rr_type::dnskey), nullptr);
 }
 
 TEST(DnsZone, RefusesABadApexRfc1035Section5_2) {
