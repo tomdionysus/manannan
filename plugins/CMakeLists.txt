@@ -6,3 +6,4 @@
 #
 add_subdirectory(amazon_check_ip)
 add_subdirectory(aws_route53)
+add_subdirectory(cloudflare_trace)

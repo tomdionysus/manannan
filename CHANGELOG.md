@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 0.4.1
+
+Security: the address source can now be trusted without RSA.
+
+- A new source, `cloudflare_trace`, reads the public IPv4 address over
+  HTTPS with no RSA anywhere: the handshake offers only ECDSA and EdDSA
+  signatures, and the answer is refused unless every certificate in the
+  verified chain has an ECDSA or EdDSA key and signature. It is the packaged
+  default for new installs.
+- `amazon_check_ip` is unchanged, but its endpoint serves only RSA
+  certificates, so a forged answer under a broken RSA key would be
+  published. Existing installs keep their configuration: switch the source
+  as `docs/running.md` describes.
+
 ## 0.4.0
 
 Breaking: the configuration and the package layout change. An upgrade of
