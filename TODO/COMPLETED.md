@@ -5,6 +5,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 ## 0.4.2 and the DNSSEC core, 2026-11-30 (main 291c28d, tag 0.4.2)
 
+- Pushed and published on the owner's word; all three nodes upgraded in
+  turn (/etc/manannan backed up to /root/manannan-pre042-<stamp>), each
+  starting on https://1.1.1.1/cdn-cgi/trace and reading its records back
+  as current at debug, then back to info; no credential in any journal.
+
 - 0.4.2: cloudflare_trace's default endpoint is https://1.1.1.1/cdn-cgi/trace,
   named by the address its certificate covers, so a resolver that answers
   for one.one.one.one itself cannot stop the source; the source logs its
