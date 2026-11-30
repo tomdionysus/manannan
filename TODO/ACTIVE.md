@@ -11,8 +11,8 @@ the build order, section 15 the owner's answers). The section 14 requests
 went to the sibling projects on the owner's go; their answers are below.
 The DNS wire format, the query engine and zone files (manannan/dns) are
 on develop, ahead of the order because they need nothing from the stack.
-The DNSSEC core is on feature/dnssec-core, its gate pending. First comes
-0.4.1, the security release of Decision 21. Step 1 (on the stack) waits for Dagda 0.5.0, the
+The DNSSEC core is on feature/dnssec-core, its gate pending. 0.4.1, the
+security release of Decision 21, is tagged and staged for the owner. Step 1 (on the stack) waits for Dagda 0.5.0, the
 group's top priority, and pins Dannan 0.12.1. **The 0.5.0 release needs
 Dannan 0.13.0** (about 2026-12-05: the HTTP server core, the DNS client and
 the four smaller asks) and Dagda's lease-bound secret (Decision 19).
@@ -130,7 +130,13 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## Waiting on the owner
 
-Nothing at present.
+1. Push main, develop and the 0.4.1 tag.
+2. The apt upload of incoming/manannan/0.4.1.
+3. On his go, each node in turn: apt upgrade to 0.4.1, switch the source
+   to cloudflare_trace (docs/running.md, "Changing the source"), one cycle
+   at debug showing the address read, back to info.
+4. The two CloudFront certificates (Decision 20; the steps are in the
+   local, untracked audit note build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
 
@@ -165,10 +171,8 @@ Nothing at present.
 
 ## The work, in order
 
-1. 0.4.1 (Decision 21), from main as a fix release: the RSA-free source
-   plugin, its tests against a loopback server that serves an RSA chain
-   (refused) and an ECDSA chain (read), a fuzz target for its body reader,
-   docs, packaged default. Then the node switch on the owner's go.
+1. Done: 0.4.1 (Decision 21), tagged on main and staged; the node switch
+   waits on the owner (above).
 2. Done: the DNS wire format, the query engine and zone files
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
