@@ -9,7 +9,7 @@ install). Restart the service after changing either.
 ```yaml
 manannan:
   cadence: 5m
-  source: amazon_check_ip
+  source: cloudflare_trace
   registries:
     - aws_route53
   plugin_directories:
@@ -20,7 +20,7 @@ log:
   format: text
 
 source:
-  amazon_check_ip:
+  cloudflare_trace:
     timeout_seconds: 10
 
 registry:
@@ -126,7 +126,25 @@ Attach it to a dedicated IAM user and issue that user an access key.
 | `level` | `info` | `all`, `debug`, `info`, `warn` or `error` |
 | `format` | `text` | `text`, or `json` for one JSON object per line |
 
+### `source.cloudflare_trace`
+
+The packaged source. It reads the public IPv4 address from a trace endpoint
+over HTTPS with no RSA anywhere: the handshake offers only ECDSA and EdDSA
+signatures, and the answer is refused unless every certificate in the
+verified chain has an ECDSA or EdDSA key and signature. The address becomes
+the published record, so an answer that cannot be trusted that far is never
+used.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `endpoint` | `https://one.one.one.one/cdn-cgi/trace` | An `https://` URL answering `key=value` lines with one `ip=` |
+| `ca_file` | the system's roots | PEM file of the roots to trust instead |
+| `timeout_seconds` | `10` | |
+
 ### `source.amazon_check_ip`
+
+Kept for existing set-ups. Its endpoint serves only RSA certificates, so it
+is the weaker choice: prefer `cloudflare_trace`.
 
 | Setting | Default | |
 | --- | --- | --- |

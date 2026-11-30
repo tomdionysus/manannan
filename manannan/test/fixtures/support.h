@@ -106,6 +106,7 @@ inline bool contains(const std::string& text, const std::string& part) { return 
 
 inline const std::filesystem::path check_ip_plugin_dir{MANANNAN_TEST_CHECK_IP_DIR};
 inline const std::filesystem::path route53_plugin_dir{MANANNAN_TEST_ROUTE53_DIR};
+inline const std::filesystem::path trace_plugin_dir{MANANNAN_TEST_TRACE_DIR};
 inline const std::filesystem::path test_plugin_dir{MANANNAN_TEST_PLUGIN_DIR};
 
 }  // namespace manannan::test
