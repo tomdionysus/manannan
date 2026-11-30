@@ -13,7 +13,7 @@ The DNS wire format, the query engine and zone files (manannan/dns) are
 on develop, ahead of the order because they need nothing from the stack.
 The DNSSEC core is on feature/dnssec-core, its gate pending. 0.4.1, the
 security release of Decision 21, is released and runs on all three nodes. Step 1 (on the stack) waits for Dagda 0.5.0, the
-group's top priority, and pins Dannan 0.12.1. **The 0.5.0 release needs
+group's top priority, and pins Dannan 0.12.3. **The 0.5.0 release needs
 Dannan 0.13.0** (about 2026-12-05: the HTTP server core, the DNS client and
 the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
@@ -137,7 +137,14 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 - Coordinator (2026-11-24): Dagda 0.5.0 is the group's top priority.
   Dannan 0.13.0 builds the register layer first, then the HTTP core;
-  everything Manannan asked of it still lands in 0.13.0. Pin Dannan 0.12.1.
+  everything Manannan asked of it still lands in 0.13.0. Pin Dannan 0.12.1 (now 0.12.3, below).
+- Dannan (2026-11-30): 0.12.3 drops RSA (the owner's rule), same ABI as
+  0.12.2; it is the pin for step 1. Its TLS refuses RSA at both ends, chain
+  included. Helpers: identity::free_of_rsa(X509*), refuse_rsa(SSL_CTX*),
+  verify_without_rsa (a verify callback); 0.13.0 adds ClientTls::allow_rsa
+  for one connection to an outside system that forces RSA (the registry
+  API). On the stack, the trace source's own chain check gives way to
+  these (no duplication).
 - Dannan: reachability (NodeRecord path_class, Nodes::watch), agreement
   (Context::agreement) and adverts and health (NodeRecord::adverts,
   watch_advert, status::health_of from 0.12.0) exist. 0.12.0 is tagged
@@ -175,7 +182,7 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
 3. 0.5.0, in the order of the spec's section 13: on the stack (after
-   Dagda 0.5.0, pinned to Dannan 0.12.1); the DNS server; DNSSEC;
+   Dagda 0.5.0, pinned to Dannan 0.12.3); the DNS server; DNSSEC;
    registrar plugins; the operator's optional features; the API and
    dashboard. Each is a feature branch squashed onto develop, keeping R1 to
    R7 working. The release cannot ship before Dannan 0.13.0 (the HTTP
