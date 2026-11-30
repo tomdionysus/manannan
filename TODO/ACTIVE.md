@@ -10,8 +10,12 @@ production nodes run it, migrated and checked (TODO/COMPLETED.md). The
 the build order, section 15 the owner's answers). The section 14 requests
 went to the sibling projects on the owner's go; their answers are below.
 The DNS wire format, the query engine and zone files (manannan/dns) are
-on develop, ahead of the order because they need nothing from the stack. Step 1 (on the stack) waits for
-Dagda 0.5.0; Dannan 0.12.0 is tagged.
+on develop, ahead of the order because they need nothing from the stack.
+The DNSSEC core is on feature/dnssec-core, its gate pending. First comes
+0.4.1, the security release of Decision 21. Step 1 (on the stack) waits for Dagda 0.5.0, the
+group's top priority, and pins Dannan 0.12.1. **The 0.5.0 release needs
+Dannan 0.13.0** (about 2026-12-05: the HTTP server core, the DNS client and
+the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## Principles
 
@@ -106,6 +110,23 @@ Dagda 0.5.0; Dannan 0.12.0 is tagged.
     only by the holder of the domain's writer lease. 0.5.0's registrar
     plugins and the release wait for Dagda's key wrapping (after Dagda
     0.5.0), with no interim per-node registrar credential.
+20. 2026-11-30: no RSA in anything Manannan runs or serves (the owner's
+    global rule, after a possible break of RSA-2048). Manannan's DNSSEC
+    refuses RSA keys and signatures in any zone. Accepted because outside
+    systems force them: the registry API's RSA certificates (writes are
+    SigV4-authenticated); the cross-signature that ACM adds to ECDSA
+    chains; RSA-1024 DKIM from the mail provider (a 2048-bit key is not
+    accepted); the distribution archives' own keys.
+21. 2026-11-30: 0.4.1 is a security release. A source plugin for an
+    address service served with an all-ECDSA chain, its TLS limited to
+    ECDSA and Ed25519 signatures, becomes the packaged default, because the
+    present source serves only RSA and a forged answer would be published.
+    amazon_check_ip stays, documented as RSA-bound. The nodes switch on the
+    owner's go.
+22. 2026-11-30: Manannan (0.5.0's authoritative DNS) is to replace the
+    hosted registry for the owner's zones, later.
+23. 2026-11-30: the registry key's scope (wider than its records) is left
+    as it is, by the owner's ruling.
 
 ## Waiting on the owner
 
@@ -113,6 +134,9 @@ Nothing at present.
 
 ## What the siblings answered (2026-11-23)
 
+- Coordinator (2026-11-24): Dagda 0.5.0 is the group's top priority.
+  Dannan 0.13.0 builds the register layer first, then the HTTP core;
+  everything Manannan asked of it still lands in 0.13.0. Pin Dannan 0.12.1.
 - Dannan: reachability (NodeRecord path_class, Nodes::watch), agreement
   (Context::agreement) and adverts and health (NodeRecord::adverts,
   watch_advert, status::health_of from 0.12.0) exist. 0.12.0 is tagged
@@ -141,14 +165,22 @@ Nothing at present.
 
 ## The work, in order
 
-1. Done: the DNS wire format, the query engine and zone files
+1. 0.4.1 (Decision 21), from main as a fix release: the RSA-free source
+   plugin, its tests against a loopback server that serves an RSA chain
+   (refused) and an ECDSA chain (read), a fuzz target for its body reader,
+   docs, packaged default. Then the node switch on the owner's go.
+2. Done: the DNS wire format, the query engine and zone files
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
-2. 0.5.0, in the order of the spec's section 13: on the stack (after
-   Dagda 0.5.0; Dannan 0.12.0 is tagged); the DNS server; DNSSEC; registrar plugins; the
-   operator's optional features; the API and dashboard. Each is a feature
-   branch squashed onto develop, keeping R1 to R7 working. The release
-   cannot ship before Dannan's HTTP server and credential helper and
-   Dagda's register maps and leases exist.
+3. 0.5.0, in the order of the spec's section 13: on the stack (after
+   Dagda 0.5.0, pinned to Dannan 0.12.1); the DNS server; DNSSEC;
+   registrar plugins; the operator's optional features; the API and
+   dashboard. Each is a feature branch squashed onto develop, keeping R1 to
+   R7 working. The release cannot ship before Dannan 0.13.0 (the HTTP
+   server core, the DNS client, named slots, true time, the revocation
+   watch, addresses per family), Dagda 0.5.0 (register maps and leases),
+   and Dagda's lease-bound secret (shape confirmed by the owner 2026-11-30:
+   AES-GCM, X25519 wrap to the holder, Shamir k-of-n custodians; in Dagda's
+   plan after its 0.5.0).
 
 TODO/2026-11-23-alignment.md is the record of the 0.4.0 alignment, all done.
