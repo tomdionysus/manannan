@@ -1,0 +1,72 @@
+# Step 1 of 0.5.0: on the stack
+
+The spec's section 13, step 1: composed on Dannan, upstream settings in
+Dagda, the 0.4 migration, plugin ABI 3, AAAA, packages for arm64 and x86-64.
+Every 0.4 function keeps working throughout (R1 to R7).
+
+## What it builds on (read at the tags, 2026-11-30)
+
+- Dannan 0.12.3 (the pin; no RSA anywhere) and Dagda 0.5.0 (built on
+  Dannan 0.12.2; SameMinorVersion lets 0.12.3 satisfy it, as Lugh does).
+  Dagda 0.5.1 is untagged: move to it when tagged (contract version 4, and
+  register list and changed under simulated time).
+- The pin form is Lugh's: plain variables MANANNAN_DANNAN_REF and
+  MANANNAN_DAGDA_REF in the top-level CMakeLists.txt; FetchContent from the
+  sibling checkouts by default (Dannan with OVERRIDE_FIND_PACKAGE so
+  Dagda finds it), MANANNAN_SYSTEM_DEPENDENCIES for the installed
+  libdannan-dev and libdagda-dev; sanitizer builds always build from
+  source. find_package(dannan 0.12.3 CONFIG), find_package(dagda 0.5.0
+  EXACT CONFIG); link dagda::dagda, which brings dannan::dannan.
+- The main is dannan::supervise::run_node_program, prefix MANANNAN.
+  Manannan's settings join Dannan's reader (cluster.*, log.*, node.*), so
+  config.yaml, secrets.yaml, MANANNAN_A_B and --a-b keep working as in 0.4.
+  prepare builds dagda::Node with OpenLater (Dagda registers its message
+  types before the node starts); host opens the store and the spaces and
+  starts the service. Manannan's own message types, when it has any, are
+  numbered from 1000, clear of Dagda's.
+- Dagda needs Dannan key custody: a node without custody is refused. The
+  0.4 migration therefore sets custody up (open question 1).
+- Logging is Dannan's ScopedLogger; the plugin Logger interface stays and
+  is adapted onto it (R4: the plugin interface is kept).
+- Tests on the stack use dagda::test::Cluster (real nodes on loopback, real
+  time): Dagda 0.5.0's register list and changed misbehave under the
+  simulated clock.
+- The plugins keep libcurl: Dannan's ClientTls refuses RSA servers, and the
+  registry API is RSA (Decision 20). On the stack, the trace source's chain
+  check gives way to identity::free_of_rsa and verify_without_rsa.
+
+## The branches, in order
+
+1. feature/plugin-abi-3 (needs nothing from the stack). ABI 3 keeps the
+   present interface (answer 31): existing source and registry plugins
+   build unchanged.
+   - AAAA: a source may also report an IPv6 address; a registry says which
+     families it writes and gets and sets per family; the service keeps A
+     and AAAA alike. aws_route53 writes both; cloudflare_trace reads IPv6
+     from the IPv6 endpoint (2606:4700:4700::1111) when asked.
+   - The registrar kind: domains, their delegation (name servers, glue,
+     DS), read and set.
+   - The authentication kind: start a sign-in, finish it, an identity with
+     roles (answer 9, section 11.4).
+   - A settings schema per plugin, for the dashboard's forms.
+2. feature/on-dannan: the build pins, run_node_program as the main, the
+   settings on Dannan's reader, the logger adapted, Dagda opened. With no
+   cluster settings a node runs as a cluster of one (R6). The service loop
+   unchanged.
+3. feature/upstream-in-dagda: manannan/upstream (a head of targets and
+   their settings, Manannan's merge), manannan/nodes (a register map of
+   each node's addresses), credentials in a node-local space. The service
+   reads its targets from the store; each node publishes only its own
+   address (section 7.3).
+4. feature/migrate-0.4: the first start of an upgraded node founds a
+   cluster of one from its 0.4 files (section 12); manannan migrate
+   --into-cluster imports a joining node's records, each bound to it.
+5. Packages for arm64 and x86-64 (x86-64 from CI; the cluster is arm64).
+
+## Open questions for the owner (asked when branch 4 needs them)
+
+1. Custody on the production nodes: a systemd credential
+   (cluster.custody.credential) or a passphrase in the environment.
+2. Whether the three production nodes become one cluster at once, or each
+   a cluster of one first (the spec's rollout says they join one cluster at
+   0.5.0, after the gates).

@@ -179,8 +179,9 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 2. Done: the DNS wire format, the query engine and zone files
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
-3. 0.5.0, in the order of the spec's section 13: on the stack (after
-   Dagda 0.5.0, pinned to Dannan 0.12.3); the DNS server; DNSSEC;
+3. 0.5.0, in the order of the spec's section 13: on the stack (in
+   progress; its branches and open questions in
+   TODO/2026-11-30-on-the-stack.md); the DNS server; DNSSEC;
    registrar plugins; the operator's optional features; the API and
    dashboard. Each is a feature branch squashed onto develop, keeping R1 to
    R7 working. The release cannot ship before Dannan 0.13.0 (the HTTP
