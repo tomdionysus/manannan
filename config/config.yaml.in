@@ -10,7 +10,7 @@
 # line: log.level is MANANNAN_LOG_LEVEL and --log-level.
 manannan:
   cadence: 5m
-  source: amazon_check_ip
+  source: cloudflare_trace
   registries:
     - aws_route53
   plugin_directories:
@@ -21,7 +21,7 @@ log:
   format: text
 
 source:
-  amazon_check_ip:
+  cloudflare_trace:
     timeout_seconds: 10
 
 registry:
