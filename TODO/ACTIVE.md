@@ -130,7 +130,11 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## Waiting on the owner
 
-1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
+1. Push main, develop and the 0.4.2 tag; publish it
+   (sh ~/devroot/tomcully-apt/release.sh manannan 0.4.2); then the go to
+   upgrade the three nodes (two move to the address endpoint by the upgrade
+   alone; the third already names it).
+2. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
@@ -173,11 +177,9 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## The work, in order
 
-1. Done: 0.4.1 (Decision 21), released and running on all three nodes.
-   Proposed for 0.4.2: make the default endpoint https://1.1.1.1/cdn-cgi/trace,
-   since a resolver that hijacks one.one.one.one makes the source fail (it
-   refuses, as it should, but publishes nothing); the certificate covers
-   the address and its chain is the same all-ECDSA one.
+1. Done: 0.4.1 (Decision 21), released and running on all three nodes;
+   0.4.2 (the trace source's default endpoint by address, the owner's yes
+   of 2026-11-30) tagged and staged in incoming/manannan/0.4.2.
 2. Done: the DNS wire format, the query engine and zone files
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
