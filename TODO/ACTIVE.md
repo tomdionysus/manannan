@@ -12,7 +12,7 @@ went to the sibling projects on the owner's go; their answers are below.
 The DNS wire format, the query engine and zone files (manannan/dns) are
 on develop, ahead of the order because they need nothing from the stack.
 The DNSSEC core is on feature/dnssec-core, its gate pending. 0.4.1, the
-security release of Decision 21, is tagged and staged for the owner. Step 1 (on the stack) waits for Dagda 0.5.0, the
+security release of Decision 21, is released and runs on all three nodes. Step 1 (on the stack) waits for Dagda 0.5.0, the
 group's top priority, and pins Dannan 0.12.1. **The 0.5.0 release needs
 Dannan 0.13.0** (about 2026-12-05: the HTTP server core, the DNS client and
 the four smaller asks) and Dagda's lease-bound secret (Decision 19).
@@ -130,13 +130,7 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## Waiting on the owner
 
-1. Push main, develop and the 0.4.1 tag.
-2. The apt upload of incoming/manannan/0.4.1.
-3. Go given 2026-11-30, after the upload: each of the three production
-   nodes in turn (the third joined on 2026-11-24): apt upgrade to 0.4.1, switch the source
-   to cloudflare_trace (docs/running.md, "Changing the source"), one cycle
-   at debug showing the address read, back to info.
-4. The two CloudFront certificates (Decision 20; the steps are in the
+1. The two CloudFront certificates (Decision 20; the steps are in the
    local, untracked audit note build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
@@ -172,8 +166,11 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## The work, in order
 
-1. Done: 0.4.1 (Decision 21), tagged on main and staged; the node switch
-   waits on the owner (above).
+1. Done: 0.4.1 (Decision 21), released and running on all three nodes.
+   Proposed for 0.4.2: make the default endpoint https://1.1.1.1/cdn-cgi/trace,
+   since a resolver that hijacks one.one.one.one makes the source fail (it
+   refuses, as it should, but publishes nothing); the certificate covers
+   the address and its chain is the same all-ECDSA one.
 2. Done: the DNS wire format, the query engine and zone files
    (TODO/COMPLETED.md). Once the stack is there: listeners, rate
    limiting, DNS cookies (RFC 7873).
