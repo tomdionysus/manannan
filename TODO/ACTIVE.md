@@ -130,8 +130,8 @@ the four smaller asks) and Dagda's lease-bound secret (Decision 19).
 
 ## Waiting on the owner
 
-1. The two CloudFront certificates (Decision 20; the steps are in the
-   local, untracked audit note build/rsa-audit-2026-11-30.md).
+1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
+   have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
 
