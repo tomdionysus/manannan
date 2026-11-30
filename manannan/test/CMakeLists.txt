@@ -4,6 +4,9 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
+# The HTTPS fixture serves with OpenSSL; the trace tests ask libcurl which TLS library it uses.
+find_package(OpenSSL REQUIRED)
+find_package(CURL REQUIRED)
 set(manannan_test_plugins ${PROJECT_BINARY_DIR}/test-plugins)
 
 # One directory per scan the loader's tests make: the good plugins, two
@@ -35,18 +38,21 @@ add_executable(manannan_tests
   dns_zone_test.cpp
   loggers_logger_test.cpp
   plugins_check_ip_test.cpp
+  plugins_cloudflare_trace_test.cpp
   plugins_route53_test.cpp
   plugins_secret_test.cpp
   plugins_sigv4_test.cpp)
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_aws manannan_check_ip manannan_warnings GTest::gtest_main)
+target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
+                                             GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
   MANANNAN_TEST_PLUGIN_DIR="${manannan_test_plugins}"
   MANANNAN_TEST_CHECK_IP_DIR="$<TARGET_FILE_DIR:manannan_source_amazon_check_ip>"
   MANANNAN_TEST_ROUTE53_DIR="$<TARGET_FILE_DIR:manannan_registry_aws_route53>"
+  MANANNAN_TEST_TRACE_DIR="$<TARGET_FILE_DIR:manannan_source_cloudflare_trace>"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>")
-add_dependencies(manannan_tests manannan manannan_source_amazon_check_ip manannan_registry_aws_route53)
+add_dependencies(manannan_tests manannan manannan_source_amazon_check_ip manannan_registry_aws_route53 manannan_source_cloudflare_trace)
 
 manannan_test_plugin(manannan_test_source good TEST_PLUGIN_SOURCE TEST_PLUGIN_NAME="test_source")
 manannan_test_plugin(manannan_test_registry good TEST_PLUGIN_NAME="test_registry")

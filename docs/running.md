@@ -12,13 +12,22 @@ The service starts at boot once the network is online. It runs as the
 `manannan` system user with no capabilities, a read-only view of the system
 and a restricted set of system calls.
 
+## Changing the source
+
+An upgrade keeps the configuration, and with it the source in use. To move
+to `cloudflare_trace`, the packaged default from 0.4.1, edit
+`/etc/manannan/config.yaml`: set `manannan.source` to `cloudflare_trace`,
+rename the `source.amazon_check_ip` block to `source.cloudflare_trace` (drop
+its `endpoint` if it has one), and restart the service. The first cycle
+logs `loaded plugin cloudflare_trace`, and at `debug` the address it read.
+
 ## Logs
 
 At `info`, Manannan logs plugin loads, the records it manages and each change
 it makes. Records that are already current are logged only at `debug`:
 
 ```
-[INFO ] loaded plugin amazon_check_ip
+[INFO ] loaded plugin cloudflare_trace
 [INFO ] loaded plugin aws_route53
 [INFO ] managing aws_route53:home.example.com
 [INFO ] Manannan 0.4.0 started
