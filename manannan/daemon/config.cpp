@@ -162,7 +162,8 @@ Config load_config(const std::filesystem::path& path, const std::optional<std::f
   config.source_plugin = source.as<std::string>();
   if (service["registry"]) throw std::runtime_error("manannan.registry is not a setting; list registry plugins under manannan.registries");
   const auto registries = service["registries"];
-  if (!registries || !registries.IsSequence() || registries.size() == 0) throw std::runtime_error("manannan.registries must list at least one registry plugin");
+  // None is allowed here: a node joining a cluster's store may keep no registry of its own.
+  if (registries && !registries.IsSequence()) throw std::runtime_error("manannan.registries must be a list of registry plugins");
   for (const auto& registry : registries) {
     const auto name = registry.as<std::string>();
     if (std::find(config.registry_plugins.begin(), config.registry_plugins.end(), name) != config.registry_plugins.end())

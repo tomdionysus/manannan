@@ -8,8 +8,10 @@
 //
 // manannan/upstream holds one register per target, "target/<plugin>": the
 // registry plugin's settings, the same YAML-shaped block it read from
-// config.yaml in 0.4, and its records, each bound to the node that publishes
-// it. A node publishes only the records bound to it, so an address is only
+// config.yaml in 0.4, and the keys its schema marks secret; and one register
+// per record, "record/<plugin>/<digest>", bound to the node that publishes
+// it. The record is the unit of change: two nodes adding records at once
+// both keep theirs, and a record two nodes add is bound to the later. A node publishes only the records bound to it, so an address is only
 // ever written upstream by the node that observed it. Credentials are never
 // in the store: each node keeps its own, scoped to its own records, in its
 // secrets.yaml, and its own block there is merged over the shared settings.
@@ -28,6 +30,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "manannan/plugin.h"
@@ -48,6 +51,15 @@ struct Target {
   std::vector<std::string> secrets;  // the keys the plugin marks secret, which no node's copy of the target holds
 };
 
+// What a node's import came to for one plugin: how many of its records were
+// put in, and those left out because another node's record is the same,
+// each as YAML in flow style with the node it is bound to.
+struct Imported {
+  std::string plugin;
+  std::size_t added = 0;
+  std::vector<std::pair<std::string, std::string>> clashes;
+};
+
 // What a node observed of its own addresses.
 struct NodeAddresses {
   std::string ipv4;
@@ -61,6 +73,14 @@ std::string encode_target(const Target& target);
 Target decode_target(const std::string& plugin, const std::string& text);
 std::string encode_addresses(const NodeAddresses& addresses);
 NodeAddresses decode_addresses(const std::string& text);
+// A record's register value, and back; decode_record throws
+// std::runtime_error for a value that is not one.
+std::string encode_record(const BoundRecord& record);
+BoundRecord decode_record(const std::string& text);
+// The key of a plugin's record in the upstream space: "record/<plugin>/"
+// and the SHA-256 of its content, alike for alike content whatever its
+// style, so a record is one register however many nodes import it.
+std::string record_key(const std::string& plugin, const YAML::Node& record);
 
 // The keys a plugin's settings schema marks secret, dotted for a nested one.
 std::vector<std::string> secret_keys(const PluginDescriptor& descriptor);
@@ -99,6 +119,17 @@ class Upstream {
   std::vector<Target> targets();
   void put(const Target& target);
   void remove(const std::string& plugin);
+  // Whether `node` has made its import.
+  bool imported(const std::string& node);
+  // A node's own targets, as found_target() makes them from its
+  // configuration, merged into the store once: each record not already
+  // there is added, bound to `node`; one another node keeps is left out and
+  // reported. A plugin new to the store brings its settings; one already
+  // there keeps the cluster's, and gains any secret key it lacked. The
+  // registers and the node's mark are one commit, conditional on what was
+  // read, made again if any changed meanwhile. A node that has imported
+  // already imports nothing.
+  std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
   void record(const std::string& node, const NodeAddresses& addresses);
   std::optional<NodeAddresses> addresses(const std::string& node);
   // Calls `moved` on `executor` each time the upstream space's head moves
@@ -110,6 +141,8 @@ class Upstream {
  private:
   // Brings this node's view of a space to the newest head it knows of.
   void converge(const dagda::heads::SpaceId& space, const char* name);
+  // Every live register under a prefix of the upstream space: key and value.
+  std::vector<std::pair<std::string, std::string>> list(const std::string& prefix);
 
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;

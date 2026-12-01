@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -147,7 +148,10 @@ class Serving {
     _source.emplace(_loader->create(PluginType::source, _config.source_plugin, _config.document));
     // Followed before the first load, so no change between the two is missed.
     // The notice holds the Wake, not this, since it may run after a stop.
-    if (_upstream) _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
+    if (_upstream) {
+      _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
+      import_once();
+    }
     build();
     log.info("Manannan " + std::string(version) + " started");
     _thread = std::thread([this] {
@@ -175,8 +179,10 @@ class Serving {
   }
 
  private:
-  // Builds the service loop: from the store's targets when it holds any,
-  // otherwise from the configuration's registries.
+  // Builds the service loop. Without the store, from the configuration's
+  // registries, as 0.4 did. With it, from the records the store binds to
+  // this node, and from the configuration only the registries whose plugin
+  // describes no settings, which never go into the store.
   void build() {
     const auto log = _program.logger("manannan");
     std::vector<Registry> registries;
@@ -187,9 +193,16 @@ class Serving {
       registries.push_back({name, registry});
       return registry;
     };
-    const auto targets = _upstream ? _upstream->targets() : std::vector<Target>{};
-    if (!targets.empty()) {
-      log.info("the upstream targets are the store's: " + std::to_string(targets.size()));
+    // Without the store a node must keep some registry of its own; a node
+    // joining a cluster's store may keep only what the store binds to it.
+    if (!_upstream && _config.registry_plugins.empty()) throw std::runtime_error("manannan.registries must list at least one registry plugin");
+    for (const auto& name : _config.registry_plugins) {
+      if (_upstream && shared(name)) continue;
+      if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
+    }
+    if (_upstream) {
+      const auto targets = _upstream->targets();
+      log.info("the upstream targets in the store: " + std::to_string(targets.size()));
       for (const auto& target : targets) {
         const auto bound = std::count_if(target.records.begin(), target.records.end(), [&](const BoundRecord& record) { return record.node == _node_id; });
         if (bound == 0) {
@@ -198,10 +211,6 @@ class Serving {
         }
         add(target.plugin, document_for(target, _node_id, _config.document));
       }
-    } else {
-      for (const auto& name : _config.registry_plugins)
-        if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
-      if (_upstream) found();
     }
     _service = std::make_unique<Service>(static_cast<SourcePlugin&>(_source->instance()), std::move(registries), _config.cadence, _clock, _logger);
     // A loop that stops cycling reads as not ready once three cadences pass.
@@ -216,24 +225,44 @@ class Serving {
       });
   }
 
-  // A store with no target, on a node whose configuration names registries:
-  // the node founds the targets from them, each record bound to itself. Their
-  // secrets, as each plugin's settings schema marks them, stay in the node's
-  // files; a plugin with no schema is not imported, since nothing says which
-  // of its settings are secret. The commit moves the upstream space, and its
-  // watch builds the loop again from the store.
-  void found() {
+  // Whether a configured registry's plugin describes its settings, and so
+  // belongs in the store; asked of the plugin once.
+  bool shared(const std::string& name) {
+    const auto known = _shared.find(name);
+    if (known != _shared.end()) return known->second;
+    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
+    return _shared[name] = plugin.descriptor().setting_count > 0;
+  }
+
+  // Once per node, founding the cluster's targets or joining them: the
+  // configuration's registries go into the store, each record bound to this
+  // node. Their secrets, as each plugin's settings schema marks them, stay
+  // in the node's files; a plugin with no schema stays in the configuration,
+  // since nothing says which of its settings are secret. After the import
+  // the configuration's blocks of the others only lend their secrets.
+  void import_once() {
     const auto log = _program.logger("manannan");
-    for (std::size_t index = 0; index < _registries.size(); ++index) {
-      const auto& name = _config.registry_plugins[index];
-      const auto& descriptor = _registries[index].descriptor();
-      if (descriptor.setting_count == 0) {
+    std::vector<Target> own;
+    for (const auto& name : _config.registry_plugins) {
+      if (shared(name)) {
+        log.info("registry " + name + " is kept in the store: its block in the configuration only lends its secrets");
+        own.push_back(found_target(name, _config.document["registry"][name], secret_keys(name), _node_id));
+      } else {
         log.warn("registry " + name + " describes no settings, so it is not put in the store: it stays in this node's configuration");
-        continue;
       }
-      _upstream->put(found_target(name, _config.document["registry"][name], secret_keys(descriptor), _node_id));
-      log.info("put registry " + name + " in the store, its records bound to this node");
     }
+    if (_upstream->imported(_node_id)) return;
+    for (const auto& result : _upstream->import(_node_id, own)) {
+      log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
+      for (const auto& [record, holder] : result.clashes)
+        log.warn("record " + record + " of " + result.plugin + " is bound to node " + holder + " already, so it is not imported");
+    }
+  }
+
+  // The keys a configured registry's plugin marks secret.
+  std::vector<std::string> secret_keys(const std::string& name) {
+    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
+    return daemon::secret_keys(plugin.descriptor());
   }
 
   // On the loop's thread: runs the service until a stop, and builds it again
@@ -269,6 +298,7 @@ class Serving {
   std::unique_ptr<PluginLoader> _loader;
   std::optional<LoadedPlugin> _source;
   std::vector<LoadedPlugin> _registries;
+  std::map<std::string, bool> _shared;
   SystemClock _clock;
   std::shared_ptr<Wake> _wake = std::make_shared<Wake>();
   std::unique_ptr<Service> _service;

@@ -14,9 +14,10 @@ Newest first.
   in `/var/lib/manannan`. Its log is Dannan's; `manannan --help` lists every
   setting; a reload (SIGHUP) still retries every record at once.
 - With the store open, the registries live in it, shared by the cluster:
-  a node's first start puts its own there, each record bound to it, and
-  each node keeps only the records bound to it. Credentials stay in each
-  node's `secrets.yaml`. Each node records the addresses it observes.
+  once, at its first start, each node (founding or joining) puts its own
+  there, each record bound to it, and each node keeps only the records
+  bound to it. Credentials stay in each node's `secrets.yaml`. Each node
+  records the addresses it observes.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

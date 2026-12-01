@@ -9,15 +9,21 @@
 // one that publishes the address against loopback services until its run
 // ends, and, with key custody, Dagda's store opened beside it.
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
 #include <spawn.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <csignal>
 #include <filesystem>
+#include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,15 +46,23 @@ using manannan::test::test_plugin_dir;
 using manannan::test::work_directory;
 using manannan::test::write_file;
 
-// A signal sent to the daemon once its output first shows the marker.
-struct SignalOn {
-  std::string marker;
-  int signal = 0;
-};
+// Called with the daemon's pid and everything it has written so far, after
+// each read of its output.
+using Watch = std::function<void(pid_t, const std::string&)>;
+
+// A watch that sends the daemon a signal once its output first shows the marker.
+Watch signal_on(std::string marker, int signal) {
+  return [marker = std::move(marker), signal, sent = false](pid_t child, const std::string& output) mutable {
+    if (!sent && contains(output, marker)) {
+      ::kill(child, signal);
+      sent = true;
+    }
+  };
+}
 
 // Runs the built daemon with the given arguments; returns its exit status and
 // everything it wrote to standard output and standard error.
-std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const std::optional<SignalOn>& signal_on = std::nullopt) {
+std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const Watch& watch = {}) {
   int pipe_ends[2];
   if (::pipe(pipe_ends) != 0) return {-1, {}};
   posix_spawn_file_actions_t actions;
@@ -67,13 +81,9 @@ std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments
   ::close(pipe_ends[1]);
   std::string output;
   char buffer[1024];
-  bool signalled = false;
   for (ssize_t received; (received = ::read(pipe_ends[0], buffer, sizeof(buffer))) > 0;) {
     output.append(buffer, static_cast<std::size_t>(received));
-    if (signal_on && !signalled && spawned == 0 && contains(output, signal_on->marker)) {
-      ::kill(child, signal_on->signal);
-      signalled = true;
-    }
+    if (watch && spawned == 0) watch(child, output);
   }
   ::close(pipe_ends[0]);
   if (spawned != 0) return {-1, output};
@@ -209,7 +219,7 @@ TEST(Daemon, RetriesEveryRecordOnReload) {
   const auto state = (config.parent_path() / "state").string();
   // SIGHUP once the first cycle has set the record: the next cycle runs at once, not an hour later.
   const auto [status, output] =
-      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"}, SignalOn{"set test_registry:a to 192.0.2.1", SIGHUP});
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"}, signal_on("set test_registry:a to 192.0.2.1", SIGHUP));
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
 }
@@ -250,9 +260,10 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   run.insert(run.end(), custody.begin(), custody.end());
   std::tie(status, output) = run_daemon(run);
   EXPECT_EQ(status, 0) << output;
-  EXPECT_TRUE(contains(output, "put registry aws_route53 in the store, its records bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "put 1 records of aws_route53 in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "registry aws_route53 is kept in the store: its block in the configuration only lends its secrets")) << output;
   EXPECT_TRUE(contains(output, "the upstream targets changed: loading them again")) << output;
-  EXPECT_TRUE(contains(output, "the upstream targets are the store's: 1")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
   {
     std::lock_guard lock(mutex);
     EXPECT_EQ(registered, "203.0.113.9");
@@ -263,9 +274,94 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   // The next run finds the store's targets at once.
   std::tie(status, output) = run_daemon(run);
   EXPECT_EQ(status, 0) << output;
-  EXPECT_FALSE(contains(output, "put registry aws_route53 in the store")) << output;
-  EXPECT_TRUE(contains(output, "the upstream targets are the store's: 1")) << output;
+  EXPECT_FALSE(contains(output, "records of aws_route53 in the store")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
   EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
+}
+
+// A port free on loopback now, for a node to listen on.
+int free_port() {
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (listener < 0) throw std::runtime_error("socket failed");
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+  socklen_t size = sizeof(address);
+  ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size);
+  ::close(listener);
+  return ntohs(address.sin_port);
+}
+
+TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  std::mutex mutex;
+  std::vector<std::string> posted;
+  HttpServer check_ip([](const HttpRequest&) { return HttpResponse{200, "203.0.113.11\n"}; });
+  HttpServer route53([&](const HttpRequest& request) {
+    std::lock_guard lock(mutex);
+    if (request.method == "POST") {
+      const auto start = request.body.find("<Name>") + 6;
+      posted.push_back(request.body.substr(start, request.body.find("</Name>") - start));
+      return HttpResponse{200, "<ChangeResourceRecordSetsResponse/>"};
+    }
+    return HttpResponse{200, "<ListResourceRecordSetsResponse/>"};
+  });
+  const auto directory = work_directory("daemon-cluster");
+  const auto key = write_file(directory / "cluster.key", std::string(64, 'c') + "\n");
+  std::filesystem::permissions(key, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const auto port_a = free_port();
+  const auto port_b = free_port();
+  // a founds the cluster with its record; b joins later, configured with the same record.
+  const auto node_config = [&](const std::string& name, int port, const std::string& bootstrap, const std::string& registries) {
+    std::filesystem::create_directories(directory / name);
+    return write_file(
+        directory / name / "config.yaml",
+        "cluster:\n  key: " + key.string() + "\n  listen: {address: 127.0.0.1, port: " + std::to_string(port) + ", advertise: 127.0.0.1}\n" + bootstrap +
+            "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: " + registries + "\n  plugin_directories: [" + check_ip_plugin_dir.string() +
+            ", " + route53_plugin_dir.string() + "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
+            "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+            "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n");
+  };
+  const auto config_a = node_config("a", port_a, "", "[aws_route53]");
+  const auto config_b = node_config("b", port_b, "  bootstrap: [127.0.0.1:" + std::to_string(port_a) + "]\n", "[aws_route53]");
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  const auto arguments = [&](const std::filesystem::path& config, std::vector<std::string> extra) {
+    std::vector<std::string> words{"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()};
+    words.insert(words.end(), extra.begin(), extra.end());
+    words.insert(words.end(), custody.begin(), custody.end());
+    return words;
+  };
+  for (const auto& config : {config_a, config_b}) {
+    const auto [status, output] = run_daemon(arguments(config, {"--init-custody"}));
+    ASSERT_EQ(status, 0) << output;
+  }
+
+  std::promise<void> founded;
+  auto a = std::async(std::launch::async, [&, told = false]() mutable {
+    return run_daemon(arguments(config_a, {"--node-seconds", "12"}), [&](pid_t, const std::string& output) {
+      if (!told && contains(output, "put 1 records of aws_route53 in the store")) {
+        told = true;
+        founded.set_value();
+      }
+    });
+  });
+  ASSERT_EQ(founded.get_future().wait_for(std::chrono::seconds(60)), std::future_status::ready) << "a never founded the cluster";
+  const auto [status_b, output_b] = run_daemon(arguments(config_b, {"--node-seconds", "8"}));
+  const auto [status_a, output_a] = a.get();
+  EXPECT_EQ(status_a, 0) << output_a;
+  EXPECT_EQ(status_b, 0) << output_b;
+  // The record is one register, bound to one of the two: b found it a's, or, had b imported it
+  // before it heard of a's, the later of the two writes. Either way exactly one node lets it go.
+  const std::string let_go = "no record of aws_route53 is bound to this node";
+  EXPECT_NE(contains(output_a, let_go), contains(output_b, let_go)) << output_a << output_b;
+  if (contains(output_b, let_go)) {
+    EXPECT_TRUE(contains(output_b, "of aws_route53 is bound to node ")) << output_b;
+  }
+  std::lock_guard lock(mutex);
+  ASSERT_FALSE(posted.empty());
+  for (const auto& name : posted) EXPECT_EQ(name, "a.example.com.");
 }
 
 TEST(Daemon, OpensTheStoreWithKeyCustody) {

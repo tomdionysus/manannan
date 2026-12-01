@@ -6,7 +6,11 @@
 //
 #include "manannan/daemon/upstream.h"
 
+#include <openssl/sha.h>
+
 #include <algorithm>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -16,6 +20,10 @@ namespace manannan::daemon {
 namespace {
 
 constexpr const char* target_prefix = "target/";
+constexpr const char* imported_prefix = "imported/";
+constexpr const char* record_prefix = "record/";
+// Imports made again because the targets changed under them, at most.
+constexpr int import_attempts = 8;
 // Keys visited per page of a list.
 constexpr std::size_t page_operations = 256;
 
@@ -47,6 +55,12 @@ std::string canonical(const YAML::Node& node) {
     return text + "}";
   }
   return "~";
+}
+
+std::string flow(const YAML::Node& node) {
+  YAML::Emitter out;
+  out << YAML::Flow << node;
+  return out.c_str();
 }
 
 YAML::Node parse(const std::string& what, const std::string& text) {
@@ -162,6 +176,33 @@ Target found_target(const std::string& plugin, const YAML::Node& block, const st
   return target;
 }
 
+std::string encode_record(const BoundRecord& record) {
+  YAML::Node document(YAML::NodeType::Map);
+  document["node"] = record.node;
+  document["record"] = YAML::Clone(record.record);
+  return emit(document);
+}
+
+BoundRecord decode_record(const std::string& text) {
+  const auto document = parse("an upstream record", text);
+  if (!document.IsMap() || !document["node"] || !document["node"].IsScalar() || !document["record"])
+    throw std::runtime_error("an upstream record is not a map of node and record");
+  return {document["node"].as<std::string>(), YAML::Clone(document["record"])};
+}
+
+std::string record_key(const std::string& plugin, const YAML::Node& record) {
+  const auto shape = canonical(record);
+  unsigned char digest[SHA256_DIGEST_LENGTH];
+  SHA256(reinterpret_cast<const unsigned char*>(shape.data()), shape.size(), digest);
+  static constexpr char hex[] = "0123456789abcdef";
+  std::string key = std::string(record_prefix) + plugin + "/";
+  for (const auto byte : digest) {
+    key += hex[byte >> 4];
+    key += hex[byte & 0x0f];
+  }
+  return key;
+}
+
 YAML::Node document_for(const Target& target, const std::string& node, const YAML::Node& local) {
   auto document = YAML::Clone(local);
   if (!document.IsMap()) document = YAML::Node(YAML::NodeType::Map);
@@ -210,30 +251,118 @@ void Upstream::converge(const dagda::heads::SpaceId& space, const char* name) {
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + name + ": " + read.why);
 }
 
+// Every live register under a prefix of the upstream space, in key order.
+std::vector<std::pair<std::string, std::string>> Upstream::list(const std::string& prefix) {
+  std::vector<std::pair<std::string, std::string>> found;
+  dannan::sched::Cursor<std::string> from;
+  while (true) {
+    const auto listed = _store.registers().list(_upstream, prefix, from, page_operations, _deadline);
+    if (!listed.finished) throw std::runtime_error(std::string("cannot read the upstream targets: ") + listed.why);
+    for (const auto& [key, held] : listed.page.items) found.emplace_back(key, text(held.value));
+    if (listed.page.complete()) return found;
+    from = listed.page.next;
+  }
+}
+
 std::vector<Target> Upstream::targets() {
   converge(_upstream, upstream_space);
-  std::vector<Target> found;
-  dannan::sched::Cursor<std::string> from;
-  do {
-    const auto listed = _store.registers().list(_upstream, target_prefix, from, page_operations, _deadline);
-    if (!listed.finished) throw std::runtime_error(std::string("cannot read the upstream targets: ") + listed.why);
-    for (const auto& [key, held] : listed.page.items)
-      found.push_back(decode_target(key.substr(std::char_traits<char>::length(target_prefix)), text(held.value)));
-    from = listed.page.next;
-    if (listed.page.complete()) break;
-  } while (true);
-  return found;
+  std::map<std::string, Target> found;
+  for (const auto& [key, value] : list(target_prefix)) {
+    const auto plugin = key.substr(std::char_traits<char>::length(target_prefix));
+    found[plugin] = decode_target(plugin, value);
+  }
+  // A record whose target has no settings yet (its write not here yet) still counts, with none.
+  for (const auto& [key, value] : list(record_prefix)) {
+    const auto rest = key.substr(std::char_traits<char>::length(record_prefix));
+    const auto plugin = rest.substr(0, rest.find('/'));
+    auto& target = found.try_emplace(plugin, Target{plugin, YAML::Node(YAML::NodeType::Map), {}, {}}).first->second;
+    target.records.push_back(decode_record(value));
+  }
+  std::vector<Target> targets;
+  for (auto& [plugin, target] : found) targets.push_back(std::move(target));
+  return targets;
 }
 
 void Upstream::put(const Target& target) {
-  const auto written =
-      _store.registers().commit(_upstream, {dagda::heads::RegisterOp::put(target_prefix + target.plugin, bytes(encode_target(target)))}, _deadline);
+  converge(_upstream, upstream_space);
+  std::vector<dagda::heads::RegisterOp> ops;
+  ops.push_back(dagda::heads::RegisterOp::put(target_prefix + target.plugin, bytes(encode_target({target.plugin, target.settings, {}, target.secrets}))));
+  std::set<std::string> kept;
+  for (const auto& record : target.records) {
+    const auto key = record_key(target.plugin, record.record);
+    kept.insert(key);
+    ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_record(record))));
+  }
+  for (const auto& [key, value] : list(record_prefix + target.plugin + "/"))
+    if (!kept.contains(key)) ops.push_back(dagda::heads::RegisterOp::remove(key));
+  const auto written = _store.registers().commit(_upstream, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the upstream target " + target.plugin + ": " + written.mutation.why);
 }
 
 void Upstream::remove(const std::string& plugin) {
-  const auto written = _store.registers().commit(_upstream, {dagda::heads::RegisterOp::remove(target_prefix + plugin)}, _deadline);
+  converge(_upstream, upstream_space);
+  std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(target_prefix + plugin)};
+  for (const auto& [key, value] : list(record_prefix + plugin + "/")) ops.push_back(dagda::heads::RegisterOp::remove(key));
+  const auto written = _store.registers().commit(_upstream, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
+}
+
+bool Upstream::imported(const std::string& node) {
+  converge(_upstream, upstream_space);
+  const auto read = _store.registers().get(_upstream, imported_prefix + node, _deadline);
+  if (!read.finished) throw std::runtime_error("cannot read whether this node has imported: " + read.why);
+  return read.value.has_value();
+}
+
+std::vector<Imported> Upstream::import(const std::string& node, const std::vector<Target>& own) {
+  auto& registers = _store.registers();
+  const auto read = [&](const std::string& key) {
+    auto held = registers.get(_upstream, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the upstream targets: " + held.why);
+    return held;
+  };
+  for (int attempt = 0; attempt < import_attempts; ++attempt) {
+    if (imported(node)) return {};
+    std::vector<dagda::heads::RegisterOp> ops;
+    std::vector<Imported> report;
+    for (const auto& mine : own) {
+      // A plugin new to the store brings its settings; one there keeps the cluster's, and gains any secret key it lacked.
+      const auto key = target_prefix + mine.plugin;
+      const auto there = read(key);
+      if (!there.value) {
+        ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_target({mine.plugin, mine.settings, {}, mine.secrets})), {}, {},
+                                                    dagda::heads::RegisterExpect::absent()));
+      } else {
+        auto target = decode_target(mine.plugin, text(there.value->value));
+        bool added = false;
+        for (const auto& secret : mine.secrets)
+          if (std::find(target.secrets.begin(), target.secrets.end(), secret) == target.secrets.end()) {
+            target.secrets.push_back(secret);
+            added = true;
+          }
+        if (added)
+          ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_target(target)), {}, {}, dagda::heads::RegisterExpect::at(there.value->version())));
+      }
+      Imported result{mine.plugin, 0, {}};
+      for (const auto& record : mine.records) {
+        const auto record_at = record_key(mine.plugin, record.record);
+        const auto held = read(record_at);
+        if (!held.value) {
+          ops.push_back(dagda::heads::RegisterOp::put(record_at, bytes(encode_record({node, record.record})), {}, {}, dagda::heads::RegisterExpect::absent()));
+          ++result.added;
+        } else if (const auto holder = decode_record(text(held.value->value)).node; holder != node) {
+          result.clashes.emplace_back(flow(record.record), holder);
+        }
+      }
+      report.push_back(std::move(result));
+    }
+    ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
+    const auto written = registers.commit(_upstream, std::move(ops), _deadline);
+    if (written.mutation.finished) return report;
+    if (!written.conflict) throw std::runtime_error("cannot import this node's registries: " + written.mutation.why);
+    // A key changed since it was read here: read again.
+  }
+  throw std::runtime_error("cannot import this node's registries: the upstream targets kept changing");  // LCOV_EXCL_LINE
 }
 
 void Upstream::record(const std::string& node, const NodeAddresses& addresses) {

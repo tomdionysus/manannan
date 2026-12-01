@@ -48,20 +48,28 @@ versions do this for you on upgrade.
 ## The registries in the store
 
 With the store open, the registries move into it, shared by every node of
-the cluster. At its first start with custody, a node whose store holds no
-registry puts its own there, from `config.yaml`, with each record bound to
-itself, and says so:
+the cluster. Once, at its first start with custody, a node puts its
+configuration's registries in the store, each record bound to itself, and
+says so:
 
 ```
-put registry aws_route53 in the store, its records bound to this node
+put 1 records of aws_route53 in the store, bound to this node
 ```
+
+A node joining a cluster does the same: its records are added beside the
+others', bound to it, and the cluster's settings for the registry stand. A
+record the same as one another node already keeps is not imported, and the
+log names the node that keeps it. Each record is its own entry in the
+store: two nodes adding records at once both keep theirs, and should two
+add the same record before either has heard of the other's, it is bound
+to the later and the other node lets it go.
 
 From then on the node keeps the records the store binds to it, and only
 those: an address is written upstream only by the node that observed it.
-A registry's settings in the store are shared; the node's own block in
-`config.yaml` and `secrets.yaml` is merged over them, and its records list
-there no longer decides what is kept. Whenever the registries in the store
-change, every node loads them again at once.
+The configuration's block for a registry in the store only lends the node
+its secrets (`secrets.yaml` and any per-record credentials); the rest of it
+may be removed. Whenever the registries in the store change, every node
+loads them again at once.
 
 Credentials never go into the store. Each plugin's settings schema says
 which of its settings are secret (for `aws_route53`, `credentials`, for

@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,9 +22,11 @@
 
 namespace {
 using manannan::daemon::decode_addresses;
+using manannan::daemon::decode_record;
 using manannan::daemon::decode_target;
 using manannan::daemon::document_for;
 using manannan::daemon::encode_addresses;
+using manannan::daemon::encode_record;
 using manannan::daemon::encode_target;
 using manannan::daemon::found_target;
 using manannan::daemon::Target;
@@ -60,6 +63,20 @@ TEST(Upstream, RefusesWhatIsNotATarget) {
   for (const char* value : {"[unclosed", "- a list", "{settings: [1]}", "{records: {}}", "{records: [x]}", "{records: [{node: [1], record: r}]}",
                             "{records: [{node: n}]}", "{secrets: x}", "{secrets: [[1]]}"})
     EXPECT_THROW(decode_target("x", value), std::runtime_error) << value;
+}
+
+TEST(Upstream, KeysARecordByItsContent) {
+  const auto back = decode_record(encode_record({node_a, yaml("{name: a, zone: Z}")}));
+  EXPECT_EQ(back.node, node_a);
+  EXPECT_EQ(text(back.record["zone"]), "Z");
+  for (const char* value : {"[unclosed", "- a list", "{node: n}", "{node: [1], record: r}"}) EXPECT_THROW(decode_record(value), std::runtime_error) << value;
+  // The same content in another style or order is the same key; other content or another plugin is not.
+  const auto key = manannan::daemon::record_key("aws_route53", yaml("{name: a, zone: Z}"));
+  EXPECT_EQ(key.rfind("record/aws_route53/", 0), 0u);
+  EXPECT_EQ(key.size(), std::string("record/aws_route53/").size() + 64);
+  EXPECT_EQ(manannan::daemon::record_key("aws_route53", yaml("zone: Z\nname: a\n")), key);
+  EXPECT_NE(manannan::daemon::record_key("aws_route53", yaml("{name: b, zone: Z}")), key);
+  EXPECT_NE(manannan::daemon::record_key("other", yaml("{name: a, zone: Z}")), key);
 }
 
 TEST(Upstream, EncodesANodesAddressesAndBack) {
@@ -182,6 +199,16 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   })) << "a never held b's addresses";
   EXPECT_FALSE(on_a.addresses(node_a));
 
+  // Writing the target again replaces its records; more than a page of them is read whole.
+  Target many{"aws_route53", yaml("{ttl: 60}"), {}, {"credentials"}};
+  for (int index = 0; index < 300; ++index) many.records.push_back({node_a, yaml("{name: r" + std::to_string(index) + "}")});
+  on_a.put(many);
+  ASSERT_EQ(on_a.targets().size(), 1u);
+  EXPECT_EQ(on_a.targets()[0].records.size(), 300u);
+  many.records.resize(1);
+  on_a.put(many);
+  EXPECT_EQ(on_a.targets()[0].records.size(), 1u);
+
   on_a.remove("aws_route53");
   EXPECT_TRUE(on_a.targets().empty());
   io.run();
@@ -190,6 +217,49 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   on_a.watch(io.get_executor(), [] {});
   on_a.unwatch();
   on_a.unwatch();
+}
+
+TEST(Upstream, ImportsEachNodesRecordsOnce) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Upstream on_a(a.api());
+  Upstream on_b(b.api());
+  on_a.open();
+  on_b.open();
+
+  // a founds the target with its settings and two records.
+  EXPECT_FALSE(on_a.imported(node_a));
+  const Target from_a{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
+  const auto founded = on_a.import(node_a, {from_a});
+  ASSERT_EQ(founded.size(), 1u);
+  EXPECT_EQ(founded[0].plugin, "aws_route53");
+  EXPECT_EQ(founded[0].added, 2u);
+  EXPECT_TRUE(founded[0].clashes.empty());
+  EXPECT_TRUE(on_a.imported(node_a));
+  // Once only: a second import is nothing.
+  EXPECT_TRUE(on_a.import(node_a, {from_a}).empty());
+
+  // b joins: its record "two" is a's already, "three" is new; the cluster's settings stand; the secrets add up.
+  ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.imported(node_a); })) << "b never held a's import";
+  const Target from_b{"aws_route53", yaml("{ttl: 300}"), {{node_b, yaml("{name: two}")}, {node_b, yaml("{name: three}")}}, {"token"}};
+  const auto joined = on_b.import(node_b, {from_b});
+  ASSERT_EQ(joined.size(), 1u);
+  EXPECT_EQ(joined[0].added, 1u);
+  ASSERT_EQ(joined[0].clashes.size(), 1u);
+  EXPECT_EQ(joined[0].clashes[0].first, "{name: two}");
+  EXPECT_EQ(joined[0].clashes[0].second, node_a);
+
+  const auto targets = on_b.targets();
+  ASSERT_EQ(targets.size(), 1u);
+  EXPECT_EQ(text(targets[0].settings["ttl"]), "60");
+  EXPECT_EQ(targets[0].secrets, (std::vector<std::string>{"credentials", "token"}));
+  ASSERT_EQ(targets[0].records.size(), 3u);
+  std::map<std::string, std::string> bound;
+  for (const auto& record : targets[0].records) bound[text(record.record["name"])] = record.node;
+  EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_a}, {"two", node_a}, {"three", node_b}}));
 }
 
 TEST(Upstream, SaysWhatItCannotDo) {
@@ -205,6 +275,8 @@ TEST(Upstream, SaysWhatItCannotDo) {
   EXPECT_THROW(upstream.remove("x"), std::runtime_error);
   EXPECT_THROW(upstream.record(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.addresses(node_a), std::runtime_error);
+  EXPECT_THROW(upstream.imported(node_a), std::runtime_error);
+  EXPECT_THROW(upstream.import(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.watch(io.get_executor(), [] {}), std::runtime_error);
 }
 
