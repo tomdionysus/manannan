@@ -22,6 +22,7 @@ add_library(manannan_core STATIC
   daemon/migrate.cpp
   daemon/node.cpp
   daemon/plugin_loader.cpp
+  daemon/rollover.cpp
   daemon/service.cpp
   daemon/threshold.cpp
   daemon/upstream.cpp
