@@ -85,10 +85,17 @@ class Element {
   std::atomic<bool> _refresh_pending{false};
 };
 
-// The two catalogs answered from: the public one, and the internal networks'.
+// The catalogs answered from: the public one and the internal networks', and
+// each view's pair with the networks it answers.
 struct Views {
+  struct View {
+    std::vector<Network> networks;
+    std::shared_ptr<const dns::Catalog> outside;
+    std::shared_ptr<const dns::Catalog> inside;
+  };
   std::shared_ptr<const dns::Catalog> outside;
   std::shared_ptr<const dns::Catalog> inside;
+  std::vector<View> views{};
 };
 
 // Whether a message is a dynamic update (RFC 2136 2.2: opcode 5).
@@ -103,9 +110,12 @@ struct DnsServer::Shared {
 
   // The catalog for a client at `address`.
   const dns::Catalog& catalog_for(const Views& views, std::span<const std::uint8_t> address) const {
-    for (const auto& network : internal_networks)
-      if (network.contains(address)) return *views.inside;
-    return *views.outside;
+    bool internal = false;
+    for (const auto& network : internal_networks) internal = internal || network.contains(address);
+    for (const auto& view : views.views)
+      for (const auto& network : view.networks)
+        if (network.contains(address)) return internal ? *view.inside : *view.outside;
+    return internal ? *views.inside : *views.outside;
   }
 
   std::mutex mutex;
@@ -567,9 +577,23 @@ void DnsServer::start() {
   for (const auto& acceptor : tcp_acceptors) acceptor->begin();
 }
 
-void DnsServer::serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal) {
+void DnsServer::serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal, std::vector<ViewCatalogs> view_catalogs) {
   if (!internal) internal = catalog;
-  auto views = std::make_shared<const Views>(Views{std::move(catalog), std::move(internal)});
+  Views built{std::move(catalog), std::move(internal)};
+  for (auto& view : view_catalogs) {
+    Views::View entry;
+    entry.outside = std::move(view.catalog);
+    entry.inside = view.internal ? std::move(view.internal) : entry.outside;
+    for (const auto& text : view.networks) {
+      try {
+        entry.networks.push_back(parse_network(text));
+      } catch (const std::invalid_argument&) {
+        // A network that cannot be read selects no one.
+      }
+    }
+    built.views.push_back(std::move(entry));
+  }
+  auto views = std::make_shared<const Views>(std::move(built));
   // Each element reads the newest when its refresh runs, so order needs no lock here.
   for (const auto& element : _shared->publish(std::move(views))) element->refresh();
 }
