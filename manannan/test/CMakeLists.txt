@@ -43,6 +43,7 @@ add_executable(manannan_tests
   dns_writer_test.cpp
   dns_zone_file_test.cpp
   dns_zone_test.cpp
+  frost_test.cpp
   loggers_logger_test.cpp
   plugins_check_ip_test.cpp
   plugins_cloudflare_trace_test.cpp
@@ -50,7 +51,7 @@ add_executable(manannan_tests
   plugins_secret_test.cpp
   plugins_sigv4_test.cpp)
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
+target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
                                              dagda::test_fixtures GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"

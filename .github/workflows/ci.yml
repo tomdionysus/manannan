@@ -57,7 +57,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format clang-tidy libclang-rt-19-dev cmake ninja-build git ca-certificates \
-            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev
+            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config
 
       - uses: actions/checkout@v7
         with:
@@ -147,7 +147,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev lcov \
+            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config lcov \
             curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v7
@@ -187,7 +187,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Install packages
-        run: brew install yaml-cpp googletest openssl@3 boost
+        run: brew install yaml-cpp googletest openssl@3 boost libsodium pkgconf
 
       - uses: actions/checkout@v7
         with:
