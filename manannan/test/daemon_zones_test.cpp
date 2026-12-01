@@ -286,6 +286,8 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
   EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 3);
   EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing)));
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
+  EXPECT_EQ(m.answers.front().rdata, manannan::daemon::key_signing_dnskey(*key_signing));
   // The rest by this node's zone-signing key, with NSEC3 denial.
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
@@ -332,6 +334,13 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk));
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  // CDS and CDNSKEY name the key-signing key, for the parent (RFC 7344 3, RFC 8078).
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
+  ASSERT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == manannan::dns::rr_type::cdnskey; }), 1);
+  EXPECT_EQ(m.answers.front().rdata, ksk);
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cds);
+  EXPECT_EQ(m.answers.front().rdata, manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk));
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, manannan::daemon::zone_signing_dnskey(*zone_signing)));
 
   // A node whose key the signed set lacks does not serve the zone.
   keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());

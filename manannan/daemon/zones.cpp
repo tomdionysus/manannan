@@ -117,6 +117,16 @@ std::vector<dns::Record> set_records(const dns::Name& origin, const RecordSet& s
   return records;
 }
 
+// CDS and CDNSKEY at the apex for each key-signing key in the DNSKEY set
+// (RFC 7344, RFC 8078), so the parent can take the DS from the zone.
+void add_child_ds(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, std::uint32_t ttl, std::vector<dns::Record>& records) {
+  for (const auto& rdata : dnskeys) {
+    if (rdata.size() < 4 || (rdata[1] & dns::dnskey_sep) == 0) continue;
+    records.push_back(dns::Record{origin, dns::rr_type::cdnskey, dns::rr_class::in, ttl, rdata});
+    records.push_back(dns::Record{origin, dns::rr_type::cds, dns::rr_class::in, ttl, dns::ds_rdata(origin, rdata)});
+  }
+}
+
 // A bound record set's shape: A or AAAA, no records of its own, and node ids.
 void check_binding(const RecordSet& set) {
   if (set.nodes.empty()) return;
@@ -160,6 +170,7 @@ std::vector<dns::Record> sign_records(const dns::Name& origin, std::vector<dns::
   for (const auto& own : {zsk, ksk})
     if (std::find(dnskeys.rdatas.begin(), dnskeys.rdatas.end(), own) == dnskeys.rdatas.end()) dnskeys.rdatas.push_back(own);
   for (const auto& rdata : dnskeys.rdatas) records.push_back(dns::Record{origin, dns::rr_type::dnskey, dns::rr_class::in, ttl, rdata});
+  add_child_ds(origin, dnskeys.rdatas, ttl, records);
   records.push_back(
       dns::Record{origin, dns::rr_type::rrsig, dns::rr_class::in, ttl, dns::sign_rrset(dnskeys, *keys.key_signing, dns::key_tag(ksk), origin, keys.window)});
   return dns::sign_zone(origin, records, *keys.zone_signing, dns::key_tag(zsk),
@@ -363,6 +374,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       }
       const auto add_set = [&](std::vector<dns::Record> records) {
         for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
+        add_child_ds(*origin, dnskeys, settings.ttl, records);
         records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
         const auto zsk = zone_signing_dnskey(*keys.zone_signing);
         return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
