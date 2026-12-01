@@ -123,3 +123,11 @@ Every 0.4 function keeps working throughout (R1 to R7).
 2. The three nodes join one cluster at 0.5.0 (Decision 25): one founds,
    two join with `migrate --into-cluster`; their reachability across three
    sites is planned before the upgrade.
+
+## Landed (2026-12-01)
+
+The owner published Dannan 0.12.4 and Dagda 0.5.0 (the published arm64
+debs are byte for byte the staged ones the package test used). Branches 2
+to 5 squashed onto develop as 2ddca30, with the CI deb job now installing
+the stack from the apt repository. TSan for the packaged credential runs on
+the clang 19 Pi when it is free.
