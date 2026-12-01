@@ -9,9 +9,11 @@
 #include <dagda/domain/storage_key.h>
 #include <dagda/node.h>
 #include <dannan/config/config.h>
+#include <dannan/context.h>
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
+#include <dannan/membership/node_record.h>
 #include <dannan/status/readiness.h>
 #include <dannan/supervise/node_program.h>
 
@@ -61,6 +63,7 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "manannan.plugin_directories", Kind::list, "directories holding .so plugins");
   add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
+  add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
 }
 
 // The DNS server's settings: none, so no listener, unless dns.listen names
@@ -76,6 +79,14 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
     }
   }
   if (const auto limit = settings.number("dns.rate_limit", 0, 1000000)) dns.rate.responses_per_second = static_cast<std::uint32_t>(*limit);
+  dns.internal_networks = settings.list("dns.internal_networks");
+  for (const auto& text : dns.internal_networks) {
+    try {
+      parse_network(text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.internal_networks", "ADDRESS/PREFIX");
+    }
+  }
   return dns;
 }
 
@@ -215,6 +226,8 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
+    if (_upstream) _upstream->unwatch_nodes();
     if (_zones) _zones->unwatch();
     _zone_reload->stop();
     if (_zone_thread.joinable()) _zone_thread.join();
@@ -244,10 +257,11 @@ class Serving {
       _stopping = true;
       _changed.notify_all();
     }
-    // Waits for a request; false once stopping.
+    // Waits for a request, or a minute at most, since an address turns stale
+    // with no change to tell of it; false once stopping.
     bool next() {
       std::unique_lock lock(_mutex);
-      _changed.wait(lock, [this] { return _pending || _stopping; });
+      _changed.wait_for(lock, std::chrono::minutes(1), [this] { return _pending || _stopping; });
       _pending = false;
       return !_stopping;
     }
@@ -265,18 +279,40 @@ class Serving {
   void serve_zones() {
     _zones = std::make_unique<Zones>(_store->context());
     _zones->open();
+    // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
     _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
+    _upstream->watch_nodes(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
+    _roster_watch = _program.context().nodes().watch(_program.io().get_executor(), [reload = _zone_reload](dannan::RosterChange) { reload->request(); });
     load_zones();
     _zone_thread = std::thread([this] {
       while (_zone_reload->next()) load_zones();
     });
   }
 
+  // What the record sets bound to nodes answer from: each node's last
+  // observed addresses, with whether Dannan's roster has it active and its
+  // reachability says it is on a public path (spec 5.1: a node behind NAT
+  // is never in a node-bound answer).
+  Bindings bindings() {
+    Bindings out;
+    out.now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto roster = _program.context().nodes().snapshot();
+    for (const auto& [id, addresses] : _upstream->all_addresses()) {
+      NodeView view{addresses.ipv4, addresses.ipv6, addresses.observed_ns, false, false};
+      for (const auto& record : roster.all)
+        if (dannan::identity::to_string(record.id) == id) view.public_path = record.path_class == dannan::membership::PathClass::public_path;
+      for (const auto& record : roster.active)
+        if (dannan::identity::to_string(record.id) == id) view.active = true;
+      out.nodes[id] = view;
+    }
+    return out;
+  }
+
   void load_zones() {
     const auto log = _program.logger("manannan");
     try {
-      const auto snapshot = _zones->load();
-      _dns->serve(snapshot.catalog);
+      const auto snapshot = _zones->load(bindings());
+      _dns->serve(snapshot.catalog, snapshot.internal);
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);
@@ -409,6 +445,7 @@ class Serving {
   std::unique_ptr<Zones> _zones;
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
   std::thread _zone_thread;
+  std::optional<std::uint64_t> _roster_watch;
   std::vector<std::string> _zone_repairs;
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   std::unique_ptr<Upstream> _upstream;

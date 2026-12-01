@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,13 +62,37 @@ struct ZoneSettings {
 
 // One record set: its owner, type and TTL, and each record's RDATA in
 // presentation form ("192.0.2.1", "10 mail.example.com.").
+//
+// An A or AAAA record set may instead be bound to nodes (spec 8.2): it holds
+// no records, and answers with the addresses its nodes last observed. An
+// internal record set is answered only to the networks the node names
+// internal, and is absent to everyone else (spec 8.4).
 struct RecordSet {
   std::string owner;
   std::string type;  // "A", "MX", "TYPE65280"
   std::uint32_t ttl = 300;
   std::vector<std::string> records;
+  std::vector<std::string> nodes{};  // node ids, 32 lowercase hex digits
+  bool internal = false;
 
   bool operator==(const RecordSet&) const = default;
+};
+
+// What the build knows of a node, for the record sets bound to it.
+struct NodeView {
+  std::string ipv4;
+  std::string ipv6;
+  std::int64_t observed_ns = 0;  // when it observed them, wall nanoseconds
+  bool active = false;           // heard of lately, as Dannan's roster says
+  bool public_path = false;      // reachable from outside, as Dannan's reachability says
+};
+
+// The nodes, by id, and the moment the build is made for.
+struct Bindings {
+  std::map<std::string, NodeView> nodes;
+  std::int64_t now_ns = 0;
+  // An address observed longer ago than this is stale.
+  std::chrono::nanoseconds stale_after = std::chrono::minutes(30);
 };
 
 // The register values, and back; decode throws std::runtime_error for a
@@ -85,16 +110,23 @@ struct StoredRegister {
   std::string node;         // the writer, to order equal stamps
 };
 
-// The catalog of every zone, and what the repair dropped, each as one line.
+// The catalogs of every zone, and what the repair dropped, each as one line.
 struct Snapshot {
-  std::shared_ptr<const dns::Catalog> catalog;
-  std::vector<std::string> origins;  // the zones served, in order
+  std::shared_ptr<const dns::Catalog> catalog;   // without the internal record sets
+  std::shared_ptr<const dns::Catalog> internal;  // with them
+  std::vector<std::string> origins;              // the zones served, in order
   std::vector<std::string> repairs;
 };
 
-// Builds the catalog from the space's registers, in any order: the same
-// registers give the same catalog and the same repairs on every node.
-Snapshot build_snapshot(std::vector<StoredRegister> registers);
+// Builds the catalogs from the space's registers, in any order: the same
+// registers and bindings give the same catalogs and the same repairs on
+// every node. A bound record set answers with the addresses of its nodes
+// that are active, reachable from outside and observed within the
+// staleness bound; when none is, with every address its nodes last
+// observed (law 4: the last known values rather than an empty answer). A
+// binding to a node with no address of the family is dropped, and a record
+// set left with none is dropped.
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {});
 
 // The space, through Dagda's registers. Every call waits on the store and
 // must not run on an io thread; each throws std::runtime_error with the
@@ -112,9 +144,9 @@ class Zones {
   // Opens or joins the space and reads this node's own head; it does not
   // wait for the cluster.
   void open();
-  // The catalog from this node's replica, brought to the cluster's newest
+  // The catalogs from this node's replica, brought to the cluster's newest
   // head first when that takes no more than a few seconds.
-  Snapshot load();
+  Snapshot load(const Bindings& bindings = {});
   // Writes a zone's settings, creating it when it is new.
   void put_zone(const std::string& origin, const ZoneSettings& zone);
   // Removes a zone and every record set it holds.
