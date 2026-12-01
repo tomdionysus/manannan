@@ -95,8 +95,21 @@ A node answers DNS only on the addresses `dns.listen` names, and none by
 default, so an upgrade changes nothing on the network. For each address it
 listens on UDP and TCP and logs `answering DNS over UDP on ADDRESS port
 PORT`, then the same for TCP. The unit grants the service
-`CAP_NET_BIND_SERVICE` for port 53. Until zones are served (they come with
-the API), every query is answered REFUSED.
+`CAP_NET_BIND_SERVICE` for port 53.
+
+With the store open, the node serves the zones the cluster keeps there,
+from its own copy: after a restart it answers at once, whether or not it
+can reach the other nodes, and takes newer changes as they arrive. It logs
+`serving N zones` and their names whenever the set changes. A query for a
+name in no zone served is answered REFUSED, and so is every query while the
+store holds no zone (zones are written through the API, which is to come).
+
+Each node applies the same repair to what the cluster's merged edits left:
+a record set that cannot be read or held is dropped, the apex SOA and NS
+come only from the zone's own settings, and a CNAME loses to other data at
+its name unless it is the later change. Each drop is logged as a warning
+beginning `zone repair:`. The SOA serial is the time of the zone's latest
+change, so it never goes backwards.
 
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every

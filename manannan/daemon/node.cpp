@@ -17,12 +17,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -36,6 +38,7 @@
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/upstream.h"
+#include "manannan/daemon/zones.h"
 #include "manannan/loggers/logger_dannan.h"
 #include "manannan/version.h"
 
@@ -165,7 +168,7 @@ class Serving {
 
   void start() {
     const auto log = _program.logger("manannan");
-    // Until zones are in the store (step 2's next branch) it answers REFUSED to every query.
+    // Without the store, or until it holds zones, every query is answered REFUSED.
     if (!_dns_settings.listen.empty()) {
       _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings);
       _dns->start();
@@ -178,6 +181,7 @@ class Serving {
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
+      if (_dns) serve_zones();
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
     }
@@ -211,6 +215,10 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    if (_zones) _zones->unwatch();
+    _zone_reload->stop();
+    if (_zone_thread.joinable()) _zone_thread.join();
+    _zones.reset();
     if (_dns) _dns->stop();
     _wake->stop();
     if (_thread.joinable()) _thread.join();
@@ -222,6 +230,68 @@ class Serving {
   }
 
  private:
+  // Where the zones' watch asks for a reload, and the loader thread waits for
+  // one. Shared with the watch, which may run after a stop.
+  class ZoneReload {
+   public:
+    void request() {
+      const std::lock_guard lock(_mutex);
+      _pending = true;
+      _changed.notify_all();
+    }
+    void stop() {
+      const std::lock_guard lock(_mutex);
+      _stopping = true;
+      _changed.notify_all();
+    }
+    // Waits for a request; false once stopping.
+    bool next() {
+      std::unique_lock lock(_mutex);
+      _changed.wait(lock, [this] { return _pending || _stopping; });
+      _pending = false;
+      return !_stopping;
+    }
+
+   private:
+    std::mutex _mutex;
+    std::condition_variable _changed;
+    bool _pending = false;
+    bool _stopping = false;
+  };
+
+  // Serves the store's zones from this node's replica at once, whether or
+  // not the cluster can be reached, and again each time they change, on a
+  // thread of its own (the store is not read on an io thread).
+  void serve_zones() {
+    _zones = std::make_unique<Zones>(_store->context());
+    _zones->open();
+    _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
+    load_zones();
+    _zone_thread = std::thread([this] {
+      while (_zone_reload->next()) load_zones();
+    });
+  }
+
+  void load_zones() {
+    const auto log = _program.logger("manannan");
+    try {
+      const auto snapshot = _zones->load();
+      _dns->serve(snapshot.catalog);
+      // What the repair dropped, each time it changes.
+      if (snapshot.repairs != _zone_repairs)
+        for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);
+      _zone_repairs = snapshot.repairs;
+      if (snapshot.origins != _zone_origins) {
+        std::string names;
+        for (const auto& origin : snapshot.origins) names += (names.empty() ? "" : ", ") + origin;
+        log.info("serving " + std::to_string(snapshot.origins.size()) + " zones" + (names.empty() ? "" : ": " + names));
+        _zone_origins = snapshot.origins;
+      }
+    } catch (const std::exception& error) {
+      log.error(std::string("cannot load the zones: ") + error.what() + "; the last loaded are still served");  // LCOV_EXCL_LINE
+    }
+  }
+
   // Builds the service loop. Without the store, from the configuration's
   // registries, as 0.4 did. With it, from the records the store binds to
   // this node, and from the configuration only the registries whose plugin
@@ -336,6 +406,11 @@ class Serving {
   dagda::Node* _store;
   DnsServerSettings _dns_settings;
   std::unique_ptr<DnsServer> _dns;
+  std::unique_ptr<Zones> _zones;
+  std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
+  std::thread _zone_thread;
+  std::vector<std::string> _zone_repairs;
+  std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   std::unique_ptr<Upstream> _upstream;
   std::string _node_id;
   Config _config;

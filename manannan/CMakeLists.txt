@@ -24,6 +24,7 @@ add_library(manannan_core STATIC
   daemon/plugin_loader.cpp
   daemon/service.cpp
   daemon/upstream.cpp
+  daemon/zones.cpp
   loggers/logger_scoped.cpp
   loggers/logger_stdio.cpp
   loggers/util.cpp)
