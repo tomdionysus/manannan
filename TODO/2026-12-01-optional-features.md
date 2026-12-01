@@ -45,3 +45,14 @@ written through the API (step 6); until then the tests write them.
   bailiwick-checked, cached, its own fuzz target. Release build and suite
   301 of 301. Left: DNSSEC validation (Decision 31: RSA verified there,
   for other people's zones only).
+- Branch 4, third part, on develop: DNSSEC validation in the recursor
+  (resolver.validate, on by default). Signatures by RSA/SHA-256 and
+  SHA-512, ECDSA P-256 and P-384, Ed25519 and Ed448; DS by SHA-256 and
+  SHA-384; the chain of trust from IANA's KSK-2017 and KSK-2024 anchors;
+  NSEC and NSEC3 denials, opt-out, wildcard expansions proven. AD on
+  secure (to DO or AD), SERVFAIL on bogus, unsigned zones plain. Tested on
+  the RFC 5702 and RFC 6605 vectors, IANA's root keys and a signed
+  in-memory hierarchy. Release build and suite 311 of 311. Forwarded
+  answers are not validated. Not done: RFC 5011 anchor rollover (the
+  anchors are built in, so a root KSK roll is a new release), and a
+  negative trust anchor. Step 5 is complete.
