@@ -63,6 +63,17 @@ Every 0.4 function keeps working throughout (R1 to R7).
    --into-cluster imports a joining node's records, each bound to it.
 5. Packages for arm64 and x86-64 (x86-64 from CI; the cluster is arm64).
 
+## Progress
+
+- Branch 1 squashed onto develop (11dded0) after the gates of branch 2,
+  which ran over both.
+- Branch 2 complete on feature/on-dannan, pins Dannan 0.12.4 and Dagda
+  0.5.0: clang, ASan+UBSan and TSan (clang 19) 210 of 210, tidy clean,
+  coverage 99.2%, every fuzz target 60 s clean. It stays a branch:
+  branches 2 to 5 stack and land on develop together after branch 5, since
+  develop's package job builds against the stack's packages in the apt
+  repo, which the owner publishes.
+
 ## Open questions for the owner (asked when branch 4 needs them)
 
 1. Custody on the production nodes: a systemd credential
