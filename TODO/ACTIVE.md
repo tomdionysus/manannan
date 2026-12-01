@@ -18,8 +18,11 @@ DNS server) is on develop (dd7d8f5, 151a587, d50bd13: listeners, cookies
 and rate limiting; zones in Dagda with the repair; node-bound records and
 internal record sets), all but slots, which wait for Dannan 0.13.0's
 placement; its record and the owner's answers are in
-TODO/2026-12-01-dns-server.md. Step 3, DNSSEC, is in progress:
-TODO/2026-12-01-dnssec.md. **The
+TODO/2026-12-01-dns-server.md. Step 3, DNSSEC:
+TODO/2026-12-01-dnssec.md; on develop but revocation and clock bounds,
+which wait for Dannan 0.13.0. Step 4 waits for Dagda's lease-bound secret
+and step 6 for Dannan 0.13.0's tag, so step 5 (the optional features) is
+in progress: TODO/2026-12-01-optional-features.md. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
