@@ -74,6 +74,22 @@ Every 0.4 function keeps working throughout (R1 to R7).
   develop's package job builds against the stack's packages in the apt
   repo, which the owner publishes.
 
+- Branch 3 on feature/upstream-in-dagda (stacked on branch 2): the
+  targets in manannan/upstream as a register space (one register per
+  plugin; the register map's last-writer-wins by HLC is the merge the spec
+  asks for, per target), the nodes' addresses in manannan/nodes, the loop
+  built again on every change. The founding of a cluster of one from the
+  0.4 registries moved here from branch 4, since the store path is dead
+  without it: each record bound to the founding node, the settings the
+  plugin's schema marks secret left in the node's files and lent back to
+  their records. clang and ASan+UBSan 220 of 220, tidy clean, coverage
+  98.9%: what is left uncovered is a node with no record bound to it and a
+  rebuild that fails, both reached only with a second node, so branch 4's
+  two-node test covers them. TSan waits for the clang 19 Pi.
+- Branch 4 is then: custody set up on upgrade, config.yaml rewritten to the
+  node-only settings (originals kept), `manannan migrate --into-cluster`
+  for a joining node, and a test of two daemons in one cluster.
+
 ## Open questions for the owner (asked when branch 4 needs them)
 
 1. Custody on the production nodes: a systemd credential
