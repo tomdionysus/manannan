@@ -486,4 +486,31 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   EXPECT_NE(status, 0) << output;
   EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;
 }
+
+TEST(Daemon, ServesTheZonesInItsStore) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const auto config = configuration("daemon-zones", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+  const int port = free_port();
+  int rcode = -1;
+  std::vector<std::string> run{
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", "127.0.0.1:" + std::to_string(port)};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+    if (!asked && contains(so_far, "serving 0 zones")) {
+      asked = true;
+      rcode = ask_udp(port);
+    }
+  });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the store is open")) << output;
+  // The store holds no zone yet: every query REFUSED.
+  EXPECT_EQ(rcode, 5) << output;
+}
 }  // namespace
