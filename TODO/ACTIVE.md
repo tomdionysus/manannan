@@ -141,6 +141,14 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     join with `manannan migrate --into-cluster`. They sit at three sites,
     so the release needs them reachable to each other (cluster listen and
     bootstrap settings), planned before the upgrade.
+26. 2026-12-01: a node's 0.4 registries move into the store by an import
+    made once per node, automatically, founding or joining: its records
+    bound to itself, a record already bound to another node reported and
+    left out, the import marked in the store. config.yaml is never
+    rewritten (the daemon cannot write /etc/manannan) and there is no
+    `migrate --into-cluster` command; after the import the configuration's
+    registries only lend their secrets, which the log says. This replaces
+    the spec's section 12 wording.
 
 ## Waiting on the owner
 
@@ -148,6 +156,14 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
+
+- Dannan (2026-12-01): 0.13.0's config reader gives Settings::document()
+  (config.yaml with secrets.yaml merged over it, as a YAML::Node),
+  Settings::node(dotted key) for a whole block, and Setting::Kind::node,
+  so "source" and "registry" can be declared and stop the unread-key
+  warnings. libdannan-dev will depend on libyaml-cpp-dev. Design note
+  TODO/2026-12-01-config-native.md on Dannan's develop. When it lands,
+  plugin_config moves onto it and Manannan's own reader goes.
 
 - Coordinator (2026-11-24): Dagda 0.5.0 is the group's top priority.
   Dannan 0.13.0 builds the register layer first, then the HTTP core;
