@@ -161,11 +161,19 @@ limited. See [running.md](running.md).
 | --- | --- | --- |
 | `listen` | none | Internal addresses to resolve for clients on, `ADDRESS:PORT`: loopback, private, link-local or unique local only |
 | `forwarders` | none | The resolvers names outside the cluster's zones are forwarded to, `ADDRESS:PORT` |
+| `validate` | true | Whether recursion validates DNSSEC |
 
 With no `listen` there is no resolver. It answers the cluster's zones
 itself, and every other name by forwarding to `forwarders`, or, with none
 named, by recursion from the root servers; either way answers are cached
 by their TTL.
+
+Recursion validates DNSSEC from the root's published trust anchors: a
+signed answer that verifies carries the AD flag (to clients that ask with
+DO or AD), one that does not is SERVFAIL, and a name in an unsigned zone is
+answered plainly. The validator checks RSA signatures, since the root and
+most zones sign with RSA; it never makes, serves or accepts an RSA key of
+its own. Forwarded answers are passed on as the forwarder gave them.
 
 ### `source.cloudflare_trace`
 
