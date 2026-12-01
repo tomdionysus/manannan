@@ -55,6 +55,10 @@ Newest first.
   internal addresses (never a public one): the cluster's zones answered
   from them, every other name forwarded to `resolver.forwarders` over the
   client's transport, cached by TTL and bounded, SERVFAIL when none answers.
+  Without forwarders it recurses from the root servers itself: referrals,
+  CNAMEs and glueless name servers followed, answers and denials cached,
+  nothing believed outside the zone a server was asked about, and every
+  resolution bounded in queries, referrals, depth and time.
 - Views: one name answering differently per network. A view names the
   networks it answers; a record set in a view replaces the default one at
   the same owner and type for clients there.

@@ -126,6 +126,40 @@ TEST(Forwarder, KnowsAnInternalAddress) {
     EXPECT_FALSE(internal_address(external)) << external;
 }
 
+TEST(Forwarder, ExchangesWithAServerOverUdpThenTcp) {
+  Io io;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}});
+  server.start();
+  server.serve(zone("example.org.", 9, 80));
+  const auto exchange = network_exchange(port_of(server, false), std::chrono::milliseconds(2000));
+  const auto ask_of = [&](const std::string& name) {
+    dns::Writer writer;
+    writer.header().id = 0x4444;
+    EXPECT_TRUE(writer.add_question({dns_name(name), dns::rr_type::a, dns::rr_class::in}));
+    return exchange({127, 0, 0, 1}, writer.finish());
+  };
+  std::optional<std::vector<std::uint8_t>> reply;
+  for (int i = 0; i < 50; ++i) {
+    reply = ask_of("www.example.org");
+    dns::Message m;
+    if (reply && dns::parse_message(*reply, m) == dns::ParseError::none && m.answers.size() == 1) break;
+  }
+  ASSERT_TRUE(reply);
+  // Too long for UDP: the whole of it over TCP.
+  reply = ask_of("big.example.org");
+  ASSERT_TRUE(reply);
+  dns::Message m;
+  ASSERT_EQ(dns::parse_message(*reply, m), dns::ParseError::none);
+  EXPECT_EQ(m.answers.size(), 80u);
+  // Nothing listening, or an address of no family: nothing.
+  EXPECT_FALSE(network_exchange(1, std::chrono::milliseconds(300))({127, 0, 0, 1}, std::vector<std::uint8_t>(12, 0)));
+  EXPECT_FALSE(exchange({1, 2, 3}, std::vector<std::uint8_t>(12, 0)));
+  // A client's own limit: an answer longer goes back truncated over UDP, whole over TCP.
+  EXPECT_LT(fit_for_client(*reply, std::vector<std::uint8_t>(12, 0), false).size(), reply->size());
+  EXPECT_EQ(fit_for_client(*reply, std::vector<std::uint8_t>(12, 0), true).size(), reply->size());
+  server.stop();
+}
+
 TEST(Forwarder, ForwardsWhatTheClusterDoesNotServeAndCachesIt) {
   Io io;
   // The resolver the operator named: here another server on loopback, holding example.org.

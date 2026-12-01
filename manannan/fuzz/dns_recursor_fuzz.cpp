@@ -1,0 +1,41 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The recursor, a second reader of untrusted answers: every server it asks
+// answers with these bytes, given the query's ID. Nothing may crash, read
+// out of bounds or run past the limits, and a response must come back.
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <span>
+#include <vector>
+
+#include "manannan/dns/recursor.h"
+#include "manannan/dns/writer.h"
+
+using namespace manannan::dns;
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+  const std::vector<std::uint8_t> bytes(data, data + size);
+  std::size_t asked = 0;
+  Recursor recursor(
+      {{192, 0, 2, 1}},
+      [&](const ServerAddress&, std::span<const std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
+        ++asked;
+        if (bytes.size() < 2) return std::nullopt;
+        auto response = bytes;
+        response[0] = query[0];
+        response[1] = query[1];
+        return response;
+      },
+      RecursorLimits{.queries = 16, .time = std::chrono::milliseconds(1000)});
+  Writer writer;
+  writer.header().id = 1;
+  writer.add_question({*Name::from_text("www.example.test"), rr_type::a, rr_class::in});
+  const auto response = recursor.resolve(writer.finish());
+  if (response.empty() || asked > 16 * 5) std::abort();
+  return 0;
+}

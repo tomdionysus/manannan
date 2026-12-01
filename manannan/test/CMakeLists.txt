@@ -44,6 +44,7 @@ add_executable(manannan_tests
   dns_message_test.cpp
   dns_name_test.cpp
   dns_rate_limit_test.cpp
+  dns_recursor_test.cpp
   dns_tsig_test.cpp
   dns_update_test.cpp
   dns_writer_test.cpp

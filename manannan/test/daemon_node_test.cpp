@@ -490,9 +490,15 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
       run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "192.0.2.1:53", "--resolver-forwarders", "127.0.0.1:53"});
   EXPECT_EQ(status, 2) << output;
   EXPECT_TRUE(contains(output, "resolver.listen")) << output;
-  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "127.0.0.1:5353"});
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-forwarders", "127.0.0.1:53"});
   EXPECT_EQ(status, 2) << output;
-  EXPECT_TRUE(contains(output, "resolver.forwarders")) << output;
+  EXPECT_TRUE(contains(output, "resolver.listen")) << output;
+  // Without forwarders, a resolver that recurses from the roots.
+  const int resolver_port = free_port();
+  std::tie(status, output) = run_daemon(
+      {"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen", "127.0.0.1:" + std::to_string(resolver_port)});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "resolving for internal clients over UDP on 127.0.0.1")) << output;
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen", "192.0.2.1:53"});
   EXPECT_NE(status, 0) << output;
   EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;

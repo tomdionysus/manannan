@@ -48,6 +48,7 @@
 #include "manannan/daemon/updates.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
+#include "manannan/dns/recursor.h"
 #include "manannan/loggers/logger_dannan.h"
 #include "manannan/version.h"
 
@@ -94,8 +95,8 @@ std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings
       throw settings.refuse("resolver.listen", "an internal ADDRESS:PORT (loopback, private, link-local or unique local), never a public one");
     }
   }
+  // Without forwarders it recurses from the roots.
   if (listen.empty()) throw settings.refuse("resolver.listen", "the internal addresses the resolver answers on, with resolver.forwarders");
-  if (forwarders.empty()) throw settings.refuse("resolver.forwarders", "where the resolver forwards, ADDRESS:PORT, with resolver.listen");
   for (const auto& text : forwarders) {
     try {
       parse_listen(text);
@@ -238,11 +239,24 @@ class Serving {
     }
     // The resolver for internal clients: the cluster's zones as above, every other name forwarded.
     if (_resolver_settings) {
-      _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder);
       _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server);
-      _resolver->on_resolve([forwarder = _forwarder.get()](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
-        forwarder->resolve(std::move(query), tcp, std::move(reply));
-      });
+      if (!_resolver_settings->forwarder.servers.empty()) {
+        _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder);
+        _resolver->on_resolve([forwarder = _forwarder.get()](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
+          forwarder->resolve(std::move(query), tcp, std::move(reply));
+        });
+      } else {
+        // Full recursion from the roots, on four threads of its own, at most 256 waiting.
+        _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)));
+        _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
+          auto fitted = [query, tcp, reply = std::move(reply)](std::vector<std::uint8_t> response) { reply(fit_for_client(std::move(response), query, tcp)); };
+          if (!queue->push({query, fitted})) fitted({});
+        });
+        for (int i = 0; i < 4; ++i)
+          _recursion_threads.emplace_back([this] {
+            while (auto job = _recursion_queue->pop()) job->second(_recursor->resolve(job->first));
+          });
+      }
       _resolver->start();
       for (const auto& bound : _resolver->bound())
         log.info(std::string("resolving for internal clients over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " +
@@ -306,6 +320,9 @@ class Serving {
   // On the program's main thread, before the node stops.
   void stop() {
     if (_resolver) _resolver->stop();
+    _recursion_queue->stop();
+    for (auto& thread : _recursion_threads) thread.join();
+    _recursion_threads.clear();
     _update_queue->stop();
     if (_update_thread.joinable()) _update_thread.join();
     if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
@@ -326,13 +343,14 @@ class Serving {
   }
 
  private:
-  // Updates waiting for the update thread: at most 64.
+  // Work waiting for a thread of its own (updates, recursion), bounded.
   class UpdateQueue {
    public:
     using Job = std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>;
+    explicit UpdateQueue(std::size_t bound = 64) : _bound(bound) {}
     bool push(Job job) {
       const std::lock_guard lock(_mutex);
-      if (_stopping || _jobs.size() >= 64) return false;
+      if (_stopping || _jobs.size() >= _bound) return false;
       _jobs.push_back(std::move(job));
       _ready.notify_one();
       return true;
@@ -352,6 +370,7 @@ class Serving {
     }
 
    private:
+    std::size_t _bound;
     std::mutex _mutex;
     std::condition_variable _ready;
     std::deque<Job> _jobs;
@@ -682,6 +701,9 @@ class Serving {
   std::unique_ptr<DnsServer> _dns;
   std::unique_ptr<Forwarder> _forwarder;
   std::unique_ptr<DnsServer> _resolver;
+  std::unique_ptr<dns::Recursor> _recursor;
+  std::shared_ptr<UpdateQueue> _recursion_queue = std::make_shared<UpdateQueue>(256);
+  std::vector<std::thread> _recursion_threads;
   std::unique_ptr<Zones> _zones;
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
   std::thread _zone_thread;
