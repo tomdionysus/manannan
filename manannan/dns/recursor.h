@@ -41,6 +41,10 @@ struct RecursorLimits {
   std::chrono::milliseconds time{10000};
   std::uint32_t max_ttl = 86400;
   std::size_t cache_entries = 10000;
+  // DNSSEC validation (RFC 4035 5): signatures asked for, the chain of
+  // trust built from the trust anchors down, AD set on what is secure,
+  // SERVFAIL for what is bogus, insecure delegations answered plainly.
+  bool validate = false;
 };
 
 // A server's address: 4 or 16 octets.
@@ -61,17 +65,33 @@ class Recursor {
   // The IANA root servers' addresses.
   static std::vector<ServerAddress> root_hints();
 
+  // The root's trust anchors as DS RDATA: IANA's by default.
+  void trust(std::vector<std::vector<std::uint8_t>> anchors);
+
   struct Result;
+  enum class Security { secure, insecure, bogus };
 
  private:
   struct Budget;
   Result resolve_name(Name name, std::uint16_t type, Budget& budget, std::size_t depth);
   std::vector<ServerAddress> addresses_of(const Name& host, Budget& budget, std::size_t depth);
 
+  struct Keys {
+    Security security = Security::bogus;
+    std::vector<std::vector<std::uint8_t>> dnskeys;
+  };
+  Keys keys_for(const Name& zone, Budget& budget, std::size_t depth);
+  Security check_rrset(const std::vector<Record>& records, const std::vector<Record>& rrsigs, const Name& zone, Budget& budget, std::size_t depth);
+  Security check_denial(const Name& name, std::uint16_t type, std::uint16_t rcode, const std::vector<Record>& denial, const Name& zone, Budget& budget,
+                        std::size_t depth);
+
   struct Cached {
     std::vector<Record> records;  // an RRset, or a denial's SOA
     std::uint16_t rcode = 0;      // NOERROR, or NXDOMAIN for a denial
     bool negative = false;
+    std::vector<Record> rrsigs{};  // the RRSIGs over `records`
+    std::vector<Record> denial{};  // a denial's NSEC or NSEC3 records and their RRSIGs
+    Name zone{};                   // the zone that answered
     std::chrono::steady_clock::time_point expires{};
     std::list<std::string>::iterator order{};
   };
@@ -81,9 +101,11 @@ class Recursor {
   std::vector<ServerAddress> _roots;
   Exchange _exchange;
   RecursorLimits _limits;
+  std::vector<std::vector<std::uint8_t>> _anchors;
   std::mutex _mutex;
   std::map<std::string, Cached> _cache;
   std::list<std::string> _order;
+  std::map<std::string, std::pair<Keys, std::chrono::steady_clock::time_point>> _keys;
 };
 
 }  // namespace manannan::dns
