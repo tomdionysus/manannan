@@ -51,3 +51,17 @@ engine, zone files and the DNSSEC core are on develop already
    internal.
 
 ## Progress
+- Branch 1 on feature/dns-listeners (2584819): UDP and TCP listeners,
+  cookies (RFC 9018 vectors A.1 to A.4), rate limiting with a slip, TCP
+  bounds and timeouts, the catalog refreshed per strand with at most one
+  refresh pending. clang, ASan+UBSan and TSan 247 of 247 (its TSan run
+  also closed step 1's landing gate). Tidy, coverage and fuzz were dropped
+  under the owner's gate rule of 2026-12-01: branches get the release
+  build and the suite, sanitizers on hosted CI.
+- Branch 2 on feature/zones-in-dagda (f09520a, stacked on branch 1): the
+  zones space, the repair, the serial from the newest stamp, served from
+  the node's own head at once and from the converged head within seconds
+  after each change. Release build and suite 254 of 254 on the cluster.
+  A daemon serving zones another node wrote is left to the API (step 6),
+  since nothing but the API and the tests writes zones (answer 1).
+- Next: branch 3, node-bound records and visibility.
