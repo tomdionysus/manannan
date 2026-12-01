@@ -317,8 +317,13 @@ class Serving {
     const auto roster = _program.context().nodes().snapshot();
     for (const auto& [id, addresses] : _upstream->all_addresses()) {
       NodeView view{addresses.ipv4, addresses.ipv6, addresses.observed_ns, false, false};
-      for (const auto& record : roster.all)
-        if (dannan::identity::to_string(record.id) == id) view.public_path = record.path_class == dannan::membership::PathClass::public_path;
+      for (const auto& record : roster.all) {
+        if (dannan::identity::to_string(record.id) != id) continue;
+        view.public_path = record.path_class == dannan::membership::PathClass::public_path;
+        // Its adverts and health, for the service record sets (spec 8.4).
+        for (const auto& [key, value] : record.adverts) view.adverts[key] = std::string(value.begin(), value.end());
+        view.health = static_cast<std::uint8_t>(dannan::status::health_of(record));
+      }
       for (const auto& record : roster.active)
         if (dannan::identity::to_string(record.id) == id) view.active = true;
       out.nodes[id] = view;
