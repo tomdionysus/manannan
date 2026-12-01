@@ -364,6 +364,46 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
   for (const auto& name : posted) EXPECT_EQ(name, "a.example.com.");
 }
 
+TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
+  Quiet quiet;
+  const auto config =
+      configuration("daemon-credential", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                             (test_plugin_dir / "good").string() +
+                                             "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const auto state = (config.parent_path() / "state").string();
+  // As the postinst does: custody made for the credential, its root printed once for systemd-creds.
+  auto [status, output] =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--init-custody", "--cluster-custody-credential", "manannan-custody"});
+  ASSERT_EQ(status, 0) << output;
+  std::string root;
+  for (std::size_t start = 0, end; start < output.size(); start = end + 1) {
+    end = output.find('\n', start);
+    if (end == std::string::npos) end = output.size();
+    const auto line = output.substr(start, end - start);
+    if (line.size() == 64 && line.find_first_not_of("0123456789abcdef") == std::string::npos) root = line;
+  }
+  ASSERT_FALSE(root.empty()) << output;
+  // As the unit's ImportCredential= does: the root, decrypted, in $CREDENTIALS_DIRECTORY.
+  const auto credentials = config.parent_path() / "credentials";
+  std::filesystem::create_directories(credentials);
+  write_file(credentials / "manannan-custody", root + "\n");
+  {
+    ScopedEnvironment directory("CREDENTIALS_DIRECTORY", credentials.string());
+    std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});
+    EXPECT_EQ(status, 0) << output;
+    EXPECT_TRUE(contains(output, "the store is open")) << output;
+  }
+  // Without it the node runs as before, its store closed.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
+  // A credential with no custody behind it is not used: a fresh state runs without the store.
+  ScopedEnvironment directory("CREDENTIALS_DIRECTORY", credentials.string());
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state + "-fresh", "--node-seconds", "2"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
+}
+
 TEST(Daemon, OpensTheStoreWithKeyCustody) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

@@ -24,26 +24,30 @@ its records exactly as 0.4 did.
 
 The store opens when the node has key custody: the root its private keys are
 sealed under, kept as an encrypted systemd credential and never on disk in
-clear. Without custody the node runs as above and says, once at start:
+clear. The package makes it once, when it is installed or upgraded: the
+postinst makes the node's custody and seals its root at once with
+`systemd-creds` into `/etc/credstore.encrypted/manannan-custody`, bound to
+this machine, and the unit imports it at each start. Without it the node
+runs as above and says, once at start:
 
 ```
 no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)
 ```
 
-To make custody, with the service stopped:
+If the postinst could not make it (it says so), make it by hand, with the
+service stopped:
 
 ```sh
 sudo systemctl stop manannan
 sudo -u manannan manannan --cluster-state /var/lib/manannan --init-custody \
     --cluster-custody-credential manannan-custody \
   | sudo systemd-creds encrypt --name=manannan-custody - /etc/credstore.encrypted/manannan-custody
+sudo systemctl start manannan
 ```
 
 `--init-custody` prints the new root once, straight into `systemd-creds`,
-which encrypts it to this machine. The unit then loads it as the credential
-`manannan-custody` (`LoadCredentialEncrypted=`) and the node opens it with
-`cluster.custody.credential: manannan-custody` in `config.yaml`. The next
-versions do this for you on upgrade.
+which encrypts it to this machine. A node never replaces its custody: to
+start again, remove both `/var/lib/manannan` and the credential.
 
 ## The registries in the store
 

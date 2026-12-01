@@ -10,12 +10,14 @@
 #include <dagda/node.h>
 #include <dannan/config/config.h>
 #include <dannan/identity/cluster_key.h>
+#include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
 #include <dannan/status/readiness.h>
 #include <dannan/supervise/node_program.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -86,6 +88,20 @@ bool cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig
   node.advertise_host = "127.0.0.1";
   node.port = 0;
   return true;
+}
+
+// The credential the package's postinst seals the custody root into, and its
+// unit imports when it exists (ImportCredential=, so a node without it still
+// starts). With no custody named, a node uses it when it was imported and
+// the custody it opens exists.
+constexpr const char* packaged_credential = "manannan-custody";
+
+void packaged_custody(dannan::NodeConfig& node) {
+  if (node.custody) return;
+  const char* directory = std::getenv("CREDENTIALS_DIRECTORY");
+  if (!directory || !std::filesystem::exists(std::filesystem::path(directory) / packaged_credential)) return;
+  if (!dannan::identity::KeyCustody::exists(node.state_path)) return;
+  node.custody = dannan::identity::KeySource::systemd_credential(packaged_credential);
 }
 
 // The 0.4 command, kept: manannan migrate <manannan.yaml> <environment> <config.yaml> <secrets.yaml>.
@@ -320,6 +336,7 @@ int run_node(int argc, char** argv) {
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
+    packaged_custody(node);
     // The store needs key custody and the cluster key its storage key derives from.
     if (node.custody && has_cluster_key) {
       dagda::NodeOptions options;

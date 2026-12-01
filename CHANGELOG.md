@@ -18,6 +18,11 @@ Newest first.
   there, each record bound to it, and each node keeps only the records
   bound to it. Credentials stay in each node's `secrets.yaml`. Each node
   records the addresses it observes.
+- The package makes the node's key custody on install or upgrade, sealed
+  with `systemd-creds` into an encrypted credential bound to the machine,
+  and the unit imports it; without it the node runs as before. The
+  package is built against the installed Dannan and Dagda, and ships
+  running.md and configuration.md.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.
