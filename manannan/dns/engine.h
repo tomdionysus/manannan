@@ -47,6 +47,9 @@ struct Answer {
   // Whether the query carried a server cookie this server made for its
   // address: the address is then proved, as over TCP.
   bool cookie_valid = false;
+  // Whether it was refused because no zone in the catalog holds the name:
+  // a resolver answers those itself.
+  bool outside_catalog = false;
 };
 
 Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const Client& client, const EngineLimits& limits = {});

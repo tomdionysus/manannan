@@ -83,6 +83,12 @@ class DnsServer {
       std::function<void(std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, std::function<void(std::vector<std::uint8_t>)> reply)>;
   // Before start().
   void on_update(UpdateHandler handler);
+  // What answers a query for a name in no zone the catalog holds, in place
+  // of REFUSED: a resolver for internal clients (spec 8.4). The same shape
+  // as an update's handler, with the transport the client used (true: TCP).
+  using ResolveHandler = std::function<void(std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply)>;
+  // Before start().
+  void on_resolve(ResolveHandler handler);
 
   // Binds every address and starts answering from an empty catalog (REFUSED
   // to every query). Throws std::runtime_error naming an address it cannot

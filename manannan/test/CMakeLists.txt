@@ -27,6 +27,7 @@ add_executable(manannan_tests
   daemon_config_test.cpp
   daemon_dns_server_test.cpp
   daemon_duration_test.cpp
+  daemon_forwarder_test.cpp
   daemon_migrate_test.cpp
   daemon_node_test.cpp
   daemon_plugin_loader_test.cpp

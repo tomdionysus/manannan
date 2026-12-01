@@ -19,6 +19,7 @@ add_library(manannan_core STATIC
   daemon/config.cpp
   daemon/dns_server.cpp
   daemon/duration.cpp
+  daemon/forwarder.cpp
   daemon/migrate.cpp
   daemon/node.cpp
   daemon/plugin_loader.cpp

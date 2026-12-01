@@ -346,7 +346,10 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
   writer.add_question(question);  // always fits: a name is at most 255 octets
   if (query.header.opcode != 0) return finish(rcode::notimp);
   if (question.klass != rr_class::in || question.type == qtype_axfr || question.type == qtype_ixfr) return finish(rcode::refused);
-  if (catalog.find(question.name) == nullptr) return finish(rcode::refused);
+  if (catalog.find(question.name) == nullptr) {
+    result.outside_catalog = true;
+    return finish(rcode::refused);
+  }
 
   Resolution resolution;
   // RFC 3225 3: DNSSEC records only to a query that sets DO.

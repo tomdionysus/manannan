@@ -485,6 +485,14 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-internal-networks", "10.0.0.0"});
   EXPECT_EQ(status, 2) << output;
   EXPECT_TRUE(contains(output, "dns.internal_networks")) << output;
+  // A resolver is never offered on a public address, and needs somewhere to forward.
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "192.0.2.1:53", "--resolver-forwarders", "127.0.0.1:53"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "127.0.0.1:5353"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.forwarders")) << output;
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen", "192.0.2.1:53"});
   EXPECT_NE(status, 0) << output;
   EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;

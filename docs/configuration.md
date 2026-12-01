@@ -155,6 +155,16 @@ dropped, and every second one is sent truncated so that a real client
 retries over TCP; TCP, and queries carrying a valid DNS cookie, are not
 limited. See [running.md](running.md).
 
+### `resolver`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Internal addresses to resolve for clients on, `ADDRESS:PORT`: loopback, private, link-local or unique local only |
+| `forwarders` | none | The resolvers names outside the cluster's zones are forwarded to, `ADDRESS:PORT` |
+
+With no `listen` there is no resolver. It answers the cluster's zones
+itself and forwards every other name, caching answers by their TTL.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint
