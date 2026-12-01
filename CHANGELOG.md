@@ -51,6 +51,10 @@ Newest first.
 - Service record sets: an A, AAAA or SRV record set can answer with the
   nodes whose roster advert marks them as offering a service, following
   their health, each SRV member under its own host name.
+- A resolver for internal clients, off unless `resolver.listen` names
+  internal addresses (never a public one): the cluster's zones answered
+  from them, every other name forwarded to `resolver.forwarders` over the
+  client's transport, cached by TTL and bounded, SERVFAIL when none answers.
 - Views: one name answering differently per network. A view names the
   networks it answers; a record set in a view replaces the default one at
   the same owner and type for clients there.
