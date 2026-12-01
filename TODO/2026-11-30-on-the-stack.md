@@ -98,10 +98,23 @@ Every 0.4 function keeps working throughout (R1 to R7).
   one cluster on loopback (8 of 8 runs passed). Branches 3 and 4 together:
   clang, ASan+UBSan and TSan (clang 19) 223 of 223, tidy clean, coverage
   99.0% (left: a rebuild that fails while running).
-- Branch 5: packages for arm64 and x86-64, the postinst making custody
-  (Decision 24), LoadCredentialEncrypted in the unit. It needs
-  libdannan-dev 0.12.4 and libdagda-dev 0.5.0 in the apt repo, which the
-  owner publishes.
+- Branch 5 on feature/packages (stacked on branch 4): the postinst makes
+  custody once (Decision 24) and seals its root with systemd-creds into
+  /etc/credstore.encrypted/manannan-custody; the unit imports it with
+  ImportCredential= (optional, not LoadCredentialEncrypted=, so a node
+  without it still starts with its store closed); a node with no custody
+  named uses it; purge removes the state and the credential; the package
+  builds against the installed Dannan and Dagda. clang and ASan+UBSan 224
+  of 224. On build-4, with the staged Dannan 0.12.4 and Dagda 0.5.0
+  debs installed (the owner's choice; all removed after): the package built
+  with its 224 tests, lintian clean; install, reinstall, a stale
+  credential, purge, install after purge, and the upgrade from the
+  published 0.4.2 each made or kept custody as they should and the service
+  opened its store. x86-64 packages come from CI.
+- To land: branches 2 to 5 squash onto develop together once Dagda 0.5.0
+  (and Dannan 0.12.4) are published, since develop's deb job installs them
+  from the apt repo. TSan for branch 5's one code change (the packaged
+  credential) runs with the landing gate.
 
 ## The owner's answers (2026-12-01)
 

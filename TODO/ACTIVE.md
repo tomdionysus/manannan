@@ -14,10 +14,13 @@ the query engine, zone files and the DNSSEC core (manannan/dns).
 Step 1 (on the stack) is unblocked: Dagda 0.5.0 was tagged on 2026-11-29
 (0.5.1 fixes are in progress there), and the pins are Dannan 0.12.4 and
 Dagda 0.5.0. Branch 1 (plugin ABI 3) is on develop; branch 2
-(feature/on-dannan, the daemon on Dannan and Dagda) has passed every gate
-and waits, with branches 3 to 5 stacked on it, to land together once the
-packages can be built (the deb job needs libdannan-dev 0.12.4 and
-libdagda-dev 0.5.0 in the apt repo). Next: branch 3. **The
+(feature/on-dannan) and branches 3 to 5 (feature/upstream-in-dagda,
+feature/migrate-0.4, feature/packages, each stacked on the one before) are
+written and gated, and land on develop together once the owner publishes
+Dagda 0.5.0 and Dannan 0.12.4 (develop's deb job installs them from the apt
+repo). Step 1 is then done; next is step 2 of the spec's section 13 (the
+DNS server: listeners, zones in Dagda with the merge and repair rule,
+node-bound records). **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
@@ -152,7 +155,9 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 
 ## Waiting on the owner
 
-1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
+1. Publishing Dagda 0.5.0 (staged in incoming/dagda/0.5.0) and Dannan
+   0.12.4, after which step 1's branches land on develop.
+2. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
