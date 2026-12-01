@@ -443,6 +443,28 @@ TEST(DnsServer, AnswersTheInternalNetworksFromTheInternalCatalog) {
   }
 }
 
+TEST(DnsServer, AnswersAViewsNetworksFromItsCatalog) {
+  for (const bool loopback_in_view : {true, false}) {
+    Io io;
+    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}});
+    server.start();
+    server.serve(catalog_with(1), nullptr, {{{loopback_in_view ? "127.0.0.0/8" : "10.0.0.0/8", "not a network"}, catalog_with(3), nullptr}});
+    Client udp(SOCK_DGRAM, AF_INET);
+    ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+    std::optional<Message> m;
+    for (int attempt = 0; attempt < 50 && (!m || m->answers.empty()); ++attempt) {
+      udp.send(query(1));
+      const auto reply = udp.receive();
+      ASSERT_TRUE(reply);
+      m = read(*reply);
+      if (m->answers.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(m->answers.size(), 1u);
+    EXPECT_EQ(m->answers.front().rdata, a_rdata(loopback_in_view ? 3 : 1)) << loopback_in_view;
+    server.stop();
+  }
+}
+
 TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
   Io io;
   DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}});

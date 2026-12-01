@@ -51,6 +51,9 @@ Newest first.
 - Service record sets: an A, AAAA or SRV record set can answer with the
   nodes whose roster advert marks them as offering a service, following
   their health, each SRV member under its own host name.
+- Views: one name answering differently per network. A view names the
+  networks it answers; a record set in a view replaces the default one at
+  the same owner and type for clients there.
 - Signed dynamic update (RFC 2136 with TSIG, HMAC-SHA256): a key per zone
   or subtree, its secret sealed to each node; what an update writes expires
   after the key's lifetime unless renewed. Updates are taken off the query

@@ -409,6 +409,37 @@ TEST(Zones, AnswersAServiceWithTheNodesOfferingItSpecSection8_4) {
   EXPECT_TRUE(mentions(snapshot.repairs, "a service names the advert that marks its members"));
 }
 
+TEST(Zones, AnswersEachViewWithItsOwnSetsSpecSection8_4) {
+  RecordSet lan{"printer.example.com.", "A", 60, {"10.0.0.5"}};
+  lan.view = "lan";
+  RecordSet office{"printer.example.com.", "A", 60, {"10.1.0.5"}};
+  office.view = "office";
+  EXPECT_EQ(decode_record_set(lan.owner, lan.type, encode_record_set(lan)), lan);
+  const Snapshot snapshot = build_snapshot({
+      zone_register("example.com.", example, stamp_at(1)),
+      {"view/lan", "{networks: [10.0.0.0/8]}", stamp_at(1), std::string(32, 'a')},
+      {"view/office", "{networks: [10.1.0.0/16]}", stamp_at(1), std::string(32, 'a')},
+      {"view/broken", "[not, a, map]", stamp_at(1), std::string(32, 'a')},
+      set_register("example.com.", {"printer.example.com.", "A", 60, {"192.0.2.5"}}, stamp_at(2)),
+      {"rrset/example.com./printer.example.com./A@lan", encode_record_set(lan), stamp_at(3), std::string(32, 'a')},
+      {"rrset/example.com./printer.example.com./A@office", encode_record_set(office), stamp_at(4), std::string(32, 'a')},
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(5)),
+  });
+  EXPECT_TRUE(mentions(snapshot.repairs, "view broken dropped"));
+  // Everyone else: the default set.
+  EXPECT_EQ(ask(snapshot, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 5}));
+  // Each view its own set, and the default's where it has none of its own.
+  ASSERT_EQ(snapshot.views.size(), 2u);
+  Snapshot in_lan = snapshot;
+  in_lan.catalog = snapshot.views.at("lan").catalog;
+  EXPECT_EQ(ask(in_lan, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{10, 0, 0, 5}));
+  EXPECT_EQ(ask(in_lan, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(snapshot.views.at("lan").networks, std::vector<std::string>{"10.0.0.0/8"});
+  Snapshot in_office = snapshot;
+  in_office.catalog = snapshot.views.at("office").catalog;
+  EXPECT_EQ(ask(in_office, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{10, 1, 0, 5}));
+}
+
 TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
   RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
   inside.internal = true;
