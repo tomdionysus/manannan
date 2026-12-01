@@ -50,7 +50,11 @@ case "$1" in
         chmod 0700 "$STATE"
         mkdir -p "$CREDSTORE"
         chmod 0700 "$CREDSTORE"
-        if [ ! -e "$CREDSTORE/$CREDENTIAL" ]; then
+        # Made when the credential or the custody is missing (a credential left
+        # from a purged node opens nothing). Dannan never replaces custody that
+        # exists, so trying is safe, and a credential is replaced only by one
+        # just made.
+        if [ ! -e "$CREDSTORE/$CREDENTIAL" ] || [ ! -e "$STATE/identity/custody" ]; then
             if command -v systemd-creds >/dev/null &&
                 runuser -u manannan -- manannan --cluster-state "$STATE" --init-custody --cluster-custody-credential "$CREDENTIAL" |
                 systemd-creds encrypt --name="$CREDENTIAL" - "$CREDSTORE/$CREDENTIAL.new"; then
@@ -58,7 +62,9 @@ case "$1" in
                 echo "manannan: made the node's key custody, sealed in $CREDSTORE/$CREDENTIAL"
             else
                 rm -f "$CREDSTORE/$CREDENTIAL.new"
-                echo "manannan: the node's key custody was not made; it runs with its store closed. See /usr/share/doc/manannan/running.md." >&2
+                if [ ! -e "$CREDSTORE/$CREDENTIAL" ]; then
+                    echo "manannan: the node's key custody was not made; it runs with its store closed. See /usr/share/doc/manannan/running.md.gz." >&2
+                fi
             fi
         fi
         ;;
