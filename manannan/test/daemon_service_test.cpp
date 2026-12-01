@@ -373,4 +373,114 @@ TEST(SystemClock, APendingSignalTheMaskUnblocksEndsTheWait) {
   EXPECT_EQ(woken, 1);
   sigaction(SIGUSR1, &previous_action, nullptr);
 }
+// A source with an IPv6 address too, and a registry keeping A and AAAA (ABI 3).
+class DualSource final : public manannan::SourcePlugin {
+ public:
+  std::string get_value() override { return ipv4; }
+  std::string get_ipv6_value() override {
+    ++ipv6_calls;
+    if (!ipv6_failure.empty()) throw std::runtime_error(ipv6_failure);
+    return ipv6;
+  }
+  std::string ipv4 = "192.0.2.10";
+  std::string ipv6 = "2001:db8::10";
+  std::string ipv6_failure;
+  int ipv6_calls = 0;
+};
+
+class DualRegistry final : public manannan::RegistryPlugin {
+ public:
+  std::vector<std::string> records() const override { return {"a.example.com", "v4only.example.com"}; }
+  std::string get_value(const std::string& record) override { return a.at(record); }
+  void set_value(const std::string& record, const std::string& value) override { a.at(record) = value; }
+  std::vector<manannan::AddressFamily> families(const std::string& record) const override {
+    if (record == "v4only.example.com") return {manannan::AddressFamily::ipv4};
+    return {manannan::AddressFamily::ipv4, manannan::AddressFamily::ipv6};
+  }
+  std::string get_address(const std::string& record, manannan::AddressFamily family) override {
+    return family == manannan::AddressFamily::ipv6 ? aaaa.at(record) : get_value(record);
+  }
+  void set_address(const std::string& record, manannan::AddressFamily family, const std::string& value) override {
+    if (family == manannan::AddressFamily::ipv6) {
+      aaaa.at(record) = value;
+    } else {
+      set_value(record, value);
+    }
+  }
+  std::map<std::string, std::string> a{{"a.example.com", ""}, {"v4only.example.com", ""}};
+  std::map<std::string, std::string> aaaa{{"a.example.com", ""}};
+};
+
+TEST(Service, KeepsAAndAaaaRecords) {
+  auto logger = std::make_shared<RecordingLogger>();
+  DualSource source;
+  DualRegistry dns;
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(dns.a["a.example.com"], "192.0.2.10");
+  EXPECT_EQ(dns.a["v4only.example.com"], "192.0.2.10");
+  EXPECT_EQ(dns.aaaa["a.example.com"], "2001:db8::10");
+  EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "set dns:a.example.com AAAA to 2001:db8::10"));
+  EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "set dns:a.example.com to 192.0.2.10"));
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "source IPv6 value is 2001:db8::10"));
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "dns:a.example.com AAAA is current: 2001:db8::10"));
+}
+
+TEST(Service, AaaaWaitsWithoutAnIpv6AddressAndFailsAlone) {
+  auto logger = std::make_shared<RecordingLogger>();
+  DualSource source;
+  source.ipv6 = "";
+  DualRegistry dns;
+  dns.aaaa["a.example.com"] = "2001:db8::1";
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  // No IPv6 address: the AAAA record is left as it is, and nothing fails.
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(dns.aaaa["a.example.com"], "2001:db8::1");
+  EXPECT_EQ(dns.a["a.example.com"], "192.0.2.10");
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "the source has no IPv6 address"));
+  // The IPv6 lookup fails: only the AAAA record fails, and backs off.
+  source.ipv6_failure = "no route";
+  source.ipv4 = "192.0.2.20";
+  EXPECT_EQ(service.reconcile(), 1u);
+  EXPECT_EQ(dns.a["a.example.com"], "192.0.2.20");
+  EXPECT_TRUE(logger->logged(manannan::loggers::ERROR, "dns:a.example.com AAAA: the source's IPv6 address: no route; retrying in 5m"));
+  EXPECT_EQ(service.reconcile(), 0u);  // waiting for its retry
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "dns:a.example.com AAAA waits for its retry"));
+  // A new address wakes it, and it recovers.
+  source.ipv6_failure.clear();
+  source.ipv6 = "2001:db8::20";
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(dns.aaaa["a.example.com"], "2001:db8::20");
+  EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "dns:a.example.com AAAA recovered after 1 failures"));
+}
+
+TEST(Service, AsksForIpv6OnlyWhenARecordKeepsIt) {
+  auto logger = std::make_shared<RecordingLogger>();
+  DualSource source;
+  FakeRegistry dns;  // ABI 2's interface: IPv4 alone
+  dns.values = {{"a.example.com", ""}};
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(source.ipv6_calls, 0);
+  EXPECT_EQ(dns.values["a.example.com"], "192.0.2.10");
+}
+
+TEST(PluginInterface, Abi2RegistriesKeepIpv4Only) {
+  FakeRegistry dns;
+  dns.values = {{"a.example.com", "192.0.2.1"}};
+  manannan::RegistryPlugin& plugin = dns;
+  EXPECT_EQ(plugin.families("a.example.com"), (std::vector<manannan::AddressFamily>{manannan::AddressFamily::ipv4}));
+  EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv4), "192.0.2.1");
+  plugin.set_address("a.example.com", manannan::AddressFamily::ipv4, "192.0.2.2");
+  EXPECT_EQ(dns.values["a.example.com"], "192.0.2.2");
+  EXPECT_THROW((void)plugin.get_address("a.example.com", manannan::AddressFamily::ipv6), std::logic_error);
+  EXPECT_THROW(plugin.set_address("a.example.com", manannan::AddressFamily::ipv6, "2001:db8::1"), std::logic_error);
+  FakeSource source;
+  EXPECT_EQ(static_cast<manannan::SourcePlugin&>(source).get_ipv6_value(), "");
+}
+
 }  // namespace

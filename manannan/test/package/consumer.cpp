@@ -34,8 +34,8 @@ int main(int argc, char** argv) {
     std::cerr << "installed version " << manannan::version << ", expected " << argv[1] << "\n";
     return 1;
   }
-  if (descriptor.abi_version != 2) {
-    std::cerr << "plugin ABI " << descriptor.abi_version << ", expected 2\n";
+  if (descriptor.abi_version != 3) {
+    std::cerr << "plugin ABI " << descriptor.abi_version << ", expected 3\n";
     return 1;
   }
   auto* plugin = descriptor.create(YAML::Node(), nullptr);

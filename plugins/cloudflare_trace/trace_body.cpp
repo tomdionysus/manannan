@@ -15,7 +15,7 @@
 
 namespace manannan::trace {
 
-std::string parse_body(const std::string& body) {
+std::string parse_body(const std::string& body, Family family) {
   if (body.size() > max_body_bytes) throw std::runtime_error("trace answer longer than " + std::to_string(max_body_bytes) + " bytes");
   std::optional<std::string> address;
   std::istringstream lines(body);
@@ -27,8 +27,10 @@ std::string parse_body(const std::string& body) {
     address = line.substr(3);
   }
   if (!address) throw std::runtime_error("trace answer names no address");
-  in_addr parsed{};
-  if (inet_pton(AF_INET, address->c_str(), &parsed) != 1) throw std::runtime_error("trace answer's address is not IPv4");
+  in6_addr parsed{};  // room for either
+  const bool v6 = family == Family::ipv6;
+  if (inet_pton(v6 ? AF_INET6 : AF_INET, address->c_str(), &parsed) != 1)
+    throw std::runtime_error(std::string("trace answer's address is not ") + (v6 ? "IPv6" : "IPv4"));
   return *address;
 }
 

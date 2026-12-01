@@ -2,6 +2,16 @@
 
 Newest first.
 
+## Unreleased (0.5.0)
+
+- Plugin ABI 3, keeping ABI 2's interface (a plugin built for 2 builds
+  unchanged, but must be rebuilt): AAAA records beside A, a source's IPv6
+  address, the registrar and authentication plugin kinds, and a settings
+  schema per plugin.
+- `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
+  `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
+  plugin or per record.
+
 ## 0.4.2
 
 - `cloudflare_trace` reaches its default endpoint by address,

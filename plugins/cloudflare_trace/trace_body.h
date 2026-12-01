@@ -21,9 +21,11 @@ namespace manannan::trace {
 // The service answers with about a dozen short lines.
 inline constexpr std::size_t max_body_bytes = 2048;
 
+enum class Family { ipv4, ipv6 };
+
 // The ip= address; throws std::runtime_error unless there is exactly one,
-// and it is a dotted IPv4 address.
-std::string parse_body(const std::string& body);
+// and it is an address of `family` (dotted IPv4, or IPv6 text).
+std::string parse_body(const std::string& body, Family family = Family::ipv4);
 
 // Why `chain` (leaf first, as verified) is refused, or nothing when every
 // certificate in it has a non-RSA key and a non-RSA signature.

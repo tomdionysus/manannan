@@ -5,7 +5,8 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // The service loop: read the source, bring every record of every registry to
-// its value, and do it again every cadence.
+// its value, in each address family the registry keeps for it (A for IPv4,
+// AAAA for IPv6), and do it again every cadence.
 //
 // Retries follow the self-healing disciplines. A record that fails, or the
 // source, waits cadence x 2^(n-1) after its nth failure in a row, up to 64

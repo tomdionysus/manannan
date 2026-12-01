@@ -14,6 +14,24 @@
 #include "manannan/daemon/config.h"
 #include "manannan/loggers/logger_scoped.h"
 namespace manannan::daemon {
+namespace {
+// A descriptor of this ABI, of a known kind, with every field it must have.
+bool valid(const PluginDescriptor* descriptor) {
+  if (!descriptor || descriptor->abi_version != plugin_abi_version) return false;
+  switch (descriptor->type) {
+    case PluginType::source:
+    case PluginType::registry:
+    case PluginType::registrar:
+    case PluginType::authentication:
+      break;
+    default:
+      return false;
+  }
+  return descriptor->name && descriptor->yaml_root && descriptor->create && descriptor->destroy &&
+         (descriptor->setting_count == 0 || descriptor->settings != nullptr);
+}
+}  // namespace
+
 LoadedPlugin::LoadedPlugin(void* library, const PluginDescriptor* descriptor, Plugin* instance)
     : _library(library), _descriptor(descriptor), _instance(instance) {}
 LoadedPlugin::~LoadedPlugin() { close(); }
@@ -79,8 +97,7 @@ void PluginLoader::scan(const std::vector<std::filesystem::path>& directories) {
         continue;
       }
       const auto* descriptor = get_descriptor();
-      if (!descriptor || descriptor->abi_version != plugin_abi_version || !descriptor->name || !descriptor->yaml_root || !descriptor->create ||
-          !descriptor->destroy) {
+      if (!valid(descriptor)) {
         _logger->warn("invalid plugin: " + entry.path().string());
         dlclose(library);
         continue;
@@ -105,8 +122,7 @@ LoadedPlugin PluginLoader::create(PluginType type, const std::string& name, cons
   if (!library) throw std::runtime_error("cannot load plugin " + name + ": " + dlerror());
   auto get_descriptor = reinterpret_cast<GetPluginDescriptor>(dlsym(library, MANANNAN_PLUGIN_ENTRYPOINT));
   const auto* descriptor = get_descriptor ? get_descriptor() : nullptr;
-  if (!descriptor || descriptor->abi_version != plugin_abi_version || descriptor->type != type || !descriptor->name || name != descriptor->name ||
-      !descriptor->yaml_root || !descriptor->create || !descriptor->destroy) {
+  if (!valid(descriptor) || descriptor->type != type || name != descriptor->name) {
     dlclose(library);
     throw std::runtime_error("plugin changed while loading: " + name);
   }

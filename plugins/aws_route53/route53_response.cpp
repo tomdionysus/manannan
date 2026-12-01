@@ -44,7 +44,10 @@ std::optional<std::string_view> first_value(std::string_view set) {
 bool is_octal(char character) { return character >= '0' && character <= '7'; }
 }  // namespace
 
-std::optional<std::string> find_a_record(const std::string& response, const std::string& fqdn) {
+std::optional<std::string> find_a_record(const std::string& response, const std::string& fqdn) { return find_record(response, fqdn, "A"); }
+
+std::optional<std::string> find_record(const std::string& response, const std::string& fqdn, const std::string& type) {
+  const std::string type_element = "<Type>" + type + "</Type>";
   constexpr std::string_view open = "<ResourceRecordSet>";
   constexpr std::string_view close = "</ResourceRecordSet>";
   const std::string_view text = response;
@@ -54,7 +57,7 @@ std::optional<std::string> find_a_record(const std::string& response, const std:
     if (end == std::string_view::npos) break;
     const auto set = text.substr(body, end - body);
     const auto name = first_text(set, "<Name>", "</Name>");
-    if (name && decode_dns_name(xml_unescape(std::string(*name))) == fqdn && set.find("<Type>A</Type>") != std::string_view::npos)
+    if (name && decode_dns_name(xml_unescape(std::string(*name))) == fqdn && set.find(type_element) != std::string_view::npos)
       if (const auto value = first_value(set)) return xml_unescape(std::string(*value));
     start = text.find(open, end + close.size());
   }

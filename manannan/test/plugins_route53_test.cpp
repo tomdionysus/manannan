@@ -334,4 +334,50 @@ TEST_F(Route53, AcceptsAnHttpsEndpointWithAPort) {
           .size(),
       1u);
 }
+TEST_F(Route53Requests, KeepsTheFamiliesItIsGiven) {
+  auto& plain = registry();
+  EXPECT_EQ(plain.families("a.example.com"), (std::vector<manannan::AddressFamily>{manannan::AddressFamily::ipv4}));
+  auto& both = registry("    families: [ipv4, ipv6]\n");
+  EXPECT_EQ(both.families("a.example.com"), (std::vector<manannan::AddressFamily>{manannan::AddressFamily::ipv4, manannan::AddressFamily::ipv6}));
+  EXPECT_THROW((void)both.families("nothing.example.com"), std::runtime_error);
+}
+
+TEST_F(Route53Requests, ReadsAndUpsertsAaaaRecords) {
+  list_body = "<ListResourceRecordSetsResponse><ResourceRecordSets>" + record_set("a.example.com.", "A", "192.0.2.1") +
+              record_set("a.example.com.", "AAAA", "2001:db8::1") + "</ResourceRecordSets></ListResourceRecordSetsResponse>";
+  auto& plugin = registry("    families: [ipv6]\n");
+  EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv6), "2001:db8::1");
+  EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv4), "192.0.2.1");  // A is still readable
+  plugin.set_address("a.example.com", manannan::AddressFamily::ipv6, "2001:db8::2");
+  const auto requests = server.requests();
+  ASSERT_EQ(requests.size(), 3u);
+  EXPECT_EQ(requests[0].query(), "maxitems=1&name=a.example.com.&type=AAAA");
+  EXPECT_EQ(requests[1].query(), "maxitems=1&name=a.example.com.&type=A");
+  EXPECT_TRUE(contains(requests[2].body, "<Type>AAAA</Type><TTL>300</TTL><ResourceRecords><ResourceRecord><Value>2001:db8::2</Value>"));
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "a.example.com AAAA is registered as 2001:db8::1"));
+  list_body = record_set("a.example.com.", "A", "192.0.2.1");
+  EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv6), "");
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "a.example.com has no AAAA record"));
+}
+
+TEST_F(Route53, RefusesFamiliesItDoesNotKnow) {
+  const std::vector<std::pair<std::string, std::string>> cases{
+      {"    records:\n      - {name: a.example.com, hosted_zone_id: Z1, families: [ipv5]}\n", "unknown family 'ipv5' (ipv4 or ipv6)"},
+      {"    records:\n      - {name: a.example.com, hosted_zone_id: Z1, families: [ipv4, ipv4]}\n", "family 'ipv4' listed twice"},
+      {"    records:\n      - {name: a.example.com, hosted_zone_id: Z1, families: []}\n", "'families' must list ipv4, ipv6 or both"},
+      {"    families: ipv6\n    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n", "'families' must list ipv4, ipv6 or both"},
+  };
+  for (const auto& [settings, expected] : cases) {
+    const auto refused = error(base_credentials + settings);
+    EXPECT_TRUE(contains(refused, expected)) << settings << "gave: " << refused;
+  }
+}
+
+TEST(Route53Response, FindsTheRecordSetOfTheType) {
+  const std::string body = record_set("a.example.com.", "A", "192.0.2.1") + record_set("a.example.com.", "AAAA", "2001:db8::1");
+  EXPECT_EQ(manannan::aws::find_record(body, "a.example.com.", "AAAA"), "2001:db8::1");
+  EXPECT_EQ(manannan::aws::find_record(body, "a.example.com.", "A"), "192.0.2.1");
+  EXPECT_FALSE(manannan::aws::find_record(body, "a.example.com.", "TXT"));
+}
+
 }  // namespace
