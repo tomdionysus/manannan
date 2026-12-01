@@ -2,6 +2,29 @@
 
 ## Resume here
 
+Paused 2026-12-01 by the owner's order on token cost: start fresh, and
+before the context passes about 200k tokens write this handoff and ask for
+a /clear.
+
+- State: develop at the commit holding this note, pushed to origin up to
+  7a83bba (the owner's yes of 2026-12-01); everything is on develop. Release
+  build and suite 311 of 311 on build-3. No claims held, no jobs
+  running. feature/validation is merged by cherry-pick and can be deleted.
+- Next, the owner's choice of 2026-12-01: step 6 groundwork, the API's
+  parts that need no HTTP server (request and response model, validation,
+  Lugh roles to permissions, handlers as pure functions with tests), ready
+  to plug into Dannan 0.13.0's HTTP core. Send its shape to Dannan before
+  code (the siblings' rule).
+- Then, when Dannan 0.13.0 is tagged: slots (named_slots), true_time
+  signing bounds, revocation (watch_revocations), plugin_config onto
+  Settings::document/node, external_ip per family. When Dagda's
+  lease-bound secret lands: step 4, the registrar plugins.
+- Owed to nobody. The owner: deleting the old RSA ACM certificates (below).
+- Rules added 2026-12-01 (from the coordinator): sanitizers and fuzz only
+  once per release, rerun only to fix what that run found or to hunt a
+  bug; no test repeated more than 10 times, so flakes are made
+  deterministic by reading the code.
+
 0.4.2 is released and runs on all three production nodes: the address
 comes from Cloudflare's trace endpoint by address, with no RSA in the path
 (Decisions 20 and 21). The 0.4.x line takes fixes only until 0.5.0.
