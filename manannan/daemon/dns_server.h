@@ -13,11 +13,13 @@
 // bounded in total and per client address, and UDP responses are rate
 // limited per client prefix unless a valid server cookie proves the address.
 #pragma once
+#include <array>
 #include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,7 +32,7 @@ namespace manannan::daemon {
 struct DnsServerSettings {
   // HOST:PORT, with an IPv6 address in brackets ([::]:53). Port 0 takes a
   // free port, the same for UDP and TCP.
-  std::vector<std::string> listen;
+  std::vector<std::string> listen{};
   // UDP sockets per address, sharing its port (SO_REUSEPORT), so that
   // several io threads answer at once.
   std::size_t udp_sockets = 2;
@@ -40,7 +42,23 @@ struct DnsServerSettings {
   std::chrono::milliseconds tcp_timeout{10000};
   dns::RateLimitSettings rate{};
   dns::EngineLimits engine{};
+  // ADDRESS/PREFIX: queries from these are answered from the internal
+  // catalog, with the internal record sets (spec 8.4).
+  std::vector<std::string> internal_networks{};
 };
+
+// A network as dns.internal_networks names it.
+struct Network {
+  std::array<std::uint8_t, 16> address{};
+  std::size_t size = 0;  // 4 or 16
+  unsigned prefix = 0;
+
+  // Whether `address` (4 or 16 octets) is in it.
+  bool contains(std::span<const std::uint8_t> address) const;
+};
+
+// Reads ADDRESS/PREFIX; throws std::invalid_argument.
+Network parse_network(const std::string& text);
 
 // An address and port a listener is bound to.
 struct Bound {
@@ -60,8 +78,9 @@ class DnsServer {
   // to every query). Throws std::runtime_error naming an address it cannot
   // read or bind; nothing is left listening then.
   void start();
-  // Answers from `catalog` from now on. From any thread.
-  void serve(std::shared_ptr<const dns::Catalog> catalog);
+  // Answers from `catalog` from now on, and the internal networks from
+  // `internal` (`catalog` when none). From any thread.
+  void serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal = nullptr);
   // Closes every listener and connection and waits, up to a second, for
   // them to finish. From any thread but the io context's.
   void stop();

@@ -403,6 +403,46 @@ TEST(DnsServer, StopClosesEverything) {
   server.reset();
 }
 
+TEST(DnsServer, ReadsNetworks) {
+  const auto ten = manannan::daemon::parse_network("10.0.0.0/8");
+  EXPECT_TRUE(ten.contains(std::array<std::uint8_t, 4>{10, 1, 2, 3}));
+  EXPECT_FALSE(ten.contains(std::array<std::uint8_t, 4>{11, 1, 2, 3}));
+  const auto odd = manannan::daemon::parse_network("192.0.2.128/25");
+  EXPECT_TRUE(odd.contains(std::array<std::uint8_t, 4>{192, 0, 2, 200}));
+  EXPECT_FALSE(odd.contains(std::array<std::uint8_t, 4>{192, 0, 2, 100}));
+  const auto ula = manannan::daemon::parse_network("fd00::/8");
+  std::array<std::uint8_t, 16> inside{0xfd, 0x12};
+  EXPECT_TRUE(ula.contains(inside));
+  EXPECT_FALSE(ula.contains(std::array<std::uint8_t, 4>{10, 0, 0, 1}));  // another family
+  EXPECT_TRUE(manannan::daemon::parse_network("0.0.0.0/0").contains(std::array<std::uint8_t, 4>{203, 0, 113, 1}));
+  for (const char* bad : {"10.0.0.0", "10.0.0.0/33", "fd00::/129", "nowhere/8", "10.0.0.0/", "10.0.0.0/x", "10.0.0.0/1234"})
+    EXPECT_THROW(manannan::daemon::parse_network(bad), std::invalid_argument) << bad;
+  Io io;
+  EXPECT_THROW(DnsServer(io.io(), DnsServerSettings{.internal_networks = {"10.0.0.0"}}), std::invalid_argument);
+}
+
+TEST(DnsServer, AnswersTheInternalNetworksFromTheInternalCatalog) {
+  for (const bool loopback_internal : {true, false}) {
+    Io io;
+    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .internal_networks = {loopback_internal ? "127.0.0.0/8" : "10.0.0.0/8"}});
+    server.start();
+    server.serve(catalog_with(1), catalog_with(2));
+    Client udp(SOCK_DGRAM, AF_INET);
+    ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+    std::optional<Message> m;
+    for (int attempt = 0; attempt < 50 && (!m || m->answers.empty()); ++attempt) {
+      udp.send(query(1));
+      const auto reply = udp.receive();
+      ASSERT_TRUE(reply);
+      m = read(*reply);
+      if (m->answers.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(m->answers.size(), 1u);
+    EXPECT_EQ(m->answers.front().rdata, a_rdata(loopback_internal ? 2 : 1)) << loopback_internal;
+    server.stop();
+  }
+}
+
 TEST(DnsServer, SaysWhatItCannotBind) {
   Io io;
   DnsServer first(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 1});
