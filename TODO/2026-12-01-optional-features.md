@@ -41,3 +41,7 @@ written through the API (step 6); until then the tests write them.
   a bounded TTL cache, TCP after a truncated UDP answer, SERVFAIL when no
   resolver answers. Release build and suite 295 of 295. Left: full
   recursion from the roots, and DNSSEC validation of what it resolves.
+- Branch 4, second part, on develop: full recursion from the roots, bounded,
+  bailiwick-checked, cached, its own fuzz target. Release build and suite
+  301 of 301. Left: DNSSEC validation (Decision 31: RSA verified there,
+  for other people's zones only).
