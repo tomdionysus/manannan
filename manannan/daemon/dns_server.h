@@ -88,9 +88,18 @@ class DnsServer {
   // to every query). Throws std::runtime_error naming an address it cannot
   // read or bind; nothing is left listening then.
   void start();
+  // A view (spec 8.4): the networks it answers, ADDRESS/PREFIX, and its
+  // catalogs, public and internal.
+  struct ViewCatalogs {
+    std::vector<std::string> networks;
+    std::shared_ptr<const dns::Catalog> catalog;
+    std::shared_ptr<const dns::Catalog> internal;
+  };
   // Answers from `catalog` from now on, and the internal networks from
-  // `internal` (`catalog` when none). From any thread.
-  void serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal = nullptr);
+  // `internal` (`catalog` when none); a client in a view's networks from
+  // that view's, the first that holds it. From any thread. A network that
+  // cannot be read is passed over.
+  void serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal = nullptr, std::vector<ViewCatalogs> views = {});
   // Closes every listener and connection and waits, up to a second, for
   // them to finish. From any thread but the io context's.
   void stop();

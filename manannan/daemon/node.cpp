@@ -494,7 +494,9 @@ class Serving {
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       _key_sets = snapshot.key_sets;
-      _dns->serve(snapshot.catalog, snapshot.internal);
+      std::vector<DnsServer::ViewCatalogs> views;
+      for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal});
+      _dns->serve(snapshot.catalog, snapshot.internal, std::move(views));
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);

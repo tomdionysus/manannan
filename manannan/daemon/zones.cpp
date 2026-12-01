@@ -23,6 +23,7 @@ namespace {
 constexpr const char* zone_prefix = "zone/";
 constexpr const char* set_prefix = "rrset/";
 constexpr const char* key_prefix = "dnskey/";
+constexpr const char* view_prefix = "view/";
 
 std::string to_hex(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -73,8 +74,14 @@ T field(const YAML::Node& node, const char* key, const std::string& what) {
   }
 }
 
-// The key of a record set, as names are keyed.
-std::string set_key(const std::string& origin, const std::string& owner, const std::string& type) { return set_prefix + origin + "/" + owner + "/" + type; }
+// The key of a record set, as names are keyed: "rrset/<origin>/<owner>/<TYPE>",
+// and "@<view>" after the type for a view's own.
+std::string set_key(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "") {
+  return set_prefix + origin + "/" + owner + "/" + type + (view.empty() ? "" : "@" + view);
+}
+
+// The type in a key's last part, without its view.
+std::string type_part(const std::string& last) { return last.substr(0, last.find('@')); }
 
 // A type as the space keys it: its canonical text.
 std::string key_type(const std::string& text) {
@@ -303,6 +310,7 @@ std::string encode_record_set(const RecordSet& set) {
   out << YAML::BeginMap << YAML::Key << "ttl" << YAML::Value << set.ttl << YAML::Key << "records" << YAML::Value << YAML::Flow << set.records;
   if (!set.nodes.empty()) out << YAML::Key << "nodes" << YAML::Value << YAML::Flow << set.nodes;
   if (set.internal) out << YAML::Key << "internal" << YAML::Value << true;
+  if (!set.view.empty()) out << YAML::Key << "view" << YAML::Value << set.view;
   if (set.service)
     out << YAML::Key << "service" << YAML::Value << YAML::Flow << YAML::BeginMap << YAML::Key << "advert" << YAML::Value << set.service->advert << YAML::Key
         << "health" << YAML::Value << set.service->follow_health << YAML::Key << "port" << YAML::Value << set.service->port << YAML::Key << "priority"
@@ -317,6 +325,7 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   RecordSet set{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
   if (node["nodes"]) set.nodes = field<std::vector<std::string>>(node, "nodes", what);
   if (node["internal"]) set.internal = field<bool>(node, "internal", what);
+  if (node["view"]) set.view = field<std::string>(node, "view", what);
   if (node["service"]) {
     const YAML::Node s = node["service"];
     if (!s.IsMap()) throw std::runtime_error(what + ": service is not a map");
@@ -329,8 +338,21 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
 Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings, const SigningKeys& keys) {
   std::sort(registers.begin(), registers.end(), [](const StoredRegister& a, const StoredRegister& b) { return a.key < b.key; });
   Snapshot snapshot;
-  auto catalog = std::make_shared<dns::Catalog>();
-  auto internal = std::make_shared<dns::Catalog>();
+  // The views defined, each by the networks it answers; "" is the default, for everyone else.
+  std::map<std::string, std::pair<std::shared_ptr<dns::Catalog>, std::shared_ptr<dns::Catalog>>> view_catalogs;
+  std::map<std::string, std::vector<std::string>> view_networks;
+  view_catalogs[""] = {std::make_shared<dns::Catalog>(), std::make_shared<dns::Catalog>()};
+  for (const auto& stored : registers) {
+    if (!stored.key.starts_with(view_prefix)) continue;
+    const std::string name = stored.key.substr(std::char_traits<char>::length(view_prefix));
+    try {
+      const YAML::Node node = parse("the view " + name, stored.value);
+      view_networks[name] = field<std::vector<std::string>>(node, "networks", "the view " + name);
+      view_catalogs[name] = {std::make_shared<dns::Catalog>(), std::make_shared<dns::Catalog>()};
+    } catch (const std::exception& error) {
+      snapshot.repairs.push_back("view " + name + " dropped: " + error.what());
+    }
+  }
 
   // Every node's published zone-signing key, for each signed zone's DNSKEY set.
   std::vector<std::vector<std::uint8_t>> published;
@@ -395,7 +417,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       const std::string label = origin_key + ": record set " + rest;
       try {
         if (slash == std::string::npos) throw std::invalid_argument("its key names no type");
-        RecordSet set = decode_record_set(rest.substr(0, slash), rest.substr(slash + 1), stored.value);
+        RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), stored.value);
         check_binding(set);
         check_service(set);
         RecordSet answered = set;
@@ -417,73 +439,97 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       }
     }
 
-    // A CNAME loses to other data at its name unless it is the later change.
-    std::map<std::string, std::vector<std::size_t>> by_owner;
-    for (std::size_t i = 0; i < kept.size(); ++i) by_owner[key_name(kept[i].set.owner)].push_back(i);
-    std::vector<bool> dropped(kept.size(), false);
-    for (const auto& [owner, indices] : by_owner) {
-      const auto cname = std::find_if(indices.begin(), indices.end(), [&](std::size_t i) { return kept[i].records.front().type == dns::rr_type::cname; });
-      if (cname == indices.end() || indices.size() == 1) continue;
-      bool cname_later = true;
-      for (const auto i : indices)
-        if (i != *cname && !later(kept[*cname].stored, kept[i].stored)) cname_later = false;
-      for (const auto i : indices) {
-        if ((i == *cname) == cname_later) continue;
-        dropped[i] = true;
-        snapshot.repairs.push_back(origin_key + ": record set " + owner + " " + kept[i].set.type + " dropped: a CNAME and other data at one name, " +
-                                   (cname_later ? "and the CNAME is the later change" : "and the CNAME is not the later change"));
-      }
-    }
-
-    // Everything for the internal networks; the public view without the internal record sets.
-    std::vector<dns::Record> all = apex;
-    std::vector<dns::Record> public_records = apex;
-    for (std::size_t i = 0; i < kept.size(); ++i) {
-      if (dropped[i]) continue;
-      all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
-      if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
-    }
     if (settings.dnssec) snapshot.key_sets[origin_key] = published;
     const auto threshold_set = keys.signed_sets.find(origin_key);
-    if (settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end()) {
-      // The DNSKEY set as the threshold key signed it. A node whose own key is
-      // not in it yet would sign what validators refuse, so it does not serve the zone.
-      const auto& [dnskeys, rrsig] = threshold_set->second;
-      if (std::find(dnskeys.begin(), dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) == dnskeys.end()) {
-        snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
-        continue;
+    const bool threshold_signed = settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end();
+    // The DNSKEY set as the threshold key signed it. A node whose own key is
+    // not in it yet would sign what validators refuse, so it does not serve the zone.
+    if (threshold_signed && std::find(threshold_set->second.first.begin(), threshold_set->second.first.end(), zone_signing_dnskey(*keys.zone_signing)) ==
+                                threshold_set->second.first.end()) {
+      snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
+      continue;
+    }
+    if (settings.dnssec && !threshold_signed && !(keys.zone_signing && keys.key_signing))
+      snapshot.repairs.push_back("zone " + origin_key +
+                                 " served unsigned: " + (keys.zone_signing ? "no key-signing key on this node yet" : "no zone-signing key on this node"));
+
+    // The zone once per view: the default (view "") holds the sets tagged with
+    // no view; a view holds its own sets, and the default's where it has none
+    // of its own at that owner and type.
+    bool served = true;
+    for (auto& [view, catalogs] : view_catalogs) {
+      std::set<std::pair<std::string, std::string>> overridden;
+      for (const auto& c : kept)
+        if (!view.empty() && c.set.view == view) overridden.insert({key_name(c.set.owner), key_type(c.set.type)});
+      std::vector<std::size_t> chosen;
+      for (std::size_t i = 0; i < kept.size(); ++i) {
+        const auto& set = kept[i].set;
+        if (set.view == view || (set.view.empty() && !overridden.count({key_name(set.owner), key_type(set.type)}))) chosen.push_back(i);
       }
-      const auto add_set = [&](std::vector<dns::Record> records) {
-        for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
-        add_child_ds(*origin, dnskeys, settings.ttl, records);
-        records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
-        const auto zsk = zone_signing_dnskey(*keys.zone_signing);
-        return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
-                              dns::ZoneSigning{keys.window, settings.nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
-      };
-      all = add_set(std::move(all));
-      public_records = add_set(std::move(public_records));
-    } else if (settings.dnssec) {
-      if (keys.zone_signing && keys.key_signing) {
+
+      // A CNAME loses to other data at its name unless it is the later change.
+      std::map<std::string, std::vector<std::size_t>> by_owner;
+      for (const auto i : chosen) by_owner[key_name(kept[i].set.owner)].push_back(i);
+      std::set<std::size_t> dropped;
+      for (const auto& [owner, indices] : by_owner) {
+        const auto cname = std::find_if(indices.begin(), indices.end(), [&](std::size_t i) { return kept[i].records.front().type == dns::rr_type::cname; });
+        if (cname == indices.end() || indices.size() == 1) continue;
+        bool cname_later = true;
+        for (const auto i : indices)
+          if (i != *cname && !later(kept[*cname].stored, kept[i].stored)) cname_later = false;
+        for (const auto i : indices) {
+          if ((i == *cname) == cname_later) continue;
+          dropped.insert(i);
+          snapshot.repairs.push_back(origin_key + ": record set " + owner + " " + kept[i].set.type + " dropped: a CNAME and other data at one name, " +
+                                     (cname_later ? "and the CNAME is the later change" : "and the CNAME is not the later change"));
+        }
+      }
+
+      // Everything for the internal networks; the public catalog without the internal record sets.
+      std::vector<dns::Record> all = apex;
+      std::vector<dns::Record> public_records = apex;
+      for (const auto i : chosen) {
+        if (dropped.count(i)) continue;
+        all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
+        if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
+      }
+      if (threshold_signed) {
+        const auto& [dnskeys, rrsig] = threshold_set->second;
+        const auto add_set = [&](std::vector<dns::Record> records) {
+          for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
+          add_child_ds(*origin, dnskeys, settings.ttl, records);
+          records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
+          const auto zsk = zone_signing_dnskey(*keys.zone_signing);
+          return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
+                                dns::ZoneSigning{keys.window, settings.nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
+        };
+        all = add_set(std::move(all));
+        public_records = add_set(std::move(public_records));
+      } else if (settings.dnssec && keys.zone_signing && keys.key_signing) {
         all = sign_records(*origin, std::move(all), published, keys, settings.nsec, settings.ttl);
         public_records = sign_records(*origin, std::move(public_records), published, keys, settings.nsec, settings.ttl);
-      } else {
-        snapshot.repairs.push_back("zone " + origin_key +
-                                   " served unsigned: " + (keys.zone_signing ? "no key-signing key on this node yet" : "no zone-signing key on this node"));
       }
+      try {
+        auto internal_zone = std::make_shared<const dns::Zone>(*origin, all);
+        auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records);
+        catalogs.second->add(std::move(internal_zone));
+        catalogs.first->add(std::move(public_zone));
+      } catch (const std::exception& error) {                                               // LCOV_EXCL_LINE
+        snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());  // LCOV_EXCL_LINE
+        served = false;                                                                     // LCOV_EXCL_LINE
+      }  // LCOV_EXCL_LINE
     }
-    try {
-      auto internal_zone = std::make_shared<const dns::Zone>(*origin, all);
-      auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records);
-      internal->add(std::move(internal_zone));
-      catalog->add(std::move(public_zone));
-      snapshot.origins.push_back(origin_key);
-    } catch (const std::exception& error) {                                               // LCOV_EXCL_LINE
-      snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());  // LCOV_EXCL_LINE
-    }  // LCOV_EXCL_LINE
+    if (served) snapshot.origins.push_back(origin_key);
   }
-  snapshot.catalog = std::move(catalog);
-  snapshot.internal = std::move(internal);
+  // Each repair once, though every view met it.
+  std::vector<std::string> repairs;
+  for (const auto& repair : snapshot.repairs)
+    if (std::find(repairs.begin(), repairs.end(), repair) == repairs.end()) repairs.push_back(repair);
+  snapshot.repairs = std::move(repairs);
+  snapshot.catalog = view_catalogs.at("").first;
+  snapshot.internal = view_catalogs.at("").second;
+  for (auto& [view, catalogs] : view_catalogs)
+    if (!view.empty()) snapshot.views[view] = {catalogs.first, catalogs.second, view_networks[view]};
   return snapshot;
 }
 
@@ -529,8 +575,10 @@ dns::RecordSets Zones::record_sets(const std::string& origin) {
     const auto slash = rest.rfind('/');
     if (slash == std::string::npos) continue;
     try {
+      // An update reads and writes the default sets alone, not a view's own.
+      if (rest.find('@', slash) != std::string::npos) continue;
       const RecordSet set = decode_record_set(rest.substr(0, slash), rest.substr(slash + 1), stored.value);
-      if (!set.nodes.empty() || set.service || set.records.empty()) continue;
+      if (!set.nodes.empty() || set.service || set.records.empty() || !set.view.empty()) continue;
       const auto records = set_records(*name, set);
       dns::RRset rrset{records.front().name, records.front().type, dns::rr_class::in, set.ttl, {}};
       for (const auto& r : records) rrset.rdatas.push_back(r.rdata);
@@ -630,14 +678,15 @@ void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
   }
   const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service};
-  commit_with_zone(zone, {dagda::heads::RegisterOp::put(set_key(zone, owner, stored.type), bytes(encode_record_set(stored)))},
+  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
+  if (set.view.find_first_of("/@") != std::string::npos) throw std::invalid_argument("not a view's name: " + set.view);
+  commit_with_zone(zone, {dagda::heads::RegisterOp::put(set_key(zone, owner, stored.type, set.view), bytes(encode_record_set(stored)))},
                    "the record set " + owner + " " + stored.type);
 }
 
-void Zones::remove_record_set(const std::string& origin, const std::string& owner, const std::string& type) {
+void Zones::remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view) {
   const std::string zone = key_name(origin);
-  const std::string key = set_key(zone, key_name(owner), key_type(type));
+  const std::string key = set_key(zone, key_name(owner), key_type(type), view);
   commit_with_zone(zone, {dagda::heads::RegisterOp::remove(key)}, "the record set " + key);
 }
 
