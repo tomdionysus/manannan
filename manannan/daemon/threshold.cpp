@@ -136,7 +136,11 @@ struct Request {
   std::uint32_t expiration = 0;
   std::uint32_t ttl = 0;
   std::vector<std::string> set;  // the signers chosen, once chosen
+  std::uint32_t asked = 0;       // unix seconds
 };
+
+// How long the chosen signers have to answer before a request is asked again.
+constexpr std::uint32_t answer_within = 600;
 
 std::string encode(const Request& r) {
   YAML::Node n;
@@ -148,6 +152,7 @@ std::string encode(const Request& r) {
   n["expiration"] = r.expiration;
   n["ttl"] = r.ttl;
   n["set"] = r.set;
+  n["asked"] = r.asked;
   return emit(n);
 }
 
@@ -162,6 +167,7 @@ Request decode_request(const std::string& value) {
   r.expiration = n["expiration"].as<std::uint32_t>();
   r.ttl = n["ttl"].as<std::uint32_t>();
   r.set = n["set"].as<std::vector<std::string>>(std::vector<std::string>{});
+  r.asked = n["asked"].as<std::uint32_t>(0);
   return r;
 }
 
@@ -449,10 +455,13 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         const bool needed = !current || current->dnskeys != desired || current->expiration < wanted.window.inception + half;
         const auto* r = value("sign/" + zone);
         std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
-        if (needed && (!request || request->dnskeys != desired || request->generation != key->generation)) {
-          request = Request{random_id(), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}};
+        // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
+        const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
+        if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || stalled)) {
+          request = Request{random_id(), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
-          lines.push_back("asked the key's holders to sign the DNSKEY set of " + zone);
+          lines.push_back(stalled ? "asked again for the DNSKEY set of " + zone + ": a chosen holder did not answer in time"
+                                  : "asked the key's holders to sign the DNSKEY set of " + zone);
           continue;
         }
         if (!request) continue;

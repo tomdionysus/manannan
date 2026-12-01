@@ -98,6 +98,9 @@ class Threshold {
     std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;  // zone origin -> zone-signing DNSKEYs
     dns::SignatureWindow window;
     std::uint32_t ttl = 3600;
+    // Unix seconds now; a request whose chosen signers have not all answered
+    // ten minutes after it was asked is asked again. None: never.
+    std::uint32_t now = 0;
   };
 
   // One step of this node's part, as coordinator and as member. Returns
