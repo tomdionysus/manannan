@@ -40,6 +40,7 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/plugin_loader.h"
+#include "manannan/daemon/rollover.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/upstream.h"
@@ -286,10 +287,10 @@ class Serving {
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
     if (_program.context().identity().has_custody()) {
-      _zone_signing = derived_key("manannan/zone-signing/" + std::to_string(_program.context().identity().counter("manannan/zone-signing")));
-      const auto dnskey = zone_signing_dnskey(*_zone_signing);
-      _zones->publish_key(_node_id, dnskey);
-      _program.logger("manannan").info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(dnskey)));
+      _zone_signing = derived_key(zone_signing_label(_program.context().identity().counter(zone_signing_counter)));
+      roll_zone_signing();
+      _program.logger("manannan")
+          .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
@@ -378,9 +379,49 @@ class Serving {
     _threshold_lines = lines;
   }
 
+  static constexpr const char* zone_signing_counter = "manannan/zone-signing";
+  static std::string zone_signing_label(std::uint64_t generation) { return "manannan/zone-signing/" + std::to_string(generation); }
+
+  // This node's zone-signing key rollover (Decision 30): the current key and
+  // the next published, the switch once the period is over and the next key
+  // is in every signed DNSKEY set long enough, the old key kept a while.
+  void roll_zone_signing() {
+    if (!_zone_signing) return;
+    auto& identity = _program.context().identity();
+    RolloverState state;
+    if (const auto saved = _zones->rollover(_node_id)) state = decode_rollover(*saved);
+    state.generation = identity.counter(zone_signing_counter);  // the sealed counter is the truth
+    const auto next = zone_signing_dnskey(*derived_key(zone_signing_label(state.generation + 1)));
+    bool next_in_sets = false;
+    if (_threshold) {
+      const auto sets = _threshold->signed_sets();
+      next_in_sets = !_key_sets.empty();
+      for (const auto& [zone, keys] : _key_sets) {
+        const auto set = sets.find(zone);
+        next_in_sets =
+            next_in_sets && set != sets.end() && std::find(set->second.dnskeys.begin(), set->second.dnskeys.end(), next) != set->second.dnskeys.end();
+      }
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const RolloverStep step = roll(state, now, next_in_sets);
+    if (step.advanced) {
+      identity.advance_counter(zone_signing_counter, step.state.generation);
+      _zone_signing = derived_key(zone_signing_label(step.state.generation));
+      _program.logger("manannan")
+          .info("this node's zone-signing key rolled to generation " + std::to_string(step.state.generation) + ", key tag " +
+                std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+    }
+    std::vector<std::vector<std::uint8_t>> published;
+    for (const auto generation : step.publish) published.push_back(zone_signing_dnskey(*derived_key(zone_signing_label(generation))));
+    _zones->publish_keys(_node_id, published);
+    const std::string encoded = encode_rollover(step.state);
+    if (_zones->rollover(_node_id) != encoded) _zones->save_rollover(_node_id, encoded);
+  }
+
   void load_zones() {
     const auto log = _program.logger("manannan");
     try {
+      roll_zone_signing();
       step_threshold();
     } catch (const std::exception& error) {
       log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());

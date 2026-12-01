@@ -380,8 +380,14 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   on_b.watch(io.get_executor(), [&] { ++moves; });
   // A node's published key; publishing it again writes nothing.
   const auto dnskey = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
-  on_a.publish_key(std::string(32, 'a'), dnskey);
-  on_a.publish_key(std::string(32, 'a'), dnskey);
+  on_a.publish_keys(std::string(32, 'a'), {dnskey});
+  on_a.publish_keys(std::string(32, 'a'), {dnskey});
+  // Two keys, the current and the next pre-published, both in the DNSKEY set.
+  const auto next = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  on_a.publish_keys(std::string(32, 'a'), {dnskey, next});
+  EXPECT_FALSE(on_a.rollover(std::string(32, 'a')));
+  on_a.save_rollover(std::string(32, 'a'), "{generation: 0, since: 1, next_in_set: 0, old_until: 0}");
+  EXPECT_EQ(*on_a.rollover(std::string(32, 'a')), "{generation: 0, since: 1, next_in_set: 0, old_until: 0}");
 
   // A record set needs its zone; the zone must hold with its apex alone.
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}}), std::invalid_argument);

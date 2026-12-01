@@ -264,11 +264,19 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   std::vector<std::vector<std::uint8_t>> published;
   for (const auto& stored : registers) {
     if (!stored.key.starts_with(key_prefix)) continue;
-    const auto rdata = from_hex(stored.value);
-    if (rdata && rdata->size() == 4 + 32 && (*rdata)[3] == dns::algorithm_ed25519)
-      published.push_back(*rdata);
-    else
-      snapshot.repairs.push_back("the key " + stored.key + " dropped: not an Ed25519 DNSKEY");
+    // A node publishes its keys comma-separated: the current, the next, and one retiring.
+    std::size_t start = 0;
+    while (start <= stored.value.size()) {
+      const auto comma = stored.value.find(',', start);
+      const std::string one = stored.value.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+      const auto rdata = from_hex(one);
+      if (rdata && rdata->size() == 4 + 32 && (*rdata)[3] == dns::algorithm_ed25519)
+        published.push_back(*rdata);
+      else
+        snapshot.repairs.push_back("the key " + stored.key + " dropped: not an Ed25519 DNSKEY");
+      if (comma == std::string::npos) break;
+      start = comma + 1;
+    }
   }
 
   // Each zone's register, and its record sets: a set belongs to the longest origin its key starts with.
@@ -438,9 +446,22 @@ Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   return build_snapshot(list(""), bindings, keys);
 }
 
-void Zones::publish_key(const std::string& node, std::span<const std::uint8_t> dnskey) {
+std::optional<std::string> Zones::rollover(const std::string& node) {
+  const auto held = _store.registers().get(_space, "rollover/" + node, _deadline);
+  if (!held.finished) throw std::runtime_error("cannot read this node's rollover: " + held.why);
+  if (!held.value) return std::nullopt;
+  return text(held.value->value);
+}
+
+void Zones::save_rollover(const std::string& node, const std::string& state) {
+  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put("rollover/" + node, bytes(state))}, _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot save this node's rollover: " + written.mutation.why);
+}
+
+void Zones::publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys) {
   const std::string key = key_prefix + node;
-  const std::string value = to_hex(dnskey);
+  std::string value;
+  for (const auto& dnskey : dnskeys) value += (value.empty() ? "" : ",") + to_hex(dnskey);
   const auto held = _store.registers().get(_space, key, _deadline);
   if (!held.finished) throw std::runtime_error("cannot read this node's published key: " + held.why);
   if (held.value && text(held.value->value) == value) return;  // published already

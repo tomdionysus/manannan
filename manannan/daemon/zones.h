@@ -177,9 +177,13 @@ class Zones {
   // The catalogs from this node's replica, brought to the cluster's newest
   // head first when that takes no more than a few seconds.
   Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
-  // Publishes `node`'s zone-signing key (its DNSKEY RDATA) for every zone's
-  // DNSKEY set, replacing the one it published before.
-  void publish_key(const std::string& node, std::span<const std::uint8_t> dnskey);
+  // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
+  // the next pre-published, and one retiring) for every zone's DNSKEY set,
+  // replacing those it published before.
+  void publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys);
+  // A node's rollover state as it last saved it, and saving it.
+  std::optional<std::string> rollover(const std::string& node);
+  void save_rollover(const std::string& node, const std::string& state);
   // Writes a zone's settings, creating it when it is new.
   void put_zone(const std::string& origin, const ZoneSettings& zone);
   // Removes a zone and every record set it holds.
