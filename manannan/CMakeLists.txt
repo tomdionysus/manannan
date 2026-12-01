@@ -49,6 +49,7 @@ add_library(manannan_dns STATIC
   dns/message.cpp
   dns/name.cpp
   dns/rate_limit.cpp
+  dns/recursor.cpp
   dns/tsig.cpp
   dns/update.cpp
   dns/writer.cpp

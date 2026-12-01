@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,16 @@ struct ForwarderSettings {
 // private (RFC 1918, RFC 6598), link-local, or unique local (RFC 4193); a
 // resolver is never offered on a public address (spec 8.4).
 bool internal_address(const std::string& address);
+
+// A recursor's exchange with a server over the network: UDP to `port`,
+// again over TCP when the answer comes back truncated, each within
+// `timeout`. It waits: run it off the io context.
+std::function<std::optional<std::vector<std::uint8_t>>(const std::vector<std::uint8_t>& address, std::span<const std::uint8_t> query)> network_exchange(
+    std::uint16_t port, std::chrono::milliseconds timeout);
+
+// `response` for a client that asked `query` over UDP (unless `tcp`): cut to
+// the client's own limit, truncated, when it is longer.
+std::vector<std::uint8_t> fit_for_client(std::vector<std::uint8_t> response, std::span<const std::uint8_t> query, bool tcp);
 
 class Forwarder {
  public:
