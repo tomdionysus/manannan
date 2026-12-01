@@ -104,6 +104,7 @@ bool is_update(std::span<const std::uint8_t> message) { return message.size() >=
 struct DnsServer::Shared {
   DnsServerSettings settings;
   DnsServer::UpdateHandler update;
+  DnsServer::ResolveHandler resolve;
   std::vector<Network> internal_networks;
   dns::CookieSecret secret{};
   std::unique_ptr<dns::RateLimiter> limiter;
@@ -285,6 +286,18 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
           return;
       }
     }
+    // A name in no zone here, on a resolver's listener: resolved, and the answer sent from this socket's strand.
+    if (reply.outside_catalog && _shared->resolve) {
+      _shared->resolve(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)), false,
+                       [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
+                         asio::post(self->_socket.get_executor(), [self, to, response = std::move(response)] {
+                           if (response.empty() || !self->_socket.is_open()) return;
+                           error_code ignored;
+                           self->_socket.send_to(asio::buffer(response), to, 0, ignored);
+                         });
+                       });
+      return;
+    }
     // Non-blocking: a reply the socket's buffer cannot take is dropped, as the network might.
     error_code ignored;
     _socket.send_to(asio::buffer(reply.octets), _from, 0, ignored);
@@ -379,6 +392,16 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
     auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
                               _shared->settings.engine);
     if (answer.octets.empty()) return shut();
+    if (answer.outside_catalog && _shared->resolve) {
+      arm();
+      _shared->resolve(_query, true, [self = shared_from_this()](std::vector<std::uint8_t> response) {
+        asio::post(self->_socket.get_executor(), [self, response = std::move(response)] {
+          if (response.empty()) return self->shut();
+          self->send(response);
+        });
+      });
+      return;
+    }
     send(answer.octets);
   }
 
@@ -539,6 +562,8 @@ DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings) : _io(io)
 DnsServer::~DnsServer() { stop(); }
 
 void DnsServer::on_update(UpdateHandler handler) { _shared->update = std::move(handler); }
+
+void DnsServer::on_resolve(ResolveHandler handler) { _shared->resolve = std::move(handler); }
 
 void DnsServer::start() {
   std::vector<std::shared_ptr<UdpListener>> udp_listeners;

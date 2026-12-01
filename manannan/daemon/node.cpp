@@ -39,6 +39,7 @@
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
 #include "manannan/daemon/dns_server.h"
+#include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/rollover.h"
@@ -70,6 +71,43 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
+  add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
+}
+
+// The resolver for internal clients (spec 8.4): none unless resolver.listen
+// names addresses, each internal (never a public one), and
+// resolver.forwarders names where it forwards. Throws ConfigError.
+struct ResolverSettings {
+  DnsServerSettings server;
+  ForwarderSettings forwarder;
+};
+
+std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings& settings, const DnsServerSettings& dns) {
+  const auto listen = settings.list("resolver.listen");
+  const auto forwarders = settings.list("resolver.forwarders");
+  if (listen.empty() && forwarders.empty()) return std::nullopt;
+  for (const auto& text : listen) {
+    try {
+      if (!internal_address(parse_listen(text).first)) throw std::invalid_argument("public");
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("resolver.listen", "an internal ADDRESS:PORT (loopback, private, link-local or unique local), never a public one");
+    }
+  }
+  if (listen.empty()) throw settings.refuse("resolver.listen", "the internal addresses the resolver answers on, with resolver.forwarders");
+  if (forwarders.empty()) throw settings.refuse("resolver.forwarders", "where the resolver forwards, ADDRESS:PORT, with resolver.listen");
+  for (const auto& text : forwarders) {
+    try {
+      parse_listen(text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("resolver.forwarders", "ADDRESS:PORT or [ADDRESS]:PORT");
+    }
+  }
+  ResolverSettings out;
+  out.server = dns;
+  out.server.listen = listen;
+  out.forwarder.servers = forwarders;
+  return out;
 }
 
 // The DNS server's settings: none, so no listener, unless dns.listen names
@@ -181,7 +219,8 @@ Config plugin_config(const dannan::config::Settings& settings) {
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns) : _program(program), _store(store), _dns_settings(std::move(dns)) {}
+  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver)
+      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)) {}
 
   void start() {
     const auto log = _program.logger("manannan");
@@ -196,6 +235,18 @@ class Serving {
       _dns->start();
       for (const auto& bound : _dns->bound())
         log.info(std::string("answering DNS over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " + std::to_string(bound.port));
+    }
+    // The resolver for internal clients: the cluster's zones as above, every other name forwarded.
+    if (_resolver_settings) {
+      _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder);
+      _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server);
+      _resolver->on_resolve([forwarder = _forwarder.get()](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
+        forwarder->resolve(std::move(query), tcp, std::move(reply));
+      });
+      _resolver->start();
+      for (const auto& bound : _resolver->bound())
+        log.info(std::string("resolving for internal clients over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " +
+                 std::to_string(bound.port));
     }
     if (_store) {
       _store->open_store();
@@ -254,6 +305,7 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    if (_resolver) _resolver->stop();
     _update_queue->stop();
     if (_update_thread.joinable()) _update_thread.join();
     if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
@@ -496,6 +548,7 @@ class Serving {
       _key_sets = snapshot.key_sets;
       std::vector<DnsServer::ViewCatalogs> views;
       for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal});
+      if (_resolver) _resolver->serve(snapshot.catalog, snapshot.internal, views);
       _dns->serve(snapshot.catalog, snapshot.internal, std::move(views));
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
@@ -625,7 +678,10 @@ class Serving {
   dannan::supervise::Program& _program;
   dagda::Node* _store;
   DnsServerSettings _dns_settings;
+  std::optional<ResolverSettings> _resolver_settings;
   std::unique_ptr<DnsServer> _dns;
+  std::unique_ptr<Forwarder> _forwarder;
+  std::unique_ptr<DnsServer> _resolver;
   std::unique_ptr<Zones> _zones;
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
   std::thread _zone_thread;
@@ -666,8 +722,10 @@ int run_node(int argc, char** argv) {
 
   std::optional<dagda::NodeOptions> store_options;
   DnsServerSettings dns;
+  std::optional<ResolverSettings> resolver;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     dns = dns_settings(settings);
+    resolver = resolver_settings(settings, dns);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
     packaged_custody(node);
@@ -687,7 +745,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get(), dns);
+    serving = std::make_unique<Serving>(program, store.get(), dns, resolver);
     program.on_reload([&] {
       if (serving) serving->reload();
     });
