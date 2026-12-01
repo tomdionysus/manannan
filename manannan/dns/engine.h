@@ -14,6 +14,7 @@
 #include <span>
 #include <vector>
 
+#include "manannan/dns/cookie.h"
 #include "manannan/dns/message.h"
 #include "manannan/dns/zone.h"
 
@@ -31,8 +32,32 @@ struct EngineLimits {
   ParseLimits parse{.max_records = 16};
 };
 
-// The response to `query`, or nothing when none should be sent: to fewer
-// octets than a header, or to a message that is itself a response.
+// Where a query came from, for what depends on it.
+struct Client {
+  // The source address, 4 or 16 octets.
+  std::span<const std::uint8_t> address;
+  // The server's cookies (RFC 7873); without them a COOKIE option is ignored.
+  const Cookies* cookies = nullptr;
+};
+
+struct Answer {
+  // The response, or nothing when none should be sent: to fewer octets than
+  // a header, or to a message that is itself a response.
+  std::vector<std::uint8_t> octets;
+  // Whether the query carried a server cookie this server made for its
+  // address: the address is then proved, as over TCP.
+  bool cookie_valid = false;
+};
+
+Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const Client& client, const EngineLimits& limits = {});
+
+// As answer(), for a client whose cookies are not answered.
 std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineLimits& limits = {});
+
+// `response` cut to its header and question with TC set and every other
+// section empty: what rate limiting sends in place of a dropped answer, so
+// that a real client retries over TCP. Empty when `response` is shorter than
+// a header or its question cannot be read.
+std::vector<std::uint8_t> truncated(std::span<const std::uint8_t> response);
 
 }  // namespace manannan::dns

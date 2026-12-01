@@ -176,10 +176,36 @@ void write_items(std::vector<Item>& items, Writer& writer) {
 
 }  // namespace
 
-std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query_octets, Transport transport, const EngineLimits& limits) {
+std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineLimits& limits) {
+  return answer(catalog, query, transport, Client{}, limits).octets;
+}
+
+std::vector<std::uint8_t> truncated(std::span<const std::uint8_t> response) {
+  if (response.size() < header_octets) return {};
+  std::size_t end = header_octets;
+  const bool has_question = response[4] != 0 || response[5] != 0;
+  if (has_question) {
+    // The question's name is the message's first, so it is never compressed.
+    while (end < response.size() && response[end] != 0) {
+      if ((response[end] & 0xc0) != 0) return {};
+      end += 1 + response[end];
+    }
+    end += 1 + 4;  // the root label, QTYPE and QCLASS
+    if (end > response.size()) return {};
+  }
+  std::vector<std::uint8_t> out(response.begin(), response.begin() + static_cast<std::ptrdiff_t>(end));
+  out[2] |= 0x02;  // TC
+  out[4] = 0;
+  out[5] = has_question ? 1 : 0;
+  std::fill(out.begin() + 6, out.begin() + header_octets, 0);
+  return out;
+}
+
+Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets, Transport transport, const Client& client, const EngineLimits& limits) {
+  Answer result;
   Message query;
   const ParseError error = parse_message(query_octets, query, limits.parse);
-  if (error == ParseError::short_header || query.header.qr) return {};
+  if (error == ParseError::short_header || query.header.qr) return result;
 
   std::size_t size = max_message_octets;
   if (transport == Transport::udp) {
@@ -195,7 +221,8 @@ std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::u
   header.cd = query.header.cd;
   if (error != ParseError::none) {
     header.rcode = rcode::formerr;
-    return writer.finish();
+    result.octets = writer.finish();
+    return result;
   }
 
   std::optional<Edns> edns;
@@ -209,8 +236,22 @@ std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::u
       edns->extended_rcode = static_cast<std::uint8_t>(rcode >> 4);
       writer.add_edns(*edns);
     }
-    return writer.finish();
+    result.octets = writer.finish();
+    return result;
   };
+
+  // RFC 7873 5.2: the first COOKIE option is answered with the client's
+  // cookie and this server's; one of a length it refuses is FORMERR.
+  if (edns && client.cookies) {
+    const auto option = std::find_if(query.edns->options.begin(), query.edns->options.end(), [](const EdnsOption& o) { return o.code == cookie_option; });
+    if (option != query.edns->options.end()) {
+      const CookieResult cookie = check_cookie(option->data, client.address, *client.cookies);
+      if (cookie.check == CookieCheck::malformed) return finish(rcode::formerr);
+      result.cookie_valid = cookie.check == CookieCheck::valid;
+      edns->options.push_back(EdnsOption{cookie_option, {cookie.reply.begin(), cookie.reply.end()}});
+      writer.reserve(opt_octets + 4 + cookie.reply.size());
+    }
+  }
 
   // RFC 6891 6.1.3: a version this server does not speak.
   if (query.edns && query.edns->version != 0) return finish(rcode::badvers);

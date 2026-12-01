@@ -7,13 +7,15 @@
 // The daemon on the stack, run as a process: its version and refusals, a
 // registry with no records, JSON logs, the 0.4 migrate command, a cluster of
 // one that publishes the address against loopback services until its run
-// ends, and, with key custody, Dagda's store opened beside it.
+// ends, with key custody, Dagda's store opened beside it, and the DNS
+// listeners only where dns.listen names them.
 
 #include <arpa/inet.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <spawn.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -423,5 +425,65 @@ TEST(Daemon, OpensTheStoreWithKeyCustody) {
   EXPECT_TRUE(contains(output, "the store is open")) << output;
   EXPECT_TRUE(contains(output, "set test_registry:a to 192.0.2.1")) << output;
   EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "store"));
+}
+
+const std::string serving_config = "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                   (test_plugin_dir / "good").string() +
+                                   "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n";
+
+// The RCODE of the answer to a query for www.example.com over UDP, or -1 for none.
+int ask_udp(int port) {
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return -1;
+  timeval timeout{1, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(static_cast<std::uint16_t>(port));
+  to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  // ID 0x1234, no flags, one question: www.example.com A IN.
+  const std::vector<std::uint8_t> query{0x12, 0x34, 0,   0,   0,   1,   0,   0, 0,   0,   0,   0, 3, 'w', 'w', 'w', 7,
+                                        'e',  'x',  'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1,   0,   1};
+  std::uint8_t reply[512];
+  int rcode = -1;
+  if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size())) {
+    const auto size = ::recv(fd, reply, sizeof reply, 0);
+    if (size >= 12 && reply[0] == 0x12 && reply[1] == 0x34) rcode = reply[3] & 0x0f;
+  }
+  ::close(fd);
+  return rcode;
+}
+
+TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
+  Quiet quiet;
+  const auto config = configuration("daemon-dns", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  // No dns.listen: no listener (Decision 28).
+  auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "answering DNS")) << output;
+
+  // With it: answered, REFUSED until zones are served.
+  const int port = free_port();
+  int rcode = -1;
+  const auto listen = "127.0.0.1:" + std::to_string(port);
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", listen},
+                                        [&, asked = false](pid_t, const std::string& so_far) mutable {
+                                          if (!asked && contains(so_far, "answering DNS over TCP")) {
+                                            asked = true;
+                                            rcode = ask_udp(port);
+                                          }
+                                        });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "answering DNS over UDP on 127.0.0.1 port " + std::to_string(port))) << output;
+  EXPECT_EQ(rcode, 5);
+
+  // An address it cannot read is a setting refused; one it cannot bind ends the start.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-listen", "localhost:53"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen", "192.0.2.1:53"});
+  EXPECT_NE(status, 0) << output;
+  EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;
 }
 }  // namespace
