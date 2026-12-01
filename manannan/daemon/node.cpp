@@ -153,10 +153,11 @@ class Serving {
     _thread = std::thread([this] {
       try {
         _service->run(_wake);
-      } catch (const std::exception& error) {
-        _program.logger("manannan").error(std::string("the service loop failed: ") + error.what());
-        _program.stop();
-      }
+        // The loop catches every plugin's errors itself; this guards the thread from the rest.
+      } catch (const std::exception& error) {                                                        // LCOV_EXCL_LINE
+        _program.logger("manannan").error(std::string("the service loop failed: ") + error.what());  // LCOV_EXCL_LINE
+        _program.stop();                                                                             // LCOV_EXCL_LINE
+      }  // LCOV_EXCL_LINE
     });
   }
 

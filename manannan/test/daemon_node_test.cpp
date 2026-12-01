@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <csignal>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -39,9 +40,15 @@ using manannan::test::test_plugin_dir;
 using manannan::test::work_directory;
 using manannan::test::write_file;
 
+// A signal sent to the daemon once its output first shows the marker.
+struct SignalOn {
+  std::string marker;
+  int signal = 0;
+};
+
 // Runs the built daemon with the given arguments; returns its exit status and
 // everything it wrote to standard output and standard error.
-std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments) {
+std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const std::optional<SignalOn>& signal_on = std::nullopt) {
   int pipe_ends[2];
   if (::pipe(pipe_ends) != 0) return {-1, {}};
   posix_spawn_file_actions_t actions;
@@ -60,7 +67,14 @@ std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments
   ::close(pipe_ends[1]);
   std::string output;
   char buffer[1024];
-  for (ssize_t received; (received = ::read(pipe_ends[0], buffer, sizeof(buffer))) > 0;) output.append(buffer, static_cast<std::size_t>(received));
+  bool signalled = false;
+  for (ssize_t received; (received = ::read(pipe_ends[0], buffer, sizeof(buffer))) > 0;) {
+    output.append(buffer, static_cast<std::size_t>(received));
+    if (signal_on && !signalled && spawned == 0 && contains(output, signal_on->marker)) {
+      ::kill(child, signal_on->signal);
+      signalled = true;
+    }
+  }
   ::close(pipe_ends[0]);
   if (spawned != 0) return {-1, output};
   int status = 0;
@@ -168,7 +182,10 @@ TEST(Daemon, PublishesTheAddressAsAClusterOfOne) {
       run_daemon({"--config", config.string(), "--cluster-state", state.string(), "--manannan-cadence", "50ms", "--node-seconds", "2"});
 
   EXPECT_EQ(status, 0) << output;
-  EXPECT_EQ(registered, "203.0.113.7");
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(registered, "203.0.113.7");
+  }
   EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
   EXPECT_TRUE(contains(output, std::string("Manannan ") + manannan::version + " started")) << output;
   EXPECT_TRUE(contains(output, "set aws_route53:home.example.com to 203.0.113.7")) << output;
@@ -182,6 +199,19 @@ TEST(Daemon, PublishesTheAddressAsAClusterOfOne) {
   ASSERT_TRUE(std::filesystem::exists(key));
   EXPECT_EQ(std::filesystem::status(key).permissions() & (std::filesystem::perms::group_all | std::filesystem::perms::others_all),
             std::filesystem::perms::none);
+}
+
+TEST(Daemon, RetriesEveryRecordOnReload) {
+  Quiet quiet;
+  const auto config = configuration("daemon-reload", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                                         (test_plugin_dir / "good").string() +
+                                                         "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const auto state = (config.parent_path() / "state").string();
+  // SIGHUP once the first cycle has set the record: the next cycle runs at once, not an hour later.
+  const auto [status, output] =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"}, SignalOn{"set test_registry:a to 192.0.2.1", SIGHUP});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
 }
 
 TEST(Daemon, OpensTheStoreWithKeyCustody) {
