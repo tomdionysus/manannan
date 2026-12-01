@@ -443,6 +443,43 @@ TEST(DnsServer, AnswersTheInternalNetworksFromTheInternalCatalog) {
   }
 }
 
+TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
+  Io io;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}});
+  std::atomic<int> handled{0};
+  // The handler answers from a thread of its own, as the daemon's does.
+  server.on_update([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, std::function<void(std::vector<std::uint8_t>)> reply) {
+    EXPECT_EQ(client, (std::vector<std::uint8_t>{127, 0, 0, 1}));
+    ++handled;
+    std::thread([message = std::move(message), reply = std::move(reply)] {
+      auto response = message;
+      response[2] |= 0x80;  // QR
+      reply(response);
+    }).detach();
+  });
+  server.start();
+  auto update = query(77);
+  update[2] = static_cast<std::uint8_t>(update[2] | (5 << 3));  // opcode 5
+  Client udp(SOCK_DGRAM, AF_INET);
+  ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+  udp.send(update);
+  auto reply = udp.receive();
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(read(*reply).header.opcode, 5);
+  EXPECT_TRUE(read(*reply).header.qr);
+  Client tcp(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(tcp.connect("127.0.0.1", port_of(server, true)));
+  tcp.send_framed(update);
+  reply = tcp.receive_framed();
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(read(*reply).header.id, 77);
+  // A query on the same connection afterwards is answered as before.
+  tcp.send_framed(query(78));
+  ASSERT_TRUE(tcp.receive_framed());
+  EXPECT_EQ(handled.load(), 2);
+  server.stop();
+}
+
 TEST(DnsServer, SaysWhatItCannotBind) {
   Io io;
   DnsServer first(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 1});

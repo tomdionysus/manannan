@@ -22,6 +22,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,6 +44,7 @@
 #include "manannan/daemon/rollover.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
+#include "manannan/daemon/updates.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/loggers/logger_dannan.h"
@@ -186,6 +188,11 @@ class Serving {
     // Without the store, or until it holds zones, every query is answered REFUSED.
     if (!_dns_settings.listen.empty()) {
       _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings);
+      // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
+      _dns->on_update(
+          [queue = _update_queue](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
+            if (!queue->push({std::move(message), std::move(reply)})) reply({});
+          });
       _dns->start();
       for (const auto& bound : _dns->bound())
         log.info(std::string("answering DNS over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " + std::to_string(bound.port));
@@ -214,6 +221,23 @@ class Serving {
       import_once();
     }
     build();
+    // The update thread, started once the store and its keys are set up: until
+    // then updates wait in the queue.
+    if (_dns)
+      _update_thread = std::thread([this] {
+        while (auto job = _update_queue->pop()) {
+          std::vector<std::uint8_t> response;
+          if (_updates) {
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            try {
+              response = _updates->handle(job->first, static_cast<std::uint64_t>(now));
+            } catch (const std::exception& error) {
+              _program.logger("manannan").warn(std::string("an update could not be taken: ") + error.what());
+            }
+          }
+          job->second(std::move(response));
+        }
+      });
     log.info("Manannan " + std::string(version) + " started");
     _thread = std::thread([this] {
       try {
@@ -230,6 +254,8 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    _update_queue->stop();
+    if (_update_thread.joinable()) _update_thread.join();
     if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
     if (_upstream) _upstream->unwatch_nodes();
     if (_zones) _zones->unwatch();
@@ -248,6 +274,38 @@ class Serving {
   }
 
  private:
+  // Updates waiting for the update thread: at most 64.
+  class UpdateQueue {
+   public:
+    using Job = std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>;
+    bool push(Job job) {
+      const std::lock_guard lock(_mutex);
+      if (_stopping || _jobs.size() >= 64) return false;
+      _jobs.push_back(std::move(job));
+      _ready.notify_one();
+      return true;
+    }
+    std::optional<Job> pop() {
+      std::unique_lock lock(_mutex);
+      _ready.wait(lock, [this] { return _stopping || !_jobs.empty(); });
+      if (_jobs.empty()) return std::nullopt;
+      Job job = std::move(_jobs.front());
+      _jobs.pop_front();
+      return job;
+    }
+    void stop() {
+      const std::lock_guard lock(_mutex);
+      _stopping = true;
+      _ready.notify_all();
+    }
+
+   private:
+    std::mutex _mutex;
+    std::condition_variable _ready;
+    std::deque<Job> _jobs;
+    bool _stopping = false;
+  };
+
   // Where the zones' watch asks for a reload, and the loader thread waits for
   // one. Shared with the watch, which may run after a stop.
   class ZoneReload {
@@ -294,6 +352,8 @@ class Serving {
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
+      // Signed dynamic updates, whose keys are sealed to the same sealing key.
+      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
       _threshold->open();
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
@@ -570,6 +630,9 @@ class Serving {
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
   std::unique_ptr<Threshold> _threshold;
+  std::unique_ptr<Updates> _updates;
+  std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();
+  std::thread _update_thread;
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;

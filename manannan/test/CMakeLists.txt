@@ -33,6 +33,7 @@ add_executable(manannan_tests
   daemon_rollover_test.cpp
   daemon_service_test.cpp
   daemon_threshold_test.cpp
+  daemon_updates_test.cpp
   daemon_upstream_test.cpp
   daemon_zones_test.cpp
   dns_cookie_test.cpp
@@ -42,6 +43,8 @@ add_executable(manannan_tests
   dns_message_test.cpp
   dns_name_test.cpp
   dns_rate_limit_test.cpp
+  dns_tsig_test.cpp
+  dns_update_test.cpp
   dns_writer_test.cpp
   dns_zone_file_test.cpp
   dns_zone_test.cpp

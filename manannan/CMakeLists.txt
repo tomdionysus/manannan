@@ -25,6 +25,7 @@ add_library(manannan_core STATIC
   daemon/rollover.cpp
   daemon/service.cpp
   daemon/threshold.cpp
+  daemon/updates.cpp
   daemon/upstream.cpp
   daemon/zones.cpp
   loggers/logger_scoped.cpp
@@ -47,6 +48,8 @@ add_library(manannan_dns STATIC
   dns/message.cpp
   dns/name.cpp
   dns/rate_limit.cpp
+  dns/tsig.cpp
+  dns/update.cpp
   dns/writer.cpp
   dns/zone.cpp
   dns/zone_file.cpp)
