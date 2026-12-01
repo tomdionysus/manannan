@@ -90,10 +90,10 @@ Every 0.4 function keeps working throughout (R1 to R7).
   node-only settings (originals kept), `manannan migrate --into-cluster`
   for a joining node, and a test of two daemons in one cluster.
 
-## Open questions for the owner (asked when branch 4 needs them)
+## The owner's answers (2026-12-01)
 
-1. Custody on the production nodes: a systemd credential
-   (cluster.custody.credential) or a passphrase in the environment.
-2. Whether the three production nodes become one cluster at once, or each
-   a cluster of one first (the spec's rollout says they join one cluster at
-   0.5.0, after the gates).
+1. Custody: the postinst makes a host-bound systemd credential (Decision
+   24), so branch 5's package does it and branch 4 needs no operator step.
+2. The three nodes join one cluster at 0.5.0 (Decision 25): one founds,
+   two join with `migrate --into-cluster`; their reachability across three
+   sites is planned before the upgrade.

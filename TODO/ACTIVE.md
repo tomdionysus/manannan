@@ -132,6 +132,15 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     hosted registry for the owner's zones, later.
 23. 2026-11-30: the registry key's scope (wider than its records) is left
     as it is, by the owner's ruling.
+24. 2026-12-01: key custody on upgrade to 0.5.0 comes from the package's
+    postinst: `manannan --init-custody` piped into `systemd-creds encrypt`
+    (host-bound), loaded by the unit with LoadCredentialEncrypted. No
+    operator step, nothing in clear on disk.
+25. 2026-12-01: the three production nodes become one cluster at 0.5.0, as
+    the spec's rollout says: one founds from its 0.4 files, the other two
+    join with `manannan migrate --into-cluster`. They sit at three sites,
+    so the release needs them reachable to each other (cluster listen and
+    bootstrap settings), planned before the upgrade.
 
 ## Waiting on the owner
 
