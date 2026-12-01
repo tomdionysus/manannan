@@ -15,11 +15,11 @@ target_link_libraries(manannan_api INTERFACE yaml-cpp::yaml-cpp)
 
 # Everything but main(), so the tests drive the same code the daemon runs.
 add_library(manannan_core STATIC
-  daemon/application.cpp
   daemon/clock.cpp
   daemon/config.cpp
   daemon/duration.cpp
   daemon/migrate.cpp
+  daemon/node.cpp
   daemon/plugin_loader.cpp
   daemon/service.cpp
   loggers/logger_scoped.cpp
@@ -27,8 +27,10 @@ add_library(manannan_core STATIC
   loggers/util.cpp)
 target_include_directories(manannan_core PUBLIC ${PROJECT_SOURCE_DIR})
 target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/config.yaml"
-                                                 MANANNAN_DEFAULT_SECRETS="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/secrets.yaml")
-target_link_libraries(manannan_core PUBLIC manannan_api ${CMAKE_DL_LIBS} PRIVATE manannan_warnings)
+                                                 MANANNAN_DEFAULT_SECRETS="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/secrets.yaml"
+                                                 MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
+# The daemon is a Dannan node with Dagda's store beside it (dagda::dagda brings dannan::dannan).
+target_link_libraries(manannan_core PUBLIC manannan_api dagda::dagda ${CMAKE_DL_LIBS} PRIVATE manannan_warnings)
 
 # The DNS server's core: the wire format, zones and the query engine.
 find_package(OpenSSL REQUIRED)

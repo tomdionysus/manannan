@@ -7,19 +7,8 @@
 #include "manannan/daemon/service.h"
 
 #include <algorithm>
-#include <cerrno>
-#include <csignal>
 #include <stdexcept>
-#include <system_error>
 namespace manannan::daemon {
-namespace {
-volatile std::sig_atomic_t shutdown_requested{};
-volatile std::sig_atomic_t retry_requested{};
-
-extern "C" void request_shutdown(int) { shutdown_requested = 1; }
-extern "C" void request_retry(int) { retry_requested = 1; }
-}  // namespace
-
 std::string describe(std::chrono::milliseconds duration) {
   using namespace std::chrono;
   if (duration.count() <= 0) return "0ms";
@@ -48,7 +37,8 @@ std::chrono::milliseconds Service::backoff(unsigned failures) const {
 
 std::string Service::retry_note(unsigned failures, std::chrono::milliseconds delay) const {
   if (failures == retry_budget)
-    return "; parked after " + std::to_string(failures) + " failures: retrying every " + describe(delay) + ", when the value changes, or at once on SIGHUP";
+    return "; parked after " + std::to_string(failures) + " failures: retrying every " + describe(delay) +
+           ", when the value changes, or at once on reload (SIGHUP)";
   return "; retrying in " + describe(delay);
 }
 
@@ -126,39 +116,7 @@ std::size_t Service::reconcile() {
   return failures;
 }
 
-int Service::run() {
-  shutdown_requested = 0;
-  retry_requested = 0;
-  struct sigaction stop{};
-  stop.sa_handler = request_shutdown;
-  sigemptyset(&stop.sa_mask);
-  struct sigaction retry{};
-  retry.sa_handler = request_retry;
-  sigemptyset(&retry.sa_mask);
-  struct sigaction previous_interrupt{};
-  struct sigaction previous_terminate{};
-  struct sigaction previous_hangup{};
-  if (sigaction(SIGINT, &stop, &previous_interrupt) < 0 || sigaction(SIGTERM, &stop, &previous_terminate) < 0 ||
-      sigaction(SIGHUP, &retry, &previous_hangup) < 0)
-    throw std::system_error(errno, std::generic_category());  // LCOV_EXCL_LINE
-
-  // The signals are blocked except inside the clock's wait, so one that
-  // arrives between the flag checks and the wait still ends the wait.
-  sigset_t handled;
-  sigemptyset(&handled);
-  sigaddset(&handled, SIGINT);
-  sigaddset(&handled, SIGTERM);
-  sigaddset(&handled, SIGHUP);
-  sigset_t wait_mask;
-  if (sigprocmask(SIG_BLOCK, &handled, &wait_mask) < 0) throw std::system_error(errno, std::generic_category());  // LCOV_EXCL_LINE
-  // The caller's mask and handlers are put back however the loop ends.
-  const auto restore = [&] {
-    sigprocmask(SIG_SETMASK, &wait_mask, nullptr);
-    sigaction(SIGINT, &previous_interrupt, nullptr);
-    sigaction(SIGTERM, &previous_terminate, nullptr);
-    sigaction(SIGHUP, &previous_hangup, nullptr);
-  };
-
+int Service::run(Wake& wake) {
   // A failing source backs off and parks like a record; the next cycle is a
   // cadence after the last one ended, or the source's back-off.
   unsigned source_failures = 0;
@@ -171,30 +129,24 @@ int Service::run() {
       ++source_failures;
       _logger->error(error.what() + retry_note(source_failures, backoff(source_failures)));
     }
+    if (_on_cycle) _on_cycle();
     return _clock.now() + (source_failures ? backoff(source_failures) : _cadence);
   };
 
   auto next_run = attempt();
-  try {
-    while (!shutdown_requested) {
-      if (retry_requested) {
-        retry_requested = 0;
-        _logger->info("SIGHUP: retrying every record now");
-        for (auto& [label, state] : _retries) state.next = {};
-        next_run = attempt();
-        continue;
-      }
-      if (_clock.now() >= next_run) {
-        next_run = attempt();
-        continue;
-      }
-      _clock.wait_until(next_run, wait_mask);
+  while (!wake.stopping()) {
+    if (wake.take_retry()) {
+      _logger->info("reload: retrying every record now");
+      for (auto& [label, state] : _retries) state.next = {};
+      next_run = attempt();
+      continue;
     }
-  } catch (...) {
-    restore();
-    throw;
+    if (_clock.now() >= next_run) {
+      next_run = attempt();
+      continue;
+    }
+    _clock.wait_until(next_run, wake);
   }
-  restore();
   _logger->info("shutting down");
   return 0;
 }
