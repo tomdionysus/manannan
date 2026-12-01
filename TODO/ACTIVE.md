@@ -12,8 +12,8 @@ of the order because they need nothing from the stack: the DNS wire format,
 the query engine, zone files and the DNSSEC core (manannan/dns).
 
 Step 1 (on the stack) is on develop (2ddca30, branches 2 to 5 squashed
-after the owner published Dannan 0.12.4 and Dagda 0.5.0); its TSan run for
-the packaged credential is still to come on the clang 19 Pi. Step 2 (the
+after the owner published Dannan 0.12.4 and Dagda 0.5.0); TSan passed over
+it (with step 2's first branch, 247 of 247). Step 2 (the
 DNS server) is in progress: its branches and the owner's answers in
 TODO/2026-12-01-dns-server.md. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
@@ -43,9 +43,22 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
   release before a package build. Claim only the cores `-j` uses, nice 19,
   one step at a time, release the moment a step ends. When none are free,
   `claim-board wait` in the background naming several machines, never poll.
+- Gates (the owner's rule of 2026-12-01, in CLAUDE-STYLE-2026.md): the full
+  local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only
+  for a minor release, x.y.0, and once; a finding it makes is fixed and
+  checked with the one configuration that found it, never by rerunning the
+  matrix. A patch release or a branch gets a release build and the test
+  suite on the cluster, and its sanitizers on hosted CI, read when the run
+  ends and never watched. Sanitizers otherwise run locally only to hunt a
+  bug that cannot be pinned another way.
+- Pins: move to a new Dannan or Dagda only at a minor release, or for a fix
+  it carries; a dependency's patch release never sets off a re-gate here.
+- Long jobs run in the background with one wake-up when they end: no
+  tailing logs, no polling, no watching CI. `tools/ci.sh` takes its
+  parallelism from CI_JOBS (set it to the cores claimed). The claim is
+  released the moment its step ends, and never held while thinking.
 - ASan and UBSan run on any Pi. TSan works on one Pi only (clang 19,
-  Makefiles; which one is in CLAUDE.local.md). Sanitizers run at a feature or
-  milestone end, before a merge to develop, or to chase a bug.
+  Makefiles; which one is in CLAUDE.local.md).
 - Test once: a test that fails at random is a finding, never a rerun.
 - A missing -dev package is installed on a Pi with one claimed core, nice 19,
   and a board note naming the package and the machine. A note goes on the
