@@ -233,6 +233,83 @@ TEST(Zones, AnswersABoundSetWithItsLiveNodesAddresses) {
   EXPECT_TRUE(mentions(snapshot.repairs, "not a node id: not-a-node"));
 }
 
+Message ask_signed(const Snapshot& snapshot, const std::string& name, std::uint16_t type) {
+  manannan::dns::Writer writer;
+  writer.header().id = 8;
+  EXPECT_TRUE(writer.add_question({*manannan::dns::Name::from_text(name), type, manannan::dns::rr_class::in}));
+  EXPECT_TRUE(writer.add_edns(manannan::dns::Edns{.udp_payload_size = 4096, .dnssec_ok = true}));
+  Message message;
+  EXPECT_EQ(manannan::dns::parse_message(manannan::dns::respond(*snapshot.catalog, writer.finish(), manannan::dns::Transport::tcp), message),
+            manannan::dns::ParseError::none);
+  return message;
+}
+
+std::string hex_of(const std::vector<std::uint8_t>& octets) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  for (const auto octet : octets) text += std::string{digits[octet >> 4], digits[octet & 0x0f]};
+  return text;
+}
+
+// The RRset of `type` in `section`, and whether one of the RRSIGs there over it verifies with `dnskey`.
+bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t type, const std::vector<std::uint8_t>& dnskey) {
+  manannan::dns::RRset rrset;
+  for (const auto& r : section)
+    if (r.type == type) {
+      rrset = {r.name, r.type, r.klass, r.ttl, rrset.rdatas};
+      rrset.rdatas.push_back(r.rdata);
+    }
+  for (const auto& r : section)
+    if (r.type == rr_type::rrsig && manannan::dns::parse_rrsig(r.rdata)->type_covered == type && manannan::dns::verify_rrsig(rrset, r.rdata, dnskey))
+      return true;
+  return false;
+}
+
+TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
+  using manannan::dns::Ed25519Key;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const Ed25519Key other = Ed25519Key::generate();
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  EXPECT_EQ(decode_zone(encode_zone(settings)), settings);
+  std::vector<StoredRegister> registers{
+      zone_register("example.com.", settings, stamp_at(1)),
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
+      {"dnskey/" + std::string(32, 'b'), hex_of(manannan::daemon::zone_signing_dnskey(other)), stamp_at(3), std::string(32, 'b')},
+  };
+  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, {1, 0xffffffffu}};
+  Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+
+  // Every node's key and the key-signing key, the set signed by the latter.
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 3);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing)));
+  // The rest by this node's zone-signing key, with NSEC3 denial.
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
+  EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
+
+  // NSEC by choice.
+  settings.nsec = true;
+  registers[0] = zone_register("example.com.", settings, stamp_at(1));
+  m = ask_signed(build_snapshot(registers, {}, keys), "nothing.example.com.", rr_type::a);
+  EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
+
+  // Without a key-signing key on this node, served unsigned, and said.
+  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, {1, 0xffffffffu}});
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
+  EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
+  snapshot = build_snapshot(registers, {}, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "served unsigned: no zone-signing key on this node"));
+
+  // A published key that is not an Ed25519 DNSKEY is dropped.
+  registers.push_back({"dnskey/" + std::string(32, 'c'), "zz", stamp_at(4), std::string(32, 'c')});
+  EXPECT_TRUE(mentions(build_snapshot(registers, {}, keys).repairs, "the key dnskey/" + std::string(32, 'c') + " dropped: not an Ed25519 DNSKEY"));
+}
+
 TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
   RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
   inside.internal = true;
@@ -262,6 +339,10 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   EXPECT_TRUE(on_a.load().origins.empty());
   int moves = 0;
   on_b.watch(io.get_executor(), [&] { ++moves; });
+  // A node's published key; publishing it again writes nothing.
+  const auto dnskey = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  on_a.publish_key(std::string(32, 'a'), dnskey);
+  on_a.publish_key(std::string(32, 'a'), dnskey);
 
   // A record set needs its zone; the zone must hold with its apex alone.
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}}), std::invalid_argument);

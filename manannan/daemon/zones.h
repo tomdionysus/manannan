@@ -39,9 +39,11 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "manannan/dns/dnssec.h"
 #include "manannan/dns/zone.h"
 
 namespace manannan::daemon {
@@ -56,9 +58,25 @@ struct ZoneSettings {
   std::uint32_t minimum = 300;  // the negative TTL (RFC 2308 4)
   std::uint32_t ttl = 3600;     // the SOA's and the apex NS's
   std::vector<std::string> ns;
+  bool dnssec = false;  // signed, where this node holds the keys
+  bool nsec = false;    // denial by NSEC rather than NSEC3
 
   bool operator==(const ZoneSettings&) const = default;
 };
+
+// What this node signs with (spec section 6): its own zone-signing key, and
+// the zone's key-signing key where this node can sign with it. The DNSKEY
+// set is every node's published zone-signing key and the key-signing key's.
+struct SigningKeys {
+  std::shared_ptr<const dns::Ed25519Key> zone_signing;
+  std::shared_ptr<const dns::Ed25519Key> key_signing;
+  dns::SignatureWindow window;
+};
+
+// The DNSKEY RDATA a node's zone-signing key publishes, and the
+// key-signing key's.
+std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key);
+std::vector<std::uint8_t> key_signing_dnskey(const dns::Ed25519Key& key);
 
 // One record set: its owner, type and TTL, and each record's RDATA in
 // presentation form ("192.0.2.1", "10 mail.example.com.").
@@ -126,7 +144,13 @@ struct Snapshot {
 // observed (law 4: the last known values rather than an empty answer). A
 // binding to a node with no address of the family is dropped, and a record
 // set left with none is dropped.
-Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {});
+//
+// A zone whose settings ask for DNSSEC is signed with `keys` when both are
+// there: its DNSKEY set (every "dnskey/<node>" register's key and the
+// key-signing key's) signed by the key-signing key, everything else by this
+// node's zone-signing key. Without them it is served unsigned, and the
+// repair says why.
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {});
 
 // The space, through Dagda's registers. Every call waits on the store and
 // must not run on an io thread; each throws std::runtime_error with the
@@ -146,7 +170,10 @@ class Zones {
   void open();
   // The catalogs from this node's replica, brought to the cluster's newest
   // head first when that takes no more than a few seconds.
-  Snapshot load(const Bindings& bindings = {});
+  Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
+  // Publishes `node`'s zone-signing key (its DNSKEY RDATA) for every zone's
+  // DNSKEY set, replacing the one it published before.
+  void publish_key(const std::string& node, std::span<const std::uint8_t> dnskey);
   // Writes a zone's settings, creating it when it is new.
   void put_zone(const std::string& origin, const ZoneSettings& zone);
   // Removes a zone and every record set it holds.

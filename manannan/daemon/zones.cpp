@@ -22,6 +22,30 @@ namespace {
 
 constexpr const char* zone_prefix = "zone/";
 constexpr const char* set_prefix = "rrset/";
+constexpr const char* key_prefix = "dnskey/";
+
+std::string to_hex(std::span<const std::uint8_t> octets) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  for (const auto octet : octets) {
+    text += digits[octet >> 4];
+    text += digits[octet & 0x0f];
+  }
+  return text;
+}
+
+std::optional<std::vector<std::uint8_t>> from_hex(const std::string& text) {
+  if (text.size() % 2 != 0) return std::nullopt;
+  std::vector<std::uint8_t> octets;
+  for (std::size_t i = 0; i < text.size(); i += 2) {
+    const auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    const int high = digit(text[i]);
+    const int low = digit(text[i + 1]);
+    if (high < 0 || low < 0) return std::nullopt;
+    octets.push_back(static_cast<std::uint8_t>(high << 4 | low));
+  }
+  return octets;
+}
 constexpr std::size_t page_operations = 256;
 // How long a load waits for the cluster's newest head before it reads its own.
 constexpr std::chrono::milliseconds converge_deadline{5000};
@@ -123,6 +147,25 @@ std::vector<std::string> bound_addresses(const RecordSet& set, const Bindings& b
   return {chosen.begin(), chosen.end()};
 }
 
+// The zone's records signed (spec section 6): the DNSKEY set of every
+// published key, this node's and the key-signing key's, signed by the
+// key-signing key; everything else by this node's zone-signing key.
+std::vector<dns::Record> sign_records(const dns::Name& origin, std::vector<dns::Record> records, const std::vector<std::vector<std::uint8_t>>& published,
+                                      const SigningKeys& keys, bool nsec, std::uint32_t ttl) {
+  const auto ksk = key_signing_dnskey(*keys.key_signing);
+  const auto zsk = zone_signing_dnskey(*keys.zone_signing);
+  dns::RRset dnskeys{origin, dns::rr_type::dnskey, dns::rr_class::in, ttl, {}};
+  for (const auto& rdata : published)
+    if (std::find(dnskeys.rdatas.begin(), dnskeys.rdatas.end(), rdata) == dnskeys.rdatas.end()) dnskeys.rdatas.push_back(rdata);
+  for (const auto& own : {zsk, ksk})
+    if (std::find(dnskeys.rdatas.begin(), dnskeys.rdatas.end(), own) == dnskeys.rdatas.end()) dnskeys.rdatas.push_back(own);
+  for (const auto& rdata : dnskeys.rdatas) records.push_back(dns::Record{origin, dns::rr_type::dnskey, dns::rr_class::in, ttl, rdata});
+  records.push_back(
+      dns::Record{origin, dns::rr_type::rrsig, dns::rr_class::in, ttl, dns::sign_rrset(dnskeys, *keys.key_signing, dns::key_tag(ksk), origin, keys.window)});
+  return dns::sign_zone(origin, records, *keys.zone_signing, dns::key_tag(zsk),
+                        dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
+}
+
 struct Candidate {
   StoredRegister stored;
   RecordSet set;
@@ -150,7 +193,10 @@ std::string encode_zone(const ZoneSettings& zone) {
   out << YAML::BeginMap << YAML::Key << "primary" << YAML::Value << zone.primary << YAML::Key << "contact" << YAML::Value << zone.contact << YAML::Key
       << "refresh" << YAML::Value << zone.refresh << YAML::Key << "retry" << YAML::Value << zone.retry << YAML::Key << "expire" << YAML::Value << zone.expire
       << YAML::Key << "minimum" << YAML::Value << zone.minimum << YAML::Key << "ttl" << YAML::Value << zone.ttl << YAML::Key << "ns" << YAML::Value
-      << YAML::Flow << zone.ns << YAML::EndMap;
+      << YAML::Flow << zone.ns;
+  if (zone.dnssec) out << YAML::Key << "dnssec" << YAML::Value << true;
+  if (zone.nsec) out << YAML::Key << "nsec" << YAML::Value << true;
+  out << YAML::EndMap;
   return out.c_str();
 }
 
@@ -166,7 +212,17 @@ ZoneSettings decode_zone(const std::string& value) {
   zone.minimum = field<std::uint32_t>(node, "minimum", what);
   zone.ttl = field<std::uint32_t>(node, "ttl", what);
   zone.ns = field<std::vector<std::string>>(node, "ns", what);
+  if (node["dnssec"]) zone.dnssec = field<bool>(node, "dnssec", what);
+  if (node["nsec"]) zone.nsec = field<bool>(node, "nsec", what);
   return zone;
+}
+
+std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key) {
+  return dns::dnskey_rdata(dns::dnskey_zone_key, dns::algorithm_ed25519, key.public_key());
+}
+
+std::vector<std::uint8_t> key_signing_dnskey(const dns::Ed25519Key& key) {
+  return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, dns::algorithm_ed25519, key.public_key());
 }
 
 std::string encode_record_set(const RecordSet& set) {
@@ -187,11 +243,22 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   return set;
 }
 
-Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings) {
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings, const SigningKeys& keys) {
   std::sort(registers.begin(), registers.end(), [](const StoredRegister& a, const StoredRegister& b) { return a.key < b.key; });
   Snapshot snapshot;
   auto catalog = std::make_shared<dns::Catalog>();
   auto internal = std::make_shared<dns::Catalog>();
+
+  // Every node's published zone-signing key, for each signed zone's DNSKEY set.
+  std::vector<std::vector<std::uint8_t>> published;
+  for (const auto& stored : registers) {
+    if (!stored.key.starts_with(key_prefix)) continue;
+    const auto rdata = from_hex(stored.value);
+    if (rdata && rdata->size() == 4 + 32 && (*rdata)[3] == dns::algorithm_ed25519)
+      published.push_back(*rdata);
+    else
+      snapshot.repairs.push_back("the key " + stored.key + " dropped: not an Ed25519 DNSKEY");
+  }
 
   // Each zone's register, and its record sets: a set belongs to the longest origin its key starts with.
   std::map<std::string, ZoneParts> zones;
@@ -218,9 +285,11 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
     for (const auto& set : parts.sets) newest = std::max(newest, set.stamp);
     const auto serial = static_cast<std::uint32_t>((newest >> 16) / 1000);
     std::vector<dns::Record> apex;
+    ZoneSettings settings;
     try {
       if (!origin) throw std::invalid_argument("not a name");
-      apex = apex_records(*origin, decode_zone(parts.settings->value), serial);
+      settings = decode_zone(parts.settings->value);
+      apex = apex_records(*origin, settings, serial);
       dns::Zone check(*origin, apex);
     } catch (const std::exception& error) {
       snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());
@@ -282,6 +351,15 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
       if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
     }
+    if (settings.dnssec) {
+      if (keys.zone_signing && keys.key_signing) {
+        all = sign_records(*origin, std::move(all), published, keys, settings.nsec, settings.ttl);
+        public_records = sign_records(*origin, std::move(public_records), published, keys, settings.nsec, settings.ttl);
+      } else {
+        snapshot.repairs.push_back("zone " + origin_key +
+                                   " served unsigned: " + (keys.zone_signing ? "no key-signing key on this node yet" : "no zone-signing key on this node"));
+      }
+    }
     try {
       auto internal_zone = std::make_shared<const dns::Zone>(*origin, all);
       auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records);
@@ -322,11 +400,21 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix) {
   }
 }
 
-Snapshot Zones::load(const Bindings& bindings) {
+Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   // The cluster's newest head when it can be had soon; otherwise what this
   // node holds, since answering from it beats not answering (spec 5.4).
   (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
-  return build_snapshot(list(""), bindings);
+  return build_snapshot(list(""), bindings, keys);
+}
+
+void Zones::publish_key(const std::string& node, std::span<const std::uint8_t> dnskey) {
+  const std::string key = key_prefix + node;
+  const std::string value = to_hex(dnskey);
+  const auto held = _store.registers().get(_space, key, _deadline);
+  if (!held.finished) throw std::runtime_error("cannot read this node's published key: " + held.why);
+  if (held.value && text(held.value->value) == value) return;  // published already
+  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
 }
 
 void Zones::put_zone(const std::string& origin, const ZoneSettings& zone) {

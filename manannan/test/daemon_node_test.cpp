@@ -513,6 +513,8 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   });
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "the store is open")) << output;
+  // Its zone-signing key, derived from its custody, is published for the zones' DNSKEY sets.
+  EXPECT_TRUE(contains(output, "this node's zone-signing key is published, key tag ")) << output;
   // The store holds no zone yet: every query REFUSED.
   EXPECT_EQ(rcode, 5) << output;
 }
