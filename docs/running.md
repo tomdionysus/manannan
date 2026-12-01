@@ -130,6 +130,15 @@ nodes' health: ready and degraded nodes are in, draining and not-ready ones
 out, and the not-ready answer only when nothing healthy is left. Nothing
 appears unless a zone holds such a record set.
 
+## Views
+
+A view answers one name differently to a network: it names the networks
+it serves, and a record set may belong to it. A client from a view's
+networks gets the view's own record set where there is one at that owner
+and type, and the default one elsewhere; everyone else gets the defaults.
+The first view whose networks hold the client is the one it gets. Views
+combine with internal record sets.
+
 ## Self-registration
 
 A zone, or a subtree of it, can be opened to signed dynamic updates

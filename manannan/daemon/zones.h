@@ -112,6 +112,9 @@ struct RecordSet {
   // each member by its own host name, <first 12 hex digits of its id>.<owner>,
   // whose A and AAAA the zone carries beside it.
   std::optional<ServiceBinding> service{};
+  // The view it answers in (spec 8.4), "view/<name>" in the space; none: the
+  // default, which a view's own set at the same owner and type replaces.
+  std::string view{};
 
   bool operator==(const RecordSet&) const = default;
 };
@@ -161,6 +164,13 @@ struct Snapshot {
   // Each zone that asks for DNSSEC, and every published zone-signing key:
   // the DNSKEY set the key-signing key is to sign.
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;
+  // Each view's catalogs, and the networks it answers.
+  struct View {
+    std::shared_ptr<const dns::Catalog> catalog;
+    std::shared_ptr<const dns::Catalog> internal;
+    std::vector<std::string> networks;
+  };
+  std::map<std::string, View> views;
 };
 
 // Builds the catalogs from the space's registers, in any order: the same
@@ -220,7 +230,7 @@ class Zones {
   void remove_zone(const std::string& origin);
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
-  void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type);
+  void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
   // Calls `moved` on `executor` each time the space's head moves here. One
   // watch at a time; unwatch() withdraws it, and the destructor too.
   void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
