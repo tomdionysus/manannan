@@ -100,7 +100,9 @@ jobs:
       - name: Install packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian
+          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
 
       - uses: actions/checkout@v7
         with:
@@ -109,8 +111,20 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      # Dannan and Dagda come from the tomcully.com apt repository. apt would
+      # take the newest Dannan, past the range debian/control admits: install
+      # the newest inside it first.
       - name: Install build dependencies
-        run: apt-get build-dep -y ./
+        run: |
+          low=$(sed -nE 's/^ libdannan-dev \(>= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+          high=$(sed -nE 's/^ libdannan-dev \(<< ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+          dannan=$(apt-cache madison libdannan-dev | awk '{print $3}' | while read -r v; do
+            dpkg --compare-versions "$v" ge "$low" && dpkg --compare-versions "$v" lt "$high" && echo "$v"
+          done | sort -V | tail -n 1)
+          test -n "$dannan"
+          echo "Dannan $dannan, for >= $low and << $high"
+          apt-get install -y --no-install-recommends "libdannan-dev=$dannan"
+          apt-get build-dep -y ./
 
       - name: Build
         run: tools/build-deb.sh
