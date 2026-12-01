@@ -12,7 +12,12 @@ of the order because they need nothing from the stack: the DNS wire format,
 the query engine, zone files and the DNSSEC core (manannan/dns).
 
 Step 1 (on the stack) is unblocked: Dagda 0.5.0 was tagged on 2026-11-29
-(0.5.1 fixes are in progress there), and the pin is Dannan 0.12.3. **The
+(0.5.1 fixes are in progress there), and the pins are Dannan 0.12.4 and
+Dagda 0.5.0. Branch 1 (plugin ABI 3) is on develop; branch 2
+(feature/on-dannan, the daemon on Dannan and Dagda) has passed every gate
+and waits, with branches 3 to 5 stacked on it, to land together once the
+packages can be built (the deb job needs libdannan-dev 0.12.4 and
+libdagda-dev 0.5.0 in the apt repo). Next: branch 3. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.

@@ -3,6 +3,18 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Step 1 of 0.5.0, branch 1: plugin ABI 3, 2026-12-01 (develop 11dded0)
+
+- ABI 3: AAAA (a source's IPv6 address; a registry's families, get and
+  set per family; the service reconciles A and AAAA apart), the registrar
+  and authentication plugin kinds, a settings schema per plugin. Existing
+  plugins build unchanged. aws_route53 writes both families;
+  cloudflare_trace reads IPv6 when asked.
+- Gates, run on branch 2 above it on claimed Pis: clang, ASan+UBSan and
+  TSan (clang 19) 210 of 210, tidy clean, coverage 99.2%, fuzz clean.
+- Branch 2 (feature/on-dannan) passed the same gates and waits for
+  branches 3 to 5 (TODO/2026-11-30-on-the-stack.md).
+
 ## 0.4.2 and the DNSSEC core, 2026-11-30 (main 291c28d, tag 0.4.2)
 
 - Pushed and published on the owner's word; all three nodes upgraded in
