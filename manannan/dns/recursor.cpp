@@ -28,6 +28,7 @@ struct Recursor::Result {
     std::vector<Record> records;
     std::vector<Record> rrsigs;
     Name zone;
+    std::vector<Record> proof{};  // for a wildcard expansion: the name's own nonexistence
   };
   std::vector<Piece> pieces;
   std::vector<Record> denial;
@@ -180,14 +181,14 @@ Recursor::Result Recursor::resolve_name(Name name, std::uint16_t type, Budget& b
         out.denial_zone = cached->zone;
       } else {
         out.answers.insert(out.answers.end(), cached->records.begin(), cached->records.end());
-        out.pieces.push_back({cached->records, cached->rrsigs, cached->zone});
+        out.pieces.push_back({cached->records, cached->rrsigs, cached->zone, cached->denial});
       }
       return out;
     }
     if (type != rr_type::cname) {
       if (const auto cname = lookup(name, rr_type::cname); cname && !cname->negative) {
         out.answers.insert(out.answers.end(), cname->records.begin(), cname->records.end());
-        out.pieces.push_back({cname->records, cname->rrsigs, cname->zone});
+        out.pieces.push_back({cname->records, cname->rrsigs, cname->zone, cname->denial});
         name = *rdata_name(rr_type::cname, cname->records.front().rdata);
         continue;
       }
@@ -232,16 +233,18 @@ Recursor::Result Recursor::resolve_name(Name name, std::uint16_t type, Budget& b
         // The answer, or a CNAME to follow, within the zone asked.
         if (const auto rrset = matching(m.answers, name, type, zone); !rrset.empty()) {
           const auto rrsigs = sigs_for(m.answers, name, type);
-          keep(name, type, Cached{rrset, 0, false, rrsigs, {}, zone}, lowest_ttl(rrset, _limits.max_ttl));
+          const auto proof = denial_of(m.authorities, zone);  // a wildcard expansion's (RFC 4035 3.1.3.3)
+          keep(name, type, Cached{rrset, 0, false, rrsigs, proof, zone}, lowest_ttl(rrset, _limits.max_ttl));
           out.answers.insert(out.answers.end(), rrset.begin(), rrset.end());
-          out.pieces.push_back({rrset, rrsigs, zone});
+          out.pieces.push_back({rrset, rrsigs, zone, proof});
           return out;
         }
         if (const auto cname = matching(m.answers, name, rr_type::cname, zone); !cname.empty() && type != rr_type::cname) {
           const auto rrsigs = sigs_for(m.answers, name, rr_type::cname);
-          keep(name, rr_type::cname, Cached{{cname.front()}, 0, false, rrsigs, {}, zone}, cname.front().ttl);
+          const auto proof = denial_of(m.authorities, zone);
+          keep(name, rr_type::cname, Cached{{cname.front()}, 0, false, rrsigs, proof, zone}, cname.front().ttl);
           out.answers.push_back(cname.front());
-          out.pieces.push_back({{cname.front()}, rrsigs, zone});
+          out.pieces.push_back({{cname.front()}, rrsigs, zone, proof});
           name = *rdata_name(rr_type::cname, cname.front().rdata);
           chased = true;
           break;
@@ -324,7 +327,18 @@ std::vector<std::uint8_t> Recursor::resolve(std::span<const std::uint8_t> query)
       else if (s == Security::insecure)
         security = Security::insecure;
     };
-    for (const auto& piece : result.pieces) combine(check_rrset(piece.records, piece.rrsigs, piece.zone, budget, 0));
+    for (const auto& piece : result.pieces) {
+      const Security s = check_rrset(piece.records, piece.rrsigs, piece.zone, budget, 0);
+      combine(s);
+      if (s != Security::secure) continue;
+      // A wildcard expansion, signed with fewer labels than its owner: the
+      // owner itself must be proven not to exist (RFC 4035 5.3.4, RFC 5155 8.8).
+      const Name& owner = piece.records.front().name;
+      std::uint8_t labels = rrsig_labels(owner);
+      for (const auto& r : piece.rrsigs)
+        if (const auto rrsig = parse_rrsig(r.rdata)) labels = std::min(labels, rrsig->labels);
+      if (labels < rrsig_labels(owner)) combine(check_denial(owner, piece.records.front().type, rcode::nxdomain, piece.proof, piece.zone, budget, 0, labels));
+    }
     if (result.pieces.empty() || result.pieces.back().records.front().type == rr_type::cname) {
       // A denial, for the last name of any chain.
       Name last = question.name;
@@ -352,6 +366,9 @@ std::vector<std::uint8_t> Recursor::resolve(std::span<const std::uint8_t> query)
       if (dnssec_ok)
         for (const auto& r : piece.rrsigs) writer.add_record(Writer::Section::answer, r);
     }
+    if (dnssec_ok)
+      for (const auto& piece : result.pieces)
+        for (const auto& r : piece.proof) writer.add_record(Writer::Section::authority, r);
     if (result.pieces.empty())
       for (const auto& r : result.answers) writer.add_record(Writer::Section::answer, r);
     if (result.soa) writer.add_record(Writer::Section::authority, *result.soa);
@@ -432,7 +449,7 @@ Recursor::Security Recursor::check_rrset(const std::vector<Record>& records, con
 }
 
 Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, std::uint16_t rcode, const std::vector<Record>& denial, const Name& zone,
-                                          Budget& budget, std::size_t depth) {
+                                          Budget& budget, std::size_t depth, std::uint8_t wildcard_labels) {
   const Keys keys = keys_for(zone, budget, depth);
   if (keys.security != Security::secure) return keys.security;
   // Each NSEC or NSEC3 counted only when its own RRSIG verifies.
@@ -514,6 +531,12 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
     if (type == rr_type::ds)
       if (const Span* span = closest_encloser_proof(); span && span->opt_out) return Security::insecure;
     return Security::bogus;
+  }
+  if (wildcard_labels > 0) {
+    // A wildcard expansion (RFC 5155 8.8): the next closer name, one label below the wildcard's parent, covered.
+    std::optional<Name> next_closer = name;
+    while (next_closer && rrsig_labels(*next_closer) > wildcard_labels + 1) next_closer = next_closer->parent();
+    return next_closer && covered(*next_closer) ? Security::secure : Security::bogus;
   }
   // NXDOMAIN (RFC 5155 8.4).
   return closest_encloser_proof() ? Security::secure : Security::bogus;
