@@ -21,11 +21,15 @@ Restart=on-failure
 RestartSec=10s
 UMask=0077
 
-# The daemon only reads its configuration and plugins and makes outbound
-# HTTPS requests, so everything else is withheld. It runs as the manannan
-# system user, which owns secrets.yaml.
+# The daemon reads its configuration and plugins, makes outbound HTTPS
+# requests, and keeps its node state (its identity, its cluster key as a
+# cluster of one, and the store) in /var/lib/manannan, which systemd makes for
+# it; everything else is withheld. It runs as the manannan system user, which
+# owns secrets.yaml.
 User=manannan
 Group=manannan
+StateDirectory=manannan
+StateDirectoryMode=0700
 PrivateUsers=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
