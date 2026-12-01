@@ -16,6 +16,19 @@
 
 #include "manannan/daemon/duration.h"
 namespace manannan::daemon {
+
+// The merge is made in place: assigning a merged copy to the document lost
+// its manannan root under test, by way of yaml-cpp's Node assignment.
+void merge_into(YAML::Node target, const YAML::Node& over) {
+  for (const auto& entry : over) {
+    const auto key = entry.first.as<std::string>();
+    if (target[key].IsMap() && entry.second.IsMap())
+      merge_into(target[key], entry.second);
+    else
+      target[key] = YAML::Clone(entry.second);
+  }
+}
+
 namespace {
 std::string lowercase(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
@@ -27,19 +40,6 @@ std::vector<std::string> split(const std::string& path) {
   std::istringstream stream(path);
   for (std::string part; std::getline(stream, part, '.');) parts.push_back(part);
   return parts;
-}
-
-// Merges over into target, a map: maps key by key, anything else replaced.
-// The merge is made in place: assigning a merged copy to the document lost
-// its manannan root under test, by way of yaml-cpp's Node assignment.
-void merge_into(YAML::Node target, const YAML::Node& over) {
-  for (const auto& entry : over) {
-    const auto key = entry.first.as<std::string>();
-    if (target[key].IsMap() && entry.second.IsMap())
-      merge_into(target[key], entry.second);
-    else
-      target[key] = YAML::Clone(entry.second);
-  }
 }
 
 // The dotted paths of every scalar or empty setting reached through mappings.
@@ -162,7 +162,8 @@ Config load_config(const std::filesystem::path& path, const std::optional<std::f
   config.source_plugin = source.as<std::string>();
   if (service["registry"]) throw std::runtime_error("manannan.registry is not a setting; list registry plugins under manannan.registries");
   const auto registries = service["registries"];
-  if (!registries || !registries.IsSequence() || registries.size() == 0) throw std::runtime_error("manannan.registries must list at least one registry plugin");
+  // None is allowed here: a node joining a cluster's store may keep no registry of its own.
+  if (registries && !registries.IsSequence()) throw std::runtime_error("manannan.registries must be a list of registry plugins");
   for (const auto& registry : registries) {
     const auto name = registry.as<std::string>();
     if (std::find(config.registry_plugins.begin(), config.registry_plugins.end(), name) != config.registry_plugins.end())

@@ -126,6 +126,22 @@ Attach it to a dedicated IAM user and issue that user an access key.
 | `level` | `info` | `all`, `debug`, `info`, `warn` or `error` |
 | `format` | `text` | `text`, or `json` for one JSON object per line |
 
+### `cluster`
+
+The node's settings, read by Dannan's configuration reader; `manannan --help`
+lists them all. The ones an operator sets:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `cluster.state` | `/var/lib/manannan` | The node's state directory |
+| `cluster.key` | a cluster of one | The cluster key file every node of the cluster holds |
+| `cluster.bootstrap` | none | Peers to join, `HOST:PORT` |
+| `cluster.listen.address`, `.port` | loopback, any port, as a cluster of one | Where the node listens for its peers |
+| `cluster.custody.credential` | none | The systemd credential holding the key custody's root (see [running.md](running.md)) |
+
+With neither `cluster.key` nor `cluster.bootstrap` the node is a cluster of
+one, as 0.4 was a single process: see [running.md](running.md).
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

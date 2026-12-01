@@ -7,18 +7,17 @@
 // The service: each record of each registry is reconciled independently,
 // unchanged records are not written, an empty source value is never
 // published, and the loop runs at once and then every cadence on the injected
-// clock until SIGINT or SIGTERM, leaving the caller's signal state as it
-// found it, even when the wait fails. The system clock waits until its
-// deadline or until a signal its wait mask unblocks.
+// clock until its Wake is stopped; a retry on the Wake tries everything at
+// once. The system clock waits until its deadline or until a request.
 
 #include <gtest/gtest.h>
-#include <signal.h>
 
 #include <chrono>
-#include <csignal>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "fixtures/clock.h"
@@ -30,6 +29,7 @@ namespace {
 using namespace std::chrono_literals;
 using manannan::daemon::Service;
 using manannan::daemon::SystemClock;
+using manannan::daemon::Wake;
 using manannan::test::contains;
 using manannan::test::FakeClock;
 using manannan::test::RecordingLogger;
@@ -38,15 +38,15 @@ class FakeSource final : public manannan::SourcePlugin {
  public:
   std::string get_value() override {
     ++calls;
-    if (calls == signal_after) ::raise(signal_to_raise);
+    if (calls == stop_after && wake) wake->stop();
     if (calls == fail_on) throw std::runtime_error("source failed");
     return value;
   }
   std::string value = "192.0.2.10";
   int calls = 0;
   int fail_on = -1;
-  int signal_after = -1;
-  int signal_to_raise = SIGTERM;
+  int stop_after = -1;
+  Wake* wake = nullptr;
 };
 
 class FakeRegistry final : public manannan::RegistryPlugin {
@@ -68,23 +68,6 @@ class FakeRegistry final : public manannan::RegistryPlugin {
   std::string failing;
   int writes = 0;
 };
-
-// The process's signal mask and one signal's handler, to compare before and after.
-struct SignalState {
-  explicit SignalState(int signal) {
-    sigprocmask(SIG_SETMASK, nullptr, &mask);
-    sigaction(signal, nullptr, &action);
-  }
-  sigset_t mask{};
-  struct sigaction action{};
-};
-
-void expect_restored(const SignalState& before, int signal) {
-  const SignalState after(signal);
-  EXPECT_EQ(sigismember(&after.mask, SIGTERM), sigismember(&before.mask, SIGTERM));
-  EXPECT_EQ(sigismember(&after.mask, SIGINT), sigismember(&before.mask, SIGINT));
-  EXPECT_EQ(after.action.sa_handler, before.action.sa_handler);
-}
 
 TEST(Service, ReconcilesEveryRecordIndependently) {
   auto logger = std::make_shared<RecordingLogger>();
@@ -132,40 +115,35 @@ TEST(Service, NeverPublishesAnEmptyValue) {
   EXPECT_EQ(dns.values["a.example.com"], "192.0.2.1");
 }
 
-class ServiceRun : public ::testing::TestWithParam<int> {};
-
-TEST_P(ServiceRun, RunsOnItsCadenceUntilASignalAndRestoresSignalState) {
-  const SignalState before(GetParam());
+TEST(Service, RunsOnItsCadenceUntilStopped) {
   auto logger = std::make_shared<RecordingLogger>();
+  Wake wake;
   FakeSource source;
   source.fail_on = 2;  // a failed cycle is logged and the loop carries on
-  source.signal_after = 4;
-  source.signal_to_raise = GetParam();
+  source.stop_after = 4;
+  source.wake = &wake;
   FakeRegistry dns;
   dns.values = {{"a.example.com", ""}};
   FakeClock clock;
   const auto start = clock.now();
   Service service(source, {{"dns", &dns}}, 5min, clock, logger);
 
-  EXPECT_EQ(service.run(), 0);
-  // Once at start, then at each cadence; the signal raised during the fourth
-  // cycle ends the wait that follows it.
+  EXPECT_EQ(service.run(wake), 0);
+  // Once at start, then at each cadence; the stop asked for in the fourth
+  // cycle ends the loop before it waits again.
   EXPECT_EQ(source.calls, 4);
-  EXPECT_EQ(clock.deadlines, (std::vector<FakeClock::time_point>{start + 5min, start + 10min, start + 15min, start + 20min}));
+  EXPECT_EQ(clock.deadlines, (std::vector<FakeClock::time_point>{start + 5min, start + 10min, start + 15min}));
   EXPECT_EQ(dns.values["a.example.com"], "192.0.2.10");
   EXPECT_TRUE(logger->logged(manannan::loggers::ERROR, "source failed"));
   EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "shutting down"));
-  expect_restored(before, GetParam());
 }
-
-INSTANTIATE_TEST_SUITE_P(Signals, ServiceRun, ::testing::Values(SIGTERM, SIGINT));
 
 TEST(Service, CadenceRunsFromTheEndOfACycle) {
   auto logger = std::make_shared<RecordingLogger>();
+  Wake wake;
   FakeSource source;
-  source.signal_after = 2;
-  FakeRegistry dns;
-  dns.values = {{"a.example.com", ""}};
+  source.stop_after = 2;
+  source.wake = &wake;
   FakeClock clock;
   const auto start = clock.now();
   // A slow first cycle: the next is a cadence after it ends, not after it began.
@@ -183,22 +161,21 @@ TEST(Service, CadenceRunsFromTheEndOfACycle) {
     FakeClock& _clock;
   } slow(clock);
   Service service(source, {{"slow", &slow}}, 5min, clock, logger);
-  EXPECT_EQ(service.run(), 0);
+  EXPECT_EQ(service.run(wake), 0);
   ASSERT_FALSE(clock.deadlines.empty());
   EXPECT_EQ(clock.deadlines.front(), start + 7min);
 }
 
-TEST(Service, AFailedWaitRestoresSignalStateAndPropagates) {
-  const SignalState before(SIGTERM);
+TEST(Service, AFailedWaitPropagates) {
   auto logger = std::make_shared<RecordingLogger>();
+  Wake wake;
   FakeSource source;
   FakeRegistry dns;
   dns.values = {{"a.example.com", ""}};
   FakeClock clock;
   clock.fail_on_wait = 1;
   Service service(source, {{"dns", &dns}}, 5min, clock, logger);
-  EXPECT_THROW((void)service.run(), std::runtime_error);
-  expect_restored(before, SIGTERM);
+  EXPECT_THROW((void)service.run(wake), std::runtime_error);
 }
 
 TEST(Service, DescribesDurationsForTheLog) {
@@ -260,7 +237,7 @@ TEST(Service, AFailingRecordWaitsLongerEachTimeAndParksAtTheBudget) {
   ASSERT_EQ(errors.size(), Service::retry_budget);
   EXPECT_TRUE(contains(errors[0], "dns:a.example.com: refused; retrying in 5m")) << errors[0];
   EXPECT_TRUE(contains(errors[1], "retrying in 10m")) << errors[1];
-  EXPECT_TRUE(contains(errors.back(), "parked after 8 failures: retrying every 5h20m, when the value changes, or at once on SIGHUP")) << errors.back();
+  EXPECT_TRUE(contains(errors.back(), "parked after 8 failures: retrying every 5h20m, when the value changes, or at once on reload (SIGHUP)")) << errors.back();
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "dns:a.example.com waits for its retry"));
 
   // Parked, it is still tried every 64 cadences; a new value tries it at once.
@@ -284,95 +261,101 @@ TEST(Service, AFailingRecordWaitsLongerEachTimeAndParksAtTheBudget) {
 
 TEST(Service, AFailingSourceBacksOffTheWholeCycle) {
   auto logger = std::make_shared<RecordingLogger>();
-  // Fails on calls 2, 3 and 4, recovers on 5, and the signal on 6 ends the run.
+  // Fails on calls 2, 3 and 4, recovers on 5, and the stop asked on 6 ends the run.
+  Wake wake;
   class FailingSource final : public manannan::SourcePlugin {
    public:
+    explicit FailingSource(Wake& wake) : _wake(wake) {}
     std::string get_value() override {
       ++calls;
-      if (calls == 6) ::raise(SIGTERM);
+      if (calls == 6) _wake.stop();
       if (calls >= 2 && calls <= 4) throw std::runtime_error("source down");
       return "192.0.2.10";
     }
     int calls = 0;
-  } source;
+
+   private:
+    Wake& _wake;
+  } source(wake);
   FakeRegistry dns;
   dns.values = {{"a.example.com", ""}};
   FakeClock clock;
   const auto start = clock.now();
   Service service(source, {{"dns", &dns}}, 5min, clock, logger);
-  EXPECT_EQ(service.run(), 0);
-  EXPECT_EQ(clock.deadlines, (std::vector<FakeClock::time_point>{start + 5min, start + 10min, start + 20min, start + 40min, start + 45min, start + 50min}));
+  EXPECT_EQ(service.run(wake), 0);
+  EXPECT_EQ(clock.deadlines, (std::vector<FakeClock::time_point>{start + 5min, start + 10min, start + 20min, start + 40min, start + 45min}));
   EXPECT_TRUE(logger->logged(manannan::loggers::ERROR, "source down; retrying in 10m"));
   EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "the source recovered after 3 failures"));
 }
 
-TEST(Service, SighupRetriesEverythingAtOnce) {
-  const SignalState before(SIGHUP);
+TEST(Service, AReloadRetriesEverythingAtOnce) {
   auto logger = std::make_shared<RecordingLogger>();
-  // The second cycle raises SIGHUP; the third raises SIGTERM.
-  class SignallingSource final : public manannan::SourcePlugin {
+  Wake wake;
+  // The second cycle asks for a retry (the reload, from SIGHUP); the third asks to stop.
+  class AskingSource final : public manannan::SourcePlugin {
    public:
+    explicit AskingSource(Wake& wake) : _wake(wake) {}
     std::string get_value() override {
       ++calls;
-      if (calls == 2) ::raise(SIGHUP);
-      if (calls == 3) ::raise(SIGTERM);
+      if (calls == 2) _wake.retry();
+      if (calls == 3) _wake.stop();
       return "192.0.2.10";
     }
     int calls = 0;
-  } source;
+
+   private:
+    Wake& _wake;
+  } source(wake);
   FlakyRegistry dns;
   FakeClock clock;
   const auto start = clock.now();
   Service service(source, {{"dns", &dns}}, 5min, clock, logger);
-  EXPECT_EQ(service.run(), 0);
+  EXPECT_EQ(service.run(wake), 0);
   // Cycles 1 (at 0) and 2 (at 5m) fail the record, which would then wait until
-  // 15m; the SIGHUP raised in cycle 2 makes cycle 3, at 10m, try it anyway.
+  // 15m; the retry asked for in cycle 2 makes cycle 3 try it at once.
   EXPECT_EQ(source.calls, 3);
   EXPECT_EQ(dns.lookups, 3);
-  EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "SIGHUP: retrying every record now"));
-  EXPECT_EQ(clock.deadlines.size(), 3u);
-  EXPECT_EQ(clock.deadlines[0], start + 5min);
-  expect_restored(before, SIGHUP);
+  EXPECT_TRUE(logger->logged(manannan::loggers::INFO, "reload: retrying every record now"));
+  EXPECT_EQ(clock.deadlines, (std::vector<FakeClock::time_point>{start + 5min}));
 }
 
 TEST(SystemClock, ReturnsAtOnceForADeadlineThatHasPassed) {
   SystemClock clock;
-  sigset_t mask;
-  sigprocmask(SIG_SETMASK, nullptr, &mask);
+  Wake wake;
   const auto start = clock.now();
-  clock.wait_until(start - 1s, mask);
+  clock.wait_until(start - 1s, wake);
   EXPECT_GE(clock.now(), start);
   EXPECT_LT(clock.now() - start, 1s);
 }
 
-volatile std::sig_atomic_t woken{};
-extern "C" void note_wake(int) { woken = 1; }
-
-TEST(SystemClock, APendingSignalTheMaskUnblocksEndsTheWait) {
-  struct sigaction action{};
-  action.sa_handler = note_wake;
-  sigemptyset(&action.sa_mask);
-  struct sigaction previous_action{};
-  ASSERT_EQ(sigaction(SIGUSR1, &action, &previous_action), 0);
-  sigset_t usr1;
-  sigemptyset(&usr1);
-  sigaddset(&usr1, SIGUSR1);
-  sigset_t wait_mask;
-  ASSERT_EQ(sigprocmask(SIG_BLOCK, &usr1, &wait_mask), 0);
-  woken = 0;
-  ::raise(SIGUSR1);  // pending: blocked until the wait unblocks it
-
+TEST(SystemClock, ARequestEndsTheWait) {
   SystemClock clock;
+  for (const bool stop : {true, false}) {
+    Wake wake;
+    const auto start = clock.now();
+    std::thread asker([&] {
+      std::this_thread::sleep_for(50ms);
+      if (stop) {
+        wake.stop();
+      } else {
+        wake.retry();
+      }
+    });
+    clock.wait_until(start + 30s, wake);
+    asker.join();
+    EXPECT_LT(clock.now() - start, 10s);
+    EXPECT_EQ(wake.stopping(), stop);
+    EXPECT_EQ(wake.take_retry(), !stop);
+    EXPECT_FALSE(wake.take_retry());  // taken once
+  }
+  // A request made before the wait still ends it.
+  Wake early;
+  early.stop();
   const auto start = clock.now();
-  clock.wait_until(start + 1h, wait_mask);
-  EXPECT_LT(clock.now() - start, 1min);
-
-  sigprocmask(SIG_SETMASK, &wait_mask, nullptr);
-  // The handler has run by now. (ThreadSanitizer runs a handler at its next
-  // intercepted call rather than inside pselect, so it is checked here.)
-  EXPECT_EQ(woken, 1);
-  sigaction(SIGUSR1, &previous_action, nullptr);
+  clock.wait_until(start + 30s, early);
+  EXPECT_LT(clock.now() - start, 10s);
 }
+
 // A source with an IPv6 address too, and a registry keeping A and AAAA (ABI 3).
 class DualSource final : public manannan::SourcePlugin {
  public:
@@ -481,6 +464,49 @@ TEST(PluginInterface, Abi2RegistriesKeepIpv4Only) {
   EXPECT_THROW(plugin.set_address("a.example.com", manannan::AddressFamily::ipv6, "2001:db8::1"), std::logic_error);
   FakeSource source;
   EXPECT_EQ(static_cast<manannan::SourcePlugin&>(source).get_ipv6_value(), "");
+}
+
+TEST(Service, ReportsWhatTheNodeObserves) {
+  auto logger = std::make_shared<RecordingLogger>();
+  DualSource source;
+  FakeRegistry dns;  // keeps IPv4 alone: the observer asks for IPv6 all the same
+  dns.values = {{"a.example.com", ""}};
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  std::vector<std::pair<std::string, std::string>> observed;
+  service.on_observed([&](const std::string& ipv4, const std::string& ipv6) { observed.emplace_back(ipv4, ipv6); });
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(observed, (std::vector<std::pair<std::string, std::string>>{{"192.0.2.10", "2001:db8::10"}}));
+  // An observer that fails is told of, and the records are kept all the same.
+  service.on_observed([](const std::string&, const std::string&) { throw std::runtime_error("store refused"); });
+  source.ipv4 = "192.0.2.20";
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(dns.values["a.example.com"], "192.0.2.20");
+  EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "recording this node's address: store refused"));
+}
+
+TEST(Service, AReconfigureEndsTheRunWithoutAStop) {
+  auto logger = std::make_shared<RecordingLogger>();
+  Wake wake;
+  FakeSource source;
+  FakeRegistry dns;
+  dns.values = {{"a.example.com", ""}};
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  service.on_cycle([&] { wake.reconfigure(); });
+  EXPECT_EQ(service.run(wake), 0);
+  EXPECT_EQ(source.calls, 1);
+  EXPECT_FALSE(logger->logged(manannan::loggers::INFO, "shutting down"));
+  EXPECT_TRUE(wake.reconfiguring());
+  EXPECT_TRUE(wake.take_reconfigure());
+  EXPECT_FALSE(wake.take_reconfigure());  // taken once
+  EXPECT_FALSE(wake.stopping());
+  // The system clock's wait ends on one too.
+  SystemClock system;
+  wake.reconfigure();
+  const auto start = system.now();
+  system.wait_until(start + 30s, wake);
+  EXPECT_LT(system.now() - start, 10s);
 }
 
 }  // namespace

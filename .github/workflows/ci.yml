@@ -9,7 +9,8 @@
 # its thread-safety analysis; clang-tidy; ASan and UBSan on both, TSan; the
 # fuzz targets; coverage to Codecov; the Debian packages on both, linted; and
 # a build and test on macOS. Every network request the tests make goes to a
-# local server.
+# local server. Dannan and Dagda are checked out beside Manannan with their
+# tags, and fetched from there at the pins in CMakeLists.txt.
 name: CI
 
 on:
@@ -56,14 +57,29 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format clang-tidy libclang-rt-19-dev cmake ninja-build git ca-certificates \
-            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev
+            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev
 
       - uses: actions/checkout@v7
+        with:
+          path: manannan
 
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dannan
+          path: dannan
+          fetch-depth: 0  # the pinned tag
+
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dagda
+          path: dagda
+          fetch-depth: 0  # the pinned tag
+
+      - name: Trust the checkouts
+        run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
 
       - name: ${{ matrix.step }}
+        working-directory: manannan
         run: tools/ci.sh ${{ matrix.step }}
 
   # The Debian packages, on both architectures: the tests run inside the build,
@@ -84,7 +100,9 @@ jobs:
       - name: Install packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian
+          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
 
       - uses: actions/checkout@v7
         with:
@@ -93,8 +111,20 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      # Dannan and Dagda come from the tomcully.com apt repository. apt would
+      # take the newest Dannan, past the range debian/control admits: install
+      # the newest inside it first.
       - name: Install build dependencies
-        run: apt-get build-dep -y ./
+        run: |
+          low=$(sed -nE 's/^ libdannan-dev \(>= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+          high=$(sed -nE 's/^ libdannan-dev \(<< ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+          dannan=$(apt-cache madison libdannan-dev | awk '{print $3}' | while read -r v; do
+            dpkg --compare-versions "$v" ge "$low" && dpkg --compare-versions "$v" lt "$high" && echo "$v"
+          done | sort -V | tail -n 1)
+          test -n "$dannan"
+          echo "Dannan $dannan, for >= $low and << $high"
+          apt-get install -y --no-install-recommends "libdannan-dev=$dannan"
+          apt-get build-dep -y ./
 
       - name: Build
         run: tools/build-deb.sh
@@ -117,21 +147,37 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev lcov \
+            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev lcov \
             curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v7
+        with:
+          path: manannan
 
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dannan
+          path: dannan
+          fetch-depth: 0  # the pinned tag
+
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dagda
+          path: dagda
+          fetch-depth: 0  # the pinned tag
+
+      - name: Trust the checkouts
+        run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
 
       - name: Build and test
+        working-directory: manannan
         run: tools/ci.sh coverage
 
       - name: Upload coverage
         uses: codecov/codecov-action@v7
         with:
-          files: build-ci/coverage.info
+          files: manannan/build-ci/coverage.info
+          working-directory: manannan
           disable_search: true
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
@@ -141,15 +187,31 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Install packages
-        run: brew install yaml-cpp googletest openssl@3
+        run: brew install yaml-cpp googletest openssl@3 boost
 
       - uses: actions/checkout@v7
+        with:
+          path: manannan
+
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dannan
+          path: dannan
+          fetch-depth: 0  # the pinned tag
+
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dagda
+          path: dagda
+          fetch-depth: 0  # the pinned tag
 
       - name: Build
+        working-directory: manannan
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMANANNAN_BUILD_TESTING=ON -DMANANNAN_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           cmake --build build -j "$(sysctl -n hw.ncpu)"
 
       - name: Test
+        working-directory: manannan
         run: build/manannan_tests

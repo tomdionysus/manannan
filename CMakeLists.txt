@@ -21,6 +21,11 @@ endif()
 option(MANANNAN_BUILD_TESTING "Build manannan_tests (GoogleTest)" OFF)
 option(MANANNAN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(MANANNAN_BUILD_FUZZING "Build each fuzz target as its own binary (clang and libFuzzer)" OFF)
+# On: build against the installed Dannan and Dagda (libdannan-dev, libdagda-dev), as the Debian
+# package does. Off: each is fetched at its pin from the sibling checkout (or a git bundle of the
+# pinned tag), cloned into the build tree so building never touches it. A sanitizer build always
+# fetches, so the stack is built with the same flags.
+option(MANANNAN_SYSTEM_DEPENDENCIES "Build against the installed Dannan and Dagda" OFF)
 
 find_package(yaml-cpp 0.6 CONFIG REQUIRED)
 # yaml-cpp before 0.8 exports its target without the yaml-cpp:: namespace.
@@ -32,6 +37,39 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
     target_include_directories(yaml-cpp::yaml-cpp INTERFACE ${YAML_CPP_INCLUDE_DIR})
     target_link_libraries(yaml-cpp::yaml-cpp INTERFACE ${YAML_CPP_LIBRARIES})
   endif()
+endif()
+
+# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.12.4 (no RSA in
+# TLS, the node-program helper) and Dagda 0.5.0 (register maps, head-backed leases), which is built
+# on Dannan 0.12.2 and takes any 0.12 by its SameMinorVersion promise. Not cache variables: a moved
+# pin must take effect without clearing the build tree.
+# The repositories default to the sibling checkouts, or to $MANANNAN_DANNAN_REPOSITORY and
+# $MANANNAN_DAGDA_REPOSITORY where a build machine holds bundles of the pinned tags instead.
+foreach(dependency DANNAN DAGDA)
+  string(TOLOWER ${dependency} sibling)
+  if(DEFINED ENV{MANANNAN_${dependency}_REPOSITORY})
+    set(manannan_default_repository "$ENV{MANANNAN_${dependency}_REPOSITORY}")
+  else()
+    set(manannan_default_repository "${CMAKE_CURRENT_SOURCE_DIR}/../${sibling}")
+  endif()
+  set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
+endforeach()
+set(MANANNAN_DANNAN_REF "0.12.4")
+set(MANANNAN_DAGDA_REF "0.5.0")
+include(FetchContent)
+if(MANANNAN_SYSTEM_DEPENDENCIES)
+  find_package(dannan ${MANANNAN_DANNAN_REF} CONFIG REQUIRED)
+  # Dagda's package matches its release exactly.
+  find_package(dagda ${MANANNAN_DAGDA_REF} EXACT CONFIG REQUIRED)
+else()
+  # OVERRIDE_FIND_PACKAGE: Dagda's find_package(dannan) takes this one, not an installed one.
+  FetchContent_Declare(dannan GIT_REPOSITORY "${MANANNAN_DANNAN_REPOSITORY}" GIT_TAG "${MANANNAN_DANNAN_REF}" OVERRIDE_FIND_PACKAGE)
+  set(DANNAN_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+  set(DANNAN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(dannan)
+  FetchContent_Declare(dagda GIT_REPOSITORY "${MANANNAN_DAGDA_REPOSITORY}" GIT_TAG "${MANANNAN_DAGDA_REF}")
+  set(DAGDA_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(dagda)
 endif()
 
 add_library(manannan_warnings INTERFACE)

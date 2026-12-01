@@ -98,9 +98,7 @@ TEST_F(Config, RefusesMissingOrMalformedSettings) {
   EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5m\n  plugin_directories: []\n"), "plugin directories"));
   EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5m\n  plugin_directories: [.]\n  source: [a]\n"), "manannan.source"));
   EXPECT_TRUE(contains(error_loading(header + "  registry: first\n"), "manannan.registries"));
-  EXPECT_TRUE(contains(error_loading(header), "at least one registry"));
-  EXPECT_TRUE(contains(error_loading(header + "  registries: []\n"), "at least one registry"));
-  EXPECT_TRUE(contains(error_loading(header + "  registries: first\n"), "at least one registry"));
+  EXPECT_TRUE(contains(error_loading(header + "  registries: first\n"), "manannan.registries must be a list"));
   EXPECT_TRUE(contains(error_loading(header + "  registries: [first, first]\n"), "listed twice: first"));
   EXPECT_TRUE(contains(error_loading(valid + "  log_level: debug\n"), "set log.level"));
   EXPECT_TRUE(contains(error_loading(valid + "log: 5\n"), "log must be a mapping"));
