@@ -351,7 +351,26 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
       if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
     }
-    if (settings.dnssec) {
+    if (settings.dnssec) snapshot.key_sets[origin_key] = published;
+    const auto threshold_set = keys.signed_sets.find(origin_key);
+    if (settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end()) {
+      // The DNSKEY set as the threshold key signed it. A node whose own key is
+      // not in it yet would sign what validators refuse, so it does not serve the zone.
+      const auto& [dnskeys, rrsig] = threshold_set->second;
+      if (std::find(dnskeys.begin(), dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) == dnskeys.end()) {
+        snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
+        continue;
+      }
+      const auto add_set = [&](std::vector<dns::Record> records) {
+        for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
+        records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
+        const auto zsk = zone_signing_dnskey(*keys.zone_signing);
+        return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
+                              dns::ZoneSigning{keys.window, settings.nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
+      };
+      all = add_set(std::move(all));
+      public_records = add_set(std::move(public_records));
+    } else if (settings.dnssec) {
       if (keys.zone_signing && keys.key_signing) {
         all = sign_records(*origin, std::move(all), published, keys, settings.nsec, settings.ttl);
         public_records = sign_records(*origin, std::move(public_records), published, keys, settings.nsec, settings.ttl);
