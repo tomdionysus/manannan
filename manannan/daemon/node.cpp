@@ -31,6 +31,7 @@
 
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
+#include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/service.h"
@@ -55,6 +56,24 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "manannan.source", Kind::value, "the source plugin's name");
   add(reader, "manannan.registries", Kind::list, "registry plugin names");
   add(reader, "manannan.plugin_directories", Kind::list, "directories holding .so plugins");
+  add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
+}
+
+// The DNS server's settings: none, so no listener, unless dns.listen names
+// addresses (Decision 28). Throws ConfigError for a value that cannot be used.
+DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
+  DnsServerSettings dns;
+  dns.listen = settings.list("dns.listen");
+  for (const auto& text : dns.listen) {
+    try {
+      parse_listen(text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.listen", "ADDRESS:PORT or [ADDRESS]:PORT");
+    }
+  }
+  if (const auto limit = settings.number("dns.rate_limit", 0, 1000000)) dns.rate.responses_per_second = static_cast<std::uint32_t>(*limit);
+  return dns;
 }
 
 // A cluster of one, when the operator names no cluster: no cluster.key and no
@@ -142,10 +161,17 @@ Config plugin_config(const dannan::config::Settings& settings) {
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store) : _program(program), _store(store) {}
+  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns) : _program(program), _store(store), _dns_settings(std::move(dns)) {}
 
   void start() {
     const auto log = _program.logger("manannan");
+    // Until zones are in the store (step 2's next branch) it answers REFUSED to every query.
+    if (!_dns_settings.listen.empty()) {
+      _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings);
+      _dns->start();
+      for (const auto& bound : _dns->bound())
+        log.info(std::string("answering DNS over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " + std::to_string(bound.port));
+    }
     if (_store) {
       _store->open_store();
       _upstream = std::make_unique<Upstream>(_store->context());
@@ -185,6 +211,7 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    if (_dns) _dns->stop();
     _wake->stop();
     if (_thread.joinable()) _thread.join();
     _service.reset();
@@ -307,6 +334,8 @@ class Serving {
 
   dannan::supervise::Program& _program;
   dagda::Node* _store;
+  DnsServerSettings _dns_settings;
+  std::unique_ptr<DnsServer> _dns;
   std::unique_ptr<Upstream> _upstream;
   std::string _node_id;
   Config _config;
@@ -333,7 +362,9 @@ int run_node(int argc, char** argv) {
   spec.commands["migrate"] = migrate_command;
 
   std::optional<dagda::NodeOptions> store_options;
+  DnsServerSettings dns;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
+    dns = dns_settings(settings);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
     packaged_custody(node);
@@ -353,7 +384,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get());
+    serving = std::make_unique<Serving>(program, store.get(), dns);
     program.on_reload([&] {
       if (serving) serving->reload();
     });

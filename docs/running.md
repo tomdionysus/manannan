@@ -89,6 +89,22 @@ when.
 `manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
 node's (`cluster.*`, `log.*`, `node.*`).
 
+## Answering DNS
+
+A node answers DNS only on the addresses `dns.listen` names, and none by
+default, so an upgrade changes nothing on the network. For each address it
+listens on UDP and TCP and logs `answering DNS over UDP on ADDRESS port
+PORT`, then the same for TCP. The unit grants the service
+`CAP_NET_BIND_SERVICE` for port 53. Until zones are served (they come with
+the API), every query is answered REFUSED.
+
+A node answering the whole internet must not amplify an attack: responses
+over UDP are limited per client prefix (`dns.rate_limit`), with every
+second one over the limit sent truncated instead, so a real client retries
+over TCP. TCP connections are bounded in total and per client address, and
+one idle for ten seconds is closed. DNS cookies are answered, and a query
+whose cookie this node issued is not rate limited.
+
 ## Changing the source
 
 An upgrade keeps the configuration, and with it the source in use. To move

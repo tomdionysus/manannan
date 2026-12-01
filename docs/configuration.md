@@ -142,6 +142,18 @@ lists them all. The ones an operator sets:
 With neither `cluster.key` nor `cluster.bootstrap` the node is a cluster of
 one, as 0.4 was a single process: see [running.md](running.md).
 
+### `dns`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Addresses to answer DNS on, UDP and TCP: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
+| `rate_limit` | `20` | Responses a second over UDP to one client prefix (a /24, or a /56 for IPv6); `0` for no limit |
+
+With no `listen` the node answers no DNS. Over the rate limit, responses are
+dropped, and every second one is sent truncated so that a real client
+retries over TCP; TCP, and queries carrying a valid DNS cookie, are not
+limited. See [running.md](running.md).
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

@@ -5,8 +5,9 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // Any bytes as a query, over UDP and over TCP, to a small catalog with every
-// kind of answer in it. A response, when there is one, must read back as a
-// response to the same ID and fit its transport's limit; anything else aborts.
+// kind of answer in it, with and without cookies answered. A response, when
+// there is one, must read back as a response to the same ID and fit its
+// transport's limit, and so must its truncated form; anything else aborts.
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -56,13 +57,26 @@ const Catalog& catalog() {
   return catalog;
 }
 
-void check(std::span<const std::uint8_t> query, Transport transport, std::size_t limit) {
-  const std::vector<std::uint8_t> response = respond(catalog(), query, transport);
+// A response must read back as one to the same ID, within the limit; so
+// must what rate limiting would send in its place.
+void check_response(std::span<const std::uint8_t> query, const std::vector<std::uint8_t>& response, std::size_t limit) {
   if (response.empty()) return;
   Message message;
   if (response.size() > limit || parse_message(response, message) != ParseError::none || !message.header.qr ||
       message.header.id != static_cast<std::uint16_t>(query[0] << 8 | query[1]))
     std::abort();
+  const std::vector<std::uint8_t> cut = truncated(response);
+  if (cut.empty() || cut.size() > response.size() || parse_message(cut, message) != ParseError::none || !message.header.tc) std::abort();
+}
+
+void check(std::span<const std::uint8_t> query, Transport transport, std::size_t limit) {
+  check_response(query, respond(catalog(), query, transport), limit);
+  // With cookies answered, from an IPv4 and an IPv6 client.
+  static const Cookies cookies{{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1700000000};
+  static const std::uint8_t v4[4] = {198, 51, 100, 1};
+  static const std::uint8_t v6[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  check_response(query, answer(catalog(), query, transport, Client{v4, &cookies}).octets, limit);
+  check_response(query, answer(catalog(), query, transport, Client{v6, &cookies}).octets, limit);
 }
 
 }  // namespace
@@ -71,5 +85,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   const std::span<const std::uint8_t> query(data, size);
   check(query, Transport::udp, 1232);
   check(query, Transport::tcp, max_message_octets);
+  // Any bytes as a response to cut down: never read past them.
+  (void)truncated(query);
   return 0;
 }

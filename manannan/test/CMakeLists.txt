@@ -25,16 +25,19 @@ endfunction()
 
 add_executable(manannan_tests
   daemon_config_test.cpp
+  daemon_dns_server_test.cpp
   daemon_duration_test.cpp
   daemon_migrate_test.cpp
   daemon_node_test.cpp
   daemon_plugin_loader_test.cpp
   daemon_service_test.cpp
   daemon_upstream_test.cpp
+  dns_cookie_test.cpp
   dns_dnssec_test.cpp
   dns_engine_test.cpp
   dns_message_test.cpp
   dns_name_test.cpp
+  dns_rate_limit_test.cpp
   dns_writer_test.cpp
   dns_zone_file_test.cpp
   dns_zone_test.cpp

@@ -17,6 +17,7 @@ target_link_libraries(manannan_api INTERFACE yaml-cpp::yaml-cpp)
 add_library(manannan_core STATIC
   daemon/clock.cpp
   daemon/config.cpp
+  daemon/dns_server.cpp
   daemon/duration.cpp
   daemon/migrate.cpp
   daemon/node.cpp
@@ -33,15 +34,16 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
 # The daemon is a Dannan node with Dagda's store beside it (dagda::dagda brings dannan::dannan).
 # OpenSSL for the digest that keys each upstream record in the store.
 find_package(OpenSSL REQUIRED)
-target_link_libraries(manannan_core PUBLIC manannan_api dagda::dagda ${CMAKE_DL_LIBS} PRIVATE OpenSSL::Crypto manannan_warnings)
+target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns dagda::dagda ${CMAKE_DL_LIBS} PRIVATE OpenSSL::Crypto manannan_warnings)
 
-# The DNS server's core: the wire format, zones and the query engine.
-find_package(OpenSSL REQUIRED)
+# The DNS server's core: the wire format, zones, the query engine, cookies and rate limiting.
 add_library(manannan_dns STATIC
+  dns/cookie.cpp
   dns/dnssec.cpp
   dns/engine.cpp
   dns/message.cpp
   dns/name.cpp
+  dns/rate_limit.cpp
   dns/writer.cpp
   dns/zone.cpp
   dns/zone_file.cpp)

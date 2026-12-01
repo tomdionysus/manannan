@@ -9,6 +9,8 @@
 #pragma once
 #include <cstdint>
 #include <initializer_list>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -45,5 +47,23 @@ class DnsBytes {
  private:
   std::vector<std::uint8_t> _bytes;
 };
+
+// Octets as lowercase hex, and back, for vectors printed in RFCs.
+inline std::string hex(std::span<const std::uint8_t> octets) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  for (const auto octet : octets) {
+    text += digits[octet >> 4];
+    text += digits[octet & 0x0f];
+  }
+  return text;
+}
+
+inline std::vector<std::uint8_t> unhex(std::string_view text) {
+  const auto value = [](char c) { return static_cast<std::uint8_t>(c <= '9' ? c - '0' : c - 'a' + 10); };
+  std::vector<std::uint8_t> octets;
+  for (std::size_t i = 0; i + 1 < text.size(); i += 2) octets.push_back(static_cast<std::uint8_t>(value(text[i]) << 4 | value(text[i + 1])));
+  return octets;
+}
 
 }  // namespace manannan::test

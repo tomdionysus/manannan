@@ -1,0 +1,81 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The DNS server's listeners (spec 5.1 and 5.3): UDP and TCP on each address
+// named, on the daemon's io context. Each UDP socket, TCP acceptor and TCP
+// connection runs on a strand of its own and holds the catalog it answers
+// from; serve() has each take the newer catalog on its strand, at most one
+// such refresh pending per element, so answering takes no locks and never
+// waits behind a burst of changes. Every connection has deadlines, TCP connections are
+// bounded in total and per client address, and UDP responses are rate
+// limited per client prefix unless a valid server cookie proves the address.
+#pragma once
+#include <boost/asio/io_context.hpp>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "manannan/dns/engine.h"
+#include "manannan/dns/rate_limit.h"
+#include "manannan/dns/zone.h"
+
+namespace manannan::daemon {
+
+struct DnsServerSettings {
+  // HOST:PORT, with an IPv6 address in brackets ([::]:53). Port 0 takes a
+  // free port, the same for UDP and TCP.
+  std::vector<std::string> listen;
+  // UDP sockets per address, sharing its port (SO_REUSEPORT), so that
+  // several io threads answer at once.
+  std::size_t udp_sockets = 2;
+  std::size_t tcp_connections = 256;
+  std::size_t tcp_per_client = 8;
+  // To wait for the next query on a connection, or to read or write one.
+  std::chrono::milliseconds tcp_timeout{10000};
+  dns::RateLimitSettings rate{};
+  dns::EngineLimits engine{};
+};
+
+// An address and port a listener is bound to.
+struct Bound {
+  std::string address;
+  std::uint16_t port = 0;
+  bool tcp = false;
+};
+
+class DnsServer {
+ public:
+  DnsServer(boost::asio::io_context& io, DnsServerSettings settings);
+  ~DnsServer();
+  DnsServer(const DnsServer&) = delete;
+  DnsServer& operator=(const DnsServer&) = delete;
+
+  // Binds every address and starts answering from an empty catalog (REFUSED
+  // to every query). Throws std::runtime_error naming an address it cannot
+  // read or bind; nothing is left listening then.
+  void start();
+  // Answers from `catalog` from now on. From any thread.
+  void serve(std::shared_ptr<const dns::Catalog> catalog);
+  // Closes every listener and connection and waits, up to a second, for
+  // them to finish. From any thread but the io context's.
+  void stop();
+
+  std::vector<Bound> bound() const;
+
+  struct Shared;
+
+ private:
+  boost::asio::io_context& _io;
+  std::shared_ptr<Shared> _shared;
+};
+
+// Reads HOST:PORT as dns.listen has it; throws std::invalid_argument.
+std::pair<std::string, std::uint16_t> parse_listen(const std::string& text);
+
+}  // namespace manannan::daemon
