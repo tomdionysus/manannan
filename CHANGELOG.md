@@ -58,7 +58,11 @@ Newest first.
   Without forwarders it recurses from the root servers itself: referrals,
   CNAMEs and glueless name servers followed, answers and denials cached,
   nothing believed outside the zone a server was asked about, and every
-  resolution bounded in queries, referrals, depth and time.
+  resolution bounded in queries, referrals, depth and time. Recursion
+  validates DNSSEC from the root's trust anchors (`resolver.validate`, on
+  by default): AD on what verifies, SERVFAIL on what does not, unsigned
+  zones answered plainly. RSA signatures are verified there, other
+  people's only; nothing of Manannan's own uses RSA.
 - Views: one name answering differently per network. A view names the
   networks it answers; a record set in a view replaces the default one at
   the same owner and type for clients there.

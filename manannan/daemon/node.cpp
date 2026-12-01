@@ -74,6 +74,7 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
   add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "resolver.validate", Kind::toggle, "whether recursion validates DNSSEC from the root's trust anchors (default true)");
 }
 
 // The resolver for internal clients (spec 8.4): none unless resolver.listen
@@ -82,6 +83,7 @@ void add_settings(dannan::config::Reader& reader) {
 struct ResolverSettings {
   DnsServerSettings server;
   ForwarderSettings forwarder;
+  bool validate = true;
 };
 
 std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings& settings, const DnsServerSettings& dns) {
@@ -108,6 +110,7 @@ std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings
   out.server = dns;
   out.server.listen = listen;
   out.forwarder.servers = forwarders;
+  out.validate = settings.toggle("resolver.validate").value_or(true);
   return out;
 }
 
@@ -247,7 +250,8 @@ class Serving {
         });
       } else {
         // Full recursion from the roots, on four threads of its own, at most 256 waiting.
-        _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)));
+        _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
+                                                    dns::RecursorLimits{.validate = _resolver_settings->validate});
         _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
           auto fitted = [query, tcp, reply = std::move(reply)](std::vector<std::uint8_t> response) { reply(fit_for_client(std::move(response), query, tcp)); };
           if (!queue->push({query, fitted})) fitted({});
