@@ -28,6 +28,11 @@ Newest first.
   limiting per client prefix (`dns.rate_limit`) with truncated answers to
   some of what it drops, and TCP connections bounded and timed out. The unit
   grants `CAP_NET_BIND_SERVICE` and no longer sets `PrivateUsers=`.
+- The zones live in the store, shared by the cluster, a record set at a
+  time, so edits to different record sets never conflict. Each node serves
+  them from its own copy at once after a restart, repairs what merged edits
+  left invalid in the same way as every other node, and derives the SOA
+  serial from the zone's latest change.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

@@ -1,0 +1,145 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The zones the cluster serves, in Dagda (spec 9.1 and 9.2).
+//
+// manannan/zones is a register space. "zone/<origin>" holds a zone's
+// settings: its SOA's fields but the serial, and its apex NS names; and
+// "rrset/<origin>/<owner>/<TYPE>" holds one record set: its TTL and its
+// records' RDATA in presentation form. Names are lowercase and absolute.
+// The record set is the unit of change: the later write of a key wins, by
+// HLC stamp, so two administrators editing different record sets never
+// conflict. Every write of a record set writes its zone's register again,
+// so the zone's newest stamp moves with each change, removals included.
+//
+// Two valid edits can merge into an invalid zone, so the catalog is built
+// with a fixed, deterministic repair that every node applies alike, and
+// what it dropped is reported:
+// - a record set that cannot be read, or that a zone could not hold on its
+//   own, is dropped;
+// - the apex SOA and NS come only from the zone's register, so they can
+//   never be removed: a record set for either at the apex is dropped;
+// - a CNAME loses to other data at its name unless it is the later change,
+//   when the other data loses to it.
+// The SOA serial is the zone's newest stamp in Unix seconds: it never goes
+// backwards, and it is never edited by hand (spec 5.4).
+//
+// A node serves from its own replica: reading never waits for the cluster,
+// so a restarted node serves its saved zones at once (spec 5.4).
+#pragma once
+#include <dagda/context.h>
+
+#include <boost/asio/any_io_executor.hpp>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "manannan/dns/zone.h"
+
+namespace manannan::daemon {
+
+// A zone's settings: the SOA's fields but its serial, and the apex NS names.
+struct ZoneSettings {
+  std::string primary;  // the SOA's MNAME
+  std::string contact;  // the SOA's RNAME, as a name (hostmaster.example.com.)
+  std::uint32_t refresh = 3600;
+  std::uint32_t retry = 600;
+  std::uint32_t expire = 1209600;
+  std::uint32_t minimum = 300;  // the negative TTL (RFC 2308 4)
+  std::uint32_t ttl = 3600;     // the SOA's and the apex NS's
+  std::vector<std::string> ns;
+
+  bool operator==(const ZoneSettings&) const = default;
+};
+
+// One record set: its owner, type and TTL, and each record's RDATA in
+// presentation form ("192.0.2.1", "10 mail.example.com.").
+struct RecordSet {
+  std::string owner;
+  std::string type;  // "A", "MX", "TYPE65280"
+  std::uint32_t ttl = 300;
+  std::vector<std::string> records;
+
+  bool operator==(const RecordSet&) const = default;
+};
+
+// The register values, and back; decode throws std::runtime_error for a
+// value that is not one.
+std::string encode_zone(const ZoneSettings& zone);
+ZoneSettings decode_zone(const std::string& text);
+std::string encode_record_set(const RecordSet& set);
+RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& text);
+
+// A register as read from the space.
+struct StoredRegister {
+  std::string key;
+  std::string value;
+  std::uint64_t stamp = 0;  // the HLC stamp of its write
+  std::string node;         // the writer, to order equal stamps
+};
+
+// The catalog of every zone, and what the repair dropped, each as one line.
+struct Snapshot {
+  std::shared_ptr<const dns::Catalog> catalog;
+  std::vector<std::string> origins;  // the zones served, in order
+  std::vector<std::string> repairs;
+};
+
+// Builds the catalog from the space's registers, in any order: the same
+// registers give the same catalog and the same repairs on every node.
+Snapshot build_snapshot(std::vector<StoredRegister> registers);
+
+// The space, through Dagda's registers. Every call waits on the store and
+// must not run on an io thread; each throws std::runtime_error with the
+// store's reason when it cannot be done, and std::invalid_argument for a
+// name, type or zone it cannot use.
+class Zones {
+ public:
+  static constexpr const char* space = "manannan/zones";
+
+  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  ~Zones();
+  Zones(const Zones&) = delete;
+  Zones& operator=(const Zones&) = delete;
+
+  // Opens or joins the space and reads this node's own head; it does not
+  // wait for the cluster.
+  void open();
+  // The catalog from this node's replica, brought to the cluster's newest
+  // head first when that takes no more than a few seconds.
+  Snapshot load();
+  // Writes a zone's settings, creating it when it is new.
+  void put_zone(const std::string& origin, const ZoneSettings& zone);
+  // Removes a zone and every record set it holds.
+  void remove_zone(const std::string& origin);
+  // Writes a record set of an existing zone, replacing one of its owner and type.
+  void put_record_set(const std::string& origin, const RecordSet& set);
+  void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type);
+  // Calls `moved` on `executor` each time the space's head moves here. One
+  // watch at a time; unwatch() withdraws it, and the destructor too.
+  void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
+  void unwatch();
+
+ private:
+  std::vector<StoredRegister> list(const std::string& prefix);
+  // Commits `ops` with the zone's register written again, so its stamp moves.
+  void commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
+
+  dagda::Context& _store;
+  std::chrono::milliseconds _deadline;
+  dagda::heads::SpaceId _space{};
+  std::optional<std::uint64_t> _watch;
+};
+
+// A name as the space keys it: lowercase, absolute. Throws
+// std::invalid_argument for text that is not a name.
+std::string key_name(const std::string& text);
+
+}  // namespace manannan::daemon
