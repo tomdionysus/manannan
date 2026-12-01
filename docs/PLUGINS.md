@@ -80,13 +80,21 @@ const manannan::PluginDescriptor* manannan_plugin_descriptor() { return &descrip
 - `destroy` deletes an object returned by `create`.
 - `settings` describes the plugin's block, one entry per setting (a key,
   dotted for a nested one; its kind; what it is; whether it is required; a
-  default as YAML). It is for forms only: the plugin still reads and checks
-  its block itself. It may be left out.
+  default as YAML). The plugin still reads and checks its block itself.
+  A setting of kind `secret` (a credential) is never put in the store: it
+  stays in each node's `secrets.yaml`, for the plugin's block and for each
+  record. A registry that leaves the schema out is not put in the store at
+  all, since nothing says which of its settings are secret, and stays in
+  each node's own configuration.
+- In the store, a registry's records are bound to nodes, and each node
+  passes the plugin only the records bound to it, so `records()` may list
+  fewer records than the cluster keeps.
 
 ## Behaviour
 
 - On each cycle Manannan calls the source once, and asks it for an IPv6
-  address only when some record keeps AAAA. It then reads every record of
+  address when some record keeps AAAA or, with the store open, to record
+  the node's addresses. It then reads every record of
   every registry in each family the registry keeps for it, and writes those
   whose value differs.
 - A source with no IPv6 address leaves AAAA records as they are. A failure to
