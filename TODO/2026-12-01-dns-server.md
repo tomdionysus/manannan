@@ -65,3 +65,11 @@ engine, zone files and the DNSSEC core are on develop already
   A daemon serving zones another node wrote is left to the API (step 6),
   since nothing but the API and the tests writes zones (answer 1).
 - Next: branch 3, node-bound records and visibility.
+- Branch 3 on feature/node-bound-records (stacked on branch 2): A and AAAA
+  record sets bound to named nodes, answered from those active, on a
+  public path and observed within thirty minutes, else the last known;
+  internal record sets in a second catalog for dns.internal_networks.
+  Release build and suite 258 of 258 on the cluster. Slots wait for
+  Dannan 0.13.0's named-slot placement.
+- The three branches land on develop together; sanitizers for them on
+  hosted CI once pushed.
