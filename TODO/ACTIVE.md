@@ -181,6 +181,10 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     days by pre-publication; the threshold key-signing key on demand only
     (or on suspected compromise), by double signature, its DS through
     CDS and CDNSKEY. A lost node is handled by re-sharing, not a KSK roll.
+31. 2026-12-01: the internal resolver verifies RSA signatures of other
+    people's zones (the root signs with RSA, so no alternative), in that one
+    validator only, documented there; Manannan never makes, serves or
+    accepts RSA in its own zones (Decision 20 stands).
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
@@ -188,6 +192,11 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 
 ## What the siblings answered (2026-11-23)
 
+- Dannan (2026-12-01): for 0.13.0, on its develop: placement::named_slots
+  (ns1 to ns4, keep `previous` in a register, recompute on Nodes::watch),
+  context.time().true_time() for RRSIG windows (nothing while the clock is
+  out of bounds), external_ip per family (ExternalIpLookup takes timeout and
+  family), identity().watch_revocations. Taken at the 0.13.0 tag.
 - Dagda (2026-12-01): the lease-bound secret (Decision 19) is designed on
   its develop as TODO/2026-12-01-lease-secret.md, with Manannan's answers:
   any member may put, only the holder opens, Dagda rotates on a
