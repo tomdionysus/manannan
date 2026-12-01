@@ -28,3 +28,5 @@ written through the API (step 6); until then the tests write them.
    resolution, time) and fuzz target.
 
 ## Progress
+- Branch 1 on develop: service record sets from roster adverts and health,
+  SRV members under their own host names. Release build and suite 280 of 280.
