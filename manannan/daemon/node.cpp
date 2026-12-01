@@ -279,6 +279,14 @@ class Serving {
   void serve_zones() {
     _zones = std::make_unique<Zones>(_store->context());
     _zones->open();
+    // This node's zone-signing key, derived from its custody, never stored or
+    // sent: only its public half is published, for every zone's DNSKEY set.
+    if (_program.context().identity().has_custody()) {
+      _zone_signing = derived_key("manannan/zone-signing/" + std::to_string(_program.context().identity().counter("manannan/zone-signing")));
+      const auto dnskey = zone_signing_dnskey(*_zone_signing);
+      _zones->publish_key(_node_id, dnskey);
+      _program.logger("manannan").info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(dnskey)));
+    }
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
     _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     _upstream->watch_nodes(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
@@ -308,10 +316,36 @@ class Serving {
     return out;
   }
 
+  // An Ed25519 key from custody's seal root under `label`.
+  std::shared_ptr<const dns::Ed25519Key> derived_key(const std::string& label) {
+    const auto secret = _program.context().identity().derive_local(label);
+    return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(secret.reveal().first(32)));
+  }
+
+  // What this node signs with now. The key-signing key is the threshold
+  // key's to be (spec 6); until then only a cluster of one holds one, its
+  // own whole key (t = n = 1), and a larger cluster serves its zones
+  // unsigned. Signatures run from an hour before the hour to fourteen days
+  // after it, so builds within the hour sign alike, and each rebuild (at
+  // least each minute) keeps them far from expiry.
+  SigningKeys signing_keys() {
+    SigningKeys keys;
+    if (!_zone_signing) return keys;
+    keys.zone_signing = _zone_signing;
+    if (_program.context().nodes().roster().size() <= 1) {
+      if (!_key_signing) _key_signing = derived_key("manannan/key-signing/0");
+      keys.key_signing = _key_signing;
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto hour = now - now % 3600;
+    keys.window = {static_cast<std::uint32_t>(hour - 3600), static_cast<std::uint32_t>(hour + 14 * 24 * 3600)};
+    return keys;
+  }
+
   void load_zones() {
     const auto log = _program.logger("manannan");
     try {
-      const auto snapshot = _zones->load(bindings());
+      const auto snapshot = _zones->load(bindings(), signing_keys());
       _dns->serve(snapshot.catalog, snapshot.internal);
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
@@ -446,6 +480,8 @@ class Serving {
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
+  std::shared_ptr<const dns::Ed25519Key> _zone_signing;
+  std::shared_ptr<const dns::Ed25519Key> _key_signing;
   std::vector<std::string> _zone_repairs;
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   std::unique_ptr<Upstream> _upstream;

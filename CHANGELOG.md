@@ -40,6 +40,11 @@ Newest first.
 - DNSSEC answers for a signed zone when a query sets DO: each RRset with
   its RRSIGs, DS at a cut answered by the parent, and authenticated denial
   by NSEC3 or NSEC, wildcards included.
+- A zone can ask to be signed (Ed25519): each node signs it with its own
+  zone-signing key, derived from its key custody and never stored, and
+  publishes the key's public half for the zone's DNSKEY set. A cluster of
+  one holds its key-signing key; a larger cluster serves unsigned until the
+  threshold key-signing key comes.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.
