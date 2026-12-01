@@ -8,6 +8,11 @@ Newest first.
   unchanged, but must be rebuilt): AAAA records beside A, a source's IPv6
   address, the registrar and authentication plugin kinds, and a settings
   schema per plugin.
+- Manannan is a node on Dannan, the group's network layer, with Dagda's
+  store beside it once the node has key custody. With no cluster named it is
+  a cluster of one on loopback and keeps its records as before; its state is
+  in `/var/lib/manannan`. Its log is Dannan's; `manannan --help` lists every
+  setting; a reload (SIGHUP) still retries every record at once.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

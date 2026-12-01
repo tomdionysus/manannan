@@ -10,7 +10,43 @@ journalctl -u manannan -f              # follow the log
 
 The service starts at boot once the network is online. It runs as the
 `manannan` system user with no capabilities, a read-only view of the system
-and a restricted set of system calls.
+but its state directory, `/var/lib/manannan`, and a restricted set of system
+calls.
+
+## The node
+
+Manannan is a node of a cluster built on Dannan, the group's network layer,
+with Dagda's store beside it. With no cluster named (no `cluster.key` and no
+`cluster.bootstrap`), a node is a cluster of one: at its first start it makes
+its own cluster key in its state directory, readable by it alone, and it
+listens only on loopback, so it opens no port to the network. It then keeps
+its records exactly as 0.4 did.
+
+The store opens when the node has key custody: the root its private keys are
+sealed under, kept as an encrypted systemd credential and never on disk in
+clear. Without custody the node runs as above and says, once at start:
+
+```
+no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)
+```
+
+To make custody, with the service stopped:
+
+```sh
+sudo systemctl stop manannan
+sudo -u manannan manannan --cluster-state /var/lib/manannan --init-custody \
+    --cluster-custody-credential manannan-custody \
+  | sudo systemd-creds encrypt --name=manannan-custody - /etc/credstore.encrypted/manannan-custody
+```
+
+`--init-custody` prints the new root once, straight into `systemd-creds`,
+which encrypts it to this machine. The unit then loads it as the credential
+`manannan-custody` (`LoadCredentialEncrypted=`) and the node opens it with
+`cluster.custody.credential: manannan-custody` in `config.yaml`. The next
+versions do this for you on upgrade.
+
+`manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
+node's (`cluster.*`, `log.*`, `node.*`).
 
 ## Changing the source
 
@@ -27,15 +63,15 @@ At `info`, Manannan logs plugin loads, the records it manages and each change
 it makes. Records that are already current are logged only at `debug`:
 
 ```
-[INFO ] loaded plugin cloudflare_trace
-[INFO ] loaded plugin aws_route53
-[INFO ] managing aws_route53:home.example.com
-[INFO ] Manannan 0.4.0 started
-[INFO ] set aws_route53:home.example.com to 203.0.113.7
+loaded plugin cloudflare_trace
+loaded plugin aws_route53
+managing aws_route53:home.example.com
+Manannan 0.5.0 started
+set aws_route53:home.example.com to 203.0.113.7
 ```
 
-With `log.format: json` each line is a JSON object with `time`, `level` and
-`message`.
+Each line also carries its time, level and the part of the node that wrote it
+(`manannan` for these). With `log.format: json` each line is a JSON object.
 
 Configuration errors stop startup with a message naming the offending setting:
 unknown keys, duplicate records, missing zones and incomplete credentials are
@@ -47,7 +83,7 @@ again. Each failure in a row doubles the wait, from one cadence up to 64. After
 8 failures in a row the record is parked, which the log says once:
 
 ```
-[ERROR] aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on SIGHUP
+aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on reload (SIGHUP)
 ```
 
 A parked record is still tried every 64 cadences, and at once when the
