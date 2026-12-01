@@ -82,8 +82,10 @@ class Recursor {
   };
   Keys keys_for(const Name& zone, Budget& budget, std::size_t depth);
   Security check_rrset(const std::vector<Record>& records, const std::vector<Record>& rrsigs, const Name& zone, Budget& budget, std::size_t depth);
+  // With `wildcard_labels`, the proof for a wildcard expansion: only that
+  // `name` does not exist, its next closer name (of that many labels and one) covered.
   Security check_denial(const Name& name, std::uint16_t type, std::uint16_t rcode, const std::vector<Record>& denial, const Name& zone, Budget& budget,
-                        std::size_t depth);
+                        std::size_t depth, std::uint8_t wildcard_labels = 0);
 
   struct Cached {
     std::vector<Record> records;  // an RRset, or a denial's SOA

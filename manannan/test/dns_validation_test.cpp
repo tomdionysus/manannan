@@ -67,6 +67,7 @@ struct Signed {
   Signer root, tld, leaf, named, other;
   std::map<std::string, std::shared_ptr<Catalog>> servers;
   bool tamper = false;
+  bool strip_proofs = false;
 
   Signed() {
     auto r = std::make_shared<Catalog>();
@@ -76,19 +77,21 @@ struct Signed {
                  record("test.", rr_type::ds, 3600, ds_rdata(dns_name("test."), tld.dnskey()))},
                 &root, Denial::nsec));
     auto t = std::make_shared<Catalog>();
-    t->add(zone("test.",
-                {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
-                 record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
-                 record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey())),
-                 record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
-                 // Its DS names one key; the zone signs with another.
-                 record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
-                 record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey()))},
-                &tld, Denial::nsec));
+    t->add(
+        zone("test.",
+             {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
+              record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
+              record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey())),
+              record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
+              // Its DS names one key; the zone signs with another.
+              record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
+              record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey())), record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
+             &tld, Denial::nsec));
     auto l = std::make_shared<Catalog>();
     l->add(zone("example.test.",
                 {record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
-                 record("www.example.test.", rr_type::a, 60, a_rdata(80)), record("alias.example.test.", rr_type::cname, 60, name_rdata("www.example.test."))},
+                 record("www.example.test.", rr_type::a, 60, a_rdata(80)), record("alias.example.test.", rr_type::cname, 60, name_rdata("www.example.test.")),
+                 record("*.wild.example.test.", rr_type::a, 60, a_rdata(91))},
                 &leaf, Denial::nsec3));
     l->add(zone("insecure.test.",
                 {record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("www.insecure.test.", rr_type::a, 60, a_rdata(81))},
@@ -108,6 +111,14 @@ struct Signed {
         if (parse_message(response, m) == ParseError::none) {
           for (auto& r : m.answers)
             if (r.type == rr_type::a && r.name == dns_name("www.example.test.")) r.rdata = a_rdata(66);
+          response = *write_message(m);
+        }
+      }
+      if (strip_proofs) {
+        // An answer stripped of the proof beside it: a wildcard expansion with no proof the name is absent.
+        Message m;
+        if (parse_message(response, m) == ParseError::none && !m.answers.empty()) {
+          std::erase_if(m.authorities, [](const Record& r) { return r.type == rr_type::nsec || r.type == rr_type::nsec3 || r.type == rr_type::rrsig; });
           response = *write_message(m);
         }
       }
@@ -171,6 +182,29 @@ TEST(DnsValidation, ProvesDenialsByNsec3Rfc5155Section8) {
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   EXPECT_TRUE(m.answers.empty());
   EXPECT_TRUE(m.header.ad);
+}
+
+TEST(DnsValidation, ProvesWildcardExpansionsRfc4035Section5_3_4) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  Recursor& recursor = *recursor_;
+  // Under NSEC3 (RFC 5155 8.8) and under NSEC: answered, secure, the proof given back with DO.
+  for (const auto& [name, octet] : {std::pair{"x.wild.example.test", 91}, std::pair{"x.wild.test", 90}}) {
+    const Message m = ask(recursor, name);
+    EXPECT_EQ(m.header.rcode, rcode::noerror) << name;
+    EXPECT_TRUE(m.header.ad) << name;
+    ASSERT_EQ(count(m.answers, rr_type::a), 1u) << name;
+    EXPECT_EQ(m.answers.front().rdata, a_rdata(static_cast<std::uint8_t>(octet))) << name;
+    EXPECT_GT(count(m.authorities, rr_type::nsec3) + count(m.authorities, rr_type::nsec), 0u) << name;
+  }
+  // The proof stripped away: a signature alone does not show the name is absent.
+  Signed t;
+  t.strip_proofs = true;
+  auto stripped = t.recursor();
+  EXPECT_EQ(ask(*stripped, "x.wild.example.test").header.rcode, rcode::servfail);
+  EXPECT_EQ(ask(*stripped, "x.wild.test").header.rcode, rcode::servfail);
+  // Names that are not expansions need no proof.
+  EXPECT_EQ(ask(*stripped, "www.example.test").header.rcode, rcode::noerror);
 }
 
 TEST(DnsValidation, AnswersAnInsecureDelegationPlainlyRfc4035Section5_2) {
