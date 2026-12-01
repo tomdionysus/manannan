@@ -34,3 +34,6 @@ written through the API (step 6); until then the tests write them.
   keys sealed per node, records expiring by Dagda register expiry, updates
   off the query path. Release build and suite 291 of 291. An interop check
   with nsupdate against a node is for the cluster gate (by hand).
+- Branch 3 on develop: views (view/<name> with networks; record sets tagged,
+  keyed @<view>), combined with internal sets. Release build and suite 293
+  of 293.
