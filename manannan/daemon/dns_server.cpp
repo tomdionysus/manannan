@@ -501,17 +501,25 @@ void DnsServer::start() {
   for (const auto& text : _shared->settings.listen) {
     const auto [host, wanted] = parse_listen(text);
     const auto address = asio::ip::make_address(host);
-    try {
-      std::uint16_t port = wanted;
-      for (std::size_t i = 0; i < sockets; ++i) {
-        udp_listeners.push_back(std::make_shared<UdpListener>(_io, _shared, udp::endpoint(address, port), sockets > 1));
-        port = udp_listeners.back()->local().port();
+    // A free port (0) is free for UDP; the same number for TCP is a separate
+    // port that may be taken, so a few tries are made before giving up.
+    for (int attempt = 0;; ++attempt) {
+      const std::size_t udp_before = udp_listeners.size();
+      try {
+        std::uint16_t port = wanted;
+        for (std::size_t i = 0; i < sockets; ++i) {
+          udp_listeners.push_back(std::make_shared<UdpListener>(_io, _shared, udp::endpoint(address, port), sockets > 1));
+          port = udp_listeners.back()->local().port();
+        }
+        tcp_acceptors.push_back(std::make_shared<TcpAcceptor>(_io, _shared, tcp::endpoint(address, port)));
+        bound.push_back({host, port, false});
+        bound.push_back({host, port, true});
+        break;
+      } catch (const boost::system::system_error& error) {
+        udp_listeners.resize(udp_before);
+        if (wanted == 0 && error.code() == boost::asio::error::address_in_use && attempt < 8) continue;
+        throw std::runtime_error("cannot listen for DNS on " + text + ": " + error.code().message());
       }
-      bound.push_back({host, port, false});
-      tcp_acceptors.push_back(std::make_shared<TcpAcceptor>(_io, _shared, tcp::endpoint(address, port)));
-      bound.push_back({host, port, true});
-    } catch (const boost::system::system_error& error) {
-      throw std::runtime_error("cannot listen for DNS on " + text + ": " + error.code().message());
     }
   }
   {
