@@ -140,6 +140,8 @@ source reached through one of them is refused.
 | Setting | Default | |
 | --- | --- | --- |
 | `endpoint` | `https://1.1.1.1/cdn-cgi/trace` | An `https://` URL answering `key=value` lines with one `ip=` |
+| `ipv6` | `false` | Also read the IPv6 address, for AAAA records |
+| `endpoint_ipv6` | `https://[2606:4700:4700::1111]/cdn-cgi/trace` | The same, reached over IPv6 |
 | `ca_file` | the system's roots | PEM file of the roots to trust instead |
 | `timeout_seconds` | `10` | |
 
@@ -159,6 +161,7 @@ is the weaker choice: prefer `cloudflare_trace`.
 | --- | --- | --- |
 | `records` | required | List of records, below |
 | `ttl` | `60` | Default TTL in seconds |
+| `families` | `[ipv4]` | Record types kept by default: `ipv4` (A), `ipv6` (AAAA), or both |
 | `credentials` | `AWS_*` environment | `access_key_id`, `secret_access_key`, `session_token` |
 | `timeout_seconds` | `10` | |
 | `endpoint` | `route53.amazonaws.com` | Host name, optionally with a port and an `http://` or `https://` scheme (default `https`) |
@@ -171,4 +174,5 @@ Each record:
 | `name` | required | Record name; case and trailing dot are ignored |
 | `hosted_zone_id` | required | With or without the `/hostedzone/` prefix |
 | `ttl` | plugin `ttl` | |
+| `families` | plugin `families` | `ipv4`, `ipv6` or both: keep an AAAA record from the source's IPv6 address |
 | `credentials` | plugin credentials | Complete replacement, no environment fallback |

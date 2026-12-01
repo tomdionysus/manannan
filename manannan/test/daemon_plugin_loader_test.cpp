@@ -96,9 +96,10 @@ TEST(PluginLoader, SkipsFilesThatAreNotPluginsOfThisAbi) {
   write_file(work / "garbage.so", "not a library");
   write_file(work / "notes.txt", "");
   std::filesystem::create_directory(work / "directory.so");
-  loader.scan({work, test_plugin_dir / "no_entrypoint", test_plugin_dir / "null_descriptor", test_plugin_dir / "wrong_abi", test_plugin_dir / "no_create"});
+  loader.scan({work, test_plugin_dir / "no_entrypoint", test_plugin_dir / "null_descriptor", test_plugin_dir / "wrong_abi", test_plugin_dir / "no_create",
+               test_plugin_dir / "settings_missing", test_plugin_dir / "unknown_kind"});
   EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "cannot inspect " + (work / "garbage.so").string()));
-  EXPECT_EQ(logger->at(manannan::loggers::WARN).size(), 4u);  // garbage.so and three invalid descriptors
+  EXPECT_EQ(logger->at(manannan::loggers::WARN).size(), 6u);  // garbage.so and five invalid descriptors
   EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "invalid plugin: "));
   for (const auto type : {PluginType::source, PluginType::registry})
     EXPECT_TRUE(contains(creation_error(loader, type, "broken", registry_document), "not found"));
@@ -144,4 +145,39 @@ TEST(PluginLoader, ReportsALibraryRemovedAfterTheScan) {
   std::filesystem::remove(work / "manannan_test_registry.so");
   EXPECT_TRUE(contains(creation_error(loader, PluginType::registry, "test_registry", registry_document), "cannot load plugin test_registry: "));
 }
+TEST(PluginLoader, LoadsTheAbi3Kinds) {
+  PluginLoader loader(std::make_shared<RecordingLogger>());
+  loader.scan({good});
+  auto registrar = loader.create(PluginType::registrar, "test_registrar", YAML::Load("registrar:\n  test_registrar: {}\n"));
+  auto& domains = static_cast<manannan::RegistrarPlugin&>(registrar.instance());
+  EXPECT_EQ(domains.domains(), (std::vector<std::string>{"example.com"}));
+  EXPECT_TRUE(domains.sets_ds());
+  const manannan::Delegation delegation{{"ns1.example.net"}, {{"ns1.example.com", {"192.0.2.1", "2001:db8::1"}}}, {{60485, 15, 2, "d4b7"}}};
+  domains.set_delegation("example.com", delegation);
+  EXPECT_EQ(domains.get_delegation("example.com"), delegation);
+
+  auto authentication = loader.create(PluginType::authentication, "test_authentication", YAML::Load("authentication:\n  test_authentication: {}\n"));
+  auto& sign_in = static_cast<manannan::AuthenticationPlugin&>(authentication.instance());
+  const auto started = sign_in.start_sign_in("/dashboard");
+  EXPECT_EQ(started.redirect_url, "https://sign-in.example/?r=/dashboard");
+  const manannan::Identity editor{"user-1", "User One", {{manannan::Role::editor, {"example.com"}}}};
+  EXPECT_EQ(sign_in.finish_sign_in({{"code", "c"}}, started.state), editor);
+  EXPECT_THROW((void)sign_in.finish_sign_in({}, started.state), std::runtime_error);
+  EXPECT_EQ(sign_in.verify_bearer("token-1").grants.front().role, manannan::Role::administrator);
+}
+
+TEST(PluginLoader, ExposesAPluginsSettingsSchema) {
+  PluginLoader loader(std::make_shared<RecordingLogger>());
+  loader.scan({good});
+  auto source = loader.create(PluginType::source, "test_source", YAML::Load("source:\n  test_source: {value: x}\n"));
+  const auto& descriptor = source.descriptor();
+  ASSERT_EQ(descriptor.setting_count, 2u);
+  EXPECT_STREQ(descriptor.settings[0].key, "value");
+  EXPECT_TRUE(descriptor.settings[0].required);
+  EXPECT_EQ(descriptor.settings[1].kind, manannan::SettingKind::number);
+  EXPECT_STREQ(descriptor.settings[1].default_value, "10");
+  auto registry = loader.create(PluginType::registry, "test_registry", registry_document);
+  EXPECT_EQ(registry.descriptor().setting_count, 0u);  // a plugin may describe none
+}
+
 }  // namespace

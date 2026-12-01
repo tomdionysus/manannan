@@ -66,7 +66,7 @@ inline Certificate make_certificate(EVP_PKEY* key, const std::string& name, X509
   X509V3_set_ctx(&context, issuer != nullptr ? issuer : x, x, nullptr, nullptr, 0);
   const std::vector<std::pair<int, const char*>> extensions =
       ca ? std::vector<std::pair<int, const char*>>{{NID_basic_constraints, "critical,CA:TRUE"}, {NID_key_usage, "critical,keyCertSign,cRLSign"}}
-         : std::vector<std::pair<int, const char*>>{{NID_basic_constraints, "critical,CA:FALSE"}, {NID_subject_alt_name, "IP:127.0.0.1"}};
+         : std::vector<std::pair<int, const char*>>{{NID_basic_constraints, "critical,CA:FALSE"}, {NID_subject_alt_name, "IP:127.0.0.1,IP:::1"}};
   for (const auto& [nid, value] : extensions) {
     X509_EXTENSION* extension = X509V3_EXT_conf_nid(nullptr, &context, nid, value);
     X509_add_ext(x, extension, -1);
@@ -116,24 +116,35 @@ struct TestChain {
 // connection and nothing else.
 class TlsServer {
  public:
-  TlsServer(const TestChain& chain, int status, std::string body) : _status(status), _body(std::move(body)) {
+  TlsServer(const TestChain& chain, int status, std::string body, bool ipv6 = false) : _status(status), _body(std::move(body)), _ipv6(ipv6) {
     std::signal(SIGPIPE, SIG_IGN);  // a client that refuses mid-answer closes the socket under SSL_write
     _context = SSL_CTX_new(TLS_server_method());
     SSL_CTX_set_min_proto_version(_context, TLS1_2_VERSION);
     if (SSL_CTX_use_certificate(_context, chain.leaf.get()) != 1 || SSL_CTX_use_PrivateKey(_context, chain.leaf_key.get()) != 1)
       throw std::runtime_error("test TLS server set-up failed");
     if (chain.intermediate) SSL_CTX_add1_chain_cert(_context, chain.intermediate.get());
-    _listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    _listener = ::socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
     const int yes = 1;
     ::setsockopt(_listener, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (::bind(_listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0 || ::listen(_listener, 16) < 0)
-      throw std::runtime_error("bind or listen failed");
-    socklen_t size = sizeof(address);
-    ::getsockname(_listener, reinterpret_cast<sockaddr*>(&address), &size);
-    _port = ntohs(address.sin_port);
+    if (ipv6) {
+      sockaddr_in6 address{};
+      address.sin6_family = AF_INET6;
+      address.sin6_addr = in6addr_loopback;
+      if (::bind(_listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0 || ::listen(_listener, 16) < 0)
+        throw std::runtime_error("bind or listen failed on ::1");
+      socklen_t size = sizeof(address);
+      ::getsockname(_listener, reinterpret_cast<sockaddr*>(&address), &size);
+      _port = ntohs(address.sin6_port);
+    } else {
+      sockaddr_in address{};
+      address.sin_family = AF_INET;
+      address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      if (::bind(_listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0 || ::listen(_listener, 16) < 0)
+        throw std::runtime_error("bind or listen failed");
+      socklen_t size = sizeof(address);
+      ::getsockname(_listener, reinterpret_cast<sockaddr*>(&address), &size);
+      _port = ntohs(address.sin_port);
+    }
     if (::pipe(_wake) < 0) throw std::runtime_error("pipe failed");
     _thread = std::thread([this] { serve(); });
   }
@@ -151,7 +162,9 @@ class TlsServer {
   TlsServer(const TlsServer&) = delete;
   TlsServer& operator=(const TlsServer&) = delete;
 
-  std::string url(const std::string& path = "/cdn-cgi/trace") const { return "https://127.0.0.1:" + std::to_string(_port) + path; }
+  std::string url(const std::string& path = "/cdn-cgi/trace") const {
+    return std::string(_ipv6 ? "https://[::1]:" : "https://127.0.0.1:") + std::to_string(_port) + path;
+  }
 
  private:
   void serve() {
@@ -188,6 +201,7 @@ class TlsServer {
 
   int _status;
   std::string _body;
+  bool _ipv6;
   SSL_CTX* _context = nullptr;
   int _listener = -1;
   int _wake[2] = {-1, -1};

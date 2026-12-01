@@ -67,7 +67,13 @@ manannan::Plugin* create(const YAML::Node& config, std::shared_ptr<manannan::log
   return new AmazonCheckIp(config, std::move(logger));
 }
 void destroy(manannan::Plugin* plugin) { delete plugin; }
+const manannan::SettingSchema settings[] = {
+    {"endpoint", manannan::SettingKind::text, "URL answering with the bare IPv4 address (its service serves only RSA certificates)", false,
+     "https://checkip.amazonaws.com/"},
+    {"timeout_seconds", manannan::SettingKind::number, "seconds to wait for an answer", false, "10"},
+};
 const manannan::PluginDescriptor descriptor{
-    manannan::plugin_abi_version, manannan::PluginType::source, "amazon_check_ip", "source.amazon_check_ip", create, destroy};
+    manannan::plugin_abi_version,          manannan::PluginType::source, "amazon_check_ip", "source.amazon_check_ip", create, destroy, settings,
+    sizeof(settings) / sizeof(settings[0])};
 }  // namespace
 extern "C" __attribute__((visibility("default"))) const manannan::PluginDescriptor* manannan_plugin_descriptor() { return &descriptor; }
