@@ -18,7 +18,8 @@ DNS server) is on develop (dd7d8f5, 151a587, d50bd13: listeners, cookies
 and rate limiting; zones in Dagda with the repair; node-bound records and
 internal record sets), all but slots, which wait for Dannan 0.13.0's
 placement; its record and the owner's answers are in
-TODO/2026-12-01-dns-server.md. Next is step 3, DNSSEC. **The
+TODO/2026-12-01-dns-server.md. Step 3, DNSSEC, is in progress:
+TODO/2026-12-01-dnssec.md. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
@@ -169,11 +170,16 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 28. 2026-12-01: DNS serving is off until configured: a node listens only
     on the addresses in dns.listen, empty by default, so an upgrade changes
     nothing on the network (in place of spec 5.1's every public node).
+29. 2026-12-01: FROST's Edwards25519 group operations come from libsodium
+    (libsodium-dev), not hand-written code: a dependency taken on purpose,
+    recorded in the README and docs/licensing.md.
 
 ## Waiting on the owner
 
 1. Dagda 0.5.0 for x86-64: only the arm64 packages are published, so
-   develop's x86-64 deb job cannot install libdagda-dev 0.5.0.
+   develop's x86-64 deb job cannot install libdagda-dev 0.5.0. Asked of the
+   Dagda session (2026-12-01, the owner's choice), to be staged in
+   incoming/ for the owner to publish.
 2. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
