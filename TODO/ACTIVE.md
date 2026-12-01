@@ -14,8 +14,11 @@ the query engine, zone files and the DNSSEC core (manannan/dns).
 Step 1 (on the stack) is on develop (1cc6a31, branches 2 to 5 squashed
 after the owner published Dannan 0.12.4 and Dagda 0.5.0); TSan passed over
 it (with step 2's first branch, 247 of 247). Step 2 (the
-DNS server) is in progress: its branches and the owner's answers in
-TODO/2026-12-01-dns-server.md. **The
+DNS server) is on develop (bc06c04, a8e487a, cdbd3f9: listeners, cookies
+and rate limiting; zones in Dagda with the repair; node-bound records and
+internal record sets), all but slots, which wait for Dannan 0.13.0's
+placement; its record and the owner's answers are in
+TODO/2026-12-01-dns-server.md. Next is step 3, DNSSEC. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
