@@ -163,7 +163,9 @@ limited. See [running.md](running.md).
 | `forwarders` | none | The resolvers names outside the cluster's zones are forwarded to, `ADDRESS:PORT` |
 
 With no `listen` there is no resolver. It answers the cluster's zones
-itself and forwards every other name, caching answers by their TTL.
+itself, and every other name by forwarding to `forwarders`, or, with none
+named, by recursion from the root servers; either way answers are cached
+by their TTL.
 
 ### `source.cloudflare_trace`
 
