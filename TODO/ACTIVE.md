@@ -11,16 +11,11 @@ the build order, section 15 the owner's answers). On develop already, ahead
 of the order because they need nothing from the stack: the DNS wire format,
 the query engine, zone files and the DNSSEC core (manannan/dns).
 
-Step 1 (on the stack) is unblocked: Dagda 0.5.0 was tagged on 2026-11-29
-(0.5.1 fixes are in progress there), and the pins are Dannan 0.12.4 and
-Dagda 0.5.0. Branch 1 (plugin ABI 3) is on develop; branch 2
-(feature/on-dannan) and branches 3 to 5 (feature/upstream-in-dagda,
-feature/migrate-0.4, feature/packages, each stacked on the one before) are
-written and gated, and land on develop together once the owner publishes
-Dagda 0.5.0 and Dannan 0.12.4 (develop's deb job installs them from the apt
-repo). Step 1 is then done; next is step 2 of the spec's section 13 (the
-DNS server: listeners, zones in Dagda with the merge and repair rule,
-node-bound records). **The
+Step 1 (on the stack) is on develop (1cc6a31, branches 2 to 5 squashed
+after the owner published Dannan 0.12.4 and Dagda 0.5.0); its TSan run for
+the packaged credential is still to come on the clang 19 Pi. Step 2 (the
+DNS server) is in progress: its branches and the owner's answers in
+TODO/2026-12-01-dns-server.md. **The
 0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
 core, the DNS client and the four smaller asks) and Dagda's lease-bound
 secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
@@ -152,11 +147,17 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     `migrate --into-cluster` command; after the import the configuration's
     registries only lend their secrets, which the log says. This replaces
     the spec's section 12 wording.
+27. 2026-12-01: zones enter the store only through the API (step 6). Step
+    2 serves zones its tests write; no zone-file import or command before
+    the API.
+28. 2026-12-01: DNS serving is off until configured: a node listens only
+    on the addresses in dns.listen, empty by default, so an upgrade changes
+    nothing on the network (in place of spec 5.1's every public node).
 
 ## Waiting on the owner
 
-1. Publishing Dagda 0.5.0 (staged in incoming/dagda/0.5.0) and Dannan
-   0.12.4, after which step 1's branches land on develop.
+1. Dagda 0.5.0 for x86-64: only the arm64 packages are published, so
+   develop's x86-64 deb job cannot install libdagda-dev 0.5.0.
 2. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
