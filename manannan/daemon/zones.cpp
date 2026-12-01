@@ -519,6 +519,63 @@ Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   return build_snapshot(list(""), bindings, keys);
 }
 
+dns::RecordSets Zones::record_sets(const std::string& origin) {
+  const std::string zone = key_name(origin);
+  const auto name = dns::Name::from_text(zone);
+  dns::RecordSets sets;
+  const std::string prefix = set_prefix + zone + "/";
+  for (const auto& stored : list(prefix)) {
+    const std::string rest = stored.key.substr(prefix.size());
+    const auto slash = rest.rfind('/');
+    if (slash == std::string::npos) continue;
+    try {
+      const RecordSet set = decode_record_set(rest.substr(0, slash), rest.substr(slash + 1), stored.value);
+      if (!set.nodes.empty() || set.service || set.records.empty()) continue;
+      const auto records = set_records(*name, set);
+      dns::RRset rrset{records.front().name, records.front().type, dns::rr_class::in, set.ttl, {}};
+      for (const auto& r : records) rrset.rdatas.push_back(r.rdata);
+      sets[{records.front().name.lowered().to_text(), records.front().type}] = std::move(rrset);
+    } catch (const std::exception&) {
+      // One that cannot be read is not there for an update; the repair says so when the catalog is built.
+    }
+  }
+  return sets;
+}
+
+void Zones::apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns) {
+  const std::string zone = key_name(origin);
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& change : changes) {
+    const std::string owner = key_name(change.owner.to_text());
+    const std::string type = dns::type_to_text(change.type);
+    if (!change.set) {
+      ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
+      continue;
+    }
+    RecordSet set{owner, type, change.set->ttl, {}};
+    for (const auto& rdata : change.set->rdatas) {
+      // The RDATA in presentation form: the zone-file line after its owner, TTL, class and type.
+      const std::string line = dns::to_zone_text(dns::Record{change.owner, change.type, dns::rr_class::in, change.set->ttl, rdata});
+      std::size_t at = 0;
+      for (int field = 0; field < 4 && at != std::string::npos; ++field) at = line.find_first_not_of(" \t", line.find_first_of(" \t", at));
+      set.records.push_back(at == std::string::npos ? std::string() : line.substr(at));
+    }
+    ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(encode_record_set(set)), {}, expires_ns));
+  }
+  if (!ops.empty()) commit_with_zone(zone, std::move(ops), "an update's changes");
+}
+
+std::map<std::string, std::string> Zones::values(const std::string& prefix) {
+  std::map<std::string, std::string> found;
+  for (const auto& stored : list(prefix)) found[stored.key] = stored.value;
+  return found;
+}
+
+void Zones::put_value(const std::string& key, const std::string& value) {
+  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
+}
+
 std::optional<std::string> Zones::rollover(const std::string& node) {
   const auto held = _store.registers().get(_space, "rollover/" + node, _deadline);
   if (!held.finished) throw std::runtime_error("cannot read this node's rollover: " + held.why);

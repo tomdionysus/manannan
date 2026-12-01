@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -73,6 +74,15 @@ class DnsServer {
   ~DnsServer();
   DnsServer(const DnsServer&) = delete;
   DnsServer& operator=(const DnsServer&) = delete;
+
+  // What takes a dynamic update (opcode 5): the message and the client's
+  // address (4 or 16 octets), and a reply to call once, from any thread,
+  // with the response (empty: none). It must not wait on the io thread it
+  // is called from. Without one, an update is answered NOTIMP.
+  using UpdateHandler =
+      std::function<void(std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, std::function<void(std::vector<std::uint8_t>)> reply)>;
+  // Before start().
+  void on_update(UpdateHandler handler);
 
   // Binds every address and starts answering from an empty catalog (REFUSED
   // to every query). Throws std::runtime_error naming an address it cannot

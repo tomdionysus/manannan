@@ -130,6 +130,16 @@ nodes' health: ready and degraded nodes are in, draining and not-ready ones
 out, and the not-ready answer only when nothing healthy is left. Nothing
 appears unless a zone holds such a record set.
 
+## Self-registration
+
+A zone, or a subtree of it, can be opened to signed dynamic updates
+(RFC 2136 with TSIG, HMAC-SHA256 only) by a key the cluster holds, its
+secret sealed to each node so that any node takes an update. An update must
+be signed by a key for its zone and may change only names in the key's
+subtree; what it writes lives for the key's lifetime and is gone unless the
+client renews it, so a registrant that dies leaves nothing behind. Updates
+are answered off the query path, at most 64 waiting.
+
 ## DNSSEC
 
 A zone whose settings ask for DNSSEC is signed with Ed25519 by each node

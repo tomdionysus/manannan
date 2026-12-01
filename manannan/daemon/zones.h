@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "manannan/dns/dnssec.h"
+#include "manannan/dns/update.h"
 #include "manannan/dns/zone.h"
 
 namespace manannan::daemon {
@@ -201,6 +202,15 @@ class Zones {
   // the next pre-published, and one retiring) for every zone's DNSKEY set,
   // replacing those it published before.
   void publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys);
+  // A zone's record sets that hold records of their own (not those bound
+  // to nodes or a service), as an update reads them.
+  dns::RecordSets record_sets(const std::string& origin);
+  // An update's changes written: each record set put to expire at
+  // `expires_ns` (wall nanoseconds), or removed.
+  void apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
+  // Every register under `prefix`, key to value; and one written.
+  std::map<std::string, std::string> values(const std::string& prefix);
+  void put_value(const std::string& key, const std::string& value);
   // A node's rollover state as it last saved it, and saving it.
   std::optional<std::string> rollover(const std::string& node);
   void save_rollover(const std::string& node, const std::string& state);

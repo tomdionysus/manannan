@@ -91,8 +91,12 @@ struct Views {
   std::shared_ptr<const dns::Catalog> inside;
 };
 
+// Whether a message is a dynamic update (RFC 2136 2.2: opcode 5).
+bool is_update(std::span<const std::uint8_t> message) { return message.size() >= dns::header_octets && ((message[2] >> 3) & 0x0f) == 5; }
+
 struct DnsServer::Shared {
   DnsServerSettings settings;
+  DnsServer::UpdateHandler update;
   std::vector<Network> internal_networks;
   dns::CookieSecret secret{};
   std::unique_ptr<dns::RateLimiter> limiter;
@@ -242,6 +246,20 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
 
   void answer(std::size_t size) {
     const Octets client(_from.address());
+    // An update goes to its handler, off the query path; the reply comes back to this socket's strand.
+    if (_shared->update && is_update(std::span(_buffer.data(), size))) {
+      if (_shared->limiter->decide(client.span(), steady_seconds()) != dns::RateVerdict::answer) return;
+      _shared->update(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
+                      std::vector<std::uint8_t>(client.span().begin(), client.span().end()),
+                      [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
+                        asio::post(self->_socket.get_executor(), [self, to, response = std::move(response)] {
+                          if (response.empty() || !self->_socket.is_open()) return;
+                          error_code ignored;
+                          self->_socket.send_to(asio::buffer(response), to, 0, ignored);
+                        });
+                      });
+      return;
+    }
     const dns::Cookies cookies{_shared->secret, unix_seconds()};
     auto reply = dns::answer(_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
                              dns::Client{client.span(), &cookies}, _shared->settings.engine);
@@ -335,14 +353,31 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
 
   void reply() {
     const Octets client(_client);
+    // An update goes to its handler; this connection waits for the reply, under its timeout.
+    if (_shared->update && is_update(_query)) {
+      arm();
+      _shared->update(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()),
+                      [self = shared_from_this()](std::vector<std::uint8_t> response) {
+                        asio::post(self->_socket.get_executor(), [self, response = std::move(response)] {
+                          if (response.empty()) return self->shut();
+                          self->send(response);
+                        });
+                      });
+      return;
+    }
     const dns::Cookies cookies{_shared->secret, unix_seconds()};
     auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
                               _shared->settings.engine);
     if (answer.octets.empty()) return shut();
+    send(answer.octets);
+  }
+
+  void send(const std::vector<std::uint8_t>& octets) {
+    if (!_socket.is_open()) return;
     _reply.clear();
-    _reply.push_back(static_cast<std::uint8_t>(answer.octets.size() >> 8));
-    _reply.push_back(static_cast<std::uint8_t>(answer.octets.size()));
-    _reply.insert(_reply.end(), answer.octets.begin(), answer.octets.end());
+    _reply.push_back(static_cast<std::uint8_t>(octets.size() >> 8));
+    _reply.push_back(static_cast<std::uint8_t>(octets.size()));
+    _reply.insert(_reply.end(), octets.begin(), octets.end());
     arm();
     asio::async_write(_socket, asio::buffer(_reply), [self = shared_from_this()](const error_code& error, std::size_t) {
       if (error) return self->shut();
@@ -492,6 +527,8 @@ DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings) : _io(io)
 }
 
 DnsServer::~DnsServer() { stop(); }
+
+void DnsServer::on_update(UpdateHandler handler) { _shared->update = std::move(handler); }
 
 void DnsServer::start() {
   std::vector<std::shared_ptr<UdpListener>> udp_listeners;

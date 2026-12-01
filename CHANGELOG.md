@@ -51,6 +51,10 @@ Newest first.
 - Service record sets: an A, AAAA or SRV record set can answer with the
   nodes whose roster advert marks them as offering a service, following
   their health, each SRV member under its own host name.
+- Signed dynamic update (RFC 2136 with TSIG, HMAC-SHA256): a key per zone
+  or subtree, its secret sealed to each node; what an update writes expires
+  after the key's lifetime unless renewed. Updates are taken off the query
+  path, queued and bounded.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.
