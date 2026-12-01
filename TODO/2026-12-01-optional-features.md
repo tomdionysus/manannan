@@ -37,3 +37,7 @@ written through the API (step 6); until then the tests write them.
 - Branch 3 on develop: views (view/<name> with networks; record sets tagged,
   keyed @<view>), combined with internal sets. Release build and suite 293
   of 293.
+- Branch 4, first part, on develop: the internal resolver forwarding, with
+  a bounded TTL cache, TCP after a truncated UDP answer, SERVFAIL when no
+  resolver answers. Release build and suite 295 of 295. Left: full
+  recursion from the roots, and DNSSEC validation of what it resolves.
