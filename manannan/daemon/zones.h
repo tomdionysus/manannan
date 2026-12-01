@@ -88,6 +88,18 @@ std::vector<std::uint8_t> key_signing_dnskey(const dns::Ed25519Key& key);
 // no records, and answers with the addresses its nodes last observed. An
 // internal record set is answered only to the networks the node names
 // internal, and is absent to everyone else (spec 8.4).
+// A service record set's members (spec 8.4): the nodes whose roster record
+// carries `advert`, following their health advert unless told not to.
+struct ServiceBinding {
+  std::string advert;
+  bool follow_health = true;
+  std::uint16_t port = 0;  // SRV's port; 0: the advert's value, a decimal port
+  std::uint16_t priority = 0;
+  std::uint16_t weight = 0;
+
+  bool operator==(const ServiceBinding&) const = default;
+};
+
 struct RecordSet {
   std::string owner;
   std::string type;  // "A", "MX", "TYPE65280"
@@ -95,6 +107,10 @@ struct RecordSet {
   std::vector<std::string> records;
   std::vector<std::string> nodes{};  // node ids, 32 lowercase hex digits
   bool internal = false;
+  // An A, AAAA or SRV record set of the nodes offering a service. SRV names
+  // each member by its own host name, <first 12 hex digits of its id>.<owner>,
+  // whose A and AAAA the zone carries beside it.
+  std::optional<ServiceBinding> service{};
 
   bool operator==(const RecordSet&) const = default;
 };
@@ -106,6 +122,10 @@ struct NodeView {
   std::int64_t observed_ns = 0;  // when it observed them, wall nanoseconds
   bool active = false;           // heard of lately, as Dannan's roster says
   bool public_path = false;      // reachable from outside, as Dannan's reachability says
+  // Its roster adverts, as text, and its health as Dannan's health advert
+  // says: 0 ready, 1 degraded, 2 draining, 3 not ready.
+  std::map<std::string, std::string> adverts{};
+  std::uint8_t health = 0;
 };
 
 // The nodes, by id, and the moment the build is made for.

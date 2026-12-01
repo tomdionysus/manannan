@@ -48,6 +48,9 @@ Newest first.
   fewer than three), no node ever holds it, and it is re-shared when the
   nodes change, its public key kept. A node serves a signed zone only once
   its own key is in the DNSKEY set the threshold key signed.
+- Service record sets: an A, AAAA or SRV record set can answer with the
+  nodes whose roster advert marks them as offering a service, following
+  their health, each SRV member under its own host name.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

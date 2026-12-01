@@ -349,6 +349,66 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   EXPECT_TRUE(snapshot.origins.empty());
 }
 
+TEST(Zones, AnswersAServiceWithTheNodesOfferingItSpecSection8_4) {
+  using manannan::daemon::ServiceBinding;
+  const std::string one(32, '1');
+  const std::string two(32, '2');
+  const std::string three(32, '3');
+  manannan::daemon::Bindings bindings;
+  bindings.nodes[one] = {"192.0.2.1", "2001:db8::1", 0, true, true, {{"sip", "5060"}}, 0};
+  bindings.nodes[two] = {"192.0.2.2", "", 0, true, true, {{"sip", "5070"}}, 1};
+  bindings.nodes[three] = {"192.0.2.3", "", 0, true, true, {{"sip", "5080"}}, 2};  // draining
+  RecordSet hosts{"sip.example.com.", "A", 60, {}};
+  hosts.service = ServiceBinding{"sip"};
+  RecordSet srv{"_sip._udp.example.com.", "SRV", 60, {}};
+  srv.service = ServiceBinding{"sip", true, 0, 10, 5};
+  EXPECT_EQ(decode_record_set(srv.owner, srv.type, encode_record_set(srv)), srv);
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", hosts, stamp_at(2)),
+                                              set_register("example.com.", srv, stamp_at(3))};
+
+  // The ready and the degraded, never the draining.
+  Snapshot snapshot = build_snapshot(registers, bindings);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 2u);
+  Message m = ask(snapshot, "_sip._udp.example.com.", rr_type::srv);
+  ASSERT_EQ(m.answers.size(), 2u);
+  // Each member by its own host name, with its port from its advert, and that name's addresses.
+  const std::string host_one = one.substr(0, 12) + "._sip._udp.example.com.";
+  EXPECT_EQ(ask(snapshot, host_one, rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, host_one, rr_type::aaaa).answers.size(), 1u);
+  EXPECT_EQ(m.answers.front().rdata[5], 5060 & 0xff);
+
+  // When nothing is healthy, the not-ready answer; the draining still not.
+  bindings.nodes[one].health = 3;
+  bindings.nodes[two].health = 2;
+  snapshot = build_snapshot(registers, bindings);
+  ASSERT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 1}));
+  // Not following health, every node carrying the advert.
+  RecordSet everyone = hosts;
+  everyone.service->follow_health = false;
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", everyone, stamp_at(2))}, bindings);
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 3u);
+  // With no node offering it, the set is dropped and said.
+  snapshot = build_snapshot(registers, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "sip.example.com./A dropped: no node offers the service"));
+  // Shapes refused: a service of another type, or with records of its own.
+  RecordSet txt{"t.example.com.", "TXT", 60, {}};
+  txt.service = ServiceBinding{"sip"};
+  RecordSet own = hosts;
+  own.records = {"192.0.2.9"};
+  RecordSet unnamed = hosts;
+  unnamed.service->advert.clear();
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)),
+                             set_register("example.com.", txt, stamp_at(2)),
+                             {"rrset/example.com./own.example.com./A", encode_record_set(own), stamp_at(3), std::string(32, 'a')},
+                             {"rrset/example.com./unnamed.example.com./A", encode_record_set(unnamed), stamp_at(4), std::string(32, 'a')}},
+                            bindings);
+  EXPECT_TRUE(mentions(snapshot.repairs, "only an A, AAAA or SRV record set can be a service's"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a service's record set holds no records or nodes of its own"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a service names the advert that marks its members"));
+}
+
 TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
   RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
   inside.internal = true;
@@ -400,6 +460,10 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "NOTATYPE", 60, {"x"}}), std::invalid_argument);
   // A set bound to nodes holds no records; only A and AAAA can be bound.
   on_a.put_record_set("example.com", {"ns.example.com", "AAAA", 60, {}, {std::string(32, 'c')}, true});
+  // A service's record set holds nothing of its own; an SRV one is checked with a stand-in.
+  RecordSet service{"_sip._udp.example.com", "SRV", 60, {}};
+  service.service = manannan::daemon::ServiceBinding{"sip"};
+  on_a.put_record_set("example.com", service);
   EXPECT_THROW(on_a.put_record_set("example.com", {"example.com", "MX", 60, {}, {std::string(32, 'c')}}), std::invalid_argument);
 
   // b serves it from its own replica once the write arrives.

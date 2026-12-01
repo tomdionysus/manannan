@@ -121,6 +121,15 @@ rather than nothing. The answers follow each change within a minute.
 A record set may be internal: it is answered only to queries from the
 networks in `dns.internal_networks`, and is absent to everyone else.
 
+A record set may answer for a service instead: it names the roster advert
+that marks the nodes offering it. A and AAAA answer with those nodes'
+addresses; SRV with each one's port (fixed, or its advert's value) and its
+own host name, the first twelve hex digits of its id under the record
+set's name, whose addresses the zone carries too. Membership follows the
+nodes' health: ready and degraded nodes are in, draining and not-ready ones
+out, and the not-ready answer only when nothing healthy is left. Nothing
+appears unless a zone holds such a record set.
+
 ## DNSSEC
 
 A zone whose settings ask for DNSSEC is signed with Ed25519 by each node
