@@ -515,6 +515,8 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   EXPECT_TRUE(contains(output, "the store is open")) << output;
   // Its zone-signing key, derived from its custody, is published for the zones' DNSKEY sets.
   EXPECT_TRUE(contains(output, "this node's zone-signing key is published, key tag ")) << output;
+  // A cluster of one makes its threshold key-signing key alone: one of one.
+  EXPECT_TRUE(contains(output, "key-signing key: ceremony 1 opened: 1 of 1, a new key")) << output;
   // The store holds no zone yet: every query REFUSED.
   EXPECT_EQ(rcode, 5) << output;
 }

@@ -69,8 +69,11 @@ struct ZoneSettings {
 // set is every node's published zone-signing key and the key-signing key's.
 struct SigningKeys {
   std::shared_ptr<const dns::Ed25519Key> zone_signing;
-  std::shared_ptr<const dns::Ed25519Key> key_signing;
+  std::shared_ptr<const dns::Ed25519Key> key_signing;  // a whole key held here, or none
   dns::SignatureWindow window;
+  // The DNSKEY sets the threshold key has signed, by zone origin: each set
+  // and its RRSIG RDATA, served as they are.
+  std::map<std::string, std::pair<std::vector<std::vector<std::uint8_t>>, std::vector<std::uint8_t>>> signed_sets{};
 };
 
 // The DNSKEY RDATA a node's zone-signing key publishes, and the
@@ -134,6 +137,9 @@ struct Snapshot {
   std::shared_ptr<const dns::Catalog> internal;  // with them
   std::vector<std::string> origins;              // the zones served, in order
   std::vector<std::string> repairs;
+  // Each zone that asks for DNSSEC, and every published zone-signing key:
+  // the DNSKEY set the key-signing key is to sign.
+  std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;
 };
 
 // Builds the catalogs from the space's registers, in any order: the same

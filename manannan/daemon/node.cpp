@@ -7,6 +7,7 @@
 #include "manannan/daemon/node.h"
 
 #include <dagda/domain/storage_key.h>
+#include <dagda/lease/keeper.h>
 #include <dagda/node.h>
 #include <dannan/config/config.h>
 #include <dannan/context.h>
@@ -28,6 +29,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -39,6 +41,7 @@
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/service.h"
+#include "manannan/daemon/threshold.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/loggers/logger_dannan.h"
@@ -229,6 +232,7 @@ class Serving {
     if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
     if (_upstream) _upstream->unwatch_nodes();
     if (_zones) _zones->unwatch();
+    if (_threshold) _threshold->unwatch();
     _zone_reload->stop();
     if (_zone_thread.joinable()) _zone_thread.join();
     _zones.reset();
@@ -286,6 +290,11 @@ class Serving {
       const auto dnskey = zone_signing_dnskey(*_zone_signing);
       _zones->publish_key(_node_id, dnskey);
       _program.logger("manannan").info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(dnskey)));
+      // Its sealing key, for its share of the threshold key-signing key.
+      const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
+      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
+      _threshold->open();
+      _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
     _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
@@ -322,30 +331,62 @@ class Serving {
     return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(secret.reveal().first(32)));
   }
 
-  // What this node signs with now. The key-signing key is the threshold
-  // key's to be (spec 6); until then only a cluster of one holds one, its
-  // own whole key (t = n = 1), and a larger cluster serves its zones
-  // unsigned. Signatures run from an hour before the hour to fourteen days
-  // after it, so builds within the hour sign alike, and each rebuild (at
-  // least each minute) keeps them far from expiry.
+  // A signature window from an hour before the hour to `days` after it, so
+  // builds within the hour sign alike.
+  static dns::SignatureWindow window_of(std::int64_t days) {
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto hour = now - now % 3600;
+    return {static_cast<std::uint32_t>(hour - 3600), static_cast<std::uint32_t>(hour + days * 24 * 3600)};
+  }
+
+  // What this node signs with now: its zone-signing key (fourteen-day
+  // signatures, renewed by each rebuild), and the DNSKEY sets the threshold
+  // key-signing key has signed (spec 6). No node holds that key.
   SigningKeys signing_keys() {
     SigningKeys keys;
     if (!_zone_signing) return keys;
     keys.zone_signing = _zone_signing;
-    if (_program.context().nodes().roster().size() <= 1) {
-      if (!_key_signing) _key_signing = derived_key("manannan/key-signing/0");
-      keys.key_signing = _key_signing;
-    }
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const auto hour = now - now % 3600;
-    keys.window = {static_cast<std::uint32_t>(hour - 3600), static_cast<std::uint32_t>(hour + 14 * 24 * 3600)};
+    keys.window = window_of(14);
+    if (_threshold)
+      for (auto& [zone, set] : _threshold->signed_sets()) keys.signed_sets[zone] = {set.dnskeys, set.rrsig};
     return keys;
+  }
+
+  // One step of this node's part in the threshold key's ceremony: as the
+  // coordinator when it holds the lease, and as a member. The key's holders
+  // are the active nodes that have published a sealing key; each signed
+  // zone's DNSKEY set is every published zone-signing key and the key's own,
+  // signed for thirty days and asked again at half that.
+  void step_threshold() {
+    if (!_threshold) return;
+    const auto log = _program.logger("manannan");
+    Threshold::Wanted wanted;
+    const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
+    if (lease.lease && dannan::identity::to_string(lease.lease->holder) == _node_id &&
+        (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken))
+      wanted.coordinator_epoch = lease.lease->epoch;
+    std::set<std::string> active;
+    for (const auto& record : _program.context().nodes().active()) active.insert(dannan::identity::to_string(record.id));
+    for (const auto& node : _threshold->sealers())
+      if (active.count(node)) wanted.holders.push_back(node);
+    wanted.key_sets = _key_sets;
+    wanted.window = window_of(30);
+    const auto lines = _threshold->step(wanted);
+    if (lines != _threshold_lines)
+      for (const auto& line : lines) log.info("key-signing key: " + line);
+    _threshold_lines = lines;
   }
 
   void load_zones() {
     const auto log = _program.logger("manannan");
     try {
+      step_threshold();
+    } catch (const std::exception& error) {
+      log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
+    }
+    try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
+      _key_sets = snapshot.key_sets;
       _dns->serve(snapshot.catalog, snapshot.internal);
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
@@ -481,7 +522,9 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
-  std::shared_ptr<const dns::Ed25519Key> _key_signing;
+  std::unique_ptr<Threshold> _threshold;
+  std::vector<std::string> _threshold_lines;
+  std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   std::unique_ptr<Upstream> _upstream;

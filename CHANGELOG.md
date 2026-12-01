@@ -42,9 +42,12 @@ Newest first.
   by NSEC3 or NSEC, wildcards included.
 - A zone can ask to be signed (Ed25519): each node signs it with its own
   zone-signing key, derived from its key custody and never stored, and
-  publishes the key's public half for the zone's DNSKEY set. A cluster of
-  one holds its key-signing key; a larger cluster serves unsigned until the
-  threshold key-signing key comes.
+  publishes the key's public half for the zone's DNSKEY set.
+- The key-signing key is a threshold key (FROST, RFC 9591): the nodes make
+  it together, any 3 of 5 sign the DNSKEY set (all of them when there are
+  fewer than three), no node ever holds it, and it is re-shared when the
+  nodes change, its public key kept. A node serves a signed zone only once
+  its own key is in the DNSKEY set the threshold key signed.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.
