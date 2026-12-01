@@ -6,10 +6,7 @@
 //
 #pragma once
 // A clock the tests step. A wait moves time to its deadline at once and
-// records it; like pselect, it lets through any signal the wait mask
-// unblocks, so a shutdown signal raised before the wait ends the loop.
-#include <signal.h>
-
+// records it; a request already on the Wake is what the loop sees next.
 #include <stdexcept>
 #include <vector>
 
@@ -20,13 +17,10 @@ namespace manannan::test {
 class FakeClock final : public daemon::Clock {
  public:
   time_point now() override { return _now; }
-  void wait_until(time_point deadline, const sigset_t& wait_mask) override {
+  void wait_until(time_point deadline, daemon::Wake&) override {
     deadlines.push_back(deadline);
     if (static_cast<int>(deadlines.size()) == fail_on_wait) throw std::runtime_error("wait failed");
     if (deadline > _now) _now = deadline;
-    sigset_t previous;
-    sigprocmask(SIG_SETMASK, &wait_mask, &previous);
-    sigprocmask(SIG_SETMASK, &previous, nullptr);
   }
   void advance(time_point::duration by) { _now += by; }
 

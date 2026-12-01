@@ -42,6 +42,8 @@ Config load_config(const std::filesystem::path& config, const std::optional<std:
 
 loggers::LogLevel parse_log_level(std::string value);
 loggers::LogFormat parse_log_format(std::string value);
+// Merges over into target, a map: maps key by key, anything else replaced.
+void merge_into(YAML::Node target, const YAML::Node& over);
 YAML::Node resolve_yaml_root(const YAML::Node& document, const std::string& route);
 
 // The flag and environment variable that override the setting at a dotted path.

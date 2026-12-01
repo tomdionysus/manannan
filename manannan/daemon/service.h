@@ -13,10 +13,12 @@
 // cadences. At the budget of 8 failures it is parked, which the log says once,
 // with what wakes it: it is still tried every 64 cadences, so it recovers on
 // its own; a new source value (the event that could change its answer) tries
-// it at once; and SIGHUP, the operator's action, tries everything at once. A
+// it at once; and a reload (SIGHUP), the operator's action, tries everything
+// at once. A
 // success clears the count and says so.
 #pragma once
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -40,16 +42,21 @@ class Service {
   static constexpr long long max_backoff_factor = 64;
 
   Service(SourcePlugin& source, std::vector<Registry> registries, std::chrono::milliseconds cadence, Clock& clock, std::shared_ptr<loggers::Logger> logger);
-  // Reconciles at once and then every cadence until SIGINT or SIGTERM;
-  // SIGHUP retries everything at once. Leaves the caller's signal mask and
-  // handlers as it found them.
-  int run();
+  // Reconciles at once and then every cadence until the Wake is stopped or
+  // asked to reconfigure; a retry on it (the reload, from SIGHUP) tries
+  // everything at once.
+  int run(Wake& wake);
   // Reads the source once and brings every record of every registry that is
   // not waiting for a retry up to date. A failure on one record is logged and
   // does not affect the others. Returns the number of records that failed.
   std::size_t reconcile();
   // The wait after the nth failure in a row.
   std::chrono::milliseconds backoff(unsigned failures) const;
+  // Called after every cycle run() makes, so a caller can show the loop is alive.
+  void on_cycle(std::function<void()> step) { _on_cycle = std::move(step); }
+  // Called with each address the source answers, IPv4 and IPv6 (empty when it
+  // has none, or was not asked), so a caller can record what this node sees.
+  void on_observed(std::function<void(const std::string& ipv4, const std::string& ipv6)> observed) { _on_observed = std::move(observed); }
 
  private:
   struct Retry {
@@ -65,5 +72,7 @@ class Service {
   std::shared_ptr<loggers::Logger> _logger;
   std::map<std::string, Retry> _retries;
   std::string _last_desired;
+  std::function<void()> _on_cycle;
+  std::function<void(const std::string&, const std::string&)> _on_observed;
 };
 }  // namespace manannan::daemon

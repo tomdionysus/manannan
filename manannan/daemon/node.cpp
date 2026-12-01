@@ -1,0 +1,369 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+#include "manannan/daemon/node.h"
+
+#include <dagda/domain/storage_key.h>
+#include <dagda/node.h>
+#include <dannan/config/config.h>
+#include <dannan/identity/cluster_key.h>
+#include <dannan/identity/key_custody.h>
+#include <dannan/identity/node_id.h>
+#include <dannan/status/readiness.h>
+#include <dannan/supervise/node_program.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "manannan/daemon/clock.h"
+#include "manannan/daemon/config.h"
+#include "manannan/daemon/migrate.h"
+#include "manannan/daemon/plugin_loader.h"
+#include "manannan/daemon/service.h"
+#include "manannan/daemon/upstream.h"
+#include "manannan/loggers/logger_dannan.h"
+#include "manannan/version.h"
+
+namespace manannan::daemon {
+namespace {
+
+using Kind = dannan::config::Setting::Kind;
+
+void add(dannan::config::Reader& reader, const std::string& key, Kind kind, const std::string& what) {
+  reader.settings.push_back({key, kind, "--" + flag_name(key), environment_name(key), what});
+}
+
+// Manannan's own settings, beside Dannan's (cluster.*, log.*, node.*). The
+// plugins' blocks (source.<name>, registry.<name>) are read from the files
+// as 0.4 read them, until they move into the store.
+void add_settings(dannan::config::Reader& reader) {
+  add(reader, "manannan.cadence", Kind::value, "an interval: a number with ms, s, m or h");
+  add(reader, "manannan.source", Kind::value, "the source plugin's name");
+  add(reader, "manannan.registries", Kind::list, "registry plugin names");
+  add(reader, "manannan.plugin_directories", Kind::list, "directories holding .so plugins");
+}
+
+// A cluster of one, when the operator names no cluster: no cluster.key and no
+// cluster.bootstrap. Its key is the node's own, made at the first start in the
+// state directory (0600), and it listens on loopback on a port of its own
+// choosing, since there is no peer to reach it (as Lugh's does). Naming a
+// cluster later is a configuration change.
+// Whether it made one.
+bool cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig& node) {
+  if (settings.text("cluster.key") || !settings.list("cluster.bootstrap").empty()) return false;
+  namespace fs = std::filesystem;
+  const auto key = node.state_path / "cluster.key";
+  if (!fs::exists(key)) {
+    fs::create_directories(node.state_path);
+    fs::permissions(node.state_path, fs::perms::owner_all, fs::perm_options::replace);
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string text;
+    for (const auto byte : dannan::identity::random_bytes(32)) {
+      text += hex[byte >> 4];
+      text += hex[byte & 0x0f];
+    }
+    {
+      std::ofstream out(key, std::ios::binary | std::ios::trunc);
+      out << text << "\n";
+      if (!out) throw std::runtime_error("cannot write " + key.string());  // LCOV_EXCL_LINE
+    }
+    fs::permissions(key, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+  }
+  node.key = dannan::identity::load_cluster_key(key);
+  node.listen_host = "127.0.0.1";
+  node.advertise_host = "127.0.0.1";
+  node.port = 0;
+  return true;
+}
+
+// The credential the package's postinst seals the custody root into, and its
+// unit imports when it exists (ImportCredential=, so a node without it still
+// starts). With no custody named, a node uses it when it was imported and
+// the custody it opens exists.
+constexpr const char* packaged_credential = "manannan-custody";
+
+void packaged_custody(dannan::NodeConfig& node) {
+  if (node.custody) return;
+  const char* directory = std::getenv("CREDENTIALS_DIRECTORY");
+  if (!directory || !std::filesystem::exists(std::filesystem::path(directory) / packaged_credential)) return;
+  if (!dannan::identity::KeyCustody::exists(node.state_path)) return;
+  node.custody = dannan::identity::KeySource::systemd_credential(packaged_credential);
+}
+
+// The 0.4 command, kept: manannan migrate <manannan.yaml> <environment> <config.yaml> <secrets.yaml>.
+int migrate_command(const dannan::config::Settings& settings) {
+  const auto& words = settings.positional;
+  if (words.size() != 5) {
+    std::cerr << "usage: manannan migrate <manannan.yaml> <environment> <config.yaml> <secrets.yaml>\n";
+    return 2;
+  }
+  migrate(words[1], words[2], words[3], words[4]);
+  std::cout << "migrated " << words[1] << " and " << words[2] << " to " << words[3] << " and " << words[4] << "\n";
+  return 0;
+}
+
+// The plugins' configuration: config.yaml with secrets.yaml merged over it,
+// the environment's overrides applied, and the command line's for Manannan's
+// own scalar settings (Dannan's reader has refused any other flag).
+Config plugin_config(const dannan::config::Settings& settings) {
+  if (settings.path.empty()) throw std::runtime_error("no configuration file: name one with --config or MANANNAN_CONFIG");
+  Flags flags;
+  for (const char* key : {"manannan.cadence", "manannan.source"}) {
+    const auto* value = settings.find(key);
+    if (value && value->source.starts_with("--") && value->items.size() == 1) flags.emplace_back(flag_name(key), value->items.front());
+  }
+  std::optional<std::filesystem::path> secrets;
+  if (!settings.secrets_path.empty()) secrets = settings.secrets_path;
+  auto config = load_config(settings.path, secrets, flags);
+  if (const auto registries = settings.list("manannan.registries"); !registries.empty()) config.registry_plugins = registries;
+  if (const auto directories = settings.list("manannan.plugin_directories"); !directories.empty())
+    config.plugin_directories.assign(directories.begin(), directories.end());
+  return config;
+}
+
+// What runs once the node has started: the store, when there is custody to open
+// it, and the service loop on its own thread. With the store open, the loop
+// keeps the records the store binds to this node, once the store holds any
+// target, and is built again whenever the targets change; until then, and
+// without the store, it keeps the configuration's registries, as 0.4 did.
+class Serving {
+ public:
+  Serving(dannan::supervise::Program& program, dagda::Node* store) : _program(program), _store(store) {}
+
+  void start() {
+    const auto log = _program.logger("manannan");
+    if (_store) {
+      _store->open_store();
+      _upstream = std::make_unique<Upstream>(_store->context());
+      _upstream->open();
+      _node_id = dannan::identity::to_string(_program.context().identity().id());
+      log.info("the store is open");
+    } else {
+      log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
+    }
+    _config = plugin_config(_program.settings());
+    _logger = std::make_shared<loggers::LoggerDannan>(log);
+    _loader = std::make_unique<PluginLoader>(_logger);
+    _loader->scan(_config.plugin_directories);
+    // The loader has checked each descriptor's kind: dynamic_cast is not used,
+    // since RTTI is not reliably shared with RTLD_LOCAL plugins.
+    _source.emplace(_loader->create(PluginType::source, _config.source_plugin, _config.document));
+    // Followed before the first load, so no change between the two is missed.
+    // The notice holds the Wake, not this, since it may run after a stop.
+    if (_upstream) {
+      _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
+      import_once();
+    }
+    build();
+    log.info("Manannan " + std::string(version) + " started");
+    _thread = std::thread([this] {
+      try {
+        serve();
+        // The loop catches every plugin's errors itself; this guards the thread from the rest.
+      } catch (const std::exception& error) {                                                        // LCOV_EXCL_LINE
+        _program.logger("manannan").error(std::string("the service loop failed: ") + error.what());  // LCOV_EXCL_LINE
+        _program.stop();                                                                             // LCOV_EXCL_LINE
+      }  // LCOV_EXCL_LINE
+    });
+  }
+
+  void reload() { _wake->retry(); }
+
+  // On the program's main thread, before the node stops.
+  void stop() {
+    _wake->stop();
+    if (_thread.joinable()) _thread.join();
+    _service.reset();
+    _registries.clear();
+    _source.reset();
+    _upstream.reset();
+    if (_store) _store->stop();
+  }
+
+ private:
+  // Builds the service loop. Without the store, from the configuration's
+  // registries, as 0.4 did. With it, from the records the store binds to
+  // this node, and from the configuration only the registries whose plugin
+  // describes no settings, which never go into the store.
+  void build() {
+    const auto log = _program.logger("manannan");
+    std::vector<Registry> registries;
+    const auto add = [&](const std::string& name, const YAML::Node& document) {
+      _registries.push_back(_loader->create(PluginType::registry, name, document));
+      auto* registry = static_cast<RegistryPlugin*>(&_registries.back().instance());
+      for (const auto& record : registry->records()) log.info("managing " + name + ":" + record);
+      registries.push_back({name, registry});
+      return registry;
+    };
+    // Without the store a node must keep some registry of its own; a node
+    // joining a cluster's store may keep only what the store binds to it.
+    if (!_upstream && _config.registry_plugins.empty()) throw std::runtime_error("manannan.registries must list at least one registry plugin");
+    for (const auto& name : _config.registry_plugins) {
+      if (_upstream && shared(name)) continue;
+      if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
+    }
+    if (_upstream) {
+      const auto targets = _upstream->targets();
+      log.info("the upstream targets in the store: " + std::to_string(targets.size()));
+      for (const auto& target : targets) {
+        const auto bound = std::count_if(target.records.begin(), target.records.end(), [&](const BoundRecord& record) { return record.node == _node_id; });
+        if (bound == 0) {
+          log.info("no record of " + target.plugin + " is bound to this node");
+          continue;
+        }
+        add(target.plugin, document_for(target, _node_id, _config.document));
+      }
+    }
+    _service = std::make_unique<Service>(static_cast<SourcePlugin&>(_source->instance()), std::move(registries), _config.cadence, _clock, _logger);
+    // A loop that stops cycling reads as not ready once three cadences pass.
+    auto& readiness = _program.context().readiness();
+    const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
+    _service->on_cycle([&readiness, valid_for] { readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for); });
+    // What this node sees of its own addresses, for the cluster.
+    if (_upstream)
+      _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
+        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        _upstream->record(_node_id, {ipv4, ipv6, now});
+      });
+  }
+
+  // Whether a configured registry's plugin describes its settings, and so
+  // belongs in the store; asked of the plugin once.
+  bool shared(const std::string& name) {
+    const auto known = _shared.find(name);
+    if (known != _shared.end()) return known->second;
+    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
+    return _shared[name] = plugin.descriptor().setting_count > 0;
+  }
+
+  // Once per node, founding the cluster's targets or joining them: the
+  // configuration's registries go into the store, each record bound to this
+  // node. Their secrets, as each plugin's settings schema marks them, stay
+  // in the node's files; a plugin with no schema stays in the configuration,
+  // since nothing says which of its settings are secret. After the import
+  // the configuration's blocks of the others only lend their secrets.
+  void import_once() {
+    const auto log = _program.logger("manannan");
+    std::vector<Target> own;
+    for (const auto& name : _config.registry_plugins) {
+      if (shared(name)) {
+        log.info("registry " + name + " is kept in the store: its block in the configuration only lends its secrets");
+        own.push_back(found_target(name, _config.document["registry"][name], secret_keys(name), _node_id));
+      } else {
+        log.warn("registry " + name + " describes no settings, so it is not put in the store: it stays in this node's configuration");
+      }
+    }
+    if (_upstream->imported(_node_id)) return;
+    for (const auto& result : _upstream->import(_node_id, own)) {
+      log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
+      for (const auto& [record, holder] : result.clashes)
+        log.warn("record " + record + " of " + result.plugin + " is bound to node " + holder + " already, so it is not imported");
+    }
+  }
+
+  // The keys a configured registry's plugin marks secret.
+  std::vector<std::string> secret_keys(const std::string& name) {
+    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
+    return daemon::secret_keys(plugin.descriptor());
+  }
+
+  // On the loop's thread: runs the service until a stop, and builds it again
+  // whenever the upstream targets change.
+  void serve() {
+    const auto log = _program.logger("manannan");
+    while (true) {
+      if (_service)
+        _service->run(*_wake);
+      else
+        while (!_wake->stopping() && !_wake->reconfiguring()) _clock.wait_until(_clock.now() + std::chrono::hours(1), *_wake);
+      if (_wake->stopping()) return;
+      _wake->take_reconfigure();
+      log.info("the upstream targets changed: loading them again");
+      _service.reset();
+      _registries.clear();
+      try {
+        build();
+      } catch (const std::exception& error) {
+        _service.reset();
+        _registries.clear();
+        log.error(std::string("cannot load the upstream targets: ") + error.what() + "; nothing is published until they change again");
+      }
+    }
+  }
+
+  dannan::supervise::Program& _program;
+  dagda::Node* _store;
+  std::unique_ptr<Upstream> _upstream;
+  std::string _node_id;
+  Config _config;
+  std::shared_ptr<loggers::Logger> _logger;
+  std::unique_ptr<PluginLoader> _loader;
+  std::optional<LoadedPlugin> _source;
+  std::vector<LoadedPlugin> _registries;
+  std::map<std::string, bool> _shared;
+  SystemClock _clock;
+  std::shared_ptr<Wake> _wake = std::make_shared<Wake>();
+  std::unique_ptr<Service> _service;
+  std::thread _thread;
+};
+
+}  // namespace
+
+int run_node(int argc, char** argv) {
+  dannan::supervise::ProgramSpec spec;
+  spec.name = "manannan";
+  spec.prefix = "MANANNAN";
+  spec.version = version;
+  spec.default_config = MANANNAN_DEFAULT_CONFIG;
+  spec.settings = add_settings;
+  spec.commands["migrate"] = migrate_command;
+
+  std::optional<dagda::NodeOptions> store_options;
+  spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
+    if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
+    const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
+    packaged_custody(node);
+    // The store needs key custody and the cluster key its storage key derives from.
+    if (node.custody && has_cluster_key) {
+      dagda::NodeOptions options;
+      options.state = node.state_path / "store";
+      options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(node.key));
+      store_options = std::move(options);
+    }
+  };
+  std::unique_ptr<dagda::Node> store;
+  spec.prepare = [&](dannan::Node& node) {
+    // Dagda registers its message types here, before the node starts; it opens later.
+    if (store_options) store = std::make_unique<dagda::Node>(node.context(), std::move(*store_options), dagda::Node::OpenLater{});
+  };
+
+  std::unique_ptr<Serving> serving;
+  return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
+    serving = std::make_unique<Serving>(program, store.get());
+    program.on_reload([&] {
+      if (serving) serving->reload();
+    });
+    program.on_stop([&] {
+      if (serving) serving->stop();
+      serving.reset();
+      store.reset();
+    });
+    serving->start();
+  });
+}
+
+}  // namespace manannan::daemon

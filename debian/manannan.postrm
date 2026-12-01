@@ -5,14 +5,16 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# manannan postrm: remove keeps the configuration and keys; purge deletes
-# them, as Debian expects of a purge.
+# manannan postrm: remove keeps the configuration, the keys and the node's
+# state; purge deletes them, as Debian expects of a purge: the node's
+# identity, custody and store, and the credential that opened its custody.
 
 set -e
 
 case "$1" in
     purge)
-        rm -rf /etc/manannan
+        rm -rf /etc/manannan /var/lib/manannan
+        rm -f /etc/credstore.encrypted/manannan-custody
         ;;
 esac
 

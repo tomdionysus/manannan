@@ -6,24 +6,61 @@
 //
 #include "manannan/daemon/clock.h"
 
-#include <sys/select.h>
-
-#include <cerrno>
-#include <ctime>
-#include <system_error>
-
 namespace manannan::daemon {
 
-Clock::time_point SystemClock::now() { return std::chrono::steady_clock::now(); }
+void Wake::stop() {
+  {
+    std::lock_guard lock(_mutex);
+    _stop = true;
+  }
+  _changed.notify_all();
+}
 
-void SystemClock::wait_until(time_point deadline, const sigset_t& wait_mask) {
-  const auto remaining = deadline - now();
-  if (remaining <= time_point::duration::zero()) return;
-  const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(remaining);
-  const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(nanoseconds);
-  const timespec timeout{static_cast<std::time_t>(seconds.count()), static_cast<long>((nanoseconds - seconds).count())};
-  if (pselect(0, nullptr, nullptr, nullptr, &timeout, &wait_mask) < 0 && errno != EINTR)
-    throw std::system_error(errno, std::generic_category(), "pselect");  // LCOV_EXCL_LINE
+void Wake::retry() {
+  {
+    std::lock_guard lock(_mutex);
+    _retry = true;
+  }
+  _changed.notify_all();
+}
+
+bool Wake::stopping() const {
+  std::lock_guard lock(_mutex);
+  return _stop;
+}
+
+bool Wake::take_retry() {
+  std::lock_guard lock(_mutex);
+  const bool asked = _retry;
+  _retry = false;
+  return asked;
+}
+
+void Wake::reconfigure() {
+  {
+    std::lock_guard lock(_mutex);
+    _reconfigure = true;
+  }
+  _changed.notify_all();
+}
+
+bool Wake::reconfiguring() const {
+  std::lock_guard lock(_mutex);
+  return _reconfigure;
+}
+
+bool Wake::take_reconfigure() {
+  std::lock_guard lock(_mutex);
+  const bool asked = _reconfigure;
+  _reconfigure = false;
+  return asked;
+}
+
+SystemClock::time_point SystemClock::now() { return std::chrono::steady_clock::now(); }
+
+void SystemClock::wait_until(time_point deadline, Wake& wake) {
+  std::unique_lock lock(wake._mutex);
+  wake._changed.wait_until(lock, deadline, [&] { return wake._stop || wake._retry || wake._reconfigure; });
 }
 
 }  // namespace manannan::daemon

@@ -10,7 +10,84 @@ journalctl -u manannan -f              # follow the log
 
 The service starts at boot once the network is online. It runs as the
 `manannan` system user with no capabilities, a read-only view of the system
-and a restricted set of system calls.
+but its state directory, `/var/lib/manannan`, and a restricted set of system
+calls.
+
+## The node
+
+Manannan is a node of a cluster built on Dannan, the group's network layer,
+with Dagda's store beside it. With no cluster named (no `cluster.key` and no
+`cluster.bootstrap`), a node is a cluster of one: at its first start it makes
+its own cluster key in its state directory, readable by it alone, and it
+listens only on loopback, so it opens no port to the network. It then keeps
+its records exactly as 0.4 did.
+
+The store opens when the node has key custody: the root its private keys are
+sealed under, kept as an encrypted systemd credential and never on disk in
+clear. The package makes it once, when it is installed or upgraded: the
+postinst makes the node's custody and seals its root at once with
+`systemd-creds` into `/etc/credstore.encrypted/manannan-custody`, bound to
+this machine, and the unit imports it at each start. Without it the node
+runs as above and says, once at start:
+
+```
+no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)
+```
+
+If the postinst could not make it (it says so), make it by hand, with the
+service stopped:
+
+```sh
+sudo systemctl stop manannan
+sudo -u manannan manannan --cluster-state /var/lib/manannan --init-custody \
+    --cluster-custody-credential manannan-custody \
+  | sudo systemd-creds encrypt --name=manannan-custody - /etc/credstore.encrypted/manannan-custody
+sudo systemctl start manannan
+```
+
+`--init-custody` prints the new root once, straight into `systemd-creds`,
+which encrypts it to this machine. A node never replaces its custody: to
+start again, remove both `/var/lib/manannan` and the credential.
+
+## The registries in the store
+
+With the store open, the registries move into it, shared by every node of
+the cluster. Once, at its first start with custody, a node puts its
+configuration's registries in the store, each record bound to itself, and
+says so:
+
+```
+put 1 records of aws_route53 in the store, bound to this node
+```
+
+A node joining a cluster does the same: its records are added beside the
+others', bound to it, and the cluster's settings for the registry stand. A
+record the same as one another node already keeps is not imported, and the
+log names the node that keeps it. Each record is its own entry in the
+store: two nodes adding records at once both keep theirs, and should two
+add the same record before either has heard of the other's, it is bound
+to the later and the other node lets it go.
+
+From then on the node keeps the records the store binds to it, and only
+those: an address is written upstream only by the node that observed it.
+The configuration's block for a registry in the store only lends the node
+its secrets (`secrets.yaml` and any per-record credentials); the rest of it
+may be removed. Whenever the registries in the store change, every node
+loads them again at once.
+
+Credentials never go into the store. Each plugin's settings schema says
+which of its settings are secret (for `aws_route53`, `credentials`, for
+the plugin or for a record); they stay in each node's `secrets.yaml`, so
+each node has its own credential, which may change only that node's
+records. A registry whose plugin describes no settings is not put in the
+store, since nothing says which of its settings are secret: it stays in the
+node's configuration, as before.
+
+Each node also records in the store the addresses it last observed, and
+when.
+
+`manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
+node's (`cluster.*`, `log.*`, `node.*`).
 
 ## Changing the source
 
@@ -27,15 +104,15 @@ At `info`, Manannan logs plugin loads, the records it manages and each change
 it makes. Records that are already current are logged only at `debug`:
 
 ```
-[INFO ] loaded plugin cloudflare_trace
-[INFO ] loaded plugin aws_route53
-[INFO ] managing aws_route53:home.example.com
-[INFO ] Manannan 0.4.0 started
-[INFO ] set aws_route53:home.example.com to 203.0.113.7
+loaded plugin cloudflare_trace
+loaded plugin aws_route53
+managing aws_route53:home.example.com
+Manannan 0.5.0 started
+set aws_route53:home.example.com to 203.0.113.7
 ```
 
-With `log.format: json` each line is a JSON object with `time`, `level` and
-`message`.
+Each line also carries its time, level and the part of the node that wrote it
+(`manannan` for these). With `log.format: json` each line is a JSON object.
 
 Configuration errors stop startup with a message naming the offending setting:
 unknown keys, duplicate records, missing zones and incomplete credentials are
@@ -47,7 +124,7 @@ again. Each failure in a row doubles the wait, from one cadence up to 64. After
 8 failures in a row the record is parked, which the log says once:
 
 ```
-[ERROR] aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on SIGHUP
+aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on reload (SIGHUP)
 ```
 
 A parked record is still tried every 64 cadences, and at once when the
