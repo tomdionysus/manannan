@@ -10,6 +10,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -57,10 +58,35 @@ class Zone {
   // The node at `name`, in any case, or nullptr when no such name exists.
   const Node* find(const Name& name) const;
 
+  // DNSSEC. A zone is signed when its apex holds a DNSKEY RRset; its
+  // denial is by NSEC3 when the apex holds an NSEC3PARAM, else by NSEC.
+  bool is_signed() const { return _signed; }
+  bool has_nsec3() const { return _nsec3.has_value(); }
+  // The NSEC3 RRset whose owner is the hash of `name` (RFC 5155 7.2.1), or
+  // nullptr; and the one whose span covers the hash (the last before it in
+  // hash order, wrapping), or nullptr with no chain.
+  const RRset* nsec3_matching(const Name& name) const;
+  const RRset* nsec3_covering(const Name& name) const;
+  // The NSEC RRset at `name`, or the last before it in canonical order
+  // (wrapping): the one that matches or covers it (RFC 4035 3.1.3). nullptr
+  // with no chain.
+  const RRset* nsec_covering(const Name& name) const;
+
  private:
+  struct Nsec3Params {
+    std::vector<std::uint8_t> salt;
+    std::uint16_t iterations = 0;
+  };
+  // The NSEC3 owner label `name` hashes to.
+  std::string nsec3_label(const Name& name) const;
+
   Name _origin;
   std::unordered_map<std::string, Node> _nodes;  // by lowered wire name
   const RRset* _soa = nullptr;
+  bool _signed = false;
+  std::optional<Nsec3Params> _nsec3;
+  std::vector<std::pair<std::string, const RRset*>> _nsec3_chain;  // by owner label, in hash order
+  std::vector<const RRset*> _nsec_chain;                           // in canonical order
 };
 
 class Catalog {

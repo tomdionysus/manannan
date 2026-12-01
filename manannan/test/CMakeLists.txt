@@ -34,6 +34,7 @@ add_executable(manannan_tests
   daemon_upstream_test.cpp
   daemon_zones_test.cpp
   dns_cookie_test.cpp
+  dns_dnssec_answers_test.cpp
   dns_dnssec_test.cpp
   dns_engine_test.cpp
   dns_message_test.cpp

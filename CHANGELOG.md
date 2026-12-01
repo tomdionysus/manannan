@@ -37,6 +37,9 @@ Newest first.
   addresses of those that are up, reachable from outside and recently
   observed, or the last known when none is; and a record set can be
   internal, answered only to `dns.internal_networks`.
+- DNSSEC answers for a signed zone when a query sets DO: each RRset with
+  its RRSIGs, DS at a cut answered by the parent, and authenticated denial
+  by NSEC3 or NSEC, wildcards included.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

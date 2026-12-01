@@ -7,6 +7,7 @@
 #include "manannan/dns/engine.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -27,18 +28,51 @@ struct Item {
   const RRset* rrset;
   Name owner;
   bool required;
-  std::optional<std::uint32_t> ttl;  // in place of the RRset's
+  std::optional<std::uint32_t> ttl;      // in place of the RRset's
+  std::shared_ptr<const RRset> owned{};  // the RRset, when the response made it
 };
 
 struct Resolution {
   std::uint16_t rcode = rcode::noerror;
   bool aa = false;
+  bool dnssec = false;  // DO set: signatures and proofs go in where the zone is signed
   std::vector<Item> items;
 
   bool has(const RRset* rrset) const {
     return std::any_of(items.begin(), items.end(), [rrset](const Item& item) { return item.rrset == rrset; });
   }
 };
+
+// The RRSIGs at `node` that cover `type`, as an RRset of their own.
+std::shared_ptr<const RRset> signatures(const Zone::Node& node, std::uint16_t type) {
+  const RRset* all = node.get(rr_type::rrsig);
+  if (all == nullptr) return nullptr;
+  auto covering = std::make_shared<RRset>(RRset{all->owner, rr_type::rrsig, all->klass, all->ttl, {}});
+  for (const auto& rdata : all->rdatas)
+    if (rdata.size() >= 2 && (std::uint16_t{rdata[0]} << 8 | rdata[1]) == type) covering->rdatas.push_back(rdata);
+  if (covering->rdatas.empty()) return nullptr;
+  return covering;
+}
+
+// Adds an RRset, and with DNSSEC the RRSIGs covering it, which are required
+// whenever the RRset is (RFC 4035 3.1.1).
+void add(Resolution& out, const Zone& zone, Writer::Section section, const RRset* rrset, const Name& owner, bool required,
+         std::optional<std::uint32_t> ttl = std::nullopt, const Zone::Node* node = nullptr) {
+  if (rrset == nullptr || out.has(rrset)) return;
+  out.items.push_back(Item{section, rrset, owner, required, ttl});
+  if (!out.dnssec || !zone.is_signed()) return;
+  if (node == nullptr) node = zone.find(rrset->owner);
+  if (node == nullptr) return;
+  if (auto sigs = signatures(*node, rrset->type)) {
+    const RRset* raw = sigs.get();
+    out.items.push_back(Item{section, raw, owner, required, ttl, std::move(sigs)});
+  }
+}
+
+// A denial record (NSEC or NSEC3) and its RRSIG, in the authority section.
+void add_proof(Resolution& out, const Zone& zone, const RRset* rrset) {
+  if (rrset != nullptr) add(out, zone, Writer::Section::authority, rrset, rrset->owner, true);
+}
 
 // The names from just below `origin` down to `name`, top first.
 std::vector<Name> path_below(const Name& origin, const Name& name) {
@@ -69,20 +103,51 @@ void add_addresses_for(const Catalog& catalog, const RRset& rrset, Resolution& o
     const Name target = *rdata_name(rrset.type, rdata);
     const Zone::Node* node = authoritative(catalog, target);
     if (node == nullptr) continue;
+    const Zone& zone = *catalog.find(target);
     for (const std::uint16_t type : {rr_type::a, rr_type::aaaa}) {
       const RRset* address = node->get(type);
-      if (address != nullptr && !out.has(address)) out.items.push_back(Item{Writer::Section::additional, address, address->owner, false, std::nullopt});
+      if (address != nullptr) add(out, zone, Writer::Section::additional, address, address->owner, false, std::nullopt, node);
     }
   }
 }
 
+// RFC 5155 7.2.1 and RFC 4035 3.1.3.2: that `name` does not exist, below
+// `closest`, its closest encloser; and, with `wildcard`, that no wildcard
+// at the closest encloser exists either.
+void prove_absent(const Zone& zone, const Name& name, const Name& closest, bool wildcard, Resolution& out) {
+  if (zone.has_nsec3()) {
+    add_proof(out, zone, zone.nsec3_matching(closest));
+    add_proof(out, zone, zone.nsec3_covering(path_below(closest, name).front()));  // the next closer name
+    if (wildcard) {
+      if (const auto star = closest.prefixed("*")) add_proof(out, zone, zone.nsec3_covering(*star));
+    }
+    return;
+  }
+  add_proof(out, zone, zone.nsec_covering(name));
+  if (wildcard) {
+    if (const auto star = closest.prefixed("*")) add_proof(out, zone, zone.nsec_covering(*star));
+  }
+}
+
+// RFC 5155 7.2.3 and RFC 4035 3.1.3.1: that `name` exists without the type asked.
+void prove_no_type(const Zone& zone, const Name& name, Resolution& out) {
+  add_proof(out, zone, zone.has_nsec3() ? zone.nsec3_matching(name) : zone.nsec_covering(name));
+}
+
 // A referral to the zone cut at `cut` (RFC 1034 4.3.2 step 3b). The NS
 // RRset must fit; so must the glue below the cut (RFC 9471), while glue
-// elsewhere in the zone is added if it fits.
+// elsewhere in the zone is added if it fits. With DNSSEC, the DS RRset and
+// its RRSIG, or the proof that there is none (RFC 4035 3.1.4).
 void refer(const Zone& zone, const Name& cut, const Zone::Node& node, Resolution& out) {
   const RRset* ns = node.get(rr_type::ns);
   out.aa = false;
   out.items.push_back(Item{Writer::Section::authority, ns, cut, true, std::nullopt});
+  if (out.dnssec && zone.is_signed()) {
+    if (const RRset* ds = node.get(rr_type::ds))
+      add(out, zone, Writer::Section::authority, ds, cut, true, std::nullopt, &node);
+    else
+      prove_no_type(zone, cut, out);
+  }
   for (const auto& rdata : ns->rdatas) {
     const Name target = *rdata_name(rr_type::ns, rdata);
     if (!target.is_subdomain_of(zone.origin())) continue;
@@ -90,6 +155,7 @@ void refer(const Zone& zone, const Name& cut, const Zone::Node& node, Resolution
     if (glue == nullptr) continue;
     for (const std::uint16_t type : {rr_type::a, rr_type::aaaa}) {
       const RRset* address = glue->get(type);
+      // Glue is not signed: it goes without RRSIGs.
       if (address != nullptr && !out.has(address))
         out.items.push_back(Item{Writer::Section::additional, address, address->owner, target.is_subdomain_of(cut), std::nullopt});
     }
@@ -98,7 +164,7 @@ void refer(const Zone& zone, const Name& cut, const Zone::Node& node, Resolution
 
 void deny(const Zone& zone, std::uint16_t rcode, Resolution& out) {
   out.rcode = rcode;
-  out.items.push_back(Item{Writer::Section::authority, &zone.soa(), zone.origin(), true, zone.negative_ttl()});
+  add(out, zone, Writer::Section::authority, &zone.soa(), zone.origin(), true, zone.negative_ttl());
 }
 
 // RFC 1034 4.3.2 step 3, from the zone that holds `qname`, following CNAMEs
@@ -122,31 +188,51 @@ void resolve(const Catalog& catalog, Name qname, std::uint16_t qtype, const Engi
       node = below;
       closest = step;
       if (node->get(rr_type::ns) != nullptr) {
+        // The DS at a cut is the parent's to answer (RFC 4035 3.1.4.1).
+        if (qtype == rr_type::ds && step == qname) break;
         // A referral answers the query itself, not the end of a chain.
         if (seen.size() == 1) refer(*zone, step, *node, out);
         return;
       }
     }
+    std::optional<Name> wildcard;
     if (!exact) {
       // RFC 4592 3.3.1: the source of synthesis is the wildcard at the closest encloser.
-      const std::optional<Name> wildcard = closest.prefixed("*");
+      wildcard = closest.prefixed("*");
       node = wildcard ? zone->find(*wildcard) : nullptr;
-      if (node == nullptr) return deny(*zone, rcode::nxdomain, out);
+      if (node == nullptr) {
+        deny(*zone, rcode::nxdomain, out);
+        if (out.dnssec && zone->is_signed()) prove_absent(*zone, qname, closest, true, out);
+        return;
+      }
     }
+    // A wildcard answer also proves that the name asked does not exist (RFC 4035 3.1.3.3).
+    const auto prove_expansion = [&] {
+      if (!exact && out.dnssec && zone->is_signed()) prove_absent(*zone, qname, closest, false, out);
+    };
+    const auto no_data = [&] {
+      deny(*zone, rcode::noerror, out);
+      if (!out.dnssec || !zone->is_signed()) return;
+      if (exact) return prove_no_type(*zone, qname, out);
+      // RFC 5155 7.2.5: the closest encloser, the next closer name, and the wildcard without the type.
+      prove_absent(*zone, qname, closest, false, out);
+      prove_no_type(*zone, *wildcard, out);
+    };
     if (qtype == rr_type::any) {
       // RFC 8482 4.2: one RRset is enough.
-      if (node->rrsets.empty()) return deny(*zone, rcode::noerror, out);
-      out.items.push_back(Item{Writer::Section::answer, &node->rrsets.front(), qname, true, std::nullopt});
-      return;
+      if (node->rrsets.empty()) return no_data();
+      add(out, *zone, Writer::Section::answer, &node->rrsets.front(), qname, true, std::nullopt, node);
+      return prove_expansion();
     }
     if (const RRset* rrset = node->get(qtype)) {
-      out.items.push_back(Item{Writer::Section::answer, rrset, qname, true, std::nullopt});
+      add(out, *zone, Writer::Section::answer, rrset, qname, true, std::nullopt, node);
       add_addresses_for(catalog, *rrset, out);
-      return;
+      return prove_expansion();
     }
     const RRset* cname = node->get(rr_type::cname);
-    if (cname == nullptr) return deny(*zone, rcode::noerror, out);
-    out.items.push_back(Item{Writer::Section::answer, cname, qname, true, std::nullopt});
+    if (cname == nullptr) return no_data();
+    add(out, *zone, Writer::Section::answer, cname, qname, true, std::nullopt, node);
+    prove_expansion();
     Name target = *rdata_name(rr_type::cname, cname->rdatas.front());
     if (seen.size() >= limits.max_cname_chain || std::find(seen.begin(), seen.end(), target) != seen.end()) return;
     seen.push_back(target);
@@ -263,6 +349,8 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
   if (catalog.find(question.name) == nullptr) return finish(rcode::refused);
 
   Resolution resolution;
+  // RFC 3225 3: DNSSEC records only to a query that sets DO.
+  resolution.dnssec = query.edns && query.edns->dnssec_ok;
   resolve(catalog, question.name, question.type, limits, resolution);
   header.aa = resolution.aa;
   write_items(resolution.items, writer);
