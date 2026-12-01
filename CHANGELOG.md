@@ -23,6 +23,11 @@ Newest first.
   and the unit imports it; without it the node runs as before. The
   package is built against the installed Dannan and Dagda, and ships
   running.md and configuration.md.
+- A DNS server, off unless `dns.listen` names addresses: UDP and TCP on
+  each, DNS cookies (RFC 7873, server cookies as RFC 9018), response rate
+  limiting per client prefix (`dns.rate_limit`) with truncated answers to
+  some of what it drops, and TCP connections bounded and timed out. The unit
+  grants `CAP_NET_BIND_SERVICE` and no longer sets `PrivateUsers=`.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

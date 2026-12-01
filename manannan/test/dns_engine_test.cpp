@@ -22,11 +22,15 @@
 // - RFC 6891 6.1.1, 6.1.3, 6.2.3 and 6.2.5: OPT echoed only when asked, DO
 //   copied, BADVERS, and the UDP size limit.
 // - RFC 8020: an empty non-terminal is NODATA, not NXDOMAIN.
+// - RFC 7873 5.2.2 to 5.2.4: cookies refused by length, a client cookie
+//   answered with the server's, a valid server cookie recognised and kept,
+//   one this server did not make answered as a client cookie alone.
 // - RFC 8482 4.2: ANY answered with one RRset.
 // - RFC 9471 3: glue below the cut is required; other glue is not.
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -390,5 +394,83 @@ TEST(DnsEngine, TruncationOnlyForRequiredDataRfc9471Section3) {
   EXPECT_TRUE(m.header.tc);
   EXPECT_EQ(m.authorities.size(), 1u);
   EXPECT_TRUE(m.additionals.empty());
+}
+
+// Asks with a COOKIE option holding `cookie`, from 198.51.100.100.
+manannan::dns::Answer ask_with_cookie(const std::vector<std::uint8_t>& cookie, const std::string& name = "www.example.com", std::uint32_t now = 1559731985,
+                                      bool answer_cookies = true) {
+  static const std::array<std::uint8_t, 4> address{198, 51, 100, 100};
+  const manannan::dns::Cookies cookies{{0xe5, 0xe9, 0x73, 0xe5, 0xa6, 0xb2, 0xa4, 0x3f, 0x48, 0xe7, 0xdc, 0x84, 0x9e, 0x37, 0xbf, 0xcf}, now};
+  const auto query = query_octets({name, rr_type::a, manannan::dns::rr_class::in, Edns{.udp_payload_size = 1232, .options = {{10, cookie}}}});
+  return manannan::dns::answer(catalog(), query, Transport::udp, {address, answer_cookies ? &cookies : nullptr});
+}
+
+std::vector<std::uint8_t> cookie_of(const manannan::dns::Answer& answer) {
+  Message m;
+  EXPECT_EQ(parse_message(answer.octets, m), ParseError::none);
+  if (!m.edns) return {};
+  for (const auto& option : m.edns->options)
+    if (option.code == 10) return option.data;
+  return {};
+}
+
+TEST(DnsEngine, CookiesRfc7873Section5_2) {
+  const std::vector<std::uint8_t> client{0x24, 0x64, 0xc4, 0xab, 0xcf, 0x10, 0xc9, 0x57};
+  // A client cookie alone (5.2.3): answered, with the server's cookie (RFC 9018 A.1).
+  auto answered = ask_with_cookie(client);
+  EXPECT_FALSE(answered.cookie_valid);
+  const auto learned = cookie_of(answered);
+  EXPECT_EQ(manannan::test::hex(learned), "2464c4abcf10c957010000005cf79f111f8130c3eee29480");
+  // Sent back (5.2.4): valid, and the same cookie returned while it is young.
+  answered = ask_with_cookie(learned, "www.example.com", 1559731985 + 60);
+  EXPECT_TRUE(answered.cookie_valid);
+  EXPECT_EQ(cookie_of(answered), learned);
+  Message m;
+  ASSERT_EQ(parse_message(answered.octets, m), ParseError::none);
+  EXPECT_EQ(m.answers.size(), 2u);
+  // A server cookie this server did not make: answered as a client cookie alone (5.2.3).
+  auto forged = learned;
+  forged.back() ^= 1;
+  answered = ask_with_cookie(forged);
+  EXPECT_FALSE(answered.cookie_valid);
+  EXPECT_EQ(manannan::test::hex(cookie_of(answered)), "2464c4abcf10c957010000005cf79f111f8130c3eee29480");
+  // Lengths 5.2.2 refuses: FORMERR, with the OPT record.
+  for (const std::size_t size : {1u, 7u, 9u, 15u, 41u}) {
+    m = Message{};
+    ASSERT_EQ(parse_message(ask_with_cookie(std::vector<std::uint8_t>(size, 1)).octets, m), ParseError::none);
+    EXPECT_EQ(m.header.rcode, rcode::formerr) << size;
+    EXPECT_TRUE(m.edns);
+  }
+  // Without the server's cookies, the option is ignored.
+  answered = ask_with_cookie(client, "www.example.com", 1559731985, false);
+  EXPECT_FALSE(answered.cookie_valid);
+  EXPECT_TRUE(cookie_of(answered).empty());
+  // The cookie always has room, even when the answer does not fit.
+  answered = ask_with_cookie(client, "huge.example.com");
+  ASSERT_EQ(parse_message(answered.octets, m), ParseError::none);
+  EXPECT_TRUE(m.header.tc);
+  EXPECT_EQ(cookie_of(answered).size(), 24u);
+}
+
+TEST(DnsEngine, TruncatesToTheQuestion) {
+  const auto response =
+      respond(catalog(), query_octets({"big.example.com", rr_type::a, manannan::dns::rr_class::in, Edns{.udp_payload_size = 4096}}), Transport::udp);
+  const auto cut = manannan::dns::truncated(response);
+  Message m;
+  ASSERT_EQ(parse_message(cut, m), ParseError::none);
+  EXPECT_TRUE(m.header.tc);
+  EXPECT_TRUE(m.header.qr);
+  EXPECT_EQ(m.header.id, 0x5151);
+  ASSERT_EQ(m.questions.size(), 1u);
+  EXPECT_EQ(m.questions.front().name.to_text(), "big.example.com.");
+  EXPECT_TRUE(m.answers.empty());
+  EXPECT_FALSE(m.edns);
+  // A FORMERR to a query with no question keeps only its header.
+  const auto formerr = respond(catalog(), manannan::test::DnsBytes().header(0x7777, 0x0100, 0).bytes(), Transport::udp);
+  EXPECT_EQ(manannan::dns::truncated(formerr).size(), 12u);
+  // Too short, a compressed name or a question cut off: nothing.
+  EXPECT_TRUE(manannan::dns::truncated(std::vector<std::uint8_t>(11, 0)).empty());
+  EXPECT_TRUE(manannan::dns::truncated(manannan::test::DnsBytes().header(1, 0x8000, 1).pointer(12).u16(1).u16(1).bytes()).empty());
+  EXPECT_TRUE(manannan::dns::truncated(manannan::test::DnsBytes().header(1, 0x8000, 1).name("a.example.com").bytes()).empty());
 }
 }  // namespace

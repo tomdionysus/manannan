@@ -22,7 +22,8 @@ RestartSec=10s
 UMask=0077
 
 # The daemon reads its configuration and plugins, makes outbound HTTPS
-# requests, talks to its cluster's other nodes, and keeps its node state (its
+# requests, talks to its cluster's other nodes, answers DNS where configured,
+# and keeps its node state (its
 # identity, its key custody, its cluster key as a cluster of one, and the
 # store) in /var/lib/manannan, which systemd makes for it; everything else is
 # withheld. It runs as the manannan system user, which
@@ -36,9 +37,11 @@ StateDirectoryMode=0700
 # $CREDENTIALS_DIRECTORY for this service alone. Imported only when it
 # exists: without it the node runs with its store closed, as 0.4 did.
 ImportCredential=manannan-custody
-PrivateUsers=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
+# Binding DNS's port 53 (dns.listen) takes CAP_NET_BIND_SERVICE and nothing
+# more. It must hold in the host's user namespace, which owns the network
+# namespace, so PrivateUsers= is not set.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
