@@ -482,6 +482,9 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-listen", "localhost:53"});
   EXPECT_EQ(status, 2) << output;
   EXPECT_TRUE(contains(output, "dns.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-internal-networks", "10.0.0.0"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.internal_networks")) << output;
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen", "192.0.2.1:53"});
   EXPECT_NE(status, 0) << output;
   EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;

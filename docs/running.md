@@ -111,6 +111,16 @@ its name unless it is the later change. Each drop is logged as a warning
 beginning `zone repair:`. The SOA serial is the time of the zone's latest
 change, so it never goes backwards.
 
+An A or AAAA record set may be bound to nodes instead of holding addresses:
+it answers with the addresses those nodes last recorded. A node leaves the
+answer while the cluster sees it as down, while it is behind NAT (not
+reachable from outside), or once its address is more than thirty minutes
+old; if every bound node has left, the last known addresses are served
+rather than nothing. The answers follow each change within a minute.
+
+A record set may be internal: it is answered only to queries from the
+networks in `dns.internal_networks`, and is absent to everyone else.
+
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every
 second one over the limit sent truncated instead, so a real client retries

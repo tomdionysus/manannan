@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -92,6 +93,36 @@ std::vector<dns::Record> set_records(const dns::Name& origin, const RecordSet& s
   return records;
 }
 
+// A bound record set's shape: A or AAAA, no records of its own, and node ids.
+void check_binding(const RecordSet& set) {
+  if (set.nodes.empty()) return;
+  const auto type = dns::type_from_text(set.type);
+  if (!type || (*type != dns::rr_type::a && *type != dns::rr_type::aaaa)) throw std::invalid_argument("only an A or AAAA record set can be bound to nodes");
+  if (!set.records.empty()) throw std::invalid_argument("a record set bound to nodes holds no records of its own");
+  for (const auto& node : set.nodes)
+    if (node.size() != 32 || node.find_first_not_of("0123456789abcdef") != std::string::npos) throw std::invalid_argument("not a node id: " + node);
+}
+
+// The addresses a bound record set answers with, and the bindings dropped.
+std::vector<std::string> bound_addresses(const RecordSet& set, const Bindings& bindings, std::vector<std::string>& dangling) {
+  const bool ipv4 = dns::type_from_text(set.type) == dns::rr_type::a;
+  std::set<std::string> fresh;
+  std::set<std::string> known;
+  for (const auto& id : set.nodes) {
+    const auto found = bindings.nodes.find(id);
+    const std::string address = found == bindings.nodes.end() ? std::string() : (ipv4 ? found->second.ipv4 : found->second.ipv6);
+    if (address.empty()) {
+      dangling.push_back(id);
+      continue;
+    }
+    known.insert(address);
+    const NodeView& view = found->second;
+    if (view.active && view.public_path && bindings.now_ns - view.observed_ns <= bindings.stale_after.count()) fresh.insert(address);
+  }
+  const auto& chosen = fresh.empty() ? known : fresh;
+  return {chosen.begin(), chosen.end()};
+}
+
 struct Candidate {
   StoredRegister stored;
   RecordSet set;
@@ -140,20 +171,27 @@ ZoneSettings decode_zone(const std::string& value) {
 
 std::string encode_record_set(const RecordSet& set) {
   YAML::Emitter out;
-  out << YAML::BeginMap << YAML::Key << "ttl" << YAML::Value << set.ttl << YAML::Key << "records" << YAML::Value << set.records << YAML::EndMap;
+  out << YAML::BeginMap << YAML::Key << "ttl" << YAML::Value << set.ttl << YAML::Key << "records" << YAML::Value << YAML::Flow << set.records;
+  if (!set.nodes.empty()) out << YAML::Key << "nodes" << YAML::Value << YAML::Flow << set.nodes;
+  if (set.internal) out << YAML::Key << "internal" << YAML::Value << true;
+  out << YAML::EndMap;
   return out.c_str();
 }
 
 RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& value) {
   const std::string what = "the record set " + owner + " " + type;
   const YAML::Node node = parse(what, value);
-  return RecordSet{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
+  RecordSet set{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
+  if (node["nodes"]) set.nodes = field<std::vector<std::string>>(node, "nodes", what);
+  if (node["internal"]) set.internal = field<bool>(node, "internal", what);
+  return set;
 }
 
-Snapshot build_snapshot(std::vector<StoredRegister> registers) {
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings) {
   std::sort(registers.begin(), registers.end(), [](const StoredRegister& a, const StoredRegister& b) { return a.key < b.key; });
   Snapshot snapshot;
   auto catalog = std::make_shared<dns::Catalog>();
+  auto internal = std::make_shared<dns::Catalog>();
 
   // Each zone's register, and its record sets: a set belongs to the longest origin its key starts with.
   std::map<std::string, ZoneParts> zones;
@@ -198,7 +236,15 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers) {
       try {
         if (slash == std::string::npos) throw std::invalid_argument("its key names no type");
         RecordSet set = decode_record_set(rest.substr(0, slash), rest.substr(slash + 1), stored.value);
-        auto records = set_records(*origin, set);
+        check_binding(set);
+        RecordSet answered = set;
+        if (!set.nodes.empty()) {
+          std::vector<std::string> dangling;
+          answered.records = bound_addresses(set, bindings, dangling);
+          for (const auto& node : dangling) snapshot.repairs.push_back(label + ": its binding to node " + node + " dropped: no address of its family");
+          if (answered.records.empty()) throw std::invalid_argument("no node it is bound to has an address");
+        }
+        auto records = set_records(*origin, answered);
         if (records.front().name == *origin && (records.front().type == dns::rr_type::soa || records.front().type == dns::rr_type::ns))
           throw std::invalid_argument("the apex SOA and NS come from the zone's settings");
         std::vector<dns::Record> alone = apex;
@@ -228,17 +274,26 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers) {
       }
     }
 
-    std::vector<dns::Record> records = apex;
-    for (std::size_t i = 0; i < kept.size(); ++i)
-      if (!dropped[i]) records.insert(records.end(), kept[i].records.begin(), kept[i].records.end());
+    // Everything for the internal networks; the public view without the internal record sets.
+    std::vector<dns::Record> all = apex;
+    std::vector<dns::Record> public_records = apex;
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+      if (dropped[i]) continue;
+      all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
+      if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
+    }
     try {
-      catalog->add(std::make_shared<const dns::Zone>(*origin, records));
+      auto internal_zone = std::make_shared<const dns::Zone>(*origin, all);
+      auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records);
+      internal->add(std::move(internal_zone));
+      catalog->add(std::move(public_zone));
       snapshot.origins.push_back(origin_key);
     } catch (const std::exception& error) {                                               // LCOV_EXCL_LINE
       snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());  // LCOV_EXCL_LINE
     }  // LCOV_EXCL_LINE
   }
   snapshot.catalog = std::move(catalog);
+  snapshot.internal = std::move(internal);
   return snapshot;
 }
 
@@ -267,11 +322,11 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix) {
   }
 }
 
-Snapshot Zones::load() {
+Snapshot Zones::load(const Bindings& bindings) {
   // The cluster's newest head when it can be had soon; otherwise what this
   // node holds, since answering from it beats not answering (spec 5.4).
   (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
-  return build_snapshot(list(""));
+  return build_snapshot(list(""), bindings);
 }
 
 void Zones::put_zone(const std::string& origin, const ZoneSettings& zone) {
@@ -294,9 +349,13 @@ void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
   const std::string zone = key_name(origin);
   const std::string owner = key_name(set.owner);
   const auto name = dns::Name::from_text(origin);
-  const auto records = set_records(*name, set);
+  check_binding(set);
+  // A bound set is checked with an address standing in for its nodes'.
+  RecordSet checked = set;
+  if (!set.nodes.empty()) checked.records = {dns::type_from_text(set.type) == dns::rr_type::a ? "192.0.2.1" : "2001:db8::1"};
+  const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records};
+  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal};
   commit_with_zone(zone, {dagda::heads::RegisterOp::put(set_key(zone, owner, stored.type), bytes(encode_record_set(stored)))},
                    "the record set " + owner + " " + stored.type);
 }

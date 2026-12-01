@@ -234,7 +234,10 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
 
 Upstream::Upstream(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
 
-Upstream::~Upstream() { unwatch(); }
+Upstream::~Upstream() {
+  unwatch();
+  unwatch_nodes();
+}
 
 void Upstream::open() {
   auto& registers = _store.registers();
@@ -376,6 +379,38 @@ std::optional<NodeAddresses> Upstream::addresses(const std::string& node) {
   if (!read.finished) throw std::runtime_error("cannot read the node's addresses: " + read.why);
   if (!read.value) return std::nullopt;
   return decode_addresses(text(read.value->value));
+}
+
+std::map<std::string, NodeAddresses> Upstream::all_addresses() {
+  // The cluster's newest when it comes within seconds; otherwise this node's own.
+  (void)_store.heads().read(_nodes, dagda::HeadRead::converged, std::min(_deadline, std::chrono::milliseconds(5000)));
+  std::map<std::string, NodeAddresses> found;
+  dannan::sched::Cursor<std::string> from;
+  while (true) {
+    const auto listed = _store.registers().list(_nodes, "", from, page_operations, _deadline);
+    if (!listed.finished) throw std::runtime_error("cannot read the nodes' addresses: " + listed.why);
+    for (const auto& [key, held] : listed.page.items) {
+      try {
+        found[key] = decode_addresses(text(held.value));
+      } catch (const std::exception&) {
+        // A node whose record cannot be read has no address to give.
+      }
+    }
+    if (listed.page.complete()) return found;
+    from = listed.page.next;
+  }
+}
+
+void Upstream::watch_nodes(boost::asio::any_io_executor executor, std::function<void()> moved) {
+  unwatch_nodes();
+  const auto watching = _store.heads().watch(_nodes, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
+  if (!watching.watching) throw std::runtime_error("cannot follow the nodes' addresses: " + watching.why);
+  _nodes_watch = watching.token;
+}
+
+void Upstream::unwatch_nodes() {
+  if (_nodes_watch) _store.heads().unwatch(_nodes, *_nodes_watch);
+  _nodes_watch.reset();
 }
 
 void Upstream::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
