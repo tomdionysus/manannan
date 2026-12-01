@@ -310,6 +310,36 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   EXPECT_TRUE(mentions(build_snapshot(registers, {}, keys).repairs, "the key dnskey/" + std::string(32, 'c') + " dropped: not an Ed25519 DNSKEY"));
 }
 
+TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
+  using manannan::dns::Ed25519Key;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const Ed25519Key group = Ed25519Key::generate();  // stands in for the threshold key here
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
+                                              set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
+  const auto ksk = manannan::daemon::key_signing_dnskey(group);
+  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
+  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
+  const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
+  manannan::daemon::SigningKeys keys{zone_signing, nullptr, {1, 0xffffffffu}};
+  keys.signed_sets["example.com."] = {dnskeys, rrsig};
+
+  Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(snapshot.key_sets.at("example.com.").size(), 0u);  // no key published in the store here
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk));
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+
+  // A node whose key the signed set lacks does not serve the zone.
+  keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. not served here: this node's key is not yet in its signed DNSKEY set"));
+  EXPECT_TRUE(snapshot.origins.empty());
+}
+
 TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
   RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
   inside.internal = true;

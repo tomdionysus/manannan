@@ -121,6 +121,22 @@ rather than nothing. The answers follow each change within a minute.
 A record set may be internal: it is answered only to queries from the
 networks in `dns.internal_networks`, and is absent to everyone else.
 
+## DNSSEC
+
+A zone whose settings ask for DNSSEC is signed with Ed25519 by each node
+with its own zone-signing key, derived from the node's key custody and
+never stored or sent; its public half is published for the zone's DNSKEY
+set. The key-signing key, the one the parent's DS names, is a threshold
+key: the nodes make it together, any three of five (every node, where
+there are fewer than three) sign the DNSKEY set with it, and no node ever
+holds it. One node at a time coordinates (a Dagda lease); every node logs
+its part, each line beginning `key-signing key:`, including what a step
+waits for. When the nodes change, the key is re-shared among them with its
+public key kept, which needs the old threshold of its holders present.
+
+A node serves a signed zone only once its own key is in the DNSKEY set the
+threshold key has signed; until then it leaves that zone to the others.
+
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every
 second one over the limit sent truncated instead, so a real client retries
