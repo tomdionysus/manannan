@@ -176,11 +176,7 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 
 ## Waiting on the owner
 
-1. Dagda 0.5.0 for x86-64: only the arm64 packages are published, so
-   develop's x86-64 deb job cannot install libdagda-dev 0.5.0. Asked of the
-   Dagda session (2026-12-01, the owner's choice), to be staged in
-   incoming/ for the owner to publish.
-2. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
+1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 
 ## What the siblings answered (2026-11-23)
