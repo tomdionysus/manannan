@@ -185,6 +185,10 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
 
 ## What the siblings answered (2026-11-23)
 
+- Dagda (2026-12-01): the lease-bound secret (Decision 19) is designed on
+  its develop as TODO/2026-12-01-lease-secret.md, with Manannan's answers:
+  any member may put, only the holder opens, Dagda rotates on a
+  custodian's revocation. Built after its caught-up signal.
 - Dannan (2026-12-01): 0.13.0's config reader gives Settings::document()
   (config.yaml with secrets.yaml merged over it, as a YAML::Node),
   Settings::node(dotted key) for a whole block, and Setting::Kind::node,
