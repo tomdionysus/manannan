@@ -83,6 +83,49 @@ Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(ori
     });
     if (node.get(rr_type::cname) != nullptr && others > 0) refuse(node.rrsets.front().owner, "a CNAME cannot share its owner with other data");
   }
+
+  // DNSSEC: whether the zone is signed, and its denial chain in order.
+  _signed = apex.get(rr_type::dnskey) != nullptr;
+  if (const RRset* param = apex.get(rr_type::nsec3param); param != nullptr && !param->rdatas.empty() && param->rdatas.front().size() >= 5) {
+    const auto& rdata = param->rdatas.front();
+    const std::size_t salt_length = rdata[4];
+    if (rdata.size() == 5 + salt_length)
+      _nsec3 = Nsec3Params{{rdata.begin() + 5, rdata.end()}, static_cast<std::uint16_t>(std::uint16_t{rdata[2]} << 8 | rdata[3])};
+  }
+  for (const auto& [name, node] : _nodes) {
+    if (const RRset* nsec3 = node.get(rr_type::nsec3)) {
+      const std::string text = nsec3->owner.lowered().to_text();
+      _nsec3_chain.emplace_back(text.substr(0, text.find('.')), nsec3);
+    }
+    if (const RRset* nsec = node.get(rr_type::nsec)) _nsec_chain.push_back(nsec);
+  }
+  std::sort(_nsec3_chain.begin(), _nsec3_chain.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  std::sort(_nsec_chain.begin(), _nsec_chain.end(), [](const RRset* a, const RRset* b) { return canonical_less(a->owner, b->owner); });
+}
+
+std::string Zone::nsec3_label(const Name& name) const { return base32hex(nsec3_hash(name, _nsec3->salt, _nsec3->iterations)); }
+
+const RRset* Zone::nsec3_matching(const Name& name) const {
+  if (!_nsec3) return nullptr;
+  const std::string label = nsec3_label(name);
+  const auto at = std::lower_bound(_nsec3_chain.begin(), _nsec3_chain.end(), label, [](const auto& entry, const std::string& l) { return entry.first < l; });
+  return at != _nsec3_chain.end() && at->first == label ? at->second : nullptr;
+}
+
+const RRset* Zone::nsec3_covering(const Name& name) const {
+  if (!_nsec3 || _nsec3_chain.empty()) return nullptr;
+  const std::string label = nsec3_label(name);
+  // The last owner before the hash; before the first, the last of all (RFC 5155 7.2.1).
+  const auto at = std::lower_bound(_nsec3_chain.begin(), _nsec3_chain.end(), label, [](const auto& entry, const std::string& l) { return entry.first < l; });
+  return at == _nsec3_chain.begin() ? _nsec3_chain.back().second : std::prev(at)->second;
+}
+
+const RRset* Zone::nsec_covering(const Name& name) const {
+  if (_nsec_chain.empty()) return nullptr;
+  // The first owner after `name`; the one before it matches or covers.
+  const auto after =
+      std::upper_bound(_nsec_chain.begin(), _nsec_chain.end(), name, [](const Name& n, const RRset* rrset) { return canonical_less(n, rrset->owner); });
+  return after == _nsec_chain.begin() ? _nsec_chain.back() : *std::prev(after);
 }
 
 std::uint32_t Zone::negative_ttl() const {
