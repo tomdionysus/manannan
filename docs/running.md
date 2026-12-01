@@ -45,6 +45,35 @@ which encrypts it to this machine. The unit then loads it as the credential
 `cluster.custody.credential: manannan-custody` in `config.yaml`. The next
 versions do this for you on upgrade.
 
+## The registries in the store
+
+With the store open, the registries move into it, shared by every node of
+the cluster. At its first start with custody, a node whose store holds no
+registry puts its own there, from `config.yaml`, with each record bound to
+itself, and says so:
+
+```
+put registry aws_route53 in the store, its records bound to this node
+```
+
+From then on the node keeps the records the store binds to it, and only
+those: an address is written upstream only by the node that observed it.
+A registry's settings in the store are shared; the node's own block in
+`config.yaml` and `secrets.yaml` is merged over them, and its records list
+there no longer decides what is kept. Whenever the registries in the store
+change, every node loads them again at once.
+
+Credentials never go into the store. Each plugin's settings schema says
+which of its settings are secret (for `aws_route53`, `credentials`, for
+the plugin or for a record); they stay in each node's `secrets.yaml`, so
+each node has its own credential, which may change only that node's
+records. A registry whose plugin describes no settings is not put in the
+store, since nothing says which of its settings are secret: it stays in the
+node's configuration, as before.
+
+Each node also records in the store the addresses it last observed, and
+when.
+
 `manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
 node's (`cluster.*`, `log.*`, `node.*`).
 

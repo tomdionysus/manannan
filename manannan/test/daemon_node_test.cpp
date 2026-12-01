@@ -214,6 +214,60 @@ TEST(Daemon, RetriesEveryRecordOnReload) {
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
 }
 
+TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  std::mutex mutex;
+  std::string registered;
+  std::string authorization;
+  HttpServer check_ip([](const HttpRequest&) { return HttpResponse{200, "203.0.113.9\n"}; });
+  HttpServer route53([&](const HttpRequest& request) {
+    std::lock_guard lock(mutex);
+    if (request.method == "POST") {
+      const auto start = request.body.find("<Value>") + 7;
+      registered = request.body.substr(start, request.body.find("</Value>") - start);
+      return HttpResponse{200, "<ChangeResourceRecordSetsResponse/>"};
+    }
+    return HttpResponse{200, "<ListResourceRecordSetsResponse/>"};
+  });
+  const auto config = configuration(
+      "daemon-found", "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\n  plugin_directories: [" +
+                          check_ip_plugin_dir.string() + ", " + route53_plugin_dir.string() +
+                          "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+                          "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
+  const auto secrets =
+      write_file(config.parent_path() / "secrets.yaml", "registry:\n  aws_route53:\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n");
+  std::filesystem::permissions(secrets, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+
+  // The first run puts the registry in the store and keeps its records from there.
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "put registry aws_route53 in the store, its records bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets changed: loading them again")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets are the store's: 1")) << output;
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(registered, "203.0.113.9");
+  }
+  // The credentials stayed in the node's files, and still sign its requests.
+  for (const auto& request : route53.requests()) EXPECT_TRUE(contains(request.header("authorization"), "Credential=AKID/")) << request.header("authorization");
+
+  // The next run finds the store's targets at once.
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "put registry aws_route53 in the store")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets are the store's: 1")) << output;
+  EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
+}
+
 TEST(Daemon, OpensTheStoreWithKeyCustody) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

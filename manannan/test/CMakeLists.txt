@@ -30,6 +30,7 @@ add_executable(manannan_tests
   daemon_node_test.cpp
   daemon_plugin_loader_test.cpp
   daemon_service_test.cpp
+  daemon_upstream_test.cpp
   dns_dnssec_test.cpp
   dns_engine_test.cpp
   dns_message_test.cpp
@@ -45,14 +46,16 @@ add_executable(manannan_tests
   plugins_sigv4_test.cpp)
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
-                                             GTest::gtest_main)
+                                             dagda::test_fixtures GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
   MANANNAN_TEST_PLUGIN_DIR="${manannan_test_plugins}"
   MANANNAN_TEST_CHECK_IP_DIR="$<TARGET_FILE_DIR:manannan_source_amazon_check_ip>"
   MANANNAN_TEST_ROUTE53_DIR="$<TARGET_FILE_DIR:manannan_registry_aws_route53>"
   MANANNAN_TEST_TRACE_DIR="$<TARGET_FILE_DIR:manannan_source_cloudflare_trace>"
-  MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>")
+  MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"
+  # Where Dagda's in-process cluster keeps its nodes' state.
+  DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")
 add_dependencies(manannan_tests manannan manannan_source_amazon_check_ip manannan_registry_aws_route53 manannan_source_cloudflare_trace)
 
 manannan_test_plugin(manannan_test_source good TEST_PLUGIN_SOURCE TEST_PLUGIN_NAME="test_source")

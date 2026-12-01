@@ -7,7 +7,8 @@
 // Time for the service loop, injected so its tests step time instead of
 // sleeping. now() is monotonic. wait_until() returns at the deadline, or
 // sooner when the loop's Wake holds a request: a stop (the node program's
-// on_stop) or a retry of everything (its on_reload, from SIGHUP). A request
+// on_stop), a retry of everything (its on_reload, from SIGHUP), or a
+// reconfigure (the upstream targets in the store have changed). A request
 // made before the wait began still ends it.
 #pragma once
 #include <chrono>
@@ -24,6 +25,12 @@ class Wake {
   bool stopping() const;
   // Whether a retry was asked for since the last call; clears it.
   bool take_retry();
+  // Ends the loop's run, as a stop does, so its owner can build it again from
+  // new settings; unlike a stop, it is taken and cleared.
+  void reconfigure();
+  bool reconfiguring() const;
+  // Whether a reconfigure was asked for since the last call; clears it.
+  bool take_reconfigure();
 
  private:
   friend class SystemClock;
@@ -31,6 +38,7 @@ class Wake {
   std::condition_variable _changed;
   bool _stop = false;
   bool _retry = false;
+  bool _reconfigure = false;
 };
 
 class Clock {

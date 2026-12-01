@@ -36,11 +36,31 @@ bool Wake::take_retry() {
   return asked;
 }
 
+void Wake::reconfigure() {
+  {
+    std::lock_guard lock(_mutex);
+    _reconfigure = true;
+  }
+  _changed.notify_all();
+}
+
+bool Wake::reconfiguring() const {
+  std::lock_guard lock(_mutex);
+  return _reconfigure;
+}
+
+bool Wake::take_reconfigure() {
+  std::lock_guard lock(_mutex);
+  const bool asked = _reconfigure;
+  _reconfigure = false;
+  return asked;
+}
+
 SystemClock::time_point SystemClock::now() { return std::chrono::steady_clock::now(); }
 
 void SystemClock::wait_until(time_point deadline, Wake& wake) {
   std::unique_lock lock(wake._mutex);
-  wake._changed.wait_until(lock, deadline, [&] { return wake._stop || wake._retry; });
+  wake._changed.wait_until(lock, deadline, [&] { return wake._stop || wake._retry || wake._reconfigure; });
 }
 
 }  // namespace manannan::daemon

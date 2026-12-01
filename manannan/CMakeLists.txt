@@ -22,6 +22,7 @@ add_library(manannan_core STATIC
   daemon/node.cpp
   daemon/plugin_loader.cpp
   daemon/service.cpp
+  daemon/upstream.cpp
   loggers/logger_scoped.cpp
   loggers/logger_stdio.cpp
   loggers/util.cpp)

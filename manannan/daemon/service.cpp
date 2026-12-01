@@ -57,6 +57,8 @@ std::size_t Service::reconcile() {
       wants_ipv6 = wants_ipv6 || std::find(families.begin(), families.end(), AddressFamily::ipv6) != families.end();
     }
   }
+  // A caller recording what the node sees asks for both families.
+  wants_ipv6 = wants_ipv6 || static_cast<bool>(_on_observed);
   std::string ipv6;
   std::string ipv6_error;
   if (wants_ipv6) {
@@ -65,6 +67,14 @@ std::size_t Service::reconcile() {
       _logger->debug(ipv6.empty() ? std::string("the source has no IPv6 address") : "source IPv6 value is " + ipv6);
     } catch (const std::exception& error) {
       ipv6_error = error.what();
+    }
+  }
+
+  if (_on_observed) {
+    try {
+      _on_observed(ipv4, ipv6);
+    } catch (const std::exception& error) {
+      _logger->warn(std::string("recording this node's address: ") + error.what());
     }
   }
 
@@ -134,7 +144,7 @@ int Service::run(Wake& wake) {
   };
 
   auto next_run = attempt();
-  while (!wake.stopping()) {
+  while (!wake.stopping() && !wake.reconfiguring()) {
     if (wake.take_retry()) {
       _logger->info("reload: retrying every record now");
       for (auto& [label, state] : _retries) state.next = {};
@@ -147,7 +157,7 @@ int Service::run(Wake& wake) {
     }
     _clock.wait_until(next_run, wake);
   }
-  _logger->info("shutting down");
+  if (wake.stopping()) _logger->info("shutting down");
   return 0;
 }
 }  // namespace manannan::daemon

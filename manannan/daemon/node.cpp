@@ -10,9 +10,12 @@
 #include <dagda/node.h>
 #include <dannan/config/config.h>
 #include <dannan/identity/cluster_key.h>
+#include <dannan/identity/node_id.h>
 #include <dannan/status/readiness.h>
 #include <dannan/supervise/node_program.h>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -28,6 +31,7 @@
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/service.h"
+#include "manannan/daemon/upstream.h"
 #include "manannan/loggers/logger_dannan.h"
 #include "manannan/version.h"
 
@@ -115,7 +119,10 @@ Config plugin_config(const dannan::config::Settings& settings) {
 }
 
 // What runs once the node has started: the store, when there is custody to open
-// it, and the service loop on its own thread.
+// it, and the service loop on its own thread. With the store open, the loop
+// keeps the records the store binds to this node, once the store holds any
+// target, and is built again whenever the targets change; until then, and
+// without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
   Serving(dannan::supervise::Program& program, dagda::Node* store) : _program(program), _store(store) {}
@@ -124,35 +131,28 @@ class Serving {
     const auto log = _program.logger("manannan");
     if (_store) {
       _store->open_store();
+      _upstream = std::make_unique<Upstream>(_store->context());
+      _upstream->open();
+      _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
     }
-    const auto config = plugin_config(_program.settings());
+    _config = plugin_config(_program.settings());
     _logger = std::make_shared<loggers::LoggerDannan>(log);
     _loader = std::make_unique<PluginLoader>(_logger);
-    _loader->scan(config.plugin_directories);
+    _loader->scan(_config.plugin_directories);
     // The loader has checked each descriptor's kind: dynamic_cast is not used,
     // since RTTI is not reliably shared with RTLD_LOCAL plugins.
-    _source.emplace(_loader->create(PluginType::source, config.source_plugin, config.document));
-    std::vector<Registry> registries;
-    for (const auto& name : config.registry_plugins) {
-      _registries.push_back(_loader->create(PluginType::registry, name, config.document));
-      auto* registry = static_cast<RegistryPlugin*>(&_registries.back().instance());
-      const auto records = registry->records();
-      if (records.empty()) throw std::runtime_error("registry " + name + " has no records configured");
-      for (const auto& record : records) log.info("managing " + name + ":" + record);
-      registries.push_back({name, registry});
-    }
-    _service = std::make_unique<Service>(static_cast<SourcePlugin&>(_source->instance()), std::move(registries), config.cadence, _clock, _logger);
-    // A loop that stops cycling reads as not ready once three cadences pass.
-    auto& readiness = _program.context().readiness();
-    const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(config.cadence * 3);
-    _service->on_cycle([&readiness, valid_for] { readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for); });
+    _source.emplace(_loader->create(PluginType::source, _config.source_plugin, _config.document));
+    // Followed before the first load, so no change between the two is missed.
+    // The notice holds the Wake, not this, since it may run after a stop.
+    if (_upstream) _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
+    build();
     log.info("Manannan " + std::string(version) + " started");
     _thread = std::thread([this] {
       try {
-        _service->run(_wake);
+        serve();
         // The loop catches every plugin's errors itself; this guards the thread from the rest.
       } catch (const std::exception& error) {                                                        // LCOV_EXCL_LINE
         _program.logger("manannan").error(std::string("the service loop failed: ") + error.what());  // LCOV_EXCL_LINE
@@ -161,27 +161,116 @@ class Serving {
     });
   }
 
-  void reload() { _wake.retry(); }
+  void reload() { _wake->retry(); }
 
   // On the program's main thread, before the node stops.
   void stop() {
-    _wake.stop();
+    _wake->stop();
     if (_thread.joinable()) _thread.join();
     _service.reset();
     _registries.clear();
     _source.reset();
+    _upstream.reset();
     if (_store) _store->stop();
   }
 
  private:
+  // Builds the service loop: from the store's targets when it holds any,
+  // otherwise from the configuration's registries.
+  void build() {
+    const auto log = _program.logger("manannan");
+    std::vector<Registry> registries;
+    const auto add = [&](const std::string& name, const YAML::Node& document) {
+      _registries.push_back(_loader->create(PluginType::registry, name, document));
+      auto* registry = static_cast<RegistryPlugin*>(&_registries.back().instance());
+      for (const auto& record : registry->records()) log.info("managing " + name + ":" + record);
+      registries.push_back({name, registry});
+      return registry;
+    };
+    const auto targets = _upstream ? _upstream->targets() : std::vector<Target>{};
+    if (!targets.empty()) {
+      log.info("the upstream targets are the store's: " + std::to_string(targets.size()));
+      for (const auto& target : targets) {
+        const auto bound = std::count_if(target.records.begin(), target.records.end(), [&](const BoundRecord& record) { return record.node == _node_id; });
+        if (bound == 0) {
+          log.info("no record of " + target.plugin + " is bound to this node");
+          continue;
+        }
+        add(target.plugin, document_for(target, _node_id, _config.document));
+      }
+    } else {
+      for (const auto& name : _config.registry_plugins)
+        if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
+      if (_upstream) found();
+    }
+    _service = std::make_unique<Service>(static_cast<SourcePlugin&>(_source->instance()), std::move(registries), _config.cadence, _clock, _logger);
+    // A loop that stops cycling reads as not ready once three cadences pass.
+    auto& readiness = _program.context().readiness();
+    const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
+    _service->on_cycle([&readiness, valid_for] { readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for); });
+    // What this node sees of its own addresses, for the cluster.
+    if (_upstream)
+      _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
+        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        _upstream->record(_node_id, {ipv4, ipv6, now});
+      });
+  }
+
+  // A store with no target, on a node whose configuration names registries:
+  // the node founds the targets from them, each record bound to itself. Their
+  // secrets, as each plugin's settings schema marks them, stay in the node's
+  // files; a plugin with no schema is not imported, since nothing says which
+  // of its settings are secret. The commit moves the upstream space, and its
+  // watch builds the loop again from the store.
+  void found() {
+    const auto log = _program.logger("manannan");
+    for (std::size_t index = 0; index < _registries.size(); ++index) {
+      const auto& name = _config.registry_plugins[index];
+      const auto& descriptor = _registries[index].descriptor();
+      if (descriptor.setting_count == 0) {
+        log.warn("registry " + name + " describes no settings, so it is not put in the store: it stays in this node's configuration");
+        continue;
+      }
+      _upstream->put(found_target(name, _config.document["registry"][name], secret_keys(descriptor), _node_id));
+      log.info("put registry " + name + " in the store, its records bound to this node");
+    }
+  }
+
+  // On the loop's thread: runs the service until a stop, and builds it again
+  // whenever the upstream targets change.
+  void serve() {
+    const auto log = _program.logger("manannan");
+    while (true) {
+      if (_service)
+        _service->run(*_wake);
+      else
+        while (!_wake->stopping() && !_wake->reconfiguring()) _clock.wait_until(_clock.now() + std::chrono::hours(1), *_wake);
+      if (_wake->stopping()) return;
+      _wake->take_reconfigure();
+      log.info("the upstream targets changed: loading them again");
+      _service.reset();
+      _registries.clear();
+      try {
+        build();
+      } catch (const std::exception& error) {
+        _service.reset();
+        _registries.clear();
+        log.error(std::string("cannot load the upstream targets: ") + error.what() + "; nothing is published until they change again");
+      }
+    }
+  }
+
   dannan::supervise::Program& _program;
   dagda::Node* _store;
+  std::unique_ptr<Upstream> _upstream;
+  std::string _node_id;
+  Config _config;
   std::shared_ptr<loggers::Logger> _logger;
   std::unique_ptr<PluginLoader> _loader;
   std::optional<LoadedPlugin> _source;
   std::vector<LoadedPlugin> _registries;
   SystemClock _clock;
-  Wake _wake;
+  std::shared_ptr<Wake> _wake = std::make_shared<Wake>();
   std::unique_ptr<Service> _service;
   std::thread _thread;
 };

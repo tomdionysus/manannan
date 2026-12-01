@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "fixtures/clock.h"
@@ -463,6 +464,49 @@ TEST(PluginInterface, Abi2RegistriesKeepIpv4Only) {
   EXPECT_THROW(plugin.set_address("a.example.com", manannan::AddressFamily::ipv6, "2001:db8::1"), std::logic_error);
   FakeSource source;
   EXPECT_EQ(static_cast<manannan::SourcePlugin&>(source).get_ipv6_value(), "");
+}
+
+TEST(Service, ReportsWhatTheNodeObserves) {
+  auto logger = std::make_shared<RecordingLogger>();
+  DualSource source;
+  FakeRegistry dns;  // keeps IPv4 alone: the observer asks for IPv6 all the same
+  dns.values = {{"a.example.com", ""}};
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  std::vector<std::pair<std::string, std::string>> observed;
+  service.on_observed([&](const std::string& ipv4, const std::string& ipv6) { observed.emplace_back(ipv4, ipv6); });
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(observed, (std::vector<std::pair<std::string, std::string>>{{"192.0.2.10", "2001:db8::10"}}));
+  // An observer that fails is told of, and the records are kept all the same.
+  service.on_observed([](const std::string&, const std::string&) { throw std::runtime_error("store refused"); });
+  source.ipv4 = "192.0.2.20";
+  EXPECT_EQ(service.reconcile(), 0u);
+  EXPECT_EQ(dns.values["a.example.com"], "192.0.2.20");
+  EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "recording this node's address: store refused"));
+}
+
+TEST(Service, AReconfigureEndsTheRunWithoutAStop) {
+  auto logger = std::make_shared<RecordingLogger>();
+  Wake wake;
+  FakeSource source;
+  FakeRegistry dns;
+  dns.values = {{"a.example.com", ""}};
+  FakeClock clock;
+  Service service(source, {{"dns", &dns}}, 5min, clock, logger);
+  service.on_cycle([&] { wake.reconfigure(); });
+  EXPECT_EQ(service.run(wake), 0);
+  EXPECT_EQ(source.calls, 1);
+  EXPECT_FALSE(logger->logged(manannan::loggers::INFO, "shutting down"));
+  EXPECT_TRUE(wake.reconfiguring());
+  EXPECT_TRUE(wake.take_reconfigure());
+  EXPECT_FALSE(wake.take_reconfigure());  // taken once
+  EXPECT_FALSE(wake.stopping());
+  // The system clock's wait ends on one too.
+  SystemClock system;
+  wake.reconfigure();
+  const auto start = system.now();
+  system.wait_until(start + 30s, wake);
+  EXPECT_LT(system.now() - start, 10s);
 }
 
 }  // namespace
