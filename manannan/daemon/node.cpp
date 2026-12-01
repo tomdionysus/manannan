@@ -371,6 +371,7 @@ class Serving {
       if (active.count(node)) wanted.holders.push_back(node);
     wanted.key_sets = _key_sets;
     wanted.window = window_of(30);
+    wanted.now = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     const auto lines = _threshold->step(wanted);
     if (lines != _threshold_lines)
       for (const auto& line : lines) log.info("key-signing key: " + line);

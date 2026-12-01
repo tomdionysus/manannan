@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -137,6 +138,55 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   const auto lines = members[0].threshold->step(coordinating);
   EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return l.find("waits for 3 of them; 2 are here") != std::string::npos; }))
       << (lines.empty() ? std::string("no lines") : lines.front());
+}
+
+// Steps the members named, the first of all as coordinator when it is among them.
+void step_some(std::vector<Member>& members, const Threshold::Wanted& wanted, std::uint64_t epoch, const std::set<std::size_t>& which) {
+  for (const auto i : which) {
+    Threshold::Wanted mine = wanted;
+    if (i == 0) mine.coordinator_epoch = epoch;
+    members[i].threshold->step(mine);
+  }
+}
+
+TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
+  dagda::test::Cluster cluster;
+  std::vector<dagda::test::ClusterNode*> nodes;
+  for (const char* name : {"a", "b", "c", "d"}) nodes.push_back(&cluster.add(name));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  std::vector<Member> members;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const std::string id(32, static_cast<char>('a' + i));
+    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(10 + i)))});
+    members.back().threshold->open();
+  }
+  const auto lease = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
+  ASSERT_TRUE(lease.lease);
+  Threshold::Wanted wanted;
+  for (const auto& m : members) wanted.holders.push_back(m.node);
+  ASSERT_TRUE(run(members, wanted, lease.lease->epoch, [&] { return members[0].threshold->key().has_value(); }));
+
+  const std::string zone = "example.org.";
+  wanted.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key())};
+  wanted.window = {1000, 0x7fffffff};
+  wanted.now = 2000;
+  const std::uint64_t epoch = lease.lease->epoch;
+  // Asked; every holder commits; a, b and c (the first three) are chosen; c then falls silent.
+  step_some(members, wanted, epoch, {0});
+  step_some(members, wanted, epoch, {0, 1, 2, 3});
+  step_some(members, wanted, epoch, {0});
+  for (int round = 0; round < 3; ++round) step_some(members, wanted, epoch, {0, 1, 3});
+  EXPECT_FALSE(members[0].threshold->signed_set(zone)) << "signed without c's share";
+  // Ten minutes on, the coordinator asks again, and a, b and d sign.
+  wanted.now += 700;
+  bool signed_now = false;
+  for (int round = 0; round < 8 && !signed_now; ++round) {
+    step_some(members, wanted, epoch, {0, 1, 3});
+    signed_now = members[0].threshold->signed_set(zone).has_value();
+  }
+  ASSERT_TRUE(signed_now) << "never signed without c";
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, members[0].threshold->key()->dnskey()));
 }
 
 }  // namespace
