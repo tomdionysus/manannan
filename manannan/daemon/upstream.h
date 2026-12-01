@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -132,6 +133,12 @@ class Upstream {
   std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
   void record(const std::string& node, const NodeAddresses& addresses);
   std::optional<NodeAddresses> addresses(const std::string& node);
+  // Every node's addresses, by node id, from this node's replica.
+  std::map<std::string, NodeAddresses> all_addresses();
+  // Calls `moved` on `executor` each time the nodes space's head moves here.
+  // One such watch at a time, withdrawn by unwatch_nodes() and the destructor.
+  void watch_nodes(boost::asio::any_io_executor executor, std::function<void()> moved);
+  void unwatch_nodes();
   // Calls `moved` on `executor` each time the upstream space's head moves
   // here, by a commit on this node or one taken from a peer. One watch at a
   // time; unwatch() withdraws it, and the destructor too.
@@ -149,6 +156,7 @@ class Upstream {
   dagda::heads::SpaceId _upstream{};
   dagda::heads::SpaceId _nodes{};
   std::optional<std::uint64_t> _watch;
+  std::optional<std::uint64_t> _nodes_watch;
 };
 
 }  // namespace manannan::daemon

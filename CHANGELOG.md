@@ -33,6 +33,10 @@ Newest first.
   them from its own copy at once after a restart, repairs what merged edits
   left invalid in the same way as every other node, and derives the SOA
   serial from the zone's latest change.
+- A and AAAA record sets can be bound to nodes, answering with the
+  addresses of those that are up, reachable from outside and recently
+  observed, or the last known when none is; and a record set can be
+  internal, answered only to `dns.internal_networks`.
 - `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
   `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
   plugin or per record.

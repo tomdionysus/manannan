@@ -85,15 +85,32 @@ class Element {
   std::atomic<bool> _refresh_pending{false};
 };
 
+// The two catalogs answered from: the public one, and the internal networks'.
+struct Views {
+  std::shared_ptr<const dns::Catalog> outside;
+  std::shared_ptr<const dns::Catalog> inside;
+};
+
 struct DnsServer::Shared {
   DnsServerSettings settings;
+  std::vector<Network> internal_networks;
   dns::CookieSecret secret{};
   std::unique_ptr<dns::RateLimiter> limiter;
+
+  // The catalog for a client at `address`.
+  const dns::Catalog& catalog_for(const Views& views, std::span<const std::uint8_t> address) const {
+    for (const auto& network : internal_networks)
+      if (network.contains(address)) return *views.inside;
+    return *views.outside;
+  }
 
   std::mutex mutex;
   std::condition_variable idle;
   bool stopped = false;
-  std::shared_ptr<const dns::Catalog> latest = std::make_shared<const dns::Catalog>();
+  std::shared_ptr<const Views> latest = [] {
+    auto empty = std::make_shared<const dns::Catalog>();
+    return std::make_shared<const Views>(Views{empty, empty});
+  }();
   std::vector<std::weak_ptr<Element>> elements;
   std::size_t live = 0;
   std::size_t connections = 0;
@@ -102,7 +119,7 @@ struct DnsServer::Shared {
 
   // Registers an element, and gives it the catalog to answer from; nullptr
   // once the server is stopping.
-  std::shared_ptr<const dns::Catalog> enroll(std::weak_ptr<Element> element) {
+  std::shared_ptr<const Views> enroll(std::weak_ptr<Element> element) {
     const std::lock_guard lock(mutex);
     if (stopped) return nullptr;
     std::erase_if(elements, [](const std::weak_ptr<Element>& e) { return e.expired(); });
@@ -112,7 +129,7 @@ struct DnsServer::Shared {
   }
 
   // The newest catalog, for an element's refresh: off the query path.
-  std::shared_ptr<const dns::Catalog> current() {
+  std::shared_ptr<const Views> current() {
     const std::lock_guard lock(mutex);
     return latest;
   }
@@ -138,7 +155,7 @@ struct DnsServer::Shared {
   // The newest catalog, kept for what enrolls later, and what is live now.
   // The elements are handed out rather than used under the lock, since the
   // last reference to one may be dropped and its destructor takes the lock.
-  std::vector<std::shared_ptr<Element>> publish(std::shared_ptr<const dns::Catalog> catalog) {
+  std::vector<std::shared_ptr<Element>> publish(std::shared_ptr<const Views> catalog) {
     const std::lock_guard lock(mutex);
     latest = std::move(catalog);
     return alive();
@@ -226,7 +243,8 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
   void answer(std::size_t size) {
     const Octets client(_from.address());
     const dns::Cookies cookies{_shared->secret, unix_seconds()};
-    auto reply = dns::answer(*_catalog, std::span(_buffer.data(), size), dns::Transport::udp, dns::Client{client.span(), &cookies}, _shared->settings.engine);
+    auto reply = dns::answer(_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
+                             dns::Client{client.span(), &cookies}, _shared->settings.engine);
     if (reply.octets.empty()) return;
     if (!reply.cookie_valid) {
       switch (_shared->limiter->decide(client.span(), steady_seconds())) {
@@ -248,7 +266,7 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
   udp::socket _socket;
   udp::endpoint _from;
   std::array<std::uint8_t, dns::max_message_octets> _buffer{};
-  std::shared_ptr<const dns::Catalog> _catalog;
+  std::shared_ptr<const Views> _catalog;
   bool _enrolled = false;
 };
 
@@ -318,7 +336,8 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
   void reply() {
     const Octets client(_client);
     const dns::Cookies cookies{_shared->secret, unix_seconds()};
-    auto answer = dns::answer(*_catalog, _query, dns::Transport::tcp, dns::Client{client.span(), &cookies}, _shared->settings.engine);
+    auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
+                              _shared->settings.engine);
     if (answer.octets.empty()) return shut();
     _reply.clear();
     _reply.push_back(static_cast<std::uint8_t>(answer.octets.size() >> 8));
@@ -339,7 +358,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
   std::array<std::uint8_t, 2> _length{};
   std::vector<std::uint8_t> _query;
   std::vector<std::uint8_t> _reply;
-  std::shared_ptr<const dns::Catalog> _catalog;
+  std::shared_ptr<const Views> _catalog;
   bool _enrolled = false;
 };
 
@@ -435,8 +454,36 @@ std::pair<std::string, std::uint16_t> parse_listen(const std::string& text) {
   return {host, static_cast<std::uint16_t>(std::stoul(port))};
 }
 
+bool Network::contains(std::span<const std::uint8_t> candidate) const {
+  if (candidate.size() != size) return false;
+  for (std::size_t i = 0; i < size; ++i) {
+    const int keep = std::clamp(static_cast<int>(prefix) - static_cast<int>(8 * i), 0, 8);
+    const auto mask = static_cast<std::uint8_t>(0xff00 >> keep);
+    if ((candidate[i] & mask) != (address[i] & mask)) return false;
+  }
+  return true;
+}
+
+Network parse_network(const std::string& text) {
+  const auto slash = text.find('/');
+  if (slash == std::string::npos) throw std::invalid_argument("not ADDRESS/PREFIX: " + text);
+  error_code error;
+  const auto address = asio::ip::make_address(text.substr(0, slash), error);
+  const std::string bits = text.substr(slash + 1);
+  if (error || bits.empty() || bits.size() > 3 || bits.find_first_not_of("0123456789") != std::string::npos)
+    throw std::invalid_argument("not ADDRESS/PREFIX: " + text);
+  const Octets octets(address);
+  Network network;
+  std::copy(octets.bytes.begin(), octets.bytes.end(), network.address.begin());
+  network.size = octets.size;
+  network.prefix = static_cast<unsigned>(std::stoul(bits));
+  if (network.prefix > 8 * network.size) throw std::invalid_argument("a prefix longer than the address: " + text);
+  return network;
+}
+
 DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings) : _io(io), _shared(std::make_shared<Shared>()) {
   _shared->settings = std::move(settings);
+  for (const auto& text : _shared->settings.internal_networks) _shared->internal_networks.push_back(parse_network(text));
   if (RAND_bytes(_shared->secret.data(), static_cast<int>(_shared->secret.size())) != 1)
     throw std::runtime_error("no random octets for the cookie secret");  // LCOV_EXCL_LINE
   dns::CookieSecret key{};
@@ -475,9 +522,11 @@ void DnsServer::start() {
   for (const auto& acceptor : tcp_acceptors) acceptor->begin();
 }
 
-void DnsServer::serve(std::shared_ptr<const dns::Catalog> catalog) {
+void DnsServer::serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal) {
+  if (!internal) internal = catalog;
+  auto views = std::make_shared<const Views>(Views{std::move(catalog), std::move(internal)});
   // Each element reads the newest when its refresh runs, so order needs no lock here.
-  for (const auto& element : _shared->publish(std::move(catalog))) element->refresh();
+  for (const auto& element : _shared->publish(std::move(views))) element->refresh();
 }
 
 void DnsServer::stop() {

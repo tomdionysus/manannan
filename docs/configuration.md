@@ -148,6 +148,7 @@ one, as 0.4 was a single process: see [running.md](running.md).
 | --- | --- | --- |
 | `listen` | none | Addresses to answer DNS on, UDP and TCP: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
 | `rate_limit` | `20` | Responses a second over UDP to one client prefix (a /24, or a /56 for IPv6); `0` for no limit |
+| `internal_networks` | none | Networks, `ADDRESS/PREFIX`, whose queries are also answered the internal record sets |
 
 With no `listen` the node answers no DNS. Over the rate limit, responses are
 dropped, and every second one is sent truncated so that a real client

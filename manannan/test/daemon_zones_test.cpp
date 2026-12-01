@@ -177,6 +177,76 @@ TEST(Zones, ServesNestedZonesEachWithItsOwnSets) {
   EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
 }
 
+TEST(Zones, AnswersABoundSetWithItsLiveNodesAddresses) {
+  const std::string one(32, '1');
+  const std::string two(32, '2');
+  const std::string natted(32, '3');
+  const std::string unknown(32, '4');
+  const std::int64_t now = 1700000000LL * 1000000000LL;
+  const std::int64_t minute = 60LL * 1000000000LL;
+  manannan::daemon::Bindings bindings;
+  bindings.now_ns = now;
+  bindings.nodes[one] = {"192.0.2.1", "2001:db8::1", now - minute, true, true};
+  bindings.nodes[two] = {"192.0.2.2", "", now - minute, true, true};
+  bindings.nodes[natted] = {"192.0.2.3", "", now - minute, true, false};
+  const RecordSet ns{"ns.example.com.", "A", 60, {}, {one, two, natted, unknown}};
+  const RecordSet ns6{"ns.example.com.", "AAAA", 60, {}, {one, two}};
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", ns, stamp_at(2)),
+                                              set_register("example.com.", ns6, stamp_at(3))};
+
+  // The live, public, fresh nodes; never the one behind NAT; a binding with no address dropped.
+  Snapshot snapshot = build_snapshot(registers, bindings);
+  std::vector<std::vector<std::uint8_t>> answered;
+  for (const auto& record : ask(snapshot, "ns.example.com.", rr_type::a).answers) answered.push_back(record.rdata);
+  EXPECT_EQ(answered, (std::vector<std::vector<std::uint8_t>>{{192, 0, 2, 1}, {192, 0, 2, 2}}));
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::aaaa).answers.size(), 1u);
+  EXPECT_TRUE(mentions(snapshot.repairs, "its binding to node " + unknown + " dropped: no address of its family"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "its binding to node " + two + " dropped: no address of its family"));
+
+  // A node that left, or whose address went stale, leaves the set.
+  bindings.nodes[two].active = false;
+  bindings.nodes[one].observed_ns = now - 31 * minute;
+  bindings.nodes[natted].public_path = true;
+  snapshot = build_snapshot(registers, bindings);
+  ASSERT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 3}));
+
+  // When every node has left, the last known values rather than an empty answer.
+  bindings.nodes[natted].active = false;
+  snapshot = build_snapshot(registers, bindings);
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.size(), 3u);
+
+  // With no node that has an address, the set is dropped.
+  snapshot = build_snapshot(registers, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "ns.example.com./A dropped: no node it is bound to has an address"));
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).header.rcode, rcode::nxdomain);
+
+  // A binding of the wrong shape is dropped too.
+  const RecordSet mx{"example.com.", "MX", 60, {}, {one}};
+  const RecordSet both{"both.example.com.", "A", 60, {"192.0.2.9"}, {one}};
+  const RecordSet bad_id{"bad.example.com.", "A", 60, {}, {"not-a-node"}};
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", mx, stamp_at(2)),
+                             set_register("example.com.", both, stamp_at(3)), set_register("example.com.", bad_id, stamp_at(4))},
+                            bindings);
+  EXPECT_TRUE(mentions(snapshot.repairs, "only an A or AAAA record set can be bound to nodes"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a record set bound to nodes holds no records of its own"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "not a node id: not-a-node"));
+}
+
+TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
+  RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
+  inside.internal = true;
+  EXPECT_EQ(decode_record_set(inside.owner, inside.type, encode_record_set(inside)), inside);
+  const Snapshot snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", inside, stamp_at(2)),
+                                            set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(3))});
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "intranet.example.com.", rr_type::a).header.rcode, rcode::nxdomain);
+  Snapshot inner = snapshot;
+  inner.catalog = snapshot.internal;
+  EXPECT_EQ(ask(inner, "intranet.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(inner, "www.example.com.", rr_type::a).answers.size(), 1u);
+}
+
 TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   boost::asio::io_context io;
   dagda::test::Cluster cluster;
@@ -202,6 +272,9 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1\nevil.example.com. 60 IN A 192.0.2.66"}}), std::invalid_argument);
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {}}), std::invalid_argument);
   EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "NOTATYPE", 60, {"x"}}), std::invalid_argument);
+  // A set bound to nodes holds no records; only A and AAAA can be bound.
+  on_a.put_record_set("example.com", {"ns.example.com", "AAAA", 60, {}, {std::string(32, 'c')}, true});
+  EXPECT_THROW(on_a.put_record_set("example.com", {"example.com", "MX", 60, {}, {std::string(32, 'c')}}), std::invalid_argument);
 
   // b serves it from its own replica once the write arrives.
   std::uint32_t first = 0;
