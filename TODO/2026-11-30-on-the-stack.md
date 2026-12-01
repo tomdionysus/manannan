@@ -86,9 +86,22 @@ Every 0.4 function keeps working throughout (R1 to R7).
   98.9%: what is left uncovered is a node with no record bound to it and a
   rebuild that fails, both reached only with a second node, so branch 4's
   two-node test covers them. TSan waits for the clang 19 Pi.
-- Branch 4 is then: custody set up on upgrade, config.yaml rewritten to the
-  node-only settings (originals kept), `manannan migrate --into-cluster`
-  for a joining node, and a test of two daemons in one cluster.
+- Branch 4 on feature/migrate-0.4 (stacked on branch 3), as Decision 26
+  has it: each node imports its configuration's registries once, founding
+  or joining, marked in the store; a record another node keeps is
+  reported and left out; config.yaml is not rewritten. The founding of
+  branch 3 became this import. Each record is now its own register
+  (record/<plugin>/<sha256 of its content>), so two nodes importing at once
+  both keep theirs and a record both add goes to the later write; branch
+  3's whole-target register would have lost one import. A node with the
+  store open may keep no registry of its own. A test runs two daemons in
+  one cluster on loopback (8 of 8 runs passed). Branches 3 and 4 together:
+  clang, ASan+UBSan and TSan (clang 19) 223 of 223, tidy clean, coverage
+  99.0% (left: a rebuild that fails while running).
+- Branch 5: packages for arm64 and x86-64, the postinst making custody
+  (Decision 24), LoadCredentialEncrypted in the unit. It needs
+  libdannan-dev 0.12.4 and libdagda-dev 0.5.0 in the apt repo, which the
+  owner publishes.
 
 ## The owner's answers (2026-12-01)
 
