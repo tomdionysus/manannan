@@ -174,6 +174,10 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     (libsodium-dev), not hand-written code: a dependency taken on purpose,
     recorded in the README and docs/licensing.md.
 
+30. 2026-12-01: rollover cadence: each node's zone-signing key every 90
+    days by pre-publication; the threshold key-signing key on demand only
+    (or on suspected compromise), by double signature, its DS through
+    CDS and CDNSKEY. A lost node is handled by re-sharing, not a KSK roll.
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
