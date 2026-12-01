@@ -10,6 +10,8 @@ Build-Depends:
  libssl-dev,
  libgtest-dev <!nocheck>,
  libboost-dev,
+ libsodium-dev,
+ pkg-config,
  libdannan-dev (>= 0.12.4),
  libdannan-dev (<< 0.13~),
  libdagda-dev (= 0.5.0),
