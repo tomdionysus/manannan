@@ -30,3 +30,7 @@ written through the API (step 6); until then the tests write them.
 ## Progress
 - Branch 1 on develop: service record sets from roster adverts and health,
   SRV members under their own host names. Release build and suite 280 of 280.
+- Branch 2 on develop: signed dynamic update (RFC 2136, TSIG HMAC-SHA256),
+  keys sealed per node, records expiring by Dagda register expiry, updates
+  off the query path. Release build and suite 291 of 291. An interop check
+  with nsupdate against a node is for the cluster gate (by hand).
