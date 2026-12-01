@@ -137,6 +137,68 @@ void check_binding(const RecordSet& set) {
     if (node.size() != 32 || node.find_first_not_of("0123456789abcdef") != std::string::npos) throw std::invalid_argument("not a node id: " + node);
 }
 
+// A service record set's shape: A, AAAA or SRV, nothing of its own, an advert named.
+void check_service(const RecordSet& set) {
+  if (!set.service) return;
+  const auto type = dns::type_from_text(set.type);
+  if (!type || (*type != dns::rr_type::a && *type != dns::rr_type::aaaa && *type != dns::rr_type::srv))
+    throw std::invalid_argument("only an A, AAAA or SRV record set can be a service's");
+  if (!set.records.empty() || !set.nodes.empty()) throw std::invalid_argument("a service's record set holds no records or nodes of its own");
+  if (set.service->advert.empty()) throw std::invalid_argument("a service names the advert that marks its members");
+}
+
+// The nodes offering a service, in id order (spec 8.4): those active whose
+// record carries the advert; following health, the ready and degraded, or
+// when none is, the not-ready; the draining never.
+std::vector<std::pair<std::string, const NodeView*>> service_members(const ServiceBinding& service, const Bindings& bindings) {
+  std::vector<std::pair<std::string, const NodeView*>> all;
+  for (const auto& [id, view] : bindings.nodes)
+    if (view.active && view.adverts.count(service.advert)) all.emplace_back(id, &view);
+  if (!service.follow_health) return all;
+  std::vector<std::pair<std::string, const NodeView*>> healthy;
+  std::vector<std::pair<std::string, const NodeView*>> not_ready;
+  for (const auto& member : all) {
+    if (member.second->health <= 1) healthy.push_back(member);
+    if (member.second->health == 3) not_ready.push_back(member);
+  }
+  return healthy.empty() ? not_ready : healthy;
+}
+
+// A service record set's records: the members' addresses, or for SRV each
+// member's port and own host name, with that name's addresses beside it.
+std::vector<dns::Record> service_records(const dns::Name& origin, const RecordSet& set, const Bindings& bindings) {
+  const auto members = service_members(*set.service, bindings);
+  if (members.empty()) throw std::invalid_argument("no node offers the service");
+  const auto type = *dns::type_from_text(set.type);
+  RecordSet answered = set;
+  answered.service.reset();
+  std::vector<dns::Record> extra;
+  for (const auto& [id, view] : members) {
+    if (type == dns::rr_type::a && !view->ipv4.empty()) answered.records.push_back(view->ipv4);
+    if (type == dns::rr_type::aaaa && !view->ipv6.empty()) answered.records.push_back(view->ipv6);
+    if (type != dns::rr_type::srv) continue;
+    std::uint32_t port = set.service->port;
+    if (port == 0) {
+      const std::string& text = view->adverts.at(set.service->advert);
+      if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos || std::stoul(text) > 65535) continue;
+      port = static_cast<std::uint32_t>(std::stoul(text));
+    }
+    const std::string host = id.substr(0, 12) + "." + dns::Name::from_text(set.owner)->lowered().to_text();
+    answered.records.push_back(std::to_string(set.service->priority) + " " + std::to_string(set.service->weight) + " " + std::to_string(port) + " " + host);
+    for (const auto& [address, address_type] : {std::pair{view->ipv4, std::string("A")}, std::pair{view->ipv6, std::string("AAAA")}}) {
+      if (address.empty()) continue;
+      const auto records = set_records(origin, RecordSet{host, address_type, set.ttl, {address}});
+      extra.insert(extra.end(), records.begin(), records.end());
+    }
+  }
+  std::sort(answered.records.begin(), answered.records.end());
+  answered.records.erase(std::unique(answered.records.begin(), answered.records.end()), answered.records.end());
+  if (answered.records.empty()) throw std::invalid_argument("no node offering the service has what this record set answers");
+  auto records = set_records(origin, answered);
+  records.insert(records.end(), extra.begin(), extra.end());
+  return records;
+}
+
 // The addresses a bound record set answers with, and the bindings dropped.
 std::vector<std::string> bound_addresses(const RecordSet& set, const Bindings& bindings, std::vector<std::string>& dangling) {
   const bool ipv4 = dns::type_from_text(set.type) == dns::rr_type::a;
@@ -241,6 +303,10 @@ std::string encode_record_set(const RecordSet& set) {
   out << YAML::BeginMap << YAML::Key << "ttl" << YAML::Value << set.ttl << YAML::Key << "records" << YAML::Value << YAML::Flow << set.records;
   if (!set.nodes.empty()) out << YAML::Key << "nodes" << YAML::Value << YAML::Flow << set.nodes;
   if (set.internal) out << YAML::Key << "internal" << YAML::Value << true;
+  if (set.service)
+    out << YAML::Key << "service" << YAML::Value << YAML::Flow << YAML::BeginMap << YAML::Key << "advert" << YAML::Value << set.service->advert << YAML::Key
+        << "health" << YAML::Value << set.service->follow_health << YAML::Key << "port" << YAML::Value << set.service->port << YAML::Key << "priority"
+        << YAML::Value << set.service->priority << YAML::Key << "weight" << YAML::Value << set.service->weight << YAML::EndMap;
   out << YAML::EndMap;
   return out.c_str();
 }
@@ -251,6 +317,12 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   RecordSet set{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
   if (node["nodes"]) set.nodes = field<std::vector<std::string>>(node, "nodes", what);
   if (node["internal"]) set.internal = field<bool>(node, "internal", what);
+  if (node["service"]) {
+    const YAML::Node s = node["service"];
+    if (!s.IsMap()) throw std::runtime_error(what + ": service is not a map");
+    set.service = ServiceBinding{field<std::string>(s, "advert", what), field<bool>(s, "health", what), field<std::uint16_t>(s, "port", what),
+                                 field<std::uint16_t>(s, "priority", what), field<std::uint16_t>(s, "weight", what)};
+  }
   return set;
 }
 
@@ -325,6 +397,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         if (slash == std::string::npos) throw std::invalid_argument("its key names no type");
         RecordSet set = decode_record_set(rest.substr(0, slash), rest.substr(slash + 1), stored.value);
         check_binding(set);
+        check_service(set);
         RecordSet answered = set;
         if (!set.nodes.empty()) {
           std::vector<std::string> dangling;
@@ -332,7 +405,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           for (const auto& node : dangling) snapshot.repairs.push_back(label + ": its binding to node " + node + " dropped: no address of its family");
           if (answered.records.empty()) throw std::invalid_argument("no node it is bound to has an address");
         }
-        auto records = set_records(*origin, answered);
+        auto records = set.service ? service_records(*origin, set, bindings) : set_records(*origin, answered);
         if (records.front().name == *origin && (records.front().type == dns::rr_type::soa || records.front().type == dns::rr_type::ns))
           throw std::invalid_argument("the apex SOA and NS come from the zone's settings");
         std::vector<dns::Record> alone = apex;
@@ -490,12 +563,17 @@ void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
   const std::string owner = key_name(set.owner);
   const auto name = dns::Name::from_text(origin);
   check_binding(set);
-  // A bound set is checked with an address standing in for its nodes'.
+  check_service(set);
+  // A bound or service set is checked with a record standing in for its nodes'.
   RecordSet checked = set;
-  if (!set.nodes.empty()) checked.records = {dns::type_from_text(set.type) == dns::rr_type::a ? "192.0.2.1" : "2001:db8::1"};
+  checked.service.reset();
+  if (!set.nodes.empty() || set.service) {
+    const auto type = dns::type_from_text(set.type);
+    checked.records = {type == dns::rr_type::a ? "192.0.2.1" : type == dns::rr_type::aaaa ? "2001:db8::1" : "0 0 1 host.invalid."};
+  }
   const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal};
+  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service};
   commit_with_zone(zone, {dagda::heads::RegisterOp::put(set_key(zone, owner, stored.type), bytes(encode_record_set(stored)))},
                    "the record set " + owner + " " + stored.type);
 }
