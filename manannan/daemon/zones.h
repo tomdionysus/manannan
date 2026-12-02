@@ -189,6 +189,38 @@ struct Snapshot {
 // repair says why.
 Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {});
 
+// A record set as a removal names it: its owner, type and view.
+struct SetKey {
+  std::string owner;
+  std::string type;
+  std::string view{};
+
+  bool operator==(const SetKey&) const = default;
+};
+
+// A zone as the API reads it (spec 11.2): its settings and record sets, each
+// with the HLC stamp of its register, from which the ETags come. Every change
+// to the zone writes its register again, so the zone's stamp moves with each.
+struct ZoneState {
+  struct Stored {
+    RecordSet set;
+    std::uint64_t stamp = 0;
+  };
+  ZoneSettings settings;
+  std::uint64_t stamp = 0;
+  std::vector<Stored> sets;  // in key order; one that cannot be read is left out
+};
+
+// The register a record set is stored as in `origin`: its key and value.
+// Throws std::invalid_argument for a set the zone cannot hold on its own.
+StoredRegister stored_record_set(const std::string& origin, const RecordSet& set);
+
+// What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
+// with `puts` written and `removes` removed, later than every register, that
+// it does not need now. An empty answer: the batch keeps the zone whole.
+std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
+                                       const std::vector<SetKey>& removes);
+
 // The space, through Dagda's registers. Every call waits on the store and
 // must not run on an io thread; each throws std::runtime_error with the
 // store's reason when it cannot be done, and std::invalid_argument for a
@@ -231,6 +263,14 @@ class Zones {
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
   void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
+  // Every zone's origin, in key order.
+  std::vector<std::string> origins();
+  // A zone as this node's replica holds it; none when there is no such zone.
+  std::optional<ZoneState> zone(const std::string& origin);
+  // A change batch written whole, in one commit with the zone's register, or
+  // refused whole: std::invalid_argument when a set cannot be stored or the
+  // zone would need a repair it does not need now (batch_repairs).
+  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes);
   // Calls `moved` on `executor` each time the space's head moves here. One
   // watch at a time; unwatch() withdraws it, and the destructor too.
   void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
@@ -238,6 +278,8 @@ class Zones {
 
  private:
   std::vector<StoredRegister> list(const std::string& prefix);
+  // The register of the zone keyed `zone`, if there is one.
+  std::optional<StoredRegister> zone_register(const std::string& zone);
   // Commits `ops` with the zone's register written again, so its stamp moves.
   void commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
 

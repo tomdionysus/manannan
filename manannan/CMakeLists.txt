@@ -66,5 +66,15 @@ add_library(manannan_frost STATIC frost/frost.cpp)
 target_include_directories(manannan_frost PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(manannan_frost PUBLIC PkgConfig::SODIUM PRIVATE manannan_warnings)
 
+# The admin API's resources, roles and routes, as pure functions over a backend (spec 11.2);
+# Dannan's HTTP server mounts them.
+add_library(manannan_admin STATIC
+  admin/model.cpp
+  admin/reader.cpp
+  admin/roles.cpp
+  admin/routes.cpp)
+target_include_directories(manannan_admin PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(manannan_admin PUBLIC manannan_core PRIVATE manannan_warnings)
+
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_core manannan_warnings)

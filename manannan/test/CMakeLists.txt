@@ -24,6 +24,7 @@ function(manannan_test_plugin target directory)
 endfunction()
 
 add_executable(manannan_tests
+  admin_test.cpp
   daemon_config_test.cpp
   daemon_dns_server_test.cpp
   daemon_duration_test.cpp
@@ -60,7 +61,7 @@ add_executable(manannan_tests
   plugins_secret_test.cpp
   plugins_sigv4_test.cpp)
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
+target_link_libraries(manannan_tests PRIVATE manannan_admin manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
                                              dagda::test_fixtures GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"

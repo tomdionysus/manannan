@@ -13,8 +13,15 @@ a /clear.
 - Next, the owner's choice of 2026-12-01: step 6 groundwork, the API's
   parts that need no HTTP server (request and response model, validation,
   Lugh roles to permissions, handlers as pure functions with tests), ready
-  to plug into Dannan 0.13.0's HTTP core. Send its shape to Dannan before
-  code (the siblings' rule).
+  to plug into Dannan 0.13.0's HTTP core. Shape and Dannan's answers in
+  TODO/2026-12-01-api.md. On branch feature/api, committed (2026-12-02):
+  manannan/admin (reader, roles, model, routes: nine zone routes),
+  Zones::origins/zone/apply_batch with batch_repairs, admin_body_fuzz;
+  release build and suite 322 of 322 on corvus-jupiter (tree at
+  /root/mapi with dannan and dagda beside it: the build clones ../dannan
+  and ../dagda). Next: the daemon's Backend (batches in an admin space,
+  status from replication evidence), dnssec, nodes, status and audit
+  routes, OpenAPI document and its test; mount() at the 0.13.0 tag.
 - Then, when Dannan 0.13.0 is tagged: slots (named_slots), true_time
   signing bounds, revocation (watch_revocations), plugin_config onto
   Settings::document/node, external_ip per family. When Dagda's

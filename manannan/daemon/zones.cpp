@@ -533,6 +533,61 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   return snapshot;
 }
 
+StoredRegister stored_record_set(const std::string& origin, const RecordSet& set) {
+  const std::string zone = key_name(origin);
+  const std::string owner = key_name(set.owner);
+  const auto name = dns::Name::from_text(origin);
+  check_binding(set);
+  check_service(set);
+  if (set.view.find_first_of("/@") != std::string::npos) throw std::invalid_argument("not a view's name: " + set.view);
+  // A bound or service set is checked with a record standing in for its nodes'.
+  RecordSet checked = set;
+  checked.service.reset();
+  if (!set.nodes.empty() || set.service) {
+    const auto type = dns::type_from_text(set.type);
+    checked.records = {type == dns::rr_type::a ? "192.0.2.1" : type == dns::rr_type::aaaa ? "2001:db8::1" : "0 0 1 host.invalid."};
+  }
+  const auto records = set_records(*name, checked);
+  if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
+  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
+  return {set_key(zone, owner, stored.type, set.view), encode_record_set(stored), 0, ""};
+}
+
+std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
+                                       const std::vector<SetKey>& removes) {
+  const std::string zone = key_name(origin);
+  const auto before = build_snapshot(registers).repairs;
+  // The batch's writes are later than everything here, as a commit's would be.
+  std::uint64_t stamp = 0;
+  for (const auto& stored : registers) stamp = std::max(stamp, stored.stamp);
+  ++stamp;
+  std::map<std::string, StoredRegister> after;
+  for (auto& stored : registers) after[stored.key] = std::move(stored);
+  std::set<std::string> touched;
+  const auto touch = [&](const std::string& key) {
+    if (!touched.insert(key).second) throw std::invalid_argument("a batch changes a record set once: " + key);
+  };
+  for (const auto& key : removes) {
+    const std::string removed = set_key(zone, key_name(key.owner), key_type(key.type), key.view);
+    touch(removed);
+    after.erase(removed);
+  }
+  for (const auto& set : puts) {
+    auto stored = stored_record_set(origin, set);
+    touch(stored.key);
+    stored.stamp = stamp;
+    after[stored.key] = std::move(stored);
+  }
+  // The zone's register is written again with every change.
+  if (const auto held = after.find(zone_prefix + zone); held != after.end()) held->second.stamp = stamp;
+  std::vector<StoredRegister> changed;
+  for (auto& [key, stored] : after) changed.push_back(std::move(stored));
+  std::vector<std::string> fresh;
+  for (auto& repair : build_snapshot(std::move(changed)).repairs)
+    if (std::find(before.begin(), before.end(), repair) == before.end()) fresh.push_back(std::move(repair));
+  return fresh;
+}
+
 Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
 
 Zones::~Zones() { unwatch(); }
@@ -664,24 +719,57 @@ void Zones::remove_zone(const std::string& origin) {
 }
 
 void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
+  const auto stored = stored_record_set(origin, set);
+  commit_with_zone(key_name(origin), {dagda::heads::RegisterOp::put(stored.key, bytes(stored.value))}, "the record set " + stored.key);
+}
+
+std::vector<std::string> Zones::origins() {
+  std::vector<std::string> found;
+  for (const auto& stored : list(zone_prefix)) found.push_back(stored.key.substr(std::char_traits<char>::length(zone_prefix)));
+  return found;
+}
+
+std::optional<StoredRegister> Zones::zone_register(const std::string& zone) {
+  // The prefix "zone/example.com." also lists "zone/example.com.au.".
+  for (auto& stored : list(zone_prefix + zone))
+    if (stored.key == zone_prefix + zone) return std::move(stored);
+  return std::nullopt;
+}
+
+std::optional<ZoneState> Zones::zone(const std::string& origin) {
   const std::string zone = key_name(origin);
-  const std::string owner = key_name(set.owner);
-  const auto name = dns::Name::from_text(origin);
-  check_binding(set);
-  check_service(set);
-  // A bound or service set is checked with a record standing in for its nodes'.
-  RecordSet checked = set;
-  checked.service.reset();
-  if (!set.nodes.empty() || set.service) {
-    const auto type = dns::type_from_text(set.type);
-    checked.records = {type == dns::rr_type::a ? "192.0.2.1" : type == dns::rr_type::aaaa ? "2001:db8::1" : "0 0 1 host.invalid."};
+  const auto settings = zone_register(zone);
+  if (!settings) return std::nullopt;
+  ZoneState state{decode_zone(settings->value), settings->stamp, {}};
+  for (const auto& stored : list(set_prefix + zone + "/")) {
+    const std::string rest = stored.key.substr(std::char_traits<char>::length(set_prefix) + zone.size() + 1);
+    const auto slash = rest.rfind('/');
+    try {
+      if (slash == std::string::npos) continue;
+      state.sets.push_back({decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), stored.value), stored.stamp});
+    } catch (const std::exception&) {
+      // Left out, as the build drops it and reports it (spec 9.1).
+    }
   }
-  const auto records = set_records(*name, checked);
-  if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
-  if (set.view.find_first_of("/@") != std::string::npos) throw std::invalid_argument("not a view's name: " + set.view);
-  commit_with_zone(zone, {dagda::heads::RegisterOp::put(set_key(zone, owner, stored.type, set.view), bytes(encode_record_set(stored)))},
-                   "the record set " + owner + " " + stored.type);
+  return state;
+}
+
+void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes) {
+  const std::string zone = key_name(origin);
+  auto settings = zone_register(zone);
+  if (!settings) throw std::invalid_argument("no zone " + zone);
+  std::vector<StoredRegister> registers{std::move(*settings)};
+  for (auto& stored : list(set_prefix + zone + "/")) registers.push_back(std::move(stored));
+  for (auto& stored : list(view_prefix)) registers.push_back(std::move(stored));
+  const auto repairs = batch_repairs(registers, origin, puts, removes);
+  if (!repairs.empty()) throw std::invalid_argument("the zone would need a repair: " + repairs.front());
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& key : removes) ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, key_name(key.owner), key_type(key.type), key.view)));
+  for (const auto& set : puts) {
+    const auto stored = stored_record_set(origin, set);
+    ops.push_back(dagda::heads::RegisterOp::put(stored.key, bytes(stored.value)));
+  }
+  commit_with_zone(zone, std::move(ops), "the change batch");
 }
 
 void Zones::remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view) {

@@ -529,3 +529,69 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
 }
 
 }  // namespace
+
+// A batch is checked on the zone as it would be (spec 9.1, 11.1): one the
+// repair would cut is refused, though each set alone could be held.
+TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
+  using manannan::daemon::batch_repairs;
+  using manannan::daemon::SetKey;
+  const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
+  std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(100)), set_register("example.com.", www, stamp_at(100))};
+  // A repair the zone needs already is not the batch's.
+  registers.push_back({"rrset/example.com./bad.example.com./A", "not: [a, set", stamp_at(50), std::string(32, 'a')});
+
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"mail.example.com", "a", 60, {"192.0.2.25"}}}, {}).empty());
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {}, {SetKey{"WWW.example.com", "a"}}).empty());
+  // A CNAME beside the A: the A would lose to the later change.
+  const auto cname = batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {});
+  ASSERT_EQ(cname.size(), 1u);
+  EXPECT_NE(cname.front().find("CNAME"), std::string::npos);
+  // Replacing the A by the CNAME in one batch keeps the zone whole.
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {SetKey{"www.example.com", "A"}}).empty());
+  // A set changed twice, a set the zone cannot hold, and the apex NS.
+  EXPECT_THROW(batch_repairs(registers, "example.com", {www}, {SetKey{"www.example.com", "A"}}), std::invalid_argument);
+  EXPECT_THROW(batch_repairs(registers, "example.com", {{"www.example.org", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
+  EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}).size(), 1u);
+  // With no zone register, every set is dropped.
+  EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}).empty());
+}
+
+TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+
+  EXPECT_FALSE(zones.zone("example.com"));
+  EXPECT_THROW(zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
+  zones.put_zone("example.com", example);
+  // A zone whose name begins with another's is not read as it.
+  zones.put_zone("example.com.au", ZoneSettings{"ns1.example.net.", "h.example.net.", 1, 1, 1, 1, 1, {"ns1.example.net."}});
+  EXPECT_EQ(zones.origins(), (std::vector<std::string>{"example.com.", "example.com.au."}));
+  const auto empty = zones.zone("EXAMPLE.com");
+  ASSERT_TRUE(empty);
+  EXPECT_EQ(empty->settings, example);
+  EXPECT_TRUE(empty->sets.empty());
+
+  zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}, {"mail.example.com", "A", 60, {"192.0.2.25"}}}, {});
+  const auto two = zones.zone("example.com");
+  ASSERT_EQ(two->sets.size(), 2u);
+  EXPECT_EQ(two->sets[0].set.owner, "mail.example.com.");
+  EXPECT_EQ(two->sets[1].set.records, std::vector<std::string>{"192.0.2.1"});
+  EXPECT_GT(two->stamp, empty->stamp);
+  EXPECT_GE(two->stamp, two->sets[0].stamp);
+
+  // Refused whole: nothing of it is written.
+  EXPECT_THROW(zones.apply_batch("example.com", {{"ftp.example.com", "A", 60, {"192.0.2.2"}}, {"www.example.com", "CNAME", 60, {"web.example.net."}}}, {}),
+               std::invalid_argument);
+  EXPECT_EQ(zones.zone("example.com")->sets.size(), 2u);
+  EXPECT_EQ(zones.zone("example.com")->stamp, two->stamp);
+
+  zones.apply_batch("example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}},
+                    {manannan::daemon::SetKey{"www.example.com", "A"}, manannan::daemon::SetKey{"mail.example.com", "A"}});
+  const auto last = zones.zone("example.com");
+  ASSERT_EQ(last->sets.size(), 1u);
+  EXPECT_EQ(last->sets[0].set.type, "CNAME");
+}

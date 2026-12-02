@@ -1,0 +1,401 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The admin API without a server (spec 11.2 and 11.4): strict reading of
+// bodies, the roles and their scope, the resources as JSON, change batches
+// resolved Route 53's way, and every route against an in-memory backend.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "manannan/admin/model.h"
+#include "manannan/admin/reader.h"
+#include "manannan/admin/roles.h"
+#include "manannan/admin/routes.h"
+
+namespace {
+using namespace manannan::admin;
+using manannan::daemon::RecordSet;
+using manannan::daemon::SetKey;
+using manannan::daemon::ZoneSettings;
+using manannan::daemon::ZoneState;
+
+json::value parse(const std::string& text) { return *json::parse(text); }
+
+// The code of the ApiError `run` throws, or "" when it throws none.
+template <typename F>
+std::string code_of(F run) {
+  try {
+    run();
+  } catch (const ApiError& error) {
+    return error.code();
+  }
+  return "";
+}
+
+TEST(AdminReader, ReadsFieldsByTypeAndRefusesTheUnread) {
+  const auto value = parse(R"({"s":"x","n":7,"b":true,"a":["p","q"],"o":{},"big":4294967296,"neg":-1,"short":70000,"bad":[1]})");
+  Reader reader(value, "it");
+  EXPECT_EQ(reader.string("s"), "x");
+  EXPECT_EQ(reader.uint32("n"), 7u);
+  EXPECT_EQ(*reader.optional_boolean("b"), true);
+  EXPECT_EQ(*reader.optional_strings("a"), (std::vector<std::string>{"p", "q"}));
+  EXPECT_TRUE(reader.value("o").is_object());
+  EXPECT_FALSE(reader.optional_value("none"));
+  EXPECT_FALSE(reader.optional_string("none"));
+  EXPECT_FALSE(reader.optional_uint32("none"));
+  EXPECT_FALSE(reader.optional_uint16("none"));
+  EXPECT_FALSE(reader.optional_boolean("none"));
+  EXPECT_FALSE(reader.optional_strings("none"));
+  EXPECT_EQ(code_of([&] { reader.string("none"); }), "missing_field");
+  EXPECT_EQ(code_of([&] { reader.uint32("none"); }), "missing_field");
+  EXPECT_EQ(code_of([&] { reader.string("n"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.optional_string("n"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.uint32("big"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.uint32("neg"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.uint32("s"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.optional_uint16("short"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.optional_boolean("s"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.optional_strings("s"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.optional_strings("bad"); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { reader.done(); }), "");
+  // A large unsigned value that fits.
+  const auto large = parse(R"({"n":4294967295,"m":65535})");
+  Reader fits(large, "it");
+  EXPECT_EQ(fits.uint32("n"), 4294967295u);
+  EXPECT_EQ(*fits.optional_uint16("m"), 65535);
+
+  const auto extra = parse(R"({"s":"x","extra":1})");
+  Reader partly(extra, "it");
+  partly.string("s");
+  EXPECT_EQ(code_of([&] { partly.done(); }), "unknown_field");
+  const auto array = parse("[1]");
+  EXPECT_EQ(code_of([&] { Reader(array, "it"); }), "not_an_object");
+  EXPECT_EQ(boost::json::serialize(error_body("c", "m")), R"({"error":{"code":"c","message":"m"}})");
+}
+
+TEST(AdminRoles, ScopeRolesToZonesAndTheCluster) {
+  const Identity admin{"a", "A", {{Role::administrator, {"other.org"}}}};
+  const Identity editor{"e", "E", {{Role::editor, {"Example.COM."}}}};
+  const Identity everywhere{"r", "R", {{Role::read_only, {}}}};
+  const Identity nobody{"n", "N", {}};
+  EXPECT_TRUE(allowed(admin, {Role::administrator, Scope::cluster}));
+  EXPECT_TRUE(allowed(admin, {Role::editor, Scope::zone}, "example.com"));
+  EXPECT_TRUE(allowed(editor, {Role::editor, Scope::zone}, "example.com."));
+  EXPECT_TRUE(allowed(editor, {Role::read_only, Scope::zone}, "EXAMPLE.com"));
+  EXPECT_FALSE(allowed(editor, {Role::editor, Scope::zone}, "example.org"));
+  EXPECT_FALSE(allowed(editor, {Role::administrator, Scope::zone}, "example.com"));
+  EXPECT_FALSE(allowed(editor, {Role::read_only, Scope::cluster}));
+  EXPECT_TRUE(allowed(editor, {Role::read_only, Scope::some_zone}));
+  EXPECT_TRUE(allowed(everywhere, {Role::read_only, Scope::cluster}));
+  EXPECT_FALSE(allowed(everywhere, {Role::editor, Scope::zone}, "example.com"));
+  EXPECT_FALSE(allowed(nobody, {Role::read_only, Scope::some_zone}));
+  EXPECT_TRUE(may_read(editor, "example.com"));
+  EXPECT_FALSE(may_read(editor, "example.net"));
+
+  const std::vector<GroupGrant> table{{"dns-admins", {Role::administrator}}, {"web", {Role::editor, {"example.com"}}}};
+  EXPECT_EQ(map_groups({"web", "staff"}, table), (std::vector<Grant>{{Role::editor, {"example.com"}}}));
+  EXPECT_TRUE(map_groups({}, table).empty());
+  for (const auto role : {Role::read_only, Role::editor, Role::administrator}) EXPECT_EQ(role_from_name(role_name(role)), role);
+  EXPECT_FALSE(role_from_name("owner"));
+}
+
+TEST(AdminModel, ZonesAndRecordSetsAsJson) {
+  const ZoneSettings zone{"ns1.example.com.", "h.example.com.", 1, 2, 3, 4, 5, {"ns1.example.com."}, true, true};
+  const auto out = zone_json("example.com.", zone);
+  EXPECT_EQ(out.at("name"), "example.com.");
+  std::string name;
+  json::value back = out;
+  EXPECT_EQ(read_zone(back, true, &name), zone);
+  EXPECT_EQ(name, "example.com.");
+  back.as_object().erase("name");
+  EXPECT_EQ(read_zone(back, false), zone);
+  // Defaults, and the name servers required.
+  const auto least = read_zone(parse(R"({"primary":"p.","contact":"c.","ns":["n."]})"), false);
+  EXPECT_EQ(least.ttl, 3600u);
+  EXPECT_FALSE(least.dnssec);
+  EXPECT_EQ(code_of([] { read_zone(parse(R"({"primary":"p.","contact":"c."})"), false); }), "missing_field");
+  EXPECT_EQ(code_of([] { read_zone(parse(R"({"name":"a..b","primary":"p.","contact":"c.","ns":["n."]})"), true); }), "invalid_name");
+  EXPECT_EQ(code_of([] { read_zone(parse(R"({"primary":"p.","contact":"c.","ns":["n."],"colour":1})"), false); }), "unknown_field");
+  // A patch changes only what it names.
+  const auto patched = patch_zone(parse(R"({"ttl":60,"ns":["a.","b."],"primary":"q.","contact":"d.","dnssec":false,"nsec":false})"), zone);
+  EXPECT_EQ(patched.ttl, 60u);
+  EXPECT_EQ(patched.refresh, 1u);
+  EXPECT_EQ(patched.ns.size(), 2u);
+  EXPECT_EQ(patch_zone(parse("{}"), zone), zone);
+
+  RecordSet bound{"ns.example.com.", "AAAA", 60, {}, {std::string(32, 'c')}, true};
+  bound.view = "office";
+  EXPECT_EQ(read_record_set(record_set_json(bound)), bound);
+  RecordSet service{"_sip._udp.example.com.", "SRV", 60, {}};
+  service.service = manannan::daemon::ServiceBinding{"sip", false, 5060, 1, 2};
+  EXPECT_EQ(read_record_set(record_set_json(service)), service);
+  const RecordSet plain{"www.example.com.", "A", 300, {"192.0.2.1"}};
+  EXPECT_EQ(read_record_set(record_set_json(plain)), plain);
+  // An empty plain set still says it has no records.
+  EXPECT_TRUE(record_set_json(RecordSet{"x.", "A", 1, {}}).contains("records"));
+  EXPECT_EQ(read_record_set(parse(R"({"name":"x.","type":"A","service":{"advert":"a"}})")).service->follow_health, true);
+  EXPECT_EQ(code_of([] { read_record_set(parse(R"({"name":"x.","type":"A","service":{"advert":"a","colour":1}})")); }), "unknown_field");
+}
+
+TEST(AdminModel, ChangeRequestsAndBatches) {
+  const auto request = read_change_request(parse(R"({"comment":"move","changes":[
+      {"action":"CREATE","record_set":{"name":"a.example.com.","type":"A","records":["192.0.2.1"]}},
+      {"action":"UPSERT","record_set":{"name":"b.example.com.","type":"A","records":["192.0.2.2"]}},
+      {"action":"DELETE","record_set":{"name":"c.example.com.","type":"A","records":["192.0.2.3"]}}]})"));
+  EXPECT_EQ(request.comment, "move");
+  ASSERT_EQ(request.changes.size(), 3u);
+  EXPECT_EQ(request.changes[2].action, Action::remove);
+  EXPECT_EQ(code_of([] { read_change_request(parse(R"({"changes":{}})")); }), "wrong_type");
+  EXPECT_EQ(code_of([] { read_change_request(parse(R"({"changes":[]})")); }), "no_changes");
+  EXPECT_EQ(code_of([] { read_change_request(parse(R"({"changes":[{"action":"RENAME","record_set":{}}]})")); }), "invalid_action");
+  EXPECT_EQ(code_of([] { read_change_request(parse(R"({"changes":[{"action":"UPSERT","record_set":{"name":"a.","type":"A"},"why":1}]})")); }), "unknown_field");
+  EXPECT_EQ(code_of([] {
+              read_change_request(parse(R"({"changes":[{"action":"UPSERT","record_set":{"name":"a.","type":"A"}},
+                                                                  {"action":"UPSERT","record_set":{"name":"b.","type":"A"}}]})"),
+                                  1);
+            }),
+            "too_many_changes");
+
+  Batch batch{std::string(32, 'f'), "example.com.", "move", request.changes, "lugh:u1", 5, BatchStatus::insync};
+  const auto out = batch_json(batch);
+  EXPECT_EQ(out.at("status"), "INSYNC");
+  EXPECT_EQ(out.at("comment"), "move");
+  EXPECT_EQ(out.at("changes").as_array()[2].at("action"), "DELETE");
+  batch.comment.clear();
+  EXPECT_FALSE(batch_json(batch).contains("comment"));
+  EXPECT_STREQ(status_name(BatchStatus::pending), "PENDING");
+  EXPECT_STREQ(status_name(BatchStatus::superseded), "SUPERSEDED");
+  EXPECT_STREQ(action_name(Action::create), "CREATE");
+  EXPECT_STREQ(action_name(Action::upsert), "UPSERT");
+  EXPECT_EQ(etag(0xabc), "\"0000000000000abc\"");
+}
+
+TEST(AdminModel, ResolvesChangesInOrderAgainstTheZone) {
+  const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
+  const std::vector<ZoneState::Stored> sets{{www, 1}};
+  // A DELETE and a CREATE of one set: an UPSERT, as Route 53 allows.
+  RecordSet moved = www;
+  moved.records = {"192.0.2.9"};
+  auto resolved = resolve(sets, {{Action::remove, www}, {Action::create, {"WWW.example.com", "a", 60, {"192.0.2.9"}}}});
+  EXPECT_EQ(resolved.puts, std::vector<RecordSet>{moved});
+  EXPECT_TRUE(resolved.removes.empty());
+  // An UPSERT that changes nothing writes nothing.
+  resolved = resolve(sets, {{Action::upsert, www}});
+  EXPECT_TRUE(resolved.puts.empty());
+  resolved = resolve(sets, {{Action::remove, www}});
+  EXPECT_EQ(resolved.removes, (std::vector<SetKey>{SetKey{"www.example.com.", "A"}}));
+  // A set made and removed in one batch leaves nothing.
+  resolved = resolve({}, {{Action::create, www}, {Action::remove, www}});
+  EXPECT_TRUE(resolved.puts.empty() && resolved.removes.empty());
+
+  EXPECT_EQ(code_of([&] { resolve(sets, {{Action::create, www}}); }), "conflict");
+  EXPECT_EQ(code_of([&] { resolve({}, {{Action::remove, www}}); }), "conflict");
+  EXPECT_EQ(code_of([&] { resolve(sets, {{Action::remove, moved}}); }), "conflict");
+  RecordSet viewed = www;
+  viewed.view = "office";
+  EXPECT_EQ(code_of([&] { resolve(sets, {{Action::remove, viewed}}); }), "conflict");
+  EXPECT_EQ(code_of([&] { resolve(sets, {{Action::upsert, {"a..b", "A", 60, {"192.0.2.1"}}}}); }), "invalid_name");
+  EXPECT_EQ(code_of([&] { resolve(sets, {{Action::upsert, {"a.example.com", "NOPE", 60, {"x"}}}}); }), "invalid_type");
+}
+
+// Zones in memory, as the routes see them: no repair, no replication.
+class MemoryBackend : public Backend {
+ public:
+  std::vector<std::string> origins() override {
+    std::vector<std::string> out;
+    for (const auto& [origin, zone] : zones) out.push_back(origin);
+    return out;
+  }
+  std::optional<ZoneState> zone(const std::string& origin) override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    const auto found = zones.find(origin);
+    if (found == zones.end()) return std::nullopt;
+    return found->second;
+  }
+  void put_zone(const std::string& origin, const ZoneSettings& settings) override {
+    if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
+    auto& zone = zones[origin];
+    zone.settings = settings;
+    zone.stamp = ++clock;
+  }
+  void remove_zone(const std::string& origin) override { zones.erase(origin); }
+  void submit(const Batch& batch, const Resolved& resolved) override {
+    auto& zone = zones.at(batch.zone);
+    for (const auto& key : resolved.removes)
+      std::erase_if(zone.sets, [&](const ZoneState::Stored& s) { return s.set.owner == key.owner && s.set.type == key.type && s.set.view == key.view; });
+    for (const auto& set : resolved.puts) {
+      std::erase_if(zone.sets, [&](const ZoneState::Stored& s) { return s.set.owner == set.owner && s.set.type == set.type && s.set.view == set.view; });
+      zone.sets.push_back({set, ++clock});
+    }
+    std::sort(zone.sets.begin(), zone.sets.end(), [](const auto& a, const auto& b) { return a.set.owner + a.set.type < b.set.owner + b.set.type; });
+    zone.stamp = ++clock;
+    batches[batch.id] = batch;
+  }
+  std::optional<Batch> batch(const std::string& origin, const std::string& id) override {
+    const auto found = batches.find(id);
+    if (found == batches.end() || found->second.zone != origin) return std::nullopt;
+    return found->second;
+  }
+  std::string new_id() override { return std::string(31, '0') + std::to_string(++ids); }
+
+  std::map<std::string, ZoneState> zones;
+  std::map<std::string, Batch> batches;
+  std::uint64_t clock = 0;
+  int ids = 0;
+  bool unreachable = false;
+};
+
+const Identity admin{"local:admin", "Admin", {{Role::administrator}}};
+
+class AdminRoutes : public ::testing::Test {
+ protected:
+  // Calls the route `method` `pattern` with `parameters`.
+  Reply call(const std::string& method, const std::string& pattern, std::map<std::string, std::string> parameters = {},
+             std::optional<std::string> body = std::nullopt, std::optional<std::string> if_match = std::nullopt, const Identity& who = admin,
+             std::multimap<std::string, std::string> query = {}) {
+    for (const auto& route : routes())
+      if (route.method == method && route.pattern == "/api/v1/zones" + pattern) {
+        Call c{method, std::move(parameters), std::move(query), std::move(if_match), body ? std::optional(parse(*body)) : std::nullopt, who, 42};
+        return dispatch(route, c, backend);
+      }
+    ADD_FAILURE() << "no route " << method << " " << pattern;
+    return {};
+  }
+  static std::string code(const Reply& reply) { return std::string(reply.body.at("error").at("code").as_string()); }
+
+  void SetUp() override {
+    const auto made = call("POST", "", {}, R"({"name":"Example.com","primary":"ns1.example.com.","contact":"h.example.com.","ns":["ns1.example.com."]})");
+    ASSERT_EQ(made.status, 201);
+    tag = made.etag;
+  }
+
+  MemoryBackend backend;
+  std::string tag;
+};
+
+TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
+  EXPECT_EQ(backend.zones.count("example.com."), 1u);
+  EXPECT_EQ(call("POST", "", {}, R"({"name":"example.com.","primary":"p.","contact":"c.","ns":["n."]})").status, 409);
+  EXPECT_EQ(call("POST", "", {}).status, 400);
+
+  const auto got = call("GET", "/{zone}", {{"zone", "EXAMPLE.com"}});
+  EXPECT_EQ(got.status, 200);
+  EXPECT_EQ(got.etag, tag);
+  EXPECT_EQ(got.body.at("record_sets").to_number<int>(), 0);
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "example.org"}})), "no_zone");
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "a..b"}})), "no_zone");
+
+  // A change needs the zone's ETag, and a fresh one.
+  EXPECT_EQ(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})").status, 428);
+  EXPECT_EQ(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", "\"0\"").status, 412);
+  const auto patched = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", tag);
+  EXPECT_EQ(patched.status, 200);
+  EXPECT_EQ(patched.body.at("ttl").to_number<int>(), 60);
+  EXPECT_NE(patched.etag, tag);
+  // The backend's refusal is a 400.
+  EXPECT_EQ(code(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ns":[]})", patched.etag)), "invalid");
+
+  EXPECT_EQ(call("DELETE", "/{zone}", {{"zone", "example.com"}}, std::nullopt, tag).status, 412);
+  EXPECT_EQ(call("DELETE", "/{zone}", {{"zone", "example.com"}}, std::nullopt, patched.etag).status, 204);
+  EXPECT_TRUE(backend.zones.empty());
+}
+
+TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
+  for (const auto* name : {"b.example", "c.example", "d.example"})
+    ASSERT_EQ(call("POST", "", {}, std::string(R"({"name":")") + name + R"(","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
+  auto page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "2"}});
+  ASSERT_EQ(page.body.at("zones").as_array().size(), 2u);
+  const std::string cursor(page.body.at("next_cursor").as_string());
+  page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "2"}, {"cursor", cursor}});
+  EXPECT_EQ(page.body.at("zones").as_array().size(), 2u);
+  EXPECT_FALSE(page.body.as_object().contains("next_cursor"));
+
+  const Identity one{"u", "U", {{Role::read_only, {"c.example"}}}};
+  page = call("GET", "", {}, std::nullopt, std::nullopt, one);
+  ASSERT_EQ(page.body.at("zones").as_array().size(), 1u);
+  EXPECT_EQ(page.body.at("zones").as_array()[0].at("name"), "c.example.");
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "b.example"}}, std::nullopt, std::nullopt, one)), "forbidden");
+  EXPECT_EQ(code(call("POST", "", {}, R"({})", std::nullopt, one)), "forbidden");
+
+  for (const auto* limit : {"0", "1001", "x", "", "12345"})
+    EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", limit}})), "invalid_parameter") << limit;
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}, {"limit", "2"}})), "repeated_parameter");
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"colour", "1"}})), "unknown_parameter");
+  EXPECT_EQ(code(call("GET", "", {}, "{}")), "unexpected_body");
+  // A store that does not answer is a 503.
+  backend.unreachable = true;
+  EXPECT_EQ(call("GET", "/{zone}", {{"zone", "b.example"}}).status, 503);
+}
+
+TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
+  const Identity editor{"lugh:e", "E", {{Role::editor, {"example.com"}}}};
+  const std::string batch = R"({"comment":"web","changes":[
+      {"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}},
+      {"action":"CREATE","record_set":{"name":"mail.example.com.","type":"MX","records":["10 mx.example.net."]}}]})";
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  EXPECT_EQ(call("POST", "/{zone}/changes", zone, batch, std::nullopt, editor).status, 428);
+  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, std::nullopt, tag, editor)), "missing_body");
+  const auto made = call("POST", "/{zone}/changes", zone, batch, tag, editor);
+  ASSERT_EQ(made.status, 201);
+  const std::string id(made.body.at("id").as_string());
+  EXPECT_EQ(made.location, "/api/v1/zones/example.com./changes/" + id);
+  EXPECT_EQ(made.body.at("submitted_by"), "lugh:e");
+  EXPECT_EQ(made.body.at("status"), "PENDING");
+  EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
+
+  // The same batch again: CREATE of what exists, refused whole.
+  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, batch, made.etag, editor)), "conflict");
+  EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
+
+  const auto read = call("GET", "/{zone}/changes/{id}", {{"zone", "example.com"}, {"id", id}});
+  EXPECT_EQ(read.body.at("comment"), "web");
+  EXPECT_EQ(code(call("GET", "/{zone}/changes/{id}", {{"zone", "example.com"}, {"id", "nope"}})), "no_change");
+
+  // Record sets: listed in pages, filtered, and read one by one.
+  auto sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"limit", "1"}});
+  ASSERT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
+  const std::string cursor(sets.body.at("next_cursor").as_string());
+  sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", cursor}});
+  ASSERT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
+  EXPECT_EQ(sets.body.at("record_sets").as_array()[0].at("type"), "A");
+  sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "mx"}, {"name", "MAIL.example.com"}});
+  EXPECT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "NOPE"}})), "invalid_parameter");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"name", "a..b"}})), "invalid_parameter");
+  for (const auto* bad : {"zz", "abc"})
+    EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", bad}})), "invalid_parameter");
+
+  const auto one = call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "a"}});
+  EXPECT_EQ(one.status, 200);
+  EXPECT_EQ(one.body.at("records").as_array()[0], "192.0.2.1");
+  EXPECT_FALSE(one.etag.empty());
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "AAAA"}})), "no_record_set");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "a..b"}, {"type", "A"}})), "no_record_set");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "A"}}, std::nullopt,
+                      std::nullopt, admin, {{"view", "office"}})),
+            "no_record_set");
+
+  // An editor of the zone cannot change its settings.
+  EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
+}
+
+TEST(AdminRouteTable, NamesEachRouteOnce) {
+  std::set<std::pair<std::string, std::string>> seen;
+  for (const auto& route : routes()) {
+    EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
+    EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
+  }
+  EXPECT_EQ(seen.size(), 9u);
+}
+
+}  // namespace
