@@ -102,7 +102,7 @@ from its own copy: after a restart it answers at once, whether or not it
 can reach the other nodes, and takes newer changes as they arrive. It logs
 `serving N zones` and their names whenever the set changes. A query for a
 name in no zone served is answered REFUSED, and so is every query while the
-store holds no zone (zones are written through the API, which is to come).
+store holds no zone (zones are written through the admin API, below).
 
 Each node applies the same repair to what the cluster's merged edits left:
 a record set that cannot be read or held is dropped, the apex SOA and NS
