@@ -253,6 +253,47 @@ Resolved resolve(const std::vector<daemon::ZoneState::Stored>& sets, const std::
   return resolved;
 }
 
+json::object node_json(const NodeInfo& node) {
+  json::object out{{"id", node.id}, {"active", node.active}, {"public", node.public_path}, {"serves", node.serves}, {"health", node.health}};
+  if (!node.ipv4.empty()) out["ipv4"] = node.ipv4;
+  if (!node.ipv6.empty()) out["ipv6"] = node.ipv6;
+  if (node.observed_ns != 0) out["observed_ns"] = node.observed_ns;
+  return out;
+}
+
+json::object status_json(const ClusterStatus& status) {
+  std::size_t active = 0;
+  std::size_t serving = 0;
+  for (const auto& node : status.nodes) {
+    active += node.active ? 1 : 0;
+    serving += node.active && node.serves ? 1 : 0;
+  }
+  return {{"node", status.node},
+          {"version", status.version},
+          {"nodes", json::object{{"known", status.nodes.size()}, {"active", active}, {"serving", serving}}},
+          {"zones", status.zones},
+          {"repairs", strings_json(status.repairs)}};
+}
+
+json::object dnssec_json(const DnssecState& state) {
+  json::array keys;
+  for (const auto& key : state.keys) {
+    json::object one{{"role", key.role}, {"key_tag", key.key_tag}, {"algorithm", key.algorithm}, {"dnskey", key.dnskey}};
+    if (!key.node.empty()) one["node"] = key.node;
+    keys.emplace_back(std::move(one));
+  }
+  json::object out{{"signing", state.signing}, {"nsec", state.nsec}, {"keys", std::move(keys)}, {"ds", strings_json(state.ds)}};
+  if (state.signed_until != 0) out["signed_until"] = state.signed_until;
+  if (state.threshold != 0) out["threshold"] = json::object{{"t", state.threshold}, {"holders", strings_json(state.holders)}};
+  return out;
+}
+
+json::object audit_json(const AuditEntry& entry) {
+  json::object out{{"id", entry.id}, {"at_ns", entry.at_ns}, {"who", entry.who}, {"action", entry.action}, {"target", entry.target}};
+  if (!entry.detail.empty()) out["detail"] = entry.detail;
+  return out;
+}
+
 std::string etag(std::uint64_t stamp) {
   char text[19];
   std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(stamp));

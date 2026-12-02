@@ -88,4 +88,65 @@ Resolved resolve(const std::vector<daemon::ZoneState::Stored>& sets, const std::
 // A strong ETag from a stamp: "\"<16 hex digits>\"".
 std::string etag(std::uint64_t stamp);
 
+// A node as the API shows it (spec 11.1): its addresses and when it observed
+// them, whether the roster has it active, whether it is reachable from
+// outside, whether it serves the zones, and its health.
+struct NodeInfo {
+  std::string id;  // 32 lowercase hex digits
+  std::string ipv4{};
+  std::string ipv6{};
+  std::int64_t observed_ns = 0;  // none: 0
+  bool active = false;
+  bool public_path = false;
+  bool serves = false;
+  std::uint8_t health = 0;  // 0 ready, 1 degraded, 2 draining, 3 not ready
+};
+// {"id", "ipv4"?, "ipv6"?, "observed_ns"?, "active", "public", "serves", "health"}.
+json::object node_json(const NodeInfo& node);
+
+// The cluster as the answering node sees it.
+struct ClusterStatus {
+  std::string node;     // the answering node's id
+  std::string version;  // Manannan's
+  std::vector<NodeInfo> nodes;
+  std::size_t zones = 0;
+  std::vector<std::string> repairs;  // what the last build of the zones dropped
+};
+// {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs"}.
+json::object status_json(const ClusterStatus& status);
+
+// A zone's DNSSEC as Route 53's signing page shows it (spec 11.1): whether it
+// is signed and how it denies, the DNSKEY set (the key-signing key and each
+// node's zone-signing keys), the DS to give the parent, when the DNSKEY
+// set's signature runs out, and the threshold key's holders.
+struct DnssecKey {
+  std::string role;  // "KSK" or "ZSK"
+  std::uint16_t key_tag = 0;
+  std::uint8_t algorithm = 0;
+  std::string node{};    // a zone-signing key's node; "" for the key-signing key
+  std::string dnskey{};  // the DNSKEY RDATA in presentation form
+};
+struct DnssecState {
+  bool signing = false;
+  bool nsec = false;
+  std::vector<DnssecKey> keys{};
+  std::vector<std::string> ds{};   // DS RDATA in presentation form, SHA-256
+  std::uint32_t signed_until = 0;  // Unix seconds; 0: the DNSKEY set is not signed yet
+  std::uint32_t threshold = 0;     // t of the holders; 0: no key-signing key yet
+  std::vector<std::string> holders{};
+};
+json::object dnssec_json(const DnssecState& state);
+
+// One change through the API (spec 9.3): who made it, when, what it did, to
+// what, and, for a change batch, its id.
+struct AuditEntry {
+  std::string id;  // ordered by time: 20 decimal digits of wall nanoseconds, '-', 8 hex digits
+  std::int64_t at_ns = 0;
+  std::string who;
+  std::string action;  // "zone.create", "zone.update", "zone.delete", "changes.submit"
+  std::string target;  // the zone
+  std::string detail{};
+};
+json::object audit_json(const AuditEntry& entry);
+
 }  // namespace manannan::admin

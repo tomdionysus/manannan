@@ -59,6 +59,17 @@ class Backend {
   virtual std::optional<Batch> batch(const std::string& origin, const std::string& id) = 0;
   // 128 random bits as 32 lowercase hex digits.
   virtual std::string new_id() = 0;
+  // The nodes the roster knows, by id.
+  virtual std::vector<NodeInfo> nodes() = 0;
+  virtual ClusterStatus status() = 0;
+  // None: no such zone.
+  virtual std::optional<DnssecState> dnssec(const std::string& origin) = 0;
+  // Records a change made (spec 9.3). Never throws: the change stands, and a
+  // record that cannot be written is told to the node's log.
+  virtual void record(const AuditEntry& entry) noexcept = 0;
+  // The newest entries first, older than the id `before` when given, at most
+  // `limit`.
+  virtual std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) = 0;
 };
 
 struct Route {

@@ -20,10 +20,13 @@
 
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/admin/store_backend.h"
+#include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/zones.h"
+#include "manannan/dns/dnssec.h"
 
 namespace {
 using namespace manannan::admin;
+using manannan::daemon::AdminLog;
 using manannan::daemon::owed_acknowledgements;
 using manannan::daemon::RecordSet;
 using manannan::daemon::SetKey;
@@ -35,6 +38,23 @@ const std::string node_a(32, 'a');
 const std::string node_b(32, 'b');
 
 std::int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+NodeInfo serving_node(const std::string& id) {
+  NodeInfo node{id};
+  node.active = node.serves = true;
+  return node;
+}
+
+// The node's side, over `roster`, with no threshold key; what it is warned of kept in `warnings`.
+NodeSources sources(std::vector<NodeInfo>& roster, std::vector<std::string>& warnings) {
+  NodeSources out;
+  out.nodes = [&roster] { return roster; };
+  out.status = [] { return ClusterStatus{node_a, "0.5.0", {}, 0, {"a repair"}}; };
+  out.key = [] { return std::nullopt; };
+  out.signed_set = [](const std::string&) { return std::nullopt; };
+  out.warn = [&warnings](const std::string& line) { warnings.push_back(line); };
+  return out;
+}
 
 // A batch as the route makes it, its changes keyed.
 Batch batch_of(Backend& backend, std::vector<Change> changes, std::string comment = "web") {
@@ -92,8 +112,11 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   Zones on_b(b.api());
   on_a.open();
   on_b.open();
-  std::vector<std::string> serving{node_a, node_b};
-  StoreBackend backend(on_a, [&] { return serving; });
+  std::vector<NodeInfo> roster{serving_node(node_a), serving_node(node_b), NodeInfo{std::string(32, 'c')}};
+  AdminLog log(a.api());
+  log.open();
+  std::vector<std::string> warnings;
+  StoreBackend backend(on_a, log, sources(roster, warnings));
 
   backend.put_zone("example.com", example);
   EXPECT_EQ(backend.origins(), std::vector<std::string>{"example.com."});
@@ -120,7 +143,7 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   EXPECT_TRUE(dagda::test::wait_until([&] { return backend.batch("example.com", batch.id)->status == BatchStatus::insync; }))
       << "a never saw b's acknowledgement";
   // A node that is down, or no longer serves, holds nothing back.
-  serving = {node_a};
+  roster[1].active = false;
   EXPECT_EQ(backend.batch("example.com", batch.id)->status, BatchStatus::insync);
 
   // A later change to the set it wrote supersedes it; so does a set it removed coming back.
@@ -155,6 +178,96 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   EXPECT_FALSE(backend.zone("example.com"));
   EXPECT_TRUE(on_a.batch("example.com", batch.id).empty());
   EXPECT_FALSE(backend.batch("example.com", batch.id));
+}
+
+TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  AdminLog log(a.api());
+  log.open();
+  std::vector<NodeInfo> roster{serving_node(node_a)};
+  std::vector<std::string> warnings;
+  auto node_side = sources(roster, warnings);
+  std::optional<manannan::daemon::ThresholdKey> key;
+  node_side.key = [&key] { return key; };
+  std::string asked;
+  node_side.signed_set = [&asked](const std::string& origin) {
+    asked = origin;
+    return std::optional(manannan::daemon::SignedKeySet{{}, {}, 1234});
+  };
+  StoreBackend backend(zones, log, std::move(node_side));
+
+  ZoneSettings signed_zone = example;
+  signed_zone.dnssec = true;
+  backend.put_zone("example.com", signed_zone);
+  const auto status = backend.status();
+  EXPECT_EQ(status.node, node_a);
+  EXPECT_EQ(status.zones, 1u);
+  EXPECT_EQ(status.nodes.size(), 1u);
+  EXPECT_EQ(status.repairs, std::vector<std::string>{"a repair"});
+  EXPECT_EQ(backend.nodes().size(), 1u);
+
+  // Each node's published zone-signing keys; one that is not an Ed25519 DNSKEY is left out.
+  const auto zsk = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  zones.publish_keys(node_a, {zsk, {1, 2, 3}});
+  auto state = backend.dnssec("Example.COM");
+  ASSERT_TRUE(state);
+  EXPECT_TRUE(state->signing);
+  ASSERT_EQ(state->keys.size(), 1u);
+  EXPECT_EQ(state->keys[0].role, "ZSK");
+  EXPECT_EQ(state->keys[0].node, node_a);
+  EXPECT_EQ(state->keys[0].key_tag, manannan::dns::key_tag(zsk));
+  EXPECT_EQ(state->keys[0].dnskey.rfind("256 3 15 ", 0), 0u) << state->keys[0].dnskey;
+  EXPECT_TRUE(state->ds.empty());
+  EXPECT_EQ(state->signed_until, 1234u);
+  EXPECT_EQ(asked, "example.com.");
+
+  // With the threshold key: its DNSKEY first, the DS to give the parent, and its holders.
+  key = manannan::daemon::ThresholdKey{1, {}, 2, {node_a, std::string(32, 'b')}, {}};
+  key->group_key.fill(0x42);
+  state = backend.dnssec("example.com");
+  ASSERT_EQ(state->keys.size(), 2u);
+  EXPECT_EQ(state->keys[0].role, "KSK");
+  std::string base64;
+  for (int i = 0; i < 10; ++i) base64 += "QkJC";  // 0x42 0x42 0x42
+  EXPECT_EQ(state->keys[0].dnskey, "257 3 15 " + base64 + "QkI=");
+  ASSERT_EQ(state->ds.size(), 1u);
+  const std::string digest = state->ds[0].substr(state->ds[0].rfind(' ') + 1);
+  EXPECT_EQ(state->ds[0], std::to_string(state->keys[0].key_tag) + " 15 2 " + digest);
+  EXPECT_EQ(digest.size(), 64u);
+  EXPECT_EQ(digest.find_first_not_of("0123456789ABCDEF"), std::string::npos);
+  EXPECT_EQ(state->threshold, 2u);
+  EXPECT_EQ(state->holders.size(), 2u);
+  EXPECT_FALSE(backend.dnssec("example.org"));
+
+  // The change log: newest first, in pages, an entry that cannot be read left out and told.
+  for (const auto* id : {"00000000000000000001-aaaaaaaa", "00000000000000000002-bbbbbbbb", "00000000000000000003-cccccccc"})
+    backend.record({id, now_ns(), "lugh:e", "zone.update", "example.com.", ""});
+  log.append("00000000000000000004-dddddddd", "not json", now_ns());
+  auto entries = backend.audit(std::nullopt, 2);
+  ASSERT_EQ(entries.size(), 1u);  // the newest two, one of them unreadable
+  EXPECT_EQ(entries[0].id, "00000000000000000003-cccccccc");
+  EXPECT_EQ(entries[0].who, "lugh:e");
+  ASSERT_EQ(warnings.size(), 1u);
+  entries = backend.audit("00000000000000000003-cccccccc", 10);
+  ASSERT_EQ(entries.size(), 2u);
+  EXPECT_EQ(entries[1].id, "00000000000000000001-aaaaaaaa");
+  EXPECT_TRUE(backend.audit(std::nullopt, 0).empty());
+
+  for (const auto* bad : {R"({"at_ns":"1","who":"w","action":"a","target":"t"})", R"({"at_ns":1,"who":"w","action":"a","target":"t","x":1})"})
+    EXPECT_THROW(read_audit_entry("id", bad), std::runtime_error) << bad;
+  EXPECT_EQ(read_audit_entry("id", encode_audit_entry({"id", 5, "w", "a", "t", "d"})).detail, "d");
+
+  // A log that cannot be written: the change stands, the node's log is told.
+  AdminLog unopened(a.api());
+  std::vector<NodeInfo> none;
+  StoreBackend failing(zones, unopened, sources(none, warnings));
+  failing.record({"00000000000000000005-eeeeeeee", now_ns(), "lugh:e", "zone.delete", "example.com.", ""});
+  EXPECT_EQ(warnings.size(), 2u);
 }
 
 }  // namespace

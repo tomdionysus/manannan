@@ -229,7 +229,7 @@ class AdminRoutes : public ::testing::Test {
              std::optional<std::string> body = std::nullopt, std::optional<std::string> if_match = std::nullopt, const Identity& who = admin,
              std::multimap<std::string, std::string> query = {}) {
     for (const auto& route : routes())
-      if (route.method == method && route.pattern == "/api/v1/zones" + pattern) {
+      if (route.method == method && route.pattern == (pattern.starts_with("/api/") ? pattern : "/api/v1/zones" + pattern)) {
         Call c{method, std::move(parameters), std::move(query), std::move(if_match), body ? std::optional(parse(*body)) : std::nullopt, who, 42};
         return dispatch(route, c, backend);
       }
@@ -302,6 +302,71 @@ TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
   EXPECT_EQ(call("GET", "/{zone}", {{"zone", "b.example"}}).status, 503);
 }
 
+TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
+  NodeInfo a{std::string(32, 'a'), "192.0.2.1"};
+  a.active = a.serves = true;
+  backend.roster = {a, NodeInfo{std::string(32, 'b')}};
+  const Identity zone_reader{"u", "U", {{Role::read_only, {"example.com"}}}};
+  const Identity cluster_reader{"r", "R", {{Role::read_only}}};
+
+  const auto nodes = call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader);
+  ASSERT_EQ(nodes.status, 200);
+  ASSERT_EQ(nodes.body.at("nodes").as_array().size(), 2u);
+  EXPECT_EQ(nodes.body.at("nodes").as_array()[0].at("ipv4"), "192.0.2.1");
+  EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, zone_reader)), "forbidden");
+  EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}})), "unknown_parameter");
+
+  const auto status = call("GET", "/api/v1/status");
+  EXPECT_EQ(status.body.at("nodes").at("known").to_number<int>(), 2);
+  EXPECT_EQ(status.body.at("nodes").at("serving").to_number<int>(), 1);
+  EXPECT_EQ(status.body.at("zones").to_number<int>(), 1);
+
+  const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
+  ASSERT_EQ(dnssec.status, 200);
+  EXPECT_EQ(dnssec.body.at("signing"), false);
+  EXPECT_EQ(code(call("GET", "/{zone}/dnssec", {{"zone", "example.org"}})), "no_zone");
+
+  // Every change is recorded with who made it; the log reads newest first, in pages.
+  const auto patched = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", tag);
+  ASSERT_EQ(patched.status, 200);
+  auto log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, cluster_reader, {{"limit", "1"}});
+  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.update");
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("who"), "local:admin");
+  const std::string cursor(log.body.at("next_cursor").as_string());
+  EXPECT_EQ(cursor.size(), 29u);
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"cursor", cursor}});
+  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.create");
+  EXPECT_FALSE(log.body.as_object().contains("next_cursor"));
+  EXPECT_EQ(code(call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader)), "forbidden");
+}
+
+TEST(AdminModel, NodesStatusDnssecAndTheChangeLogAsJson) {
+  NodeInfo node{std::string(32, 'a')};
+  auto out = node_json(node);
+  EXPECT_FALSE(out.contains("ipv4") || out.contains("ipv6") || out.contains("observed_ns"));
+  node.ipv6 = "2001:db8::1";
+  node.observed_ns = 9;
+  out = node_json(node);
+  EXPECT_EQ(out.at("ipv6"), "2001:db8::1");
+  EXPECT_EQ(out.at("observed_ns").to_number<int>(), 9);
+
+  DnssecState state{true, false, {{"KSK", 1, 15, "", "257 3 15 AAAA"}, {"ZSK", 2, 15, "n", "256 3 15 BBBB"}}, {"1 15 2 ABCD"}, 100, 2, {"n", "m"}};
+  out = dnssec_json(state);
+  EXPECT_FALSE(out.at("keys").as_array()[0].as_object().contains("node"));
+  EXPECT_EQ(out.at("keys").as_array()[1].at("node"), "n");
+  EXPECT_EQ(out.at("threshold").at("t").to_number<int>(), 2);
+  EXPECT_EQ(out.at("signed_until").to_number<int>(), 100);
+  out = dnssec_json(DnssecState{});
+  EXPECT_FALSE(out.contains("threshold") || out.contains("signed_until"));
+
+  AuditEntry entry{"id", 1, "who", "changes.submit", "example.com.", "batch"};
+  EXPECT_EQ(audit_json(entry).at("detail"), "batch");
+  entry.detail.clear();
+  EXPECT_FALSE(audit_json(entry).contains("detail"));
+}
+
 TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   const Identity editor{"lugh:e", "E", {{Role::editor, {"example.com"}}}};
   const std::string batch = R"({"comment":"web","changes":[
@@ -360,7 +425,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 9u);
+  EXPECT_EQ(seen.size(), 13u);
 }
 
 }  // namespace

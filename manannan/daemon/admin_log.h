@@ -1,0 +1,49 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The change log in the admin space (spec 9.3): manannan/admin, a register
+// space, holds "audit/<id>" for each change made through the API, its value
+// the API's (admin/store_backend.h). An id orders by time; each entry expires
+// after `audit_retention`, as Route 53's event history does, so the log
+// compacts itself and stays out of the hot path.
+#pragma once
+#include <dagda/context.h>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace manannan::daemon {
+
+constexpr std::chrono::hours audit_retention{24 * 90};
+
+class AdminLog {
+ public:
+  static constexpr const char* space = "manannan/admin";
+
+  explicit AdminLog(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+
+  // Opens or joins the space; it does not wait for the cluster. Every call
+  // waits on the store and must not run on an io thread; each throws
+  // std::runtime_error with the store's reason when it cannot be done.
+  void open();
+  // Writes an entry, expiring `audit_retention` after `now_ns`.
+  void append(const std::string& id, const std::string& value, std::int64_t now_ns);
+  // Entries newest first, each id and value: those with an id below `before`
+  // when given, at most `limit`, from the cluster's newest head when it can
+  // be had soon.
+  std::vector<std::pair<std::string, std::string>> entries(const std::optional<std::string>& before, std::size_t limit);
+
+ private:
+  dagda::Context& _store;
+  std::chrono::milliseconds _deadline;
+  dagda::heads::SpaceId _space{};
+};
+
+}  // namespace manannan::daemon

@@ -7,6 +7,7 @@
 #include "manannan/admin/routes.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <initializer_list>
 #include <stdexcept>
 
@@ -15,7 +16,15 @@
 namespace manannan::admin {
 namespace {
 
-const std::string base = "/api/v1/zones";
+const std::string root = "/api/v1";
+const std::string base = root + "/zones";
+
+// Records a change made (spec 9.3), under an id that orders by time.
+void note(const Call& call, Backend& backend, const char* action, const std::string& target, std::string detail = {}) {
+  char stamp[24];
+  std::snprintf(stamp, sizeof stamp, "%020lld", static_cast<long long>(call.now_ns));
+  backend.record({std::string(stamp) + "-" + backend.new_id().substr(0, 8), call.now_ns, call.identity.subject, action, target, std::move(detail)});
+}
 
 // Refuses a query parameter the route does not know (spec 11.2).
 void check_query(const Call& call, std::initializer_list<const char*> known) {
@@ -128,6 +137,7 @@ Reply create_zone(const Call& call, Backend& backend) {
   const auto settings = read_zone(body_of(call), true, &origin);
   if (backend.zone(origin)) throw ApiError(409, "exists", "the zone " + origin + " exists");
   backend.put_zone(origin, settings);
+  note(call, backend, "zone.create", origin);
   const auto zone = zone_or_404(backend, origin);
   return {201, zone_summary(origin, zone), etag(zone.stamp), base + "/" + origin};
 }
@@ -145,6 +155,7 @@ Reply patch_zone_route(const Call& call, Backend& backend) {
   const auto zone = zone_or_404(backend, origin);
   check_match(call, zone);
   backend.put_zone(origin, patch_zone(body_of(call), zone.settings));
+  note(call, backend, "zone.update", origin);
   const auto changed = zone_or_404(backend, origin);
   return {200, zone_summary(origin, changed), etag(changed.stamp)};
 }
@@ -154,6 +165,7 @@ Reply delete_zone(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   check_match(call, zone_or_404(backend, origin));
   backend.remove_zone(origin);
+  note(call, backend, "zone.delete", origin);
   return {204, nullptr};
 }
 
@@ -224,6 +236,7 @@ Reply submit_changes(const Call& call, Backend& backend) {
   for (auto& change : request.changes) change.set = keyed(std::move(change.set));
   Batch batch{backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
   backend.submit(batch, resolved);
+  note(call, backend, "changes.submit", origin, batch.id);
   const auto changed = zone_or_404(backend, origin);
   // As the store holds it now, with the nodes still behind.
   const auto held = backend.batch(origin, batch.id);
@@ -238,8 +251,42 @@ Reply get_batch(const Call& call, Backend& backend) {
   return {200, batch_json(*batch)};
 }
 
+Reply get_dnssec(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  const auto state = backend.dnssec(origin);
+  if (!state) throw ApiError(404, "no_zone", "no zone " + origin);
+  return {200, dnssec_json(*state)};
+}
+
+Reply list_nodes(const Call& call, Backend& backend) {
+  check_query(call, {});
+  json::array nodes;
+  for (const auto& node : backend.nodes()) nodes.emplace_back(node_json(node));
+  return {200, json::object{{"nodes", std::move(nodes)}}};
+}
+
+Reply get_status(const Call& call, Backend& backend) {
+  check_query(call, {});
+  return {200, status_json(backend.status())};
+}
+
+Reply list_audit(const Call& call, Backend& backend) {
+  check_query(call, {"limit", "cursor"});
+  const auto limit = page_limit(call);
+  auto entries = backend.audit(query_value(call, "cursor"), limit + 1);
+  const bool more = entries.size() > limit;
+  if (more) entries.resize(limit);
+  json::array out;
+  for (const auto& entry : entries) out.emplace_back(audit_json(entry));
+  json::object body{{"entries", std::move(out)}};
+  if (more) body["next_cursor"] = entries.back().id;
+  return {200, std::move(body)};
+}
+
 std::vector<Route> make_routes() {
   const Need read_zone_need{Role::read_only, Scope::zone};
+  const Need read_cluster_need{Role::read_only, Scope::cluster};
   return {
       {"GET", base, {Role::read_only, Scope::some_zone}, list_zones},
       {"POST", base, {Role::administrator, Scope::cluster}, create_zone},
@@ -251,6 +298,10 @@ std::vector<Route> make_routes() {
       // A batch of up to 1000 changes.
       {"POST", base + "/{zone}/changes", {Role::editor, Scope::zone}, submit_changes, 1024 * 1024},
       {"GET", base + "/{zone}/changes/{id}", read_zone_need, get_batch},
+      {"GET", base + "/{zone}/dnssec", read_zone_need, get_dnssec},
+      {"GET", root + "/nodes", read_cluster_need, list_nodes},
+      {"GET", root + "/status", read_cluster_need, get_status},
+      {"GET", root + "/audit", read_cluster_need, list_audit},
   };
 }
 

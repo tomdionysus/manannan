@@ -58,8 +58,28 @@ class MemoryBackend : public admin::Backend {
     if (found == batches.end() || found->second.zone != origin) return std::nullopt;
     return found->second;
   }
-  std::string new_id() override { return std::string(31, '0') + std::to_string(++ids); }
+  // The count first, so ids differ in their first digits (an audit id takes eight).
+  std::string new_id() override {
+    const std::string count = std::to_string(++ids);
+    return count + std::string(32 - count.size(), '0');
+  }
+  std::vector<admin::NodeInfo> nodes() override { return roster; }
+  admin::ClusterStatus status() override { return {"a", "0.5.0", roster, zones.size(), {"a repair"}}; }
+  std::optional<admin::DnssecState> dnssec(const std::string& origin) override {
+    const auto found = zones.find(origin);
+    if (found == zones.end()) return std::nullopt;
+    return admin::DnssecState{found->second.settings.dnssec, found->second.settings.nsec};
+  }
+  void record(const admin::AuditEntry& entry) noexcept override { log.push_back(entry); }
+  std::vector<admin::AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) override {
+    std::vector<admin::AuditEntry> out;
+    for (auto entry = log.rbegin(); entry != log.rend() && out.size() < limit; ++entry)
+      if (!before || entry->id < *before) out.push_back(*entry);
+    return out;
+  }
 
+  std::vector<admin::NodeInfo> roster;
+  std::vector<admin::AuditEntry> log;
   std::map<std::string, daemon::ZoneState> zones;
   std::map<std::string, admin::Batch> batches;
   std::uint64_t clock = 0;

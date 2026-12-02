@@ -10,7 +10,10 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/json/serialize.hpp>
 #include <stdexcept>
+
+#include "manannan/dns/dnssec.h"
 
 namespace manannan::admin {
 namespace {
@@ -43,6 +46,39 @@ daemon::SetKey read_key(Reader& reader) {
   daemon::SetKey key{reader.string("name"), reader.string("type")};
   key.view = reader.optional_string("view").value_or("");
   return key;
+}
+
+std::optional<std::vector<std::uint8_t>> from_hex(const std::string& text) {
+  const auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+  if (text.size() % 2 != 0) return std::nullopt;
+  std::vector<std::uint8_t> octets;
+  for (std::size_t i = 0; i < text.size(); i += 2) {
+    const int high = digit(text[i]);
+    const int low = digit(text[i + 1]);
+    if (high < 0 || low < 0) return std::nullopt;
+    octets.push_back(static_cast<std::uint8_t>(high << 4 | low));
+  }
+  return octets;
+}
+
+// A DNSKEY's RDATA in presentation form (RFC 4034 2.2): flags, protocol, algorithm, the key in base64.
+std::string dnskey_text(const std::vector<std::uint8_t>& rdata) {
+  std::string key(sodium_base64_ENCODED_LEN(rdata.size() - 4, sodium_base64_VARIANT_ORIGINAL), '\0');
+  sodium_bin2base64(key.data(), key.size(), rdata.data() + 4, rdata.size() - 4, sodium_base64_VARIANT_ORIGINAL);
+  key.resize(std::char_traits<char>::length(key.c_str()));
+  return std::to_string(rdata[0] << 8 | rdata[1]) + " " + std::to_string(rdata[2]) + " " + std::to_string(rdata[3]) + " " + key;
+}
+
+// A DS's RDATA in presentation form (RFC 4034 5.3): key tag, algorithm, digest type, the digest in hex,
+// as a registrar takes it.
+std::string ds_text(const std::vector<std::uint8_t>& rdata) {
+  static constexpr char digits[] = "0123456789ABCDEF";
+  std::string digest;
+  for (std::size_t i = 4; i < rdata.size(); ++i) {
+    digest += digits[rdata[i] >> 4];
+    digest += digits[rdata[i] & 0x0f];
+  }
+  return std::to_string(rdata[0] << 8 | rdata[1]) + " " + std::to_string(rdata[2]) + " " + std::to_string(rdata[3]) + " " + digest;
 }
 
 }  // namespace
@@ -113,7 +149,61 @@ Batch read_batch_record(const std::string& origin, const std::string& id, const 
   }
 }
 
-StoreBackend::StoreBackend(daemon::Zones& zones, std::function<std::vector<std::string>()> serving) : _zones(zones), _serving(std::move(serving)) {
+DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
+                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set) {
+  const auto owner = dns::Name::from_text(daemon::key_name(origin));
+  DnssecState state{settings.dnssec, settings.nsec};
+  if (key) {
+    const auto dnskey = key->dnskey();
+    state.keys.push_back({"KSK", dns::key_tag(dnskey), dnskey[3], "", dnskey_text(dnskey)});
+    state.ds.push_back(ds_text(dns::ds_rdata(*owner, dnskey)));
+    state.threshold = key->t;
+    state.holders = key->holders;
+  }
+  for (const auto& [register_key, value] : published) {
+    const std::string node = register_key.substr(register_key.find('/') + 1);
+    std::size_t start = 0;
+    while (start <= value.size()) {
+      const auto comma = value.find(',', start);
+      const auto rdata = from_hex(value.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+      if (rdata && rdata->size() == 4 + 32 && (*rdata)[3] == dns::algorithm_ed25519)
+        state.keys.push_back({"ZSK", dns::key_tag(*rdata), (*rdata)[3], node, dnskey_text(*rdata)});
+      if (comma == std::string::npos) break;
+      start = comma + 1;
+    }
+  }
+  if (signed_set) state.signed_until = signed_set->expiration;
+  return state;
+}
+
+std::string encode_audit_entry(const AuditEntry& entry) {
+  json::object out{{"at_ns", entry.at_ns}, {"who", entry.who}, {"action", entry.action}, {"target", entry.target}};
+  if (!entry.detail.empty()) out["detail"] = entry.detail;
+  return boost::json::serialize(out);
+}
+
+AuditEntry read_audit_entry(const std::string& id, const std::string& value) {
+  try {
+    const auto parsed = json::parse(value);
+    if (!parsed) throw std::runtime_error("it is not JSON");
+    Reader reader(*parsed, "the change log entry");
+    AuditEntry entry;
+    entry.id = id;
+    const auto& at = reader.value("at_ns");
+    if (!at.is_int64()) throw std::runtime_error("at_ns is not a whole number");
+    entry.at_ns = at.get_int64();
+    entry.who = reader.string("who");
+    entry.action = reader.string("action");
+    entry.target = reader.string("target");
+    entry.detail = reader.optional_string("detail").value_or("");
+    reader.done();
+    return entry;
+  } catch (const std::exception& error) {
+    throw std::runtime_error("the change log entry " + id + " cannot be read: " + error.what());
+  }
+}
+
+StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, NodeSources sources) : _zones(zones), _log(log), _sources(std::move(sources)) {
   if (sodium_init() < 0) throw std::runtime_error("libsodium cannot start");  // LCOV_EXCL_LINE
 }
 
@@ -175,8 +265,8 @@ std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::s
 
   // In sync once every live serving node has acknowledged it.
   const std::string ack = key + "/ack/";
-  for (const auto& node : _serving())
-    if (!held.count(ack + node)) batch.behind.push_back(node);
+  for (const auto& node : _sources.nodes())
+    if (node.active && node.serves && !held.count(ack + node.id)) batch.behind.push_back(node.id);
   std::sort(batch.behind.begin(), batch.behind.end());
   batch.status = batch.behind.empty() ? BatchStatus::insync : BatchStatus::pending;
   return batch;
@@ -186,6 +276,45 @@ std::string StoreBackend::new_id() {
   std::array<unsigned char, 16> octets{};
   randombytes_buf(octets.data(), octets.size());
   return hex(octets.data(), octets.size());
+}
+
+std::vector<NodeInfo> StoreBackend::nodes() { return _sources.nodes(); }
+
+ClusterStatus StoreBackend::status() {
+  ClusterStatus status = _sources.status();
+  status.nodes = _sources.nodes();
+  status.zones = _zones.origins().size();
+  return status;
+}
+
+std::optional<DnssecState> StoreBackend::dnssec(const std::string& origin) {
+  const auto zone = _zones.zone(origin);
+  if (!zone) return std::nullopt;
+  return dnssec_state(origin, zone->settings, _zones.values("dnskey/"), _sources.key(), _sources.signed_set(daemon::key_name(origin)));
+}
+
+void StoreBackend::record(const AuditEntry& entry) noexcept {
+  try {
+    _log.append(entry.id, encode_audit_entry(entry), entry.at_ns);
+  } catch (const std::exception& error) {
+    // The change stands; the log says what its record would have been.
+    try {
+      _sources.warn("a change was not recorded (" + entry.action + " of " + entry.target + " by " + entry.who + "): " + error.what());
+    } catch (...) {  // LCOV_EXCL_LINE
+    }
+  }
+}
+
+std::vector<AuditEntry> StoreBackend::audit(const std::optional<std::string>& before, std::size_t limit) {
+  std::vector<AuditEntry> entries;
+  for (const auto& [id, value] : _log.entries(before, limit)) {
+    try {
+      entries.push_back(read_audit_entry(id, value));
+    } catch (const std::runtime_error& error) {
+      _sources.warn(error.what());
+    }
+  }
+  return entries;
 }
 
 }  // namespace manannan::admin
