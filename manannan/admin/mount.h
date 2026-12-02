@@ -17,6 +17,7 @@
 #include <optional>
 
 #include "manannan/admin/routes.h"
+#include "manannan/admin/sessions.h"
 
 namespace manannan::admin {
 
@@ -35,6 +36,34 @@ struct MountOptions {
 // Adds every route of routes() to `router`. `backend` must outlive the
 // router's server.
 void mount(dannan::http::Router& router, Backend& backend, MountOptions options);
+
+// The identity behind a bearer token (the authentication plugin's); none or
+// a throw as MountOptions::authenticate.
+using BearerCheck = std::function<std::optional<Identity>(const std::string& token)>;
+
+// MountOptions::authenticate over sessions (spec 11.4): a bearer token
+// through `bearer` (none: no bearer is known), else the session cookie's
+// session, whose X-CSRF-Token must come with every change (POST, PUT, PATCH,
+// DELETE): ApiError 403 "csrf" otherwise. `sessions` must outlive it.
+std::function<std::optional<Identity>(const dannan::http::Exchange&)> session_authentication(Sessions& sessions, BearerCheck bearer);
+
+struct SessionOptions {
+  Sessions* sessions = nullptr;
+  // The local administrator's record, and whether its sign-in is on (off
+  // once an authentication plugin is configured, unless the operator says).
+  KeyValue* local = nullptr;
+  std::function<bool()> local_enabled;
+  std::function<bool(std::function<void()>)> run;
+  std::function<std::int64_t()> now_ns;
+  std::function<void(const std::string&)> warn;
+};
+
+// /api/v1/session: POST {"username", "password"} signs the local
+// administrator in (201, the session's cookie set, and its identity and
+// CSRF token in the body; 401 wrong_credentials; 429 after ten failures
+// from one address in fifteen minutes); GET gives the session's identity and
+// CSRF token; DELETE, with the token, signs out (204, the cookie cleared).
+void mount_sessions(dannan::http::Router& router, SessionOptions options);
 
 // The core's own answers (ServerOptions::error_body) as the API's:
 // {"error":{"code","message"}}, the code named for the status.

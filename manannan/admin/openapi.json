@@ -3,11 +3,41 @@
   "info": {
     "title": "Manannan admin API",
     "version": "1",
-    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone."
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone; none for the session's own routes. The dashboard's session sends its CSRF token in X-CSRF-Token with every change; a bearer token needs none."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"session": []}, {"bearer": []}],
   "paths": {
+    "/session": {
+      "post": {
+        "summary": "Sign the local administrator in: the session's cookie (__Host-manannan) is set, and its CSRF token, for X-CSRF-Token on every change, is in the body",
+        "x-role": "none",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "format": "password"}}}}}},
+        "responses": {
+          "201": {"description": "Signed in", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "get": {
+        "summary": "The session's identity and CSRF token",
+        "x-role": "none",
+        "security": [{"session": []}],
+        "responses": {
+          "200": {"description": "The session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "delete": {
+        "summary": "Sign out: the session ends and its cookie is cleared; needs X-CSRF-Token",
+        "x-role": "none",
+        "security": [{"session": []}],
+        "responses": {
+          "204": {"description": "Signed out"},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/zones": {
       "get": {
         "summary": "List the zones the caller may read",
@@ -173,6 +203,13 @@
       "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     },
     "schemas": {
+      "Session": {
+        "type": "object",
+        "properties": {
+          "subject": {"type": "string"}, "name": {"type": "string"}, "csrf_token": {"type": "string"},
+          "grants": {"type": "array", "items": {"type": "object", "properties": {"role": {"enum": ["administrator", "editor", "read_only"]}, "zones": {"type": "array", "items": {"type": "string"}}}}}
+        }
+      },
       "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}}}}},
       "Zone": {
         "type": "object",

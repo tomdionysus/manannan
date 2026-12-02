@@ -76,6 +76,7 @@ add_library(manannan_admin STATIC
   admin/reader.cpp
   admin/roles.cpp
   admin/routes.cpp
+  admin/sessions.cpp
   admin/store_backend.cpp)
 target_include_directories(manannan_admin PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(manannan_admin PUBLIC manannan_core PRIVATE manannan_warnings)

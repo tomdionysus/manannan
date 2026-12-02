@@ -183,9 +183,13 @@ its own. Forwarded answers are passed on as the forwarder gave them.
 | `public` | false | Whether `listen` may name public addresses (or `0.0.0.0`); without it, only loopback, private, link-local or unique local ones |
 | `certificate` | none | The HTTPS certificate chain, PEM, leaf first; with `key` |
 | `key` | none | Its private key, PEM |
+| `local` | true | Whether the local administrator may sign in |
 
 With no `listen` there is no admin API, and it needs the store (key
-custody), as the zones do. It is private by default: open it to the
+custody), as the zones do. The local administrator is one username and
+password for the whole cluster, kept in the store as an Argon2id hash and
+set with `manannan admin-password` (see [running.md](running.md)); turn
+`local` off on nodes where it should not be used. It is private by default: open it to the
 internet only on purpose, and prefer a VPN or an SSH tunnel.
 
 Without `certificate` and `key` the node makes its own: an ECDSA P-256 key

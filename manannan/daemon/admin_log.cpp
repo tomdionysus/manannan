@@ -56,4 +56,27 @@ std::vector<std::pair<std::string, std::string>> AdminLog::entries(const std::op
   return {kept.rbegin(), kept.rend()};
 }
 
+std::optional<std::string> AdminLog::get(const std::string& key) {
+  for (bool converged : {false, true}) {
+    if (converged) (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+    const auto held = _store.registers().get(_space, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read " + key + ": " + held.why);
+    if (held.value) return std::string(held.value->value.begin(), held.value->value.end());
+  }
+  return std::nullopt;
+}
+
+void AdminLog::put(const std::string& key, const std::string& value, std::int64_t expires_ns) {
+  std::optional<std::int64_t> expiry;
+  if (expires_ns != 0) expiry = expires_ns;
+  const auto written =
+      _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end()), {}, expiry)}, _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
+}
+
+void AdminLog::remove(const std::string& key) {
+  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::remove(key)}, _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot remove " + key + ": " + written.mutation.why);
+}
+
 }  // namespace manannan::daemon

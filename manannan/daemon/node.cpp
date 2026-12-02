@@ -15,6 +15,7 @@
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
+#include <dannan/identity/password.h>
 #include <dannan/listen/certificates.h>
 #include <dannan/listen/listener.h>
 #include <dannan/membership/node_record.h>
@@ -22,6 +23,8 @@
 #include <dannan/sched/worker_pool.h>
 #include <dannan/status/readiness.h>
 #include <dannan/supervise/node_program.h>
+#include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -90,6 +93,7 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
   add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
   add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
+  add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -100,6 +104,7 @@ struct AdminSettings {
   std::filesystem::path certificate;
   std::filesystem::path key;
   std::filesystem::path state;  // where a made certificate is kept
+  bool local = true;            // the local administrator's sign-in
 };
 
 AdminSettings admin_settings(const dannan::config::Settings& settings) {
@@ -120,6 +125,8 @@ AdminSettings admin_settings(const dannan::config::Settings& settings) {
   if (const auto key = settings.text("admin.key")) admin.key = *key;
   if (admin.certificate.empty() != admin.key.empty())
     throw settings.refuse(admin.key.empty() ? "admin.key" : "admin.certificate", "admin.certificate and admin.key together, or neither");
+  // No authentication plugin is configured yet, so the local administrator is on unless turned off.
+  admin.local = settings.toggle("admin.local").value_or(true);
   return admin;
 }
 
@@ -257,6 +264,81 @@ int migrate_command(const dannan::config::Settings& settings) {
   return 0;
 }
 
+// Where `manannan admin-password` leaves the local administrator's record
+// for the node to take into the store (Decision 34): the command cannot
+// open the store a running node holds, so the node takes the file at its
+// start and at each reload, and removes it.
+constexpr const char* admin_password_file = "admin-password";
+
+// One line from standard input, without its echo when it is a terminal.
+std::string read_secret(const char* prompt) {
+  const bool terminal = ::isatty(STDIN_FILENO);
+  termios before{};
+  if (terminal) {
+    std::cerr << prompt << std::flush;
+    ::tcgetattr(STDIN_FILENO, &before);
+    termios quiet = before;
+    quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &quiet);
+  }
+  std::string line;
+  std::getline(std::cin, line);
+  if (terminal) {
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &before);
+    std::cerr << "\n";
+  }
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  return line;
+}
+
+// manannan admin-password <username>: the password from standard input
+// (asked twice at a terminal), hashed with Argon2id, left in the state
+// directory for the node, owned as the directory is and readable by it alone.
+int admin_password_command(const dannan::config::Settings& settings) {
+  const auto& words = settings.positional;
+  if (words.size() != 2) {
+    std::cerr << "usage: manannan admin-password <username>   (the password is read from standard input)\n";
+    return 2;
+  }
+  const std::string password = read_secret("password: ");
+  if (::isatty(STDIN_FILENO) && read_secret("again: ") != password) {
+    std::cerr << "the two passwords differ\n";
+    return 1;
+  }
+  if (password.size() < 12) {
+    std::cerr << "a password is at least 12 characters\n";
+    return 1;
+  }
+  std::string record;
+  try {
+    const auto hash = dannan::identity::make_password({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()});
+    record = admin::encode_local_administrator(words[1], dannan::identity::to_phc(hash));
+  } catch (const std::invalid_argument& error) {
+    std::cerr << error.what() << "\n";
+    return 1;
+  }
+  namespace fs = std::filesystem;
+  const fs::path state = settings.path_of("cluster.state").value_or(MANANNAN_DEFAULT_STATE);
+  const fs::path file = state / admin_password_file;
+  {
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      std::cerr << "cannot write " << file.string() << "\n";
+      return 1;
+    }
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+    out << record;
+  }
+  // The node's user, not root, must read it.
+  struct stat owner{};
+  if (::stat(state.c_str(), &owner) == 0 && ::chown(file.c_str(), owner.st_uid, owner.st_gid) != 0) {
+    std::cerr << "cannot give " << file.string() << " to the state directory's owner\n";  // LCOV_EXCL_LINE
+    return 1;                                                                             // LCOV_EXCL_LINE
+  }
+  std::cout << "the local administrator " << words[1] << " is set for the node to take at its next start or reload (systemctl reload manannan)\n";
+  return 0;
+}
+
 // The plugins' configuration: config.yaml with secrets.yaml merged over it,
 // the environment's overrides applied, and the command line's for Manannan's
 // own scalar settings (Dannan's reader has refused any other flag).
@@ -381,7 +463,20 @@ class Serving {
     });
   }
 
-  void reload() { _wake->retry(); }
+  void reload() {
+    _wake->retry();
+    // A password `manannan admin-password` has left, taken on a worker (the store is not read here).
+    if (_admin_store) {
+      const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan local administrator");
+      (void)_program.context().workers().submit(context, [this](dannan::sched::WorkerPool::Turn&) {
+        try {
+          take_local_administrator();
+        } catch (const std::exception& error) {
+          _program.logger("manannan").warn(std::string("cannot take the local administrator: ") + error.what());  // LCOV_EXCL_LINE
+        }
+      });
+    }
+  }
 
   // On the program's main thread, before the node stops.
   void stop() {
@@ -508,8 +603,8 @@ class Serving {
   }
 
   // The admin API (spec 11.2) over HTTPS on each admin.listen address: the
-  // routes over the store, run on the node's workers. Until sessions and the
-  // authentication plugin are wired, no caller is known: every route is 401.
+  // routes over the store, run on the node's workers, for the dashboard's
+  // sessions (the local administrator's, until the authentication plugin).
   void serve_admin() {
     const auto log = _program.logger("manannan");
     _admin_zones = std::make_unique<Zones>(_store->context());
@@ -531,15 +626,30 @@ class Serving {
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     _admin_backend = std::make_unique<admin::StoreBackend>(*_admin_zones, *_admin_log, std::move(sources));
 
-    dannan::http::Router router;
-    admin::MountOptions options;
-    options.authenticate = [](const dannan::http::Exchange&) -> std::optional<admin::Identity> { return std::nullopt; };
-    options.run = [this](std::function<void()> job) {
+    const auto now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+    const auto run = [this](std::function<void()> job) {
       const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan admin API");
       return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
     };
-    options.now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+    _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
+    _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns);
+    take_local_administrator();
+    if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
+
+    dannan::http::Router router;
+    admin::MountOptions options;
+    options.authenticate = admin::session_authentication(*_sessions, nullptr);
+    options.run = run;
+    options.now_ns = now_ns;
     admin::mount(router, *_admin_backend, std::move(options));
+    admin::SessionOptions session_options;
+    session_options.sessions = _sessions.get();
+    session_options.local = _admin_store.get();
+    session_options.local_enabled = [local = _admin_settings.local] { return local; };
+    session_options.run = run;
+    session_options.now_ns = now_ns;
+    session_options.warn = [this](const std::string& line) { _program.logger("manannan").warn(line); };
+    admin::mount_sessions(router, std::move(session_options));
 
     // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
     dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
@@ -572,6 +682,28 @@ class Serving {
     }
   }
 
+  // The record `manannan admin-password` left in the state directory, into
+  // the store (Decision 34), and the file removed. One that cannot be read
+  // is left for the operator and logged.
+  void take_local_administrator() {
+    const auto log = _program.logger("manannan");
+    const auto file = _admin_settings.state / admin_password_file;
+    std::error_code missing;
+    if (!std::filesystem::exists(file, missing)) return;
+    std::ifstream in(file, std::ios::binary);
+    const std::string record((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto parsed = admin::json::parse(record);
+    const auto* name = parsed && parsed->is_object() ? parsed->as_object().if_contains("username") : nullptr;
+    const auto* phc = parsed && parsed->is_object() ? parsed->as_object().if_contains("password") : nullptr;
+    if (!name || !name->is_string() || !phc || !phc->is_string() || !dannan::identity::from_phc(std::string_view(phc->as_string()))) {
+      log.warn("cannot read " + file.string() + ": set it again with manannan admin-password");
+      return;
+    }
+    _admin_store->put(admin::local_administrator_key, record, 0);
+    std::filesystem::remove(file);
+    log.info("the local administrator is now " + std::string(name->as_string()) + ", for every node");
+  }
+
   void stop_admin() {
     if (_admin_server) {
       auto stopped = std::make_shared<std::promise<void>>();
@@ -582,6 +714,8 @@ class Serving {
     _admin_server.reset();
     _admin_listeners.clear();
     _admin_backend.reset();
+    _sessions.reset();
+    _admin_store.reset();
     _admin_log.reset();
     _admin_zones.reset();
   }
@@ -910,6 +1044,8 @@ class Serving {
   std::unique_ptr<Zones> _admin_zones;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
+  std::unique_ptr<admin::KeyValue> _admin_store;
+  std::unique_ptr<admin::Sessions> _sessions;
   std::unique_ptr<dannan::http::Server> _admin_server;
   std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
   std::unique_ptr<Upstream> _upstream;
@@ -936,6 +1072,7 @@ int run_node(int argc, char** argv) {
   spec.default_config = MANANNAN_DEFAULT_CONFIG;
   spec.settings = add_settings;
   spec.commands["migrate"] = migrate_command;
+  spec.commands["admin-password"] = admin_password_command;
 
   std::optional<dagda::NodeOptions> store_options;
   DnsServerSettings dns;

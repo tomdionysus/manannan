@@ -172,6 +172,35 @@ over TCP. TCP connections are bounded in total and per client address, and
 one idle for ten seconds is closed. DNS cookies are answered, and a query
 whose cookie this node issued is not rate limited.
 
+## The admin API
+
+With `admin.listen` set (see [configuration.md](configuration.md)), the
+node serves the admin API over HTTPS under `/api/v1/`, described by
+`/usr/share/manannan/openapi.json`. Every node serves it, and a change made
+on one reaches the others through the store.
+
+To set the local administrator, on any node:
+
+```sh
+sudo manannan admin-password admin
+sudo systemctl reload manannan
+```
+
+The command asks for the password twice (at least 12 characters), or reads
+one line from standard input, and leaves its Argon2id hash in the state
+directory; the node takes it into the store at its next start or reload,
+logs `the local administrator is now admin`, and removes the file. Setting
+it again replaces it, for every node.
+
+Sign in with `POST /api/v1/session` and `{"username", "password"}`: the
+answer sets the session's cookie and gives its CSRF token, which every
+change must send back as `X-CSRF-Token`. A session ends after 30 minutes
+idle or 12 hours in all, and works on any node. Ten failed sign-ins from
+one address are refused for 15 minutes, and each is logged.
+
+Each change through the API is recorded, with who made it, in the change
+log (`GET /api/v1/audit`), kept 90 days.
+
 ## Changing the source
 
 An upgrade keeps the configuration, and with it the source in use. To move

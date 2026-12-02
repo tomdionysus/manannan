@@ -27,9 +27,10 @@ a /clear.
   admin/mount (mount() on Dannan's HTTP server), 328 of 328 on saturn.
   Then the dnssec, nodes, status and audit routes (96e92d7: AdminLog, the
   register space manannan/admin, NodeSources) and openapi.json with its
-  route-table test (4358753), 332 of 332 on saturn. Next: the daemon's
-  wiring (StoreBackend and the admin listener in the node, sessions, the
-  authentication plugin behind MountOptions::authenticate).
+  route-table test (4358753), 332 of 332 on saturn. Then the admin
+  listener in the node (9c7f686, 334 of 334 on jupiter) and sessions with
+  the local administrator (338 of 338 on saturn). Next: the authentication
+  plugin (Lugh's) behind BearerCheck and SSO sign-in routes.
 - Dannan 0.13.0 is tagged (relayed 2026-12-02: main cfb3995, develop
   3d75399; package libdannan0.13; ABI changes, so the pin moves from 0.12.x
   in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is

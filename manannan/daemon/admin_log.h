@@ -40,6 +40,15 @@ class AdminLog {
   // be had soon.
   std::vector<std::pair<std::string, std::string>> entries(const std::optional<std::string>& before, std::size_t limit);
 
+  // The space's other registers, by key: the dashboard's sessions
+  // ("session/...") and the local administrator ("local/...") (Decisions 33
+  // and 34). `get` reads this replica, and when the key is not there, the
+  // cluster's newest head, so a session made on another node is found.
+  std::optional<std::string> get(const std::string& key);
+  // Expiring at `expires_ns` (wall nanoseconds); 0: never.
+  void put(const std::string& key, const std::string& value, std::int64_t expires_ns = 0);
+  void remove(const std::string& key);
+
  private:
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;

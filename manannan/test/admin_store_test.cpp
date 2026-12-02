@@ -268,6 +268,18 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   StoreBackend failing(zones, unopened, sources(none, warnings));
   failing.record({"00000000000000000005-eeeeeeee", now_ns(), "lugh:e", "zone.delete", "example.com.", ""});
   EXPECT_EQ(warnings.size(), 2u);
+
+  // The space's other registers: the sessions and the local administrator.
+  EXPECT_FALSE(log.get("session/none"));
+  log.put("session/a", "held");
+  log.put("session/b", "for a while", now_ns() + 3'600'000'000'000);
+  EXPECT_EQ(log.get("session/a"), "held");
+  EXPECT_EQ(log.get("session/b"), "for a while");
+  log.remove("session/a");
+  EXPECT_FALSE(log.get("session/a"));
+  EXPECT_THROW(unopened.get("session/a"), std::runtime_error);
+  EXPECT_THROW(unopened.put("session/a", "x"), std::runtime_error);
+  EXPECT_THROW(unopened.remove("session/a"), std::runtime_error);
 }
 
 }  // namespace

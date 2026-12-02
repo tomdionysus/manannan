@@ -442,6 +442,8 @@ TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
     }
   std::set<std::tuple<std::string, std::string, std::string>> routed;
   for (const auto& route : routes()) routed.insert({route.method, route.pattern, role_name(route.need.role)});
+  // The session's own routes (mount_sessions), open to anyone.
+  for (const auto* method : {"POST", "GET", "DELETE"}) routed.insert({method, "/api/v1/session", "none"});
   EXPECT_EQ(documented, routed);
 }
 
