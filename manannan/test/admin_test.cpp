@@ -171,8 +171,17 @@ TEST(AdminModel, ChangeRequestsAndBatches) {
   EXPECT_EQ(out.at("status"), "INSYNC");
   EXPECT_EQ(out.at("comment"), "move");
   EXPECT_EQ(out.at("changes").as_array()[2].at("action"), "DELETE");
+  EXPECT_EQ(out.at("changes").as_array()[2].at("name"), "c.example.com.");
+  EXPECT_FALSE(out.at("changes").as_array()[2].as_object().contains("records"));
+  EXPECT_FALSE(out.contains("behind"));
   batch.comment.clear();
-  EXPECT_FALSE(batch_json(batch).contains("comment"));
+  batch.changes[0].set.view = "office";
+  batch.status = BatchStatus::pending;
+  batch.behind = {std::string(32, 'b')};
+  const auto pending = batch_json(batch);
+  EXPECT_FALSE(pending.contains("comment"));
+  EXPECT_EQ(pending.at("changes").as_array()[0].at("view"), "office");
+  EXPECT_EQ(pending.at("behind").as_array().size(), 1u);
   EXPECT_STREQ(status_name(BatchStatus::pending), "PENDING");
   EXPECT_STREQ(status_name(BatchStatus::superseded), "SUPERSEDED");
   EXPECT_STREQ(action_name(Action::create), "CREATE");

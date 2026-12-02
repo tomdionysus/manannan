@@ -437,6 +437,8 @@ class Serving {
     _upstream->watch_nodes(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     _roster_watch = _program.context().nodes().watch(_program.io().get_executor(), [reload = _zone_reload](dannan::RosterChange) { reload->request(); });
     load_zones();
+    // Its change batches' acknowledgements count from now on (spec 11.1).
+    _program.context().nodes().advertise(serves_advert, dannan::net::Bytes{'1'});
     _zone_thread = std::thread([this] {
       while (_zone_reload->next()) load_zones();
     });
@@ -573,6 +575,13 @@ class Serving {
       for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal});
       if (_resolver) _resolver->serve(snapshot.catalog, snapshot.internal, views);
       _dns->serve(snapshot.catalog, snapshot.internal, std::move(views));
+      // The change batches this snapshot holds, now served here; a failure is retried at the next load.
+      try {
+        _zones->acknowledge(_node_id, snapshot.batches,
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+      } catch (const std::exception& error) {                                             // LCOV_EXCL_LINE
+        log.warn(std::string("cannot acknowledge the change batches: ") + error.what());  // LCOV_EXCL_LINE
+      }
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);

@@ -24,6 +24,8 @@ constexpr const char* zone_prefix = "zone/";
 constexpr const char* set_prefix = "rrset/";
 constexpr const char* key_prefix = "dnskey/";
 constexpr const char* view_prefix = "view/";
+constexpr const char* batch_prefix = "batch/";
+constexpr const char* ack_part = "/ack/";
 
 std::string to_hex(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -356,6 +358,8 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
 
   // Every node's published zone-signing key, for each signed zone's DNSKEY set.
   std::vector<std::vector<std::uint8_t>> published;
+  for (const auto& stored : registers)
+    if (stored.key.starts_with(batch_prefix)) snapshot.batches.push_back(stored.key);
   for (const auto& stored : registers) {
     if (!stored.key.starts_with(key_prefix)) continue;
     // A node publishes its keys comma-separated: the current, the next, and one retiring.
@@ -588,6 +592,25 @@ std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, co
   return fresh;
 }
 
+std::string batch_key(const std::string& origin, const std::string& id) {
+  if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos) throw std::invalid_argument("not a change batch's id: " + id);
+  return batch_prefix + key_name(origin) + "/" + id;
+}
+
+std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& keys, const std::string& node) {
+  const std::set<std::string> held(keys.begin(), keys.end());
+  std::vector<std::string> owed;
+  for (const auto& key : held) {
+    // A record is "batch/<origin>/<id>": an origin holds no slash.
+    const auto rest = std::string_view(key).substr(std::char_traits<char>::length(batch_prefix));
+    const auto slash = rest.find('/');
+    if (slash == std::string_view::npos || rest.find('/', slash + 1) != std::string_view::npos) continue;
+    const std::string ack = key + ack_part + node;
+    if (!held.count(ack)) owed.push_back(ack);
+  }
+  return owed;
+}
+
 Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
 
 Zones::~Zones() { unwatch(); }
@@ -613,10 +636,14 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix) {
   }
 }
 
-Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
+void Zones::converge() {
   // The cluster's newest head when it can be had soon; otherwise what this
   // node holds, since answering from it beats not answering (spec 5.4).
   (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+}
+
+Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
+  converge();
   return build_snapshot(list(""), bindings, keys);
 }
 
@@ -714,6 +741,7 @@ void Zones::remove_zone(const std::string& origin) {
   const std::string key = key_name(origin);
   std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(zone_prefix + key)};
   for (const auto& stored : list(set_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
+  for (const auto& stored : list(batch_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
   const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot remove the zone " + key + ": " + written.mutation.why);
 }
@@ -754,7 +782,8 @@ std::optional<ZoneState> Zones::zone(const std::string& origin) {
   return state;
 }
 
-void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes) {
+void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
+                        const std::optional<BatchRecord>& record, std::int64_t now_ns) {
   const std::string zone = key_name(origin);
   auto settings = zone_register(zone);
   if (!settings) throw std::invalid_argument("no zone " + zone);
@@ -769,7 +798,24 @@ void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>&
     const auto stored = stored_record_set(origin, set);
     ops.push_back(dagda::heads::RegisterOp::put(stored.key, bytes(stored.value)));
   }
+  if (record)
+    ops.push_back(dagda::heads::RegisterOp::put(batch_key(zone, record->id), bytes(record->value), {},
+                                                now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(batch_retention).count()));
   commit_with_zone(zone, std::move(ops), "the change batch");
+}
+
+std::map<std::string, std::string> Zones::batch(const std::string& origin, const std::string& id) { return values(batch_key(origin, id)); }
+
+std::size_t Zones::acknowledge(const std::string& node, const std::vector<std::string>& keys, std::int64_t now_ns) {
+  const auto owed = owed_acknowledgements(keys, node);
+  if (owed.empty()) return 0;
+  // Kept as long as a batch written now: never shorter than the batch's own record.
+  const auto expires = now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(batch_retention).count();
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& key : owed) ops.push_back(dagda::heads::RegisterOp::put(key, bytes("1"), {}, expires));
+  const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot acknowledge the change batches: " + written.mutation.why);
+  return owed.size();
 }
 
 void Zones::remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view) {

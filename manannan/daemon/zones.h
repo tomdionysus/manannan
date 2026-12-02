@@ -171,6 +171,9 @@ struct Snapshot {
     std::vector<std::string> networks;
   };
   std::map<std::string, View> views;
+  // The keys of the change batches' records and acknowledgements the build
+  // read (batch_key), so a node acknowledges only what it serves.
+  std::vector<std::string> batches{};
 };
 
 // Builds the catalogs from the space's registers, in any order: the same
@@ -221,6 +224,27 @@ StoredRegister stored_record_set(const std::string& origin, const RecordSet& set
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
                                        const std::vector<SetKey>& removes);
 
+// A change batch's record (spec 11.1) is the register "batch/<origin>/<id>",
+// written in the batch's own commit and kept for `batch_retention`; what it
+// holds is the API's (admin/store_backend.h). Each node that serves the zones
+// advertises `serves_advert` in its roster record, and acknowledges each
+// batch record its served snapshot was built from as
+// "batch/<origin>/<id>/ack/<node>": a batch is in sync when every live
+// serving node has acknowledged it (spec 11.1).
+constexpr const char* serves_advert = "manannan/serves";
+constexpr std::chrono::hours batch_retention{24 * 30};
+std::string batch_key(const std::string& origin, const std::string& id);
+// What a batch commits beside its changes: its id (32 lowercase hex digits)
+// and its record.
+struct BatchRecord {
+  std::string id;
+  std::string value;
+};
+// The acknowledgements `node` owes: each batch record among `keys` (a
+// snapshot's batches) that `node` has not acknowledged there, as its
+// acknowledgement's key.
+std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& keys, const std::string& node);
+
 // The space, through Dagda's registers. Every call waits on the store and
 // must not run on an io thread; each throws std::runtime_error with the
 // store's reason when it cannot be done, and std::invalid_argument for a
@@ -237,8 +261,10 @@ class Zones {
   // Opens or joins the space and reads this node's own head; it does not
   // wait for the cluster.
   void open();
-  // The catalogs from this node's replica, brought to the cluster's newest
-  // head first when that takes no more than a few seconds.
+  // Brings this node's replica to the cluster's newest head when that takes
+  // no more than a few seconds; otherwise leaves it as it is.
+  void converge();
+  // The catalogs from this node's replica, converged first.
   Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
   // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
   // the next pre-published, and one retiring) for every zone's DNSKEY set,
@@ -258,7 +284,7 @@ class Zones {
   void save_rollover(const std::string& node, const std::string& state);
   // Writes a zone's settings, creating it when it is new.
   void put_zone(const std::string& origin, const ZoneSettings& zone);
-  // Removes a zone and every record set it holds.
+  // Removes a zone and every record set and change batch it holds.
   void remove_zone(const std::string& origin);
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
@@ -267,10 +293,20 @@ class Zones {
   std::vector<std::string> origins();
   // A zone as this node's replica holds it; none when there is no such zone.
   std::optional<ZoneState> zone(const std::string& origin);
-  // A change batch written whole, in one commit with the zone's register, or
-  // refused whole: std::invalid_argument when a set cannot be stored or the
-  // zone would need a repair it does not need now (batch_repairs).
-  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes);
+  // A change batch written whole, in one commit with the zone's register and
+  // the batch's record when there is one (expiring `batch_retention` after
+  // `now_ns`), or refused whole: std::invalid_argument when a set cannot be
+  // stored or the zone would need a repair it does not need now
+  // (batch_repairs).
+  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
+                   const std::optional<BatchRecord>& record = std::nullopt, std::int64_t now_ns = 0);
+  // A batch's record and its acknowledgements, by key; empty when there is no
+  // such batch (or it has expired).
+  std::map<std::string, std::string> batch(const std::string& origin, const std::string& id);
+  // Writes `node`'s acknowledgements of the batches among `keys` (a served
+  // snapshot's batches), in one commit, expiring with the batches; returns
+  // how many. Writes nothing when none is owed.
+  std::size_t acknowledge(const std::string& node, const std::vector<std::string>& keys, std::int64_t now_ns);
   // Calls `moved` on `executor` each time the space's head moves here. One
   // watch at a time; unwatch() withdraws it, and the destructor too.
   void watch(boost::asio::any_io_executor executor, std::function<void()> moved);

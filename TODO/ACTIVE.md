@@ -19,10 +19,16 @@ a /clear.
   Zones::origins/zone/apply_batch with batch_repairs, admin_body_fuzz;
   release build and suite 322 of 322 on corvus-jupiter (tree at
   /root/mapi with dannan and dagda beside it: the build clones ../dannan
-  and ../dagda). Next: the daemon's Backend (batches in an admin space,
-  status from replication evidence), dnssec, nodes, status and audit
+  and ../dagda; chown the copy to root, or git refuses it). Then the
+  daemon's Backend, admin/store_backend: batch records beside the
+  changes, acknowledgements by serving nodes (TODO/2026-12-01-api.md);
+  release build and suite 325 of 325 on corvus-saturn (tree at
+  /root/mapi), uncommitted. Next: dnssec, nodes, status and audit
   routes, OpenAPI document and its test; mount() at the 0.13.0 tag.
-- Then, when Dannan 0.13.0 is tagged: slots (named_slots), true_time
+- Dannan 0.13.0 is tagged (relayed 2026-12-02: main cfb3995, develop
+  3d75399; package libdannan0.13; ABI changes, so the pin moves from 0.12.x
+  in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is
+  lenient by default). Then: slots (named_slots), true_time
   signing bounds, revocation (watch_revocations), plugin_config onto
   Settings::document/node, external_ip per family. When Dagda's
   lease-bound secret lands: step 4, the registrar plugins.

@@ -37,12 +37,15 @@ std::string stored_type(const std::string& text) {
   return dns::type_to_text(*type);
 }
 
-// A record set with its owner and type as the store keys them.
+}  // namespace
+
 daemon::RecordSet keyed(daemon::RecordSet set) {
   set.owner = stored_name(set.owner, "the record set's name");
   set.type = stored_type(set.type);
   return set;
 }
+
+namespace {
 
 using Key = std::tuple<std::string, std::string, std::string>;
 Key key_of(const daemon::RecordSet& set) { return {set.owner, set.type, set.view}; }
@@ -198,8 +201,11 @@ ChangeRequest read_change_request(const json::value& value, std::size_t most_cha
 
 json::object batch_json(const Batch& batch) {
   json::array changes;
-  for (const auto& change : batch.changes)
-    changes.emplace_back(json::object{{"action", action_name(change.action)}, {"record_set", record_set_json(change.set)}});
+  for (const auto& change : batch.changes) {
+    json::object one{{"action", action_name(change.action)}, {"name", change.set.owner}, {"type", change.set.type}};
+    if (!change.set.view.empty()) one["view"] = change.set.view;
+    changes.emplace_back(std::move(one));
+  }
   json::object out{{"id", batch.id},
                    {"zone", batch.zone},
                    {"status", status_name(batch.status)},
@@ -207,6 +213,11 @@ json::object batch_json(const Batch& batch) {
                    {"submitted_ns", batch.submitted_ns},
                    {"changes", std::move(changes)}};
   if (!batch.comment.empty()) out["comment"] = batch.comment;
+  if (!batch.behind.empty()) {
+    json::array behind;
+    for (const auto& node : batch.behind) behind.emplace_back(node);
+    out["behind"] = std::move(behind);
+  }
   return out;
 }
 

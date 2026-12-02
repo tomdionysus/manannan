@@ -221,10 +221,13 @@ Reply submit_changes(const Call& call, Backend& backend) {
   check_match(call, zone);
   auto request = read_change_request(body_of(call));
   const auto resolved = resolve(zone.sets, request.changes);
+  for (auto& change : request.changes) change.set = keyed(std::move(change.set));
   Batch batch{backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
   backend.submit(batch, resolved);
   const auto changed = zone_or_404(backend, origin);
-  return {201, batch_json(batch), etag(changed.stamp), base + "/" + origin + "/changes/" + batch.id};
+  // As the store holds it now, with the nodes still behind.
+  const auto held = backend.batch(origin, batch.id);
+  return {201, batch_json(held ? *held : batch), etag(changed.stamp), base + "/" + origin + "/changes/" + batch.id};
 }
 
 Reply get_batch(const Call& call, Backend& backend) {

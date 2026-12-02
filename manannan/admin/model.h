@@ -31,6 +31,9 @@ daemon::ZoneSettings patch_zone(const json::value& value, daemon::ZoneSettings z
 // "weight"}}. name and type are required; ttl defaults to 300.
 json::object record_set_json(const daemon::RecordSet& set);
 daemon::RecordSet read_record_set(const json::value& value);
+// The set with its owner and type as the store keys them (lowercase and
+// absolute, the type's canonical text); a 400 for either that is not one.
+daemon::RecordSet keyed(daemon::RecordSet set);
 
 // A change batch (spec 11.1): CREATE, UPSERT and DELETE actions on record
 // sets, applied whole or not at all.
@@ -48,17 +51,25 @@ struct ChangeRequest {
 ChangeRequest read_change_request(const json::value& value, std::size_t most_changes = 1000);
 
 // PENDING until every live serving node holds the batch, INSYNC after that;
-// SUPERSEDED when a later change won a merge over it.
+// SUPERSEDED once a record set it wrote holds something else, a later change
+// or one that won a merge over it. A node that is down holds nothing at
+// PENDING; a live serving node that lacks the batch is listed as behind.
 enum class BatchStatus { pending, insync, superseded };
 struct Batch {
   std::string id;  // 32 lowercase hex digits
   std::string zone;
   std::string comment;
+  // As submitted; a batch read back from the store holds each set's owner,
+  // type and view alone.
   std::vector<Change> changes;
   std::string submitted_by;  // the identity's subject
   std::int64_t submitted_ns = 0;
   BatchStatus status = BatchStatus::pending;
+  std::vector<std::string> behind{};  // node ids, while PENDING
 };
+// {"id", "zone", "status", "submitted_by", "submitted_ns", "comment"?,
+// "changes": [{"action", "name", "type", "view"?}], "behind"?}: what each
+// change named, not its records, as Route 53's GetChange.
 json::object batch_json(const Batch& batch);
 
 const char* action_name(Action action);
