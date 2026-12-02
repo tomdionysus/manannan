@@ -23,15 +23,25 @@ a /clear.
   daemon's Backend, admin/store_backend: batch records beside the
   changes, acknowledgements by serving nodes (TODO/2026-12-01-api.md);
   release build and suite 325 of 325 on corvus-saturn (tree at
-  /root/mapi), uncommitted. Next: dnssec, nodes, status and audit
-  routes, OpenAPI document and its test; mount() at the 0.13.0 tag.
+  /root/mapi), committed a500b05; Dannan pin 0.13.0, 4cdef4c. Then
+  admin/mount (mount() on Dannan's HTTP server), 328 of 328 on saturn.
+  Next: dnssec, nodes, status and audit routes, OpenAPI document and its
+  test.
 - Dannan 0.13.0 is tagged (relayed 2026-12-02: main cfb3995, develop
   3d75399; package libdannan0.13; ABI changes, so the pin moves from 0.12.x
   in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is
   lenient by default). The pin is moved in the working tree (CMakeLists,
   uncommitted): Dagda 0.5.0 builds from source on it, 325 of 325 on
   saturn. The package build (system dependencies) still needs a Dagda
-  package built on libdannan0.13 before debian/control moves. Then: slots (named_slots), true_time
+  package built on libdannan0.13 before debian/control moves. Dagda
+  (2026-12-02): that is Dagda 0.5.1, no date yet, gating now
+  (feature/audit-bugs b4758ac: DAGDA_DANNAN_MINIMUM 0.13.0, libdannan-dev
+  >= 0.13.0 << 0.14~). Tag is its maintainer's call; debs follow on the
+  owner's timing. libdagda0.5.1 is its own SONAME, so Manannan rebuilds
+  against it: MANANNAN_DAGDA_REF 0.5.1 and debian/control libdagda-dev
+  (= 0.5.1), libdannan-dev (>= 0.13.0), (<< 0.14~). API: 0.5.0's plus
+  contract 4's two owner reads. Dagda says when it is tagged and when the
+  debs are up. Then: slots (named_slots), true_time
   signing bounds, revocation (watch_revocations), plugin_config onto
   Settings::document/node, external_ip per family. When Dagda's
   lease-bound secret lands: step 4, the registrar plugins.

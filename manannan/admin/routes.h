@@ -66,6 +66,7 @@ struct Route {
   std::string pattern;  // "/api/v1/zones/{zone}"
   Need need;
   std::function<Reply(const Call&, Backend&)> handle;
+  std::uint64_t body_limit = 64 * 1024;  // the most body it reads
 };
 
 // The table, in the order the server tries them.

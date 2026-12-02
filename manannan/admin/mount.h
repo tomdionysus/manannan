@@ -1,0 +1,42 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The admin API on Dannan's HTTP server (spec 11.2): each route of the table
+// added to a router. A request's body is read whole, up to its route's bound,
+// and must be JSON; then, on a worker, never on the server's executor, the
+// caller is authenticated and the route dispatched. Every answer is JSON,
+// with its ETag and Location, and never cached.
+#pragma once
+#include <dannan/http/server.h>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+
+#include "manannan/admin/routes.h"
+
+namespace manannan::admin {
+
+struct MountOptions {
+  // Who calls, from the request: the dashboard's session cookie with its
+  // CSRF token, or a bearer token the authentication plugin verifies. None:
+  // 401. Runs on a worker, so it may block.
+  std::function<std::optional<Identity>(const dannan::http::Exchange& exchange)> authenticate;
+  // Runs blocking work off the server's executor: the node's worker pool.
+  std::function<void(std::function<void()>)> run;
+  // Wall nanoseconds, for the call.
+  std::function<std::int64_t()> now_ns;
+};
+
+// Adds every route of routes() to `router`. `backend` must outlive the
+// router's server.
+void mount(dannan::http::Router& router, Backend& backend, MountOptions options);
+
+// The core's own answers (ServerOptions::error_body) as the API's:
+// {"error":{"code","message"}}, the code named for the status.
+dannan::http::Response error_response(dannan::http::Status status, const std::string& reason);
+
+}  // namespace manannan::admin

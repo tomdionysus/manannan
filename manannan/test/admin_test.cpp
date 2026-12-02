@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "fixtures/memory_backend.h"
 #include "manannan/admin/model.h"
 #include "manannan/admin/reader.h"
 #include "manannan/admin/roles.h"
@@ -217,52 +218,7 @@ TEST(AdminModel, ResolvesChangesInOrderAgainstTheZone) {
   EXPECT_EQ(code_of([&] { resolve(sets, {{Action::upsert, {"a.example.com", "NOPE", 60, {"x"}}}}); }), "invalid_type");
 }
 
-// Zones in memory, as the routes see them: no repair, no replication.
-class MemoryBackend : public Backend {
- public:
-  std::vector<std::string> origins() override {
-    std::vector<std::string> out;
-    for (const auto& [origin, zone] : zones) out.push_back(origin);
-    return out;
-  }
-  std::optional<ZoneState> zone(const std::string& origin) override {
-    if (unreachable) throw std::runtime_error("the store is not answering");
-    const auto found = zones.find(origin);
-    if (found == zones.end()) return std::nullopt;
-    return found->second;
-  }
-  void put_zone(const std::string& origin, const ZoneSettings& settings) override {
-    if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
-    auto& zone = zones[origin];
-    zone.settings = settings;
-    zone.stamp = ++clock;
-  }
-  void remove_zone(const std::string& origin) override { zones.erase(origin); }
-  void submit(const Batch& batch, const Resolved& resolved) override {
-    auto& zone = zones.at(batch.zone);
-    for (const auto& key : resolved.removes)
-      std::erase_if(zone.sets, [&](const ZoneState::Stored& s) { return s.set.owner == key.owner && s.set.type == key.type && s.set.view == key.view; });
-    for (const auto& set : resolved.puts) {
-      std::erase_if(zone.sets, [&](const ZoneState::Stored& s) { return s.set.owner == set.owner && s.set.type == set.type && s.set.view == set.view; });
-      zone.sets.push_back({set, ++clock});
-    }
-    std::sort(zone.sets.begin(), zone.sets.end(), [](const auto& a, const auto& b) { return a.set.owner + a.set.type < b.set.owner + b.set.type; });
-    zone.stamp = ++clock;
-    batches[batch.id] = batch;
-  }
-  std::optional<Batch> batch(const std::string& origin, const std::string& id) override {
-    const auto found = batches.find(id);
-    if (found == batches.end() || found->second.zone != origin) return std::nullopt;
-    return found->second;
-  }
-  std::string new_id() override { return std::string(31, '0') + std::to_string(++ids); }
-
-  std::map<std::string, ZoneState> zones;
-  std::map<std::string, Batch> batches;
-  std::uint64_t clock = 0;
-  int ids = 0;
-  bool unreachable = false;
-};
+using manannan::test::MemoryBackend;
 
 const Identity admin{"local:admin", "Admin", {{Role::administrator}}};
 
