@@ -625,8 +625,11 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(nobody, "unauthenticated")) << nobody;
   EXPECT_TRUE(contains(signed_in, "201 ")) << signed_in;
   EXPECT_TRUE(contains(signed_in, "\"subject\":\"local:admin\"")) << signed_in;
-  // Kept for the next start; with admin.local off, the local administrator cannot sign in.
+  // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS
+  // too, the API shares the DNS server's zones (a space is opened once per node).
   run.push_back("--admin-local=false");
+  run.push_back("--dns-listen");
+  run.push_back("127.0.0.1:" + std::to_string(free_port()));
   std::string off;
   std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {

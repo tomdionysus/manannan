@@ -607,8 +607,12 @@ class Serving {
   // sessions (the local administrator's, until the authentication plugin).
   void serve_admin() {
     const auto log = _program.logger("manannan");
-    _admin_zones = std::make_unique<Zones>(_store->context());
-    _admin_zones->open();
+    // The zones the DNS server reads, when it runs: a space is opened once per node.
+    if (!_zones) {
+      _admin_zones = std::make_unique<Zones>(_store->context());
+      _admin_zones->open();
+    }
+    Zones& zones = _zones ? *_zones : *_admin_zones;
     _admin_log = std::make_unique<AdminLog>(_store->context());
     _admin_log->open();
     admin::NodeSources sources;
@@ -624,7 +628,7 @@ class Serving {
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
-    _admin_backend = std::make_unique<admin::StoreBackend>(*_admin_zones, *_admin_log, std::move(sources));
+    _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, std::move(sources));
 
     const auto now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
     const auto run = [this](std::function<void()> job) {
