@@ -39,9 +39,9 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
   endif()
 endif()
 
-# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.12.4 (no RSA in
-# TLS, the node-program helper) and Dagda 0.5.0 (register maps, head-backed leases), which is built
-# on Dannan 0.12.2 and takes any 0.12 by its SameMinorVersion promise. Not cache variables: a moved
+# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.13.0 (the HTTP
+# server, the register layer, named slots, true time, the revocation watch) and Dagda 0.5.0
+# (register maps, head-backed leases), built from source against it. Not cache variables: a moved
 # pin must take effect without clearing the build tree.
 # The repositories default to the sibling checkouts, or to $MANANNAN_DANNAN_REPOSITORY and
 # $MANANNAN_DAGDA_REPOSITORY where a build machine holds bundles of the pinned tags instead.
@@ -54,7 +54,7 @@ foreach(dependency DANNAN DAGDA)
   endif()
   set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
 endforeach()
-set(MANANNAN_DANNAN_REF "0.12.4")
+set(MANANNAN_DANNAN_REF "0.13.0")
 set(MANANNAN_DAGDA_REF "0.5.0")
 include(FetchContent)
 if(MANANNAN_SYSTEM_DEPENDENCIES)

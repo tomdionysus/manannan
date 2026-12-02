@@ -28,7 +28,10 @@ a /clear.
 - Dannan 0.13.0 is tagged (relayed 2026-12-02: main cfb3995, develop
   3d75399; package libdannan0.13; ABI changes, so the pin moves from 0.12.x
   in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is
-  lenient by default). Then: slots (named_slots), true_time
+  lenient by default). The pin is moved in the working tree (CMakeLists,
+  uncommitted): Dagda 0.5.0 builds from source on it, 325 of 325 on
+  saturn. The package build (system dependencies) still needs a Dagda
+  package built on libdannan0.13 before debian/control moves. Then: slots (named_slots), true_time
   signing bounds, revocation (watch_revocations), plugin_config onto
   Settings::document/node, external_ip per family. When Dagda's
   lease-bound secret lands: step 4, the registrar plugins.
