@@ -25,8 +25,11 @@ a /clear.
   release build and suite 325 of 325 on corvus-saturn (tree at
   /root/mapi), committed a500b05; Dannan pin 0.13.0, 4cdef4c. Then
   admin/mount (mount() on Dannan's HTTP server), 328 of 328 on saturn.
-  Next: dnssec, nodes, status and audit routes, OpenAPI document and its
-  test.
+  Then the dnssec, nodes, status and audit routes (96e92d7: AdminLog, the
+  register space manannan/admin, NodeSources) and openapi.json with its
+  route-table test (4358753), 332 of 332 on saturn. Next: the daemon's
+  wiring (StoreBackend and the admin listener in the node, sessions, the
+  authentication plugin behind MountOptions::authenticate).
 - Dannan 0.13.0 is tagged (relayed 2026-12-02: main cfb3995, develop
   3d75399; package libdannan0.13; ABI changes, so the pin moves from 0.12.x
   in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is
@@ -234,6 +237,18 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     people's zones (the root signs with RSA, so no alternative), in that one
     validator only, documented there; Manannan never makes, serves or
     accepts RSA in its own zones (Decision 20 stands).
+32. 2026-12-02: the admin listener is off until admin.listen names
+    addresses, each internal unless admin.public is true. Always HTTPS:
+    the operator's admin.certificate and admin.key, or else a self-signed
+    ECDSA P-256 certificate the node makes in its state directory at first
+    start, its SHA-256 fingerprint logged for pinning.
+33. 2026-12-02: dashboard sessions live in the store (a register space,
+    holding only a hash of each token), so a session works on any node and
+    survives restarts.
+34. 2026-12-02: the break-glass administrator's password hash (Argon2id,
+    Dannan's helper) lives in the store, one password for every node, set
+    by a `manannan` command.
+
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones

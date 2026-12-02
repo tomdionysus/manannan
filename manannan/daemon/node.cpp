@@ -11,12 +11,18 @@
 #include <dagda/node.h>
 #include <dannan/config/config.h>
 #include <dannan/context.h>
+#include <dannan/http/server.h>
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
+#include <dannan/listen/certificates.h>
+#include <dannan/listen/listener.h>
 #include <dannan/membership/node_record.h>
+#include <dannan/sched/work.h>
+#include <dannan/sched/worker_pool.h>
 #include <dannan/status/readiness.h>
 #include <dannan/supervise/node_program.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -25,6 +31,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -36,6 +43,10 @@
 #include <thread>
 #include <vector>
 
+#include "manannan/admin/mount.h"
+#include "manannan/admin/store_backend.h"
+#include "manannan/daemon/admin_certificate.h"
+#include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
 #include "manannan/daemon/dns_server.h"
@@ -75,6 +86,55 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.validate", Kind::toggle, "whether recursion validates DNSSEC from the root's trust anchors (default true)");
+  add(reader, "admin.listen", Kind::list, "addresses the admin API answers HTTPS on, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
+  add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
+  add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
+}
+
+// The admin API's listener (spec 11.2, Decision 32): none unless
+// admin.listen names addresses, each internal unless admin.public is true.
+// The operator's certificate, or one the node makes in its state directory.
+struct AdminSettings {
+  std::vector<std::string> listen;
+  std::filesystem::path certificate;
+  std::filesystem::path key;
+  std::filesystem::path state;  // where a made certificate is kept
+};
+
+AdminSettings admin_settings(const dannan::config::Settings& settings) {
+  AdminSettings admin;
+  admin.listen = settings.list("admin.listen");
+  const bool open = settings.toggle("admin.public").value_or(false);
+  for (const auto& text : admin.listen) {
+    std::string host;
+    try {
+      host = parse_listen(text).first;
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("admin.listen", "ADDRESS:PORT or [ADDRESS]:PORT");
+    }
+    if (!open && !internal_address(host))
+      throw settings.refuse("admin.listen", "an internal ADDRESS:PORT (loopback, private, link-local or unique local), or admin.public: true to open it");
+  }
+  if (const auto chain = settings.text("admin.certificate")) admin.certificate = *chain;
+  if (const auto key = settings.text("admin.key")) admin.key = *key;
+  if (admin.certificate.empty() != admin.key.empty())
+    throw settings.refuse(admin.key.empty() ? "admin.key" : "admin.certificate", "admin.certificate and admin.key together, or neither");
+  return admin;
+}
+
+// What the made certificate names: this host, localhost, and each address
+// listened on but the unspecified ones.
+std::vector<std::string> admin_names(const std::vector<std::string>& listen) {
+  std::vector<std::string> names;
+  char host[256] = {};
+  if (::gethostname(host, sizeof host - 1) == 0 && host[0]) names.emplace_back(host);
+  names.emplace_back("localhost");
+  for (const auto& text : listen) {
+    const auto address = parse_listen(text).first;
+    if (address != "0.0.0.0" && address != "::" && std::find(names.begin(), names.end(), address) == names.end()) names.push_back(address);
+  }
+  return names;
 }
 
 // The resolver for internal clients (spec 8.4): none unless resolver.listen
@@ -223,8 +283,8 @@ Config plugin_config(const dannan::config::Settings& settings) {
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver)
-      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)) {}
+  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin)
+      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {}
 
   void start() {
     const auto log = _program.logger("manannan");
@@ -273,8 +333,10 @@ class Serving {
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
       if (_dns) serve_zones();
+      if (!_admin_settings.listen.empty()) serve_admin();
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
+      if (!_admin_settings.listen.empty()) log.warn("the admin API is not served: it needs the store");
     }
     _config = plugin_config(_program.settings());
     _logger = std::make_shared<loggers::LoggerDannan>(log);
@@ -323,6 +385,7 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    stop_admin();
     if (_resolver) _resolver->stop();
     _recursion_queue->stop();
     for (auto& thread : _recursion_threads) thread.join();
@@ -442,6 +505,115 @@ class Serving {
     _zone_thread = std::thread([this] {
       while (_zone_reload->next()) load_zones();
     });
+  }
+
+  // The admin API (spec 11.2) over HTTPS on each admin.listen address: the
+  // routes over the store, run on the node's workers. Until sessions and the
+  // authentication plugin are wired, no caller is known: every route is 401.
+  void serve_admin() {
+    const auto log = _program.logger("manannan");
+    _admin_zones = std::make_unique<Zones>(_store->context());
+    _admin_zones->open();
+    _admin_log = std::make_unique<AdminLog>(_store->context());
+    _admin_log->open();
+    admin::NodeSources sources;
+    sources.nodes = [this] { return admin_nodes(); };
+    sources.status = [this] {
+      admin::ClusterStatus status;
+      status.node = _node_id;
+      status.version = version;
+      std::lock_guard lock(_repairs_mutex);
+      status.repairs = _zone_repairs;
+      return status;
+    };
+    sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
+    sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
+    sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
+    _admin_backend = std::make_unique<admin::StoreBackend>(*_admin_zones, *_admin_log, std::move(sources));
+
+    dannan::http::Router router;
+    admin::MountOptions options;
+    options.authenticate = [](const dannan::http::Exchange&) -> std::optional<admin::Identity> { return std::nullopt; };
+    options.run = [this](std::function<void()> job) {
+      const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan admin API");
+      return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
+    };
+    options.now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+    admin::mount(router, *_admin_backend, std::move(options));
+
+    // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
+    dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
+    if (paths.chain.empty()) {
+      const auto made = admin_certificate(_admin_settings.state / "admin", admin_names(_admin_settings.listen),
+                                          std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+      log.info(std::string(made.made ? "made" : "using") + " the admin API's self-signed certificate, SHA-256 fingerprint " + made.fingerprint);
+      paths.chain = made.chain;
+      paths.key = made.key;
+    }
+    const auto certificates = std::make_shared<dannan::listen::Certificates>(paths);
+    dannan::http::ServerOptions server_options;
+    server_options.error_body = admin::error_response;
+    _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router));
+    for (const auto& text : _admin_settings.listen) {
+      const auto [host, port] = parse_listen(text);
+      dannan::listen::ListenerConfig config;
+      config.name = "admin";
+      config.host = host;
+      config.port = port;
+      config.certificates = certificates;
+      config.tls.alpn = {"http/1.1"};
+      auto& listener = _admin_listeners.emplace_back(std::make_unique<dannan::listen::StreamListener>(_program.io(), std::move(config)));
+      try {
+        _admin_server->serve(*listener);
+      } catch (const std::exception& error) {
+        throw std::runtime_error("cannot listen for the admin API on " + text + ": " + error.what());
+      }
+      log.info("serving the admin API over HTTPS on " + host + " port " + std::to_string(listener->port()));
+    }
+  }
+
+  void stop_admin() {
+    if (_admin_server) {
+      auto stopped = std::make_shared<std::promise<void>>();
+      _admin_server->stop([stopped] { stopped->set_value(); });
+      stopped->get_future().wait_for(std::chrono::seconds(5));
+    }
+    for (auto& listener : _admin_listeners) listener->stop();
+    _admin_server.reset();
+    _admin_listeners.clear();
+    _admin_backend.reset();
+    _admin_log.reset();
+    _admin_zones.reset();
+  }
+
+  // The cluster's nodes as the API shows them: the roster's, with the
+  // addresses each last observed, and whether it serves the zones.
+  std::vector<admin::NodeInfo> admin_nodes() {
+    std::map<std::string, admin::NodeInfo> nodes;
+    const auto roster = _program.context().nodes().snapshot();
+    for (const auto& record : roster.all) {
+      auto& node = nodes[dannan::identity::to_string(record.id)];
+      node.id = dannan::identity::to_string(record.id);
+      node.public_path = record.path_class == dannan::membership::PathClass::public_path;
+      node.serves = record.adverts.find(serves_advert) != record.adverts.end();
+      node.health = static_cast<std::uint8_t>(dannan::status::health_of(record));
+    }
+    for (const auto& record : roster.active) {
+      auto& node = nodes[dannan::identity::to_string(record.id)];
+      node.id = dannan::identity::to_string(record.id);
+      node.active = true;
+    }
+    if (_upstream)
+      for (const auto& [id, addresses] : _upstream->all_addresses()) {
+        auto& node = nodes[id];
+        node.id = id;
+        node.ipv4 = addresses.ipv4;
+        node.ipv6 = addresses.ipv6;
+        node.observed_ns = addresses.observed_ns;
+      }
+    std::vector<admin::NodeInfo> out;
+    for (auto& [id, node] : nodes) out.push_back(std::move(node));
+    return out;
   }
 
   // What the record sets bound to nodes answer from: each node's last
@@ -585,7 +757,10 @@ class Serving {
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);
-      _zone_repairs = snapshot.repairs;
+      {
+        std::lock_guard lock(_repairs_mutex);
+        _zone_repairs = snapshot.repairs;
+      }
       if (snapshot.origins != _zone_origins) {
         std::string names;
         for (const auto& origin : snapshot.origins) names += (names.empty() ? "" : ", ") + origin;
@@ -729,7 +904,14 @@ class Serving {
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
+  std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
+  AdminSettings _admin_settings;
+  std::unique_ptr<Zones> _admin_zones;
+  std::unique_ptr<AdminLog> _admin_log;
+  std::unique_ptr<admin::StoreBackend> _admin_backend;
+  std::unique_ptr<dannan::http::Server> _admin_server;
+  std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
   std::unique_ptr<Upstream> _upstream;
   std::string _node_id;
   Config _config;
@@ -758,10 +940,13 @@ int run_node(int argc, char** argv) {
   std::optional<dagda::NodeOptions> store_options;
   DnsServerSettings dns;
   std::optional<ResolverSettings> resolver;
+  AdminSettings admin;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     dns = dns_settings(settings);
     resolver = resolver_settings(settings, dns);
+    admin = admin_settings(settings);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
+    admin.state = node.state_path;
     const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
     packaged_custody(node);
     // The store needs key custody and the cluster key its storage key derives from.
@@ -780,7 +965,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get(), dns, resolver);
+    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin);
     program.on_reload([&] {
       if (serving) serving->reload();
     });

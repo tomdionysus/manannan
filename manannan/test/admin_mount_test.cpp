@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
@@ -64,6 +65,7 @@ dannan::listen::ListenerConfig plain() {
 // The API on a server of its own, over the in-memory backend; the workers are a pool of two.
 struct Mounted {
   manannan::test::MemoryBackend backend;
+  std::atomic<bool> full{false};
   asio::thread_pool workers{2};
   Io io;
   dannan::listen::StreamListener listener{io.context, plain()};
@@ -80,7 +82,12 @@ struct Mounted {
       if (found->value() == "Bearer admin") return admin;
       return std::nullopt;
     };
-    options.run = [this](std::function<void()> job) { asio::post(workers, std::move(job)); };
+    // A pool that refuses while `full`.
+    options.run = [this](std::function<void()> job) {
+      if (full) return false;
+      asio::post(workers, std::move(job));
+      return true;
+    };
     options.now_ns = [] { return std::int64_t{42}; };
     mount(router, backend, std::move(options));
     http::ServerOptions server_options;
@@ -174,6 +181,12 @@ TEST(AdminMount, RefusesWhoIsNotKnownAndWhatIsNotJson) {
   EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/zones", "{not json")), "invalid_json");
   EXPECT_EQ(mounted.ask("POST", "/api/v1/zones", zone_body, "Authorization: Bearer admin\r\n", "Application/JSON").result_int(), 201);
   EXPECT_TRUE(mounted.backend.zones.count("example.com."));
+
+  // A pool with no room: answered at once, not left hanging.
+  mounted.full = true;
+  const auto busy = mounted.ask("GET", "/api/v1/zones");
+  EXPECT_EQ(busy.result_int(), 503);
+  EXPECT_EQ(code_of(busy), "busy");
 }
 
 TEST(AdminMount, GivesTheCoresOwnAnswersTheApisErrorBody) {

@@ -19,6 +19,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <boost/asio/connect.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl.hpp>
+#include <boost/asio/write.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http.hpp>
 #include <csignal>
 #include <filesystem>
 #include <functional>
@@ -541,5 +547,82 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   EXPECT_TRUE(contains(output, "key-signing key: ceremony 1 opened: 1 of 1, a new key")) << output;
   // The store holds no zone yet: every query REFUSED.
   EXPECT_EQ(rcode, 5) << output;
+}
+
+// One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
+// and body, or the failure.
+std::string ask_https(int port, const std::string& target) {
+  namespace asio = boost::asio;
+  try {
+    asio::io_context io;
+    asio::ssl::context context(asio::ssl::context::tls_client);
+    context.set_verify_mode(asio::ssl::verify_none);
+    asio::ssl::stream<asio::ip::tcp::socket> stream(io, context);
+    stream.next_layer().connect({asio::ip::make_address("127.0.0.1"), static_cast<std::uint16_t>(port)});
+    stream.handshake(asio::ssl::stream_base::client);
+    const std::string request = "GET " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    asio::write(stream, asio::buffer(request));
+    boost::beast::flat_buffer buffer;
+    boost::beast::http::response<boost::beast::http::string_body> answer;
+    boost::beast::http::read(stream, buffer, answer);
+    return std::to_string(answer.result_int()) + " " + answer.body();
+  } catch (const std::exception& error) {
+    return std::string("failed: ") + error.what();
+  }
+}
+
+TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const auto config = configuration("daemon-admin", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+
+  // HTTPS with a certificate the node made, every route 401 until someone can sign in.
+  const int port = free_port();
+  std::string answer;
+  std::vector<std::string> run{
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--admin-listen", "127.0.0.1:" + std::to_string(port)};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+    if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
+      asked = true;
+      answer = ask_https(port, "/api/v1/zones");
+    }
+  });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "made the admin API's self-signed certificate, SHA-256 fingerprint ")) << output;
+  EXPECT_TRUE(contains(output, "serving the admin API over HTTPS on 127.0.0.1 port " + std::to_string(port))) << output;
+  EXPECT_TRUE(contains(answer, "401 ")) << answer;
+  EXPECT_TRUE(contains(answer, "unauthenticated")) << answer;
+  // Kept for the next start.
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
+
+  // Never on a public address unless opened; a certificate needs its key.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "192.0.2.1:8443"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "127.0.0.1"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.listen")) << output;
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "127.0.0.1:8443", "--admin-certificate", "/nonexistent.crt"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.key")) << output;
+  // Opened, it may (this run has no custody, so it goes no further than the settings).
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--admin-listen", "192.0.2.1:8443", "--admin-public=true"});
+  EXPECT_EQ(status, 0) << output;
+  // Without custody there is no store, so nothing to serve.
+  std::tie(status, output) = run_daemon(
+      {"--config", config.string(), "--cluster-state", state + "-bare", "--node-seconds", "1", "--admin-listen", "127.0.0.1:" + std::to_string(free_port())});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the admin API is not served: it needs the store")) << output;
 }
 }  // namespace

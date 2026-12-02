@@ -26,7 +26,8 @@ struct MountOptions {
   // 401. Runs on a worker, so it may block.
   std::function<std::optional<Identity>(const dannan::http::Exchange& exchange)> authenticate;
   // Runs blocking work off the server's executor: the node's worker pool.
-  std::function<void(std::function<void()>)> run;
+  // False when it was refused (a full queue, a pool stopping): 503.
+  std::function<bool(std::function<void()>)> run;
   // Wall nanoseconds, for the call.
   std::function<std::int64_t()> now_ns;
 };

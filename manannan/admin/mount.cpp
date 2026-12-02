@@ -71,7 +71,7 @@ void mount(http::Router& router, Backend& backend, MountOptions options) {
               if (!parsed) return fail(exchange, 400, "invalid_json", "the body is not JSON");
               call.body = std::move(*parsed);
             }
-            shared->run([&route, &backend, shared, exchange, call = std::move(call)]() mutable {
+            const bool taken = shared->run([&route, &backend, shared, exchange, call = std::move(call)]() mutable {
               std::optional<Identity> identity;
               try {
                 identity = shared->authenticate(*exchange);
@@ -84,6 +84,7 @@ void mount(http::Router& router, Backend& backend, MountOptions options) {
               const Reply reply = dispatch(route, call, backend);
               exchange->respond(json_response(reply.status, reply.body, reply.etag, reply.location));
             });
+            if (!taken) fail(exchange, 503, "busy", "the node has too much work queued: try again shortly");
           });
         },
         bounds);
