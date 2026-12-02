@@ -72,6 +72,7 @@ target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_ROUTE53_DIR="$<TARGET_FILE_DIR:manannan_registry_aws_route53>"
   MANANNAN_TEST_TRACE_DIR="$<TARGET_FILE_DIR:manannan_source_cloudflare_trace>"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"
+  MANANNAN_TEST_OPENAPI="${PROJECT_SOURCE_DIR}/manannan/admin/openapi.json"
   # Where Dagda's in-process cluster keeps its nodes' state.
   DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")
 add_dependencies(manannan_tests manannan manannan_source_amazon_check_ip manannan_registry_aws_route53 manannan_source_cloudflare_trace)

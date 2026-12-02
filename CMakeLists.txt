@@ -104,6 +104,8 @@ install(TARGETS manannan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/manannan.8 DESTINATION ${CMAKE_INSTALL_MANDIR}/man8)
 install(DIRECTORY manannan/include/manannan DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN "*.in" EXCLUDE)
 install(FILES ${PROJECT_BINARY_DIR}/generated/manannan/version.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/manannan)
+# The admin API's description, beside the dashboard (spec 11.2 and 11.3).
+install(FILES manannan/admin/openapi.json DESTINATION ${CMAKE_INSTALL_DATADIR}/manannan)
 # Never overwrite an existing configuration: it holds the site's records. The
 # template is installed only on a fresh install. The secrets file is never
 # installed: the package's postinst creates it, and a source install by hand.

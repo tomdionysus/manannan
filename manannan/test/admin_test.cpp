@@ -11,10 +11,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cctype>
+#include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fixtures/memory_backend.h"
@@ -417,6 +421,28 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
 
   // An editor of the zone cannot change its settings.
   EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
+}
+
+// The OpenAPI document names exactly the route table's paths and methods,
+// each with the role the route needs (spec 11.2).
+TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
+  std::ifstream in(MANANNAN_TEST_OPENAPI);
+  ASSERT_TRUE(in) << MANANNAN_TEST_OPENAPI;
+  std::stringstream text;
+  text << in.rdbuf();
+  const auto document = json::parse(text.str());
+  ASSERT_TRUE(document && document->is_object());
+  std::set<std::tuple<std::string, std::string, std::string>> documented;
+  for (const auto& path : document->at("paths").as_object())
+    for (const auto& operation : path.value().as_object()) {
+      if (operation.key() == "parameters") continue;
+      std::string method(operation.key());
+      std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      documented.insert({method, "/api/v1" + std::string(path.key()), std::string(operation.value().at("x-role").as_string())});
+    }
+  std::set<std::tuple<std::string, std::string, std::string>> routed;
+  for (const auto& route : routes()) routed.insert({route.method, route.pattern, role_name(route.need.role)});
+  EXPECT_EQ(documented, routed);
 }
 
 TEST(AdminRouteTable, NamesEachRouteOnce) {

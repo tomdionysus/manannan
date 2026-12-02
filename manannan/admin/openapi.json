@@ -1,0 +1,248 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Manannan admin API",
+    "version": "1",
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone."
+  },
+  "servers": [{"url": "/api/v1"}],
+  "security": [{"session": []}, {"bearer": []}],
+  "paths": {
+    "/zones": {
+      "get": {
+        "summary": "List the zones the caller may read",
+        "x-role": "read_only",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "responses": {
+          "200": {"description": "A page of zones", "content": {"application/json": {"schema": {"type": "object", "properties": {"zones": {"type": "array", "items": {"$ref": "#/components/schemas/Zone"}}, "next_cursor": {"type": "string"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "summary": "Create a zone",
+        "x-role": "administrator",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
+        "responses": {
+          "201": {"description": "Created, with its ETag and Location", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}],
+      "get": {
+        "summary": "Read a zone",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The zone, with its ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "patch": {
+        "summary": "Change a zone's settings",
+        "x-role": "administrator",
+        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
+        "responses": {
+          "200": {"description": "The zone as changed, with its new ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "delete": {
+        "summary": "Remove a zone, its record sets and its change batches",
+        "x-role": "administrator",
+        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "responses": {
+          "204": {"description": "Removed"},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/recordsets": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}],
+      "get": {
+        "summary": "List a zone's record sets",
+        "x-role": "read_only",
+        "parameters": [
+          {"$ref": "#/components/parameters/limit"},
+          {"$ref": "#/components/parameters/cursor"},
+          {"name": "name", "in": "query", "schema": {"type": "string"}},
+          {"name": "type", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "A page of record sets, with the zone's ETag", "content": {"application/json": {"schema": {"type": "object", "properties": {"record_sets": {"type": "array", "items": {"$ref": "#/components/schemas/RecordSet"}}, "next_cursor": {"type": "string"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/recordsets/{name}/{type}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/zone"},
+        {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}},
+        {"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
+      "get": {
+        "summary": "Read one record set",
+        "x-role": "read_only",
+        "parameters": [{"name": "view", "in": "query", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "The record set, with its ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RecordSet"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/changes": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}],
+      "post": {
+        "summary": "Submit a change batch: CREATE, UPSERT and DELETE actions applied whole or not at all",
+        "x-role": "editor",
+        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChangeRequest"}}}},
+        "responses": {
+          "201": {"description": "The batch, with the zone's new ETag and the batch's Location", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Batch"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/changes/{id}": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {
+        "summary": "Read a change batch and its status",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The batch", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Batch"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/dnssec": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}],
+      "get": {
+        "summary": "Read a zone's DNSSEC: its keys, the DS to give the parent, and its signature's expiry",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The zone's DNSSEC", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Dnssec"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/nodes": {
+      "get": {
+        "summary": "List the cluster's nodes",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The nodes", "content": {"application/json": {"schema": {"type": "object", "properties": {"nodes": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "The cluster as the answering node sees it",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/audit": {
+      "get": {
+        "summary": "The change log, newest first",
+        "x-role": "read_only",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "responses": {
+          "200": {"description": "A page of entries", "content": {"application/json": {"schema": {"type": "object", "properties": {"entries": {"type": "array", "items": {"$ref": "#/components/schemas/AuditEntry"}}, "next_cursor": {"type": "string"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {"type": "apiKey", "in": "cookie", "name": "__Host-manannan", "description": "The dashboard's session, with its CSRF token on every change"},
+      "bearer": {"type": "http", "scheme": "bearer", "description": "An access token the authentication plugin verifies"}
+    },
+    "parameters": {
+      "zone": {"name": "zone", "in": "path", "required": true, "schema": {"type": "string"}},
+      "limit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}},
+      "cursor": {"name": "cursor", "in": "query", "schema": {"type": "string"}},
+      "if_match": {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}}
+    },
+    "responses": {
+      "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+    },
+    "schemas": {
+      "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}}}}},
+      "Zone": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string"}, "primary": {"type": "string"}, "contact": {"type": "string"},
+          "refresh": {"type": "integer"}, "retry": {"type": "integer"}, "expire": {"type": "integer"}, "minimum": {"type": "integer"}, "ttl": {"type": "integer"},
+          "ns": {"type": "array", "items": {"type": "string"}}, "dnssec": {"type": "boolean"}, "nsec": {"type": "boolean"},
+          "record_sets": {"type": "integer", "readOnly": true}
+        }
+      },
+      "RecordSet": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": {"type": "string"}, "type": {"type": "string"}, "ttl": {"type": "integer", "default": 300},
+          "records": {"type": "array", "items": {"type": "string"}}, "nodes": {"type": "array", "items": {"type": "string"}},
+          "internal": {"type": "boolean"}, "view": {"type": "string"},
+          "service": {"type": "object", "properties": {"advert": {"type": "string"}, "follow_health": {"type": "boolean"}, "port": {"type": "integer"}, "priority": {"type": "integer"}, "weight": {"type": "integer"}}}
+        }
+      },
+      "ChangeRequest": {
+        "type": "object",
+        "required": ["changes"],
+        "properties": {
+          "comment": {"type": "string"},
+          "changes": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "object", "required": ["action", "record_set"], "properties": {"action": {"enum": ["CREATE", "UPSERT", "DELETE"]}, "record_set": {"$ref": "#/components/schemas/RecordSet"}}}}
+        }
+      },
+      "Batch": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"}, "zone": {"type": "string"}, "status": {"enum": ["PENDING", "INSYNC", "SUPERSEDED"]},
+          "submitted_by": {"type": "string"}, "submitted_ns": {"type": "integer"}, "comment": {"type": "string"},
+          "changes": {"type": "array", "items": {"type": "object", "properties": {"action": {"enum": ["CREATE", "UPSERT", "DELETE"]}, "name": {"type": "string"}, "type": {"type": "string"}, "view": {"type": "string"}}}},
+          "behind": {"type": "array", "items": {"type": "string"}, "description": "The live serving nodes that do not hold it yet"}
+        }
+      },
+      "Dnssec": {
+        "type": "object",
+        "properties": {
+          "signing": {"type": "boolean"}, "nsec": {"type": "boolean"},
+          "keys": {"type": "array", "items": {"type": "object", "properties": {"role": {"enum": ["KSK", "ZSK"]}, "key_tag": {"type": "integer"}, "algorithm": {"type": "integer"}, "node": {"type": "string"}, "dnskey": {"type": "string"}}}},
+          "ds": {"type": "array", "items": {"type": "string"}, "description": "The DS to give the parent, SHA-256"},
+          "signed_until": {"type": "integer", "description": "When the DNSKEY set's signature runs out, Unix seconds"},
+          "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}}
+        }
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"}, "ipv4": {"type": "string"}, "ipv6": {"type": "string"}, "observed_ns": {"type": "integer"},
+          "active": {"type": "boolean"}, "public": {"type": "boolean"}, "serves": {"type": "boolean"},
+          "health": {"type": "integer", "description": "0 ready, 1 degraded, 2 draining, 3 not ready"}
+        }
+      },
+      "Status": {
+        "type": "object",
+        "properties": {
+          "node": {"type": "string"}, "version": {"type": "string"},
+          "nodes": {"type": "object", "properties": {"known": {"type": "integer"}, "active": {"type": "integer"}, "serving": {"type": "integer"}}},
+          "zones": {"type": "integer"}, "repairs": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "AuditEntry": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"}, "at_ns": {"type": "integer"}, "who": {"type": "string"},
+          "action": {"enum": ["zone.create", "zone.update", "zone.delete", "changes.submit"]}, "target": {"type": "string"}, "detail": {"type": "string"}
+        }
+      }
+    }
+  }
+}
