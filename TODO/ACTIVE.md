@@ -2,28 +2,28 @@
 
 ## Resume here
 
-Handoff of 2026-12-02, written for a /clear. Keep sessions lean: before the
-context passes about 200k tokens, write this handoff and ask for a /clear.
+State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
+/clear is asked for).
 
-- Branch feature/api, nine commits ahead of develop (40f0ea3 to 54868b6),
-  none pushed; develop is one ahead of origin (8c3f9cb, the last handoff).
-  Release build and suite 338 of 338 on build-2 at 54868b6. No
-  claims held, no jobs running.
-- Next: the authentication plugin behind the admin API (the last part of
-  step 6 before the dashboard): sign-in start and finish routes (Lugh's
-  OIDC, through the plugin), bearer tokens checked by the plugin through
-  `BearerCheck` in admin/mount, Lugh groups mapped to grants by
-  `map_groups` (a table in the API's settings), admin.local defaulting to
-  off once a plugin is configured. State and design in
-  TODO/2026-12-01-api.md.
-- Build tree on the Pis: /root/mapi with manannan, dannan and dagda side
-  by side (build-2's is current). `rsync -a --checksum`, then
-  `chown -R root:root`, then `CI_JOBS=n nohup nice -n 19 tools/ci.sh
-  release` in the background.
-- A walkthrough of the admin API with curl against a throwaway loopback
-  node: /root/mapi/demo/run.sh on build-2 (its own state directory,
-  ports 8443 and 5399; it stops the node itself). Run it under a one-core
-  claim.
+- develop is 150995e, six commits ahead of origin, none pushed: f529989
+  (feature/api squashed), 8618fab (feature/update-keys squashed),
+  acd0c4c, 6af781f (release 0.5.0 pins), 8757c5a (coverage tests and
+  exclusions), 150995e (use-after-move fix in the update queue). Pins:
+  Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
+- The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
+- Next, in order: merge develop to main, tag 0.5.0 (annotated, no v);
+  build the debs from a fresh clone of the tag on
+  a trixie arm64 Pi (tools/build-deb.sh, lintian clean); stage them in
+  tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
+  (uds:/tmp/cc-socks/61681.sock) where and which architectures.
+- Waits on the owner: Dagda 0.6.0's debs in apt (the 0.5.0 deb build
+  needs libdagda-dev 0.6.0); the pushes of develop, main and the tag.
+- Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
+  bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
+  steps in order (nice 19, CI_JOBS=4) into gate-<step>.log and
+  gate.summary. Fuzz needs CC=clang; TSan CC=clang-19 CXX=clang++-19 on
+  build-1. Tests that write raw registers into a space the code under
+  test holds reach it with heads().id_of(name): a second open throws.
 
 ## Where 0.5.0 stands
 
@@ -47,36 +47,41 @@ notes:
 
 ## What is left for 0.5.0, in order
 
-The owner's ruling of 2026-12-03 (via the coordinator): the cluster's one
-focus is an operational Ilmarinen on the three external nodes; Manannan's
-part is git.tomcully.com (Decision 35). 0.5.0 ships whole straight after
-Dagda 0.6.0 (the lease-bound secret folded in, about 2026-12-08), Decision
-19 standing; everything else is made ready now so the Dagda tag is the only
-wait. Scheduler priority: Dagda, Ilmarinen, Manannan. Work planned for a
-later version moves into 0.5.0 when something waits on it.
+0.5.0 is the name work alone (Decision 36), on Dagda 0.6.0 and Dannan
+0.13. Tagged when the gate passes; no dates.
 
-1. The Ilmarinen name (first): update keys through the admin API (no
-   operator path exists today): create a key for a zone and subtree with a
-   lifetime, sealed to every node, its secret returned once; list; delete;
-   resealed to a node that joins (done on feature/update-keys, suite 341
-   of 341 on build-2). Then an nsupdate and certbot
-   dns-rfc2136 interop check against a loopback node, and the cluster
-   settings for three sites reaching each other (Decision 25), with the
-   upgrade and zone set-up written as a runbook for the owner's go.
-2. Step 6: the authentication plugin, the dashboard, then the routes step
-   4 and the KSK roll need (upstreams, registrars, plugins, a roll on
-   demand). Squash feature/api onto develop when the owner says.
-3. Dannan 0.13.0 (tagged, pinned in 191ce33): named_slots for slots
-   (step 2), true_time bounds for signing and watch_revocations for a lost
-   node (step 3), plugin_config onto Settings::document()/node() (so
-   "source" and "registry" stop warning as unknown keys, and Manannan's
-   own reader goes), external_ip per family.
-4. Dagda 0.6.0 pinned directly (0.5.1 skipped): MANANNAN_DAGDA_REF 0.6.0,
-   debian/control libdagda-dev (= 0.6.0), libdannan-dev (>= 0.13.0),
-   (<< 0.14~), once it is tagged and its debs are up.
-5. Step 4, the registrar plugins, on Dagda 0.6.0's lease-bound secret.
-6. The release (a minor: the full matrix once), then the three nodes into
-   one cluster and git.tomcully.com delegated, on the owner's go.
+0. Live since 2026-12-03 on the owner's go: manannan-dev.service on
+   site A, a develop build beside production 0.4.2 (untouched), from
+   /opt/manannan-dev, config /etc/manannan-dev, state
+   /var/lib/manannan-dev, custody passphrase in
+   /etc/manannan-dev/custody.env, local admin password in
+   /root/manannan-dev-admin, DNS on <site A's LAN addresses> port 53, admin
+   API on 127.0.0.1:8444. Zone git.tomcully.com: SOA and NS
+   dns1.tomcully.com, A set <site A's address>, <site B's address>, <site C's address> (TTL
+   60, fixed). Route 53 NS git.tomcully.com -> dns1.tomcully.com TTL 60
+   (change <a change id>). TSIG keys
+   {a,b,c}.acme.git.tomcully.com, subtree
+   _acme-challenge.git.tomcully.com, certbot files
+   /root/git.tomcully.com-rfc2136.ini on each node. At 0.5.0, on the
+   owner's go: move the zone and keys to the packaged service and remove
+   manannan-dev.
+1. The 0.5.0 gate: passed at 150995e.
+2. Merge to main, tag, build, stage, tell the coordinator.
+3. Left for later: the cluster settings for three sites (Decision 25), the
+   upgrade and zone set-up as a runbook.
+
+Next release (0.6.0): the authentication plugin and dashboard, the routes
+step 4 and the KSK roll need, the rest of Dannan 0.13 (named_slots,
+true_time, watch_revocations, plugin_config, external_ip per family), the
+registrar plugins on Dagda's lease-bound secret (Dagda now ships it after
+0.6.0), and the pin that brings. With it, Dannan 0.14 (on Boost 1.92), together
+with Dagda 0.7.0: 0.14 fixes control starvation when data-lane reassembly
+fills the memory ledger, which Manannan's small values are unlikely to hit.
+0.5.0 pins Dagda 0.6.0 (= 0.6.0) on Dannan 0.13. Dagda 0.6.0 also skips a
+peer marked stalled for dead_after (30 s) in majority offers: Manannan sets
+no majority space, so only the key-signing coordinator's lease acquire can
+be refused for up to 30 s after a short cut (nothing lost; the next round
+retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
 
 ## Principles
 
@@ -180,7 +185,7 @@ later version moves into 0.5.0 when something waits on it.
     signed-in accounts unless he asks for browser use in that message (his
     global rule). Authenticated CLIs stay within the named repository and
     task.
-19. 2026-11-24: the registrar credential stays as the spec has it, opened
+19. (Lifted on 2026-12-03, Decision 36.) 2026-11-24: the registrar credential stays as the spec has it, opened
     only by the holder of the domain's writer lease. 0.5.0's registrar
     plugins and the release wait for Dagda's key wrapping (after Dagda
     0.5.0), with no interim per-node registrar credential.
@@ -298,12 +303,21 @@ later version moves into 0.5.0 when something waits on it.
     after 0.5.0 serves it and it is checked from outside; the "ready" goes
     to the coordinator. Robustness item: answer a wildcard UDP
     bind from the arrival address (IP_PKTINFO).
+36. 2026-12-03: Decision 19 is lifted (the maintainer, via the
+    coordinator): 0.5.0 no longer waits for Dagda's lease-bound secret. It
+    is the name work alone (zone serving, TSIG update keys through the
+    admin API, the nsupdate and certbot check, the cross-site settings),
+    on Dagda 0.6.0 (it was tagged first). The authentication plugin, the dashboard,
+    the Dannan 0.13 pieces and the registrar plugins move to the next
+    release.
 
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
-2. Pushes: develop (8c3f9cb) and, when squashed, feature/api.
+2. Pushes: develop (6af781f), and main and the tag 0.5.0 once made.
+3. Dagda 0.6.0's debs signed and uploaded to apt (GitHub Actions run
+   47162990426 on tomdionysus/dagda, artifacts deb-x86-64 and deb-arm64).
 
 ## The siblings, as they stand
 
@@ -312,8 +326,8 @@ later version moves into 0.5.0 when something waits on it.
   CHANGELOG before using a new part: decoding is lenient by default.
   Settings::document() and Settings::node() and Setting::Kind::node take
   plugin_config over. libdannan-dev depends on libyaml-cpp-dev.
-- Dagda 0.5.1 is tagged (main 9f72886) on Dannan 0.13.0, debs not built;
-  Manannan skips it for 0.6.0 (the lease-bound secret, about 2026-12-08).
+- Dagda 0.6.0 is tagged and is 0.5.0's pin; its debs await the owner's
+  upload. Dagda 0.7.0 (feature/stalled-heal) moves to Dannan 0.14.
 - Dagda's lease-bound secret (Decision 19): designed on its develop as
   TODO/2026-12-01-lease-secret.md with Manannan's answers (any member may
   put, only the holder opens, Dagda rotates on a custodian's revocation;

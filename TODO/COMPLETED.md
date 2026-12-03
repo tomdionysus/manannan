@@ -3,6 +3,29 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The name work for 0.5.0, 2026-12-03 (develop f529989 to 150995e)
+
+- f529989, feature/api squashed onto develop; 8618fab, TSIG update keys
+  made, listed and removed through the admin API (feature/update-keys,
+  341 of 341 on build-2).
+- The nsupdate (bind9-dnsutils 9.20) and certbot 4.0 dns-rfc2136 interop
+  check against a loopback node passed: add, deletes, REFUSED outside the
+  subtree, BADSIG for a wrong secret, certbot's zone discovery.
+- git.tomcully.com served live from a develop build on site A beside
+  0.4.2 (ACTIVE.md item 0), delegated by NS in Route 53, three TSIG keys
+  for Ilmarinen's certbot.
+- 6af781f, version 0.5.0 on Dagda 0.6.0 and Dannan 0.13: release
+  341/341, ASan+UBSan 341/341, check, the package consumer and clang
+  passed there; coverage did not (96.5% of lines).
+- 8757c5a, tests for the uncovered lines and LCOV_EXCL_LINE on those no
+  test can reach (a terminal, recursion from the real roots, bad_alloc):
+  coverage 99.6% (8199 of 8232 lines), 372/372, on build-2.
+- 150995e, an update the full queue refuses is answered from a copy of
+  the reply, not a moved-from one (clang-tidy bugprone-use-after-move).
+  Tidy passed on build-2; TSan (clang 19) 372/372 on
+  build-1; fuzz passed on build-3 (its targets unchanged
+  since 6af781f).
+
 ## Step 6 of 0.5.0, the admin API so far, 2026-12-02 (feature/api 40f0ea3 to 54868b6)
 
 - 40f0ea3, groundwork without a server: manannan/admin (reader, roles,
