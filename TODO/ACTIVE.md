@@ -11,8 +11,10 @@ State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
   exclusions), 150995e (use-after-move fix in the update queue). Pins:
   Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
 - The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
-- Next, in order: merge develop to main, tag 0.5.0 (annotated, no v);
-  build the debs from a fresh clone of the tag on
+- main is d769bb0 (develop merged), tagged 0.5.0 (annotated), not
+  pushed. Blocked: the deb build needs libdagda-dev 0.6.0, which is in
+  no apt tree and on no Pi (apt offers 0.5.0 at most).
+- Next, in order: build the debs from a fresh clone of the tag on
   a trixie arm64 Pi (tools/build-deb.sh, lintian clean); stage them in
   tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
   (uds:/tmp/cc-socks/61681.sock) where and which architectures.
@@ -66,7 +68,8 @@ notes:
    owner's go: move the zone and keys to the packaged service and remove
    manannan-dev.
 1. The 0.5.0 gate: passed at 150995e.
-2. Merge to main, tag, build, stage, tell the coordinator.
+2. Merged and tagged 0.5.0 (d769bb0). Build, stage, tell the
+   coordinator: waits on Dagda 0.6.0 in apt.
 3. Left for later: the cluster settings for three sites (Decision 25), the
    upgrade and zone set-up as a runbook.
 
