@@ -376,7 +376,8 @@ class Serving {
       // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
       _dns->on_update(
           [queue = _update_queue](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
-            if (!queue->push({std::move(message), std::move(reply)})) reply({});
+            // The reply is copied: a refused push drops its job, and the reply is still needed.
+            if (!queue->push({std::move(message), reply})) reply({});
           });
       _dns->start();
       for (const auto& bound : _dns->bound())
