@@ -47,21 +47,36 @@ notes:
 
 ## What is left for 0.5.0, in order
 
-1. Step 6: the authentication plugin (above); then the dashboard; then the
-   routes that step 4 and the KSK roll need (upstreams, registrars,
-   plugins, a roll on demand). Squash feature/api onto develop when the
-   owner says.
-2. Dannan 0.13.0 (tagged, pinned in 191ce33): named_slots for slots
+The owner's ruling of 2026-12-03 (via the coordinator): the cluster's one
+focus is an operational Ilmarinen on the three external nodes; Manannan's
+part is git.tomcully.com (Decision 35). 0.5.0 ships whole straight after
+Dagda 0.6.0 (the lease-bound secret folded in, about 2026-12-08), Decision
+19 standing; everything else is made ready now so the Dagda tag is the only
+wait. Scheduler priority: Dagda, Ilmarinen, Manannan. Work planned for a
+later version moves into 0.5.0 when something waits on it.
+
+1. The Ilmarinen name (first): update keys through the admin API (no
+   operator path exists today): create a key for a zone and subtree with a
+   lifetime, sealed to every node, its secret returned once; list; delete;
+   resealed to a node that joins (done on feature/update-keys, suite 341
+   of 341 on build-2). Then an nsupdate and certbot
+   dns-rfc2136 interop check against a loopback node, and the cluster
+   settings for three sites reaching each other (Decision 25), with the
+   upgrade and zone set-up written as a runbook for the owner's go.
+2. Step 6: the authentication plugin, the dashboard, then the routes step
+   4 and the KSK roll need (upstreams, registrars, plugins, a roll on
+   demand). Squash feature/api onto develop when the owner says.
+3. Dannan 0.13.0 (tagged, pinned in 191ce33): named_slots for slots
    (step 2), true_time bounds for signing and watch_revocations for a lost
    node (step 3), plugin_config onto Settings::document()/node() (so
    "source" and "registry" stop warning as unknown keys, and Manannan's
    own reader goes), external_ip per family.
-3. Dagda 0.5.1 when Dagda says it is tagged and its debs are up:
-   MANANNAN_DAGDA_REF 0.5.1, debian/control libdagda-dev (= 0.5.1),
-   libdannan-dev (>= 0.13.0), (<< 0.14~). libdagda0.5.1 is its own SONAME.
-4. Step 4, the registrar plugins, once Dagda's lease-bound secret lands.
-5. The release (a minor: the full matrix once), then the three nodes into
-   one cluster (Decision 25), on the owner's go.
+4. Dagda 0.6.0 pinned directly (0.5.1 skipped): MANANNAN_DAGDA_REF 0.6.0,
+   debian/control libdagda-dev (= 0.6.0), libdannan-dev (>= 0.13.0),
+   (<< 0.14~), once it is tagged and its debs are up.
+5. Step 4, the registrar plugins, on Dagda 0.6.0's lease-bound secret.
+6. The release (a minor: the full matrix once), then the three nodes into
+   one cluster and git.tomcully.com delegated, on the owner's go.
 
 ## Principles
 
@@ -233,6 +248,57 @@ notes:
     Dannan's helper) lives in the store, one password for every node, set
     by a `manannan` command.
 
+35. 2026-12-03: git.tomcully.com (Ilmarinen, one git node per site) is a
+    zone delegated to Manannan. In Route 53's tomcully.com, dns1 to dns3
+    each carry one site's address, kept by that node through the 0.4
+    updater, and git.tomcully.com is an NS set naming them (TTL 60).
+    Manannan 0.5.0 is authoritative for the zone: git.tomcully.com is an A
+    set node-bound to the three nodes (a down or stale node leaves it), no
+    AAAA (the sites have no public IPv6). A dead Ilmarinen behind a live
+    HAProxy is covered by each site's HAProxy falling back to the other
+    sites' Ilmarinen (:8443); when spec section 10's health checks land, the
+    set probes Ilmarinen's GET /health (200 {"health":"ready"}) through
+    HAProxy by SNI git.tomcully.com. Certificates are ECDSA, by certbot dns-rfc2136 with a TSIG
+    key limited to _acme-challenge.git.tomcully.com, issued on each
+    Ilmarinen node, preferred chain ISRG Root X2. Each site forwards port 53
+    (UDP and TCP) to its node. Waits for 0.5.0 and the cluster; whether
+    anything runs before then is the owner's call.
+    Port 53 as tested 2026-12-03: site A forwarded, to <a private address> (one of
+    the node's four addresses; dns.listen must name it, a wildcard UDP bind
+    answers from .5 and the router drops it); site C's router cannot
+    forward 53 (it is in the A set, never an NS); site B not yet. The
+    owner: delegating to site A alone is fine, site B added when it
+    serves. Site A is public by its forwarding, and Dannan needs only one
+    reachable node. Site C forwards other ports (only 53 is
+    impossible), so it is public to Dannan and stays in the node-bound set;
+    it leaves dns.listen empty. The zone's apex NS must name dns1 (and dns2
+    later) explicitly, not the slot-bound default, which could pick
+    site C. No registrar change: the delegation is inside Route 53's
+    tomcully.com (dns1 in the parent zone is its own glue). The owner: the
+    hosted zone ID and the node key allowed to write it; then dns1 in
+    site A's 0.4 config on his go; at go-live, NS git.tomcully.com ->
+    dns1.tomcully.com. (TTL 60). Proposed to Ilmarinen: TSIG key per
+    Ilmarinen node (ilmarinen-acme-<site>), only
+    _acme-challenge.git.tomcully.com, lifetime 3600; certbot dns-rfc2136 to
+    <site A's address>:53. Coordination (2026-12-03): Dagda sends the commit of
+    the lease-bound secret on a branch; registrar plugins built against it
+    before its tag; aim for a tag one day after Dagda's 0.6.0
+    (2026-12-11). Dagda: the secret's interface (header only) on a branch
+    by 2026-12-05, its implementation on the same branch by 2026-12-10,
+    each commit sent here. Agreed with Ilmarinen: site A's certbot sends
+    to <a private address>; certbot is proved first on a throwaway delegated
+    acme-test.tomcully.com (NS dns1, the owner adds it) against LE
+    staging, removed after; Ilmarinen's deploy hook installs the pair and
+    checks the chain for RSA. 2026-12-03: dns1.tomcully.com is in
+    site A's 0.4 config (set to <site A's address> at 14:48:33Z). The owner's
+    go: delegate acme-test.tomcully.com with the node key and serve it from
+    a develop build that leaves the production Manannan on site A
+    untouched (else a board note and an armed revert); remove it after
+    go-live. git.tomcully.com's NS is written only on his explicit go,
+    after 0.5.0 serves it and it is checked from outside; the "ready" goes
+    to the coordinator. Robustness item: answer a wildcard UDP
+    bind from the arrival address (IP_PKTINFO).
+
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
@@ -246,10 +312,8 @@ notes:
   CHANGELOG before using a new part: decoding is lenient by default.
   Settings::document() and Settings::node() and Setting::Kind::node take
   plugin_config over. libdannan-dev depends on libyaml-cpp-dev.
-- Dagda 0.5.1: no date yet (feature/audit-bugs b4758ac gates it on Dannan
-  0.13.0). Its API is 0.5.0's plus contract 4's two owner reads. The tag
-  is its maintainer's call; the debs follow on the owner's timing. Dagda
-  says when both are done.
+- Dagda 0.5.1 is tagged (main 9f72886) on Dannan 0.13.0, debs not built;
+  Manannan skips it for 0.6.0 (the lease-bound secret, about 2026-12-08).
 - Dagda's lease-bound secret (Decision 19): designed on its develop as
   TODO/2026-12-01-lease-secret.md with Manannan's answers (any member may
   put, only the holder opens, Dagda rotates on a custodian's revocation;
