@@ -300,4 +300,27 @@ std::string etag(std::uint64_t stamp) {
   return "\"" + std::string(text) + "\"";
 }
 
+UpdateKeyRequest read_update_key_request(const json::value& value, const std::string& origin) {
+  Reader reader(value, "the key");
+  UpdateKeyRequest request;
+  request.name = stored_name(reader.string("name"), "the key's name");
+  request.subtree = origin;
+  if (auto subtree = reader.optional_string("subtree")) request.subtree = stored_name(*subtree, "the key's subtree");
+  if (auto lifetime = reader.optional_uint32("lifetime")) request.lifetime = *lifetime;
+  reader.done();
+  if (request.subtree != origin && origin != "." && !request.subtree.ends_with("." + origin))
+    throw ApiError(400, "invalid_subtree", "the key's subtree " + request.subtree + " is not in the zone " + origin);
+  if (request.lifetime < least_key_lifetime || request.lifetime > most_key_lifetime)
+    throw ApiError(400, "invalid_lifetime",
+                   "the key's lifetime is not from " + std::to_string(least_key_lifetime) + " to " + std::to_string(most_key_lifetime) + " seconds");
+  return request;
+}
+
+json::object update_key_json(const daemon::UpdateKey& key) {
+  json::array nodes;
+  for (const auto& [node, sealed] : key.sealed) nodes.emplace_back(node);
+  return {{"name", key.name},         {"zone", key.zone},           {"subtree", key.subtree},
+          {"lifetime", key.lifetime}, {"algorithm", "hmac-sha256"}, {"nodes", std::move(nodes)}};
+}
+
 }  // namespace manannan::admin

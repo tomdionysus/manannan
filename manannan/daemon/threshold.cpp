@@ -313,6 +313,19 @@ std::vector<std::string> Threshold::sealers() {
   return nodes;
 }
 
+std::map<std::string, std::array<std::uint8_t, 32>> Threshold::sealing_keys() {
+  std::map<std::string, std::array<std::uint8_t, 32>> keys;
+  for (const auto& [key, stored] : read_all()) {
+    if (!key.starts_with("box/")) continue;
+    // Each node writes its own as open() does: 64 hex digits.
+    const auto octets = stored.value.size() == 64 && stored.value.find_first_not_of("0123456789abcdef") == std::string::npos ? from_hex(stored.value)
+                                                                                                                             : std::vector<std::uint8_t>{};
+    if (octets.size() != 32) continue;
+    std::copy(octets.begin(), octets.end(), keys[key.substr(4)].begin());
+  }
+  return keys;
+}
+
 std::map<std::string, SignedKeySet> Threshold::signed_sets() {
   std::map<std::string, SignedKeySet> sets;
   for (const auto& [key, stored] : read_all()) {

@@ -12,7 +12,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -178,6 +180,35 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   EXPECT_FALSE(backend.zone("example.com"));
   EXPECT_TRUE(on_a.batch("example.com", batch.id).empty());
   EXPECT_FALSE(backend.batch("example.com", batch.id));
+}
+
+// Update keys kept in the zones' space, the sealing keys the node's, and the
+// random octets a secret takes.
+TEST(AdminStore, UpdateKeysInTheStore) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  AdminLog log(a.api());
+  log.open();
+  std::vector<NodeInfo> roster;
+  std::vector<std::string> warnings;
+  auto node_side = sources(roster, warnings);
+  const std::array<std::uint8_t, 32> sealing{7};
+  node_side.sealing_keys = [&sealing] { return std::map<std::string, std::array<std::uint8_t, 32>>{{node_a, sealing}}; };
+  StoreBackend backend(zones, log, std::move(node_side));
+
+  EXPECT_EQ(backend.sealing_keys().at(node_a), sealing);
+  const auto secret = backend.random_octets(32);
+  EXPECT_EQ(secret.size(), 32u);
+  EXPECT_NE(secret, backend.random_octets(32));
+  backend.put_update_key({"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}});
+  ASSERT_EQ(backend.update_keys().size(), 1u);
+  EXPECT_EQ(backend.update_keys().at("k.example.com.").lifetime, 600u);
+  backend.remove_update_key("k.example.com.");
+  EXPECT_TRUE(backend.update_keys().empty());
 }
 
 TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {

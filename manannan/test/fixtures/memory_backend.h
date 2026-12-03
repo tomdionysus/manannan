@@ -78,6 +78,14 @@ class MemoryBackend : public admin::Backend {
     return out;
   }
 
+  std::map<std::string, daemon::UpdateKey> update_keys() override { return keys; }
+  void put_update_key(const daemon::UpdateKey& key) override { keys[key.name] = key; }
+  void remove_update_key(const std::string& name) override { keys.erase(name); }
+  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() override { return sealers; }
+  std::vector<std::uint8_t> random_octets(std::size_t size) override { return std::vector<std::uint8_t>(size, 0x5a); }
+
+  std::map<std::string, daemon::UpdateKey> keys;
+  std::map<std::string, std::array<std::uint8_t, 32>> sealers;
   std::vector<admin::NodeInfo> roster;
   std::vector<admin::AuditEntry> log;
   std::map<std::string, daemon::ZoneState> zones;
