@@ -5,7 +5,7 @@
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
 cmake_minimum_required(VERSION 3.24)
-project(Manannan VERSION 0.4.2 LANGUAGES CXX)
+project(Manannan VERSION 0.5.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -55,7 +55,7 @@ foreach(dependency DANNAN DAGDA)
   set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
 endforeach()
 set(MANANNAN_DANNAN_REF "0.13.0")
-set(MANANNAN_DAGDA_REF "0.5.0")
+set(MANANNAN_DAGDA_REF "0.6.0")
 include(FetchContent)
 if(MANANNAN_SYSTEM_DEPENDENCIES)
   find_package(dannan ${MANANNAN_DANNAN_REF} CONFIG REQUIRED)
