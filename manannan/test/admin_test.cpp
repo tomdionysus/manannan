@@ -423,6 +423,79 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
 }
 
+// Keys for signed dynamic updates: made with the secret given once and
+// sealed to every node with a sealing key, listed and read without it,
+// removed, and gone with their zone.
+TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
+  const auto box_a = manannan::daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, 1));
+  const auto box_b = manannan::daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, 2));
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+
+  // None until a node has published its sealing key.
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "no_sealing_key");
+  backend.sealers = {{"a", box_a.public_key}, {"b", box_b.public_key}};
+
+  const auto made = call("POST", "/{zone}/keys", zone, R"({"name":"ACME.example.com","subtree":"_acme-challenge.git.example.com","lifetime":600})");
+  ASSERT_EQ(made.status, 201);
+  EXPECT_EQ(made.location, "/api/v1/zones/example.com./keys/acme.example.com.");
+  EXPECT_EQ(made.body.at("name"), "acme.example.com.");
+  EXPECT_EQ(made.body.at("zone"), "example.com.");
+  EXPECT_EQ(made.body.at("subtree"), "_acme-challenge.git.example.com.");
+  EXPECT_EQ(made.body.at("lifetime").to_number<int>(), 600);
+  EXPECT_EQ(made.body.at("algorithm"), "hmac-sha256");
+  EXPECT_EQ(made.body.at("nodes").as_array().size(), 2u);
+  // The secret, base64 as nsupdate and certbot take it: 32 octets of 0x5a.
+  EXPECT_EQ(made.body.at("secret"), "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo=");
+  const auto& stored = backend.keys.at("acme.example.com.");
+  for (const auto& [node, box] : {std::pair{"a", box_a}, std::pair{"b", box_b}})
+    EXPECT_EQ(manannan::daemon::open_secret(stored.sealed.at(node), box), std::vector<std::uint8_t>(32, 0x5a)) << node;
+  EXPECT_EQ(backend.log.back().action, "key.create");
+  EXPECT_EQ(backend.log.back().detail, "acme.example.com.");
+
+  // The subtree defaults to the zone, the lifetime to an hour.
+  const auto plain = call("POST", "/{zone}/keys", zone, R"({"name":"host.example.com"})");
+  ASSERT_EQ(plain.status, 201);
+  EXPECT_EQ(plain.body.at("subtree"), "example.com.");
+  EXPECT_EQ(plain.body.at("lifetime").to_number<int>(), 3600);
+
+  // Refused: a name taken, a subtree outside the zone, a lifetime out of bounds, a field unknown, no zone.
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com."})")), "exists");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"example.org"})")), "invalid_subtree");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"xexample.com"})")), "invalid_subtree");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":59})")), "invalid_lifetime");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":604801})")), "invalid_lifetime");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"a..b"})")), "invalid_name");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","secret":"x"})")), "unknown_field");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"k."})")), "no_zone");
+  // An administrator's alone.
+  const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};
+  EXPECT_EQ(code(call("GET", "/{zone}/keys", zone, std::nullopt, std::nullopt, editor)), "forbidden");
+
+  // Listed and read, never with the secret; another zone's key is not this one's.
+  ASSERT_EQ(call("POST", "", {}, R"({"name":"example.org","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
+  ASSERT_EQ(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"other.example.org"})").status, 201);
+  const auto listed = call("GET", "/{zone}/keys", zone);
+  ASSERT_EQ(listed.status, 200);
+  ASSERT_EQ(listed.body.at("keys").as_array().size(), 2u);
+  EXPECT_FALSE(listed.body.at("keys").as_array()[0].as_object().contains("secret"));
+  const auto got = call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "Acme.Example.com"}});
+  ASSERT_EQ(got.status, 200);
+  EXPECT_FALSE(got.body.as_object().contains("secret"));
+  EXPECT_EQ(got.body.at("subtree"), "_acme-challenge.git.example.com.");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "other.example.org"}})), "no_key");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "a..b"}})), "no_key");
+
+  // Removed.
+  EXPECT_EQ(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}}).status, 204);
+  EXPECT_EQ(backend.log.back().action, "key.delete");
+  EXPECT_EQ(code(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}})), "no_key");
+  // A zone removed takes its keys, and no other's.
+  const auto zone_now = call("GET", "/{zone}", zone);
+  ASSERT_EQ(call("DELETE", "/{zone}", zone, std::nullopt, zone_now.etag).status, 204);
+  ASSERT_EQ(backend.keys.size(), 1u);
+  EXPECT_EQ(backend.keys.begin()->first, "other.example.org.");
+}
+
 // The OpenAPI document names exactly the route table's paths and methods,
 // each with the role the route needs (spec 11.2).
 TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
@@ -453,7 +526,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 13u);
+  EXPECT_EQ(seen.size(), 17u);
 }
 
 }  // namespace

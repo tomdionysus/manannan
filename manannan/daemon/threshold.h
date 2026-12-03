@@ -114,6 +114,8 @@ class Threshold {
   bool holds_share();
   // The nodes that have published a sealing key.
   std::vector<std::string> sealers();
+  // Their sealing public keys, by node id; one that cannot be read is left out.
+  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys();
   // Every signed DNSKEY set, by zone.
   std::map<std::string, SignedKeySet> signed_sets();
   // Calls `moved` on `executor` each time the space's head moves here.

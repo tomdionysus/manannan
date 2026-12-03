@@ -13,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -122,6 +124,58 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   const std::uint64_t then = 1000000;  // long ago: its lifetime has passed
   EXPECT_EQ(read(updates.handle(dns::append_tsig(old, key, then, 300, {}), then)).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(zones.record_sets("example.com").count({"gone.hosts.example.com.", dns::rr_type::a}), 0u);
+}
+
+// A node that joins after a key was made is sealed to by one that can open
+// it, and then takes the key's updates; a key written again or removed takes
+// those sealings with it.
+TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string first(32, 'a'), second(32, 'b');
+  const BoxKeys box_first = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 1));
+  const BoxKeys box_second = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 2));
+  const std::string name = key.name.to_text();
+  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, seal_secret(secret, box_first.public_key)}}});
+  // A key that cannot be read is left out.
+  zones.put_value("tsig/broken.example.com.", "[");
+  ASSERT_EQ(read_update_keys(zones).size(), 1u);
+
+  const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
+  Updates joined(zones, second, box_second);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, now, 300, {}), now))), dns::tsig_error::badkey);
+
+  // The second node cannot seal what it cannot open; the first can, once.
+  const std::map<std::string, std::array<std::uint8_t, 32>> sealers{{first, box_first.public_key}, {second, box_second.public_key}};
+  EXPECT_EQ(joined.reseal(sealers), 0u);
+  Updates sealer(zones, first, box_first);
+  EXPECT_EQ(sealer.reseal(sealers), 1u);
+  EXPECT_EQ(sealer.reseal(sealers), 0u);
+  ASSERT_EQ(read_update_keys(zones).at(name).sealed.size(), 2u);
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+
+  // A node sealed to under a key it does not hold cannot help.
+  const BoxKeys box_third = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 3));
+  Updates stranger(zones, first, box_third);
+  EXPECT_EQ(stranger.reseal({{std::string(32, 'c'), box_third.public_key}}), 0u);
+
+  // Written again: the sealings added go, so the second node no longer opens it.
+  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, seal_secret(secret, box_first.public_key)}}});
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, now, 300, {}), now))), dns::tsig_error::badkey);
+  // Removed, with its sealings; a sealing left without its key is never read.
+  EXPECT_EQ(sealer.reseal(sealers), 1u);
+  remove_update_key(zones, name);
+  EXPECT_TRUE(read_update_keys(zones).empty());
+  EXPECT_TRUE(zones.values(update_seal_prefix).empty());
+  zones.put_value(std::string(update_seal_prefix) + name + "/" + second, seal_secret(secret, box_second.public_key));
+  EXPECT_TRUE(read_update_keys(zones).empty());
+  EXPECT_EQ(sealer.reseal(sealers), 0u);
 }
 
 }  // namespace

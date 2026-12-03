@@ -627,6 +627,7 @@ class Serving {
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
+    sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, std::array<std::uint8_t, 32>>{}; };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, std::move(sources));
 
@@ -877,6 +878,15 @@ class Serving {
       step_threshold();
     } catch (const std::exception& error) {
       log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
+    }
+    // The update keys sealed to each node that has joined since they were made.
+    if (_updates && _threshold) {
+      try {
+        if (const auto sealed = _updates->reseal(_threshold->sealing_keys()))
+          log.info("sealed the update keys to the nodes that joined since they were made: " + std::to_string(sealed) + " sealings");
+      } catch (const std::exception& error) {
+        log.warn(std::string("the update keys could not be sealed to the nodes that joined: ") + error.what());
+      }
     }
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());

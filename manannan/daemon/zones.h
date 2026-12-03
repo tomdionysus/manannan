@@ -279,6 +279,8 @@ class Zones {
   // Every register under `prefix`, key to value; and one written.
   std::map<std::string, std::string> values(const std::string& prefix);
   void put_value(const std::string& key, const std::string& value);
+  // Registers written and removed (a value of none) in one commit.
+  void write_values(const std::map<std::string, std::optional<std::string>>& writes);
   // A node's rollover state as it last saved it, and saving it.
   std::optional<std::string> rollover(const std::string& node);
   void save_rollover(const std::string& node, const std::string& state);
