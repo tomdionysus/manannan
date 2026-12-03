@@ -15,10 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fixtures/dns_zone.h"
@@ -136,6 +138,62 @@ TEST(DnsRecursor, FollowsCnamesAndResolvesGluelessServers) {
   m = ask(recursor, "out.example.test");
   ASSERT_EQ(m.answers.size(), 2u);
   EXPECT_EQ(m.answers[1].rdata, a_rdata(81));
+  // Asked again: the CNAME and its target both from the cache.
+  const int before = h.exchanges;
+  m = ask(recursor, "alias.example.test");
+  ASSERT_EQ(m.answers.size(), 2u);
+  EXPECT_EQ(m.answers[0].type, rr_type::cname);
+  EXPECT_EQ(m.answers[1].rdata, a_rdata(80));
+  EXPECT_EQ(h.exchanges, before);
+}
+
+TEST(DnsRecursor, AsksAgainOnceWhatItCachedHasExpired) {
+  Hierarchy h;
+  Recursor recursor({root_server}, h.exchange(), RecursorLimits{.max_ttl = 1});
+  EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
+  EXPECT_EQ(h.exchanges, 3);
+  ask(recursor, "www.example.test");
+  EXPECT_EQ(h.exchanges, 3);
+  // Kept a second at most: past it, from the roots again.
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
+  EXPECT_EQ(h.exchanges, 6);
+}
+
+TEST(DnsRecursor, ForgetsTheOldestBeyondItsEntries) {
+  Hierarchy h;
+  Recursor recursor({root_server}, h.exchange(), RecursorLimits{.cache_entries = 1});
+  ask(recursor, "www.example.test");
+  EXPECT_EQ(h.exchanges, 3);
+  // The last kept, the answer, is all that is left.
+  ask(recursor, "www.example.test");
+  EXPECT_EQ(h.exchanges, 3);
+  // Another name takes its place, and the delegations above it are gone: from the roots each time.
+  EXPECT_EQ(ask(recursor, "ns1.example.test").answers.front().rdata, v4(leaf_server));
+  EXPECT_EQ(h.exchanges, 6);
+  EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
+  EXPECT_EQ(h.exchanges, 9);
+}
+
+TEST(DnsRecursor, TakesNoResponseThatDoesNotAnswerItsQuery) {
+  Hierarchy h;
+  const ServerAddress wrong_root{10, 0, 0, 9};
+  int wrong = 0;
+  const Exchange inner = h.exchange();
+  // A server answering with another ID, as a spoofer guessing would.
+  const Exchange exchange = [&](const ServerAddress& address, std::span<const std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(wrong_root)) return inner(address, query);
+    ++wrong;
+    auto response = inner(root_server, query);
+    if (response) (*response)[0] ^= 0xff;
+    return response;
+  };
+  Recursor recursor({wrong_root, root_server}, exchange);
+  const Message m = ask(recursor, "www.example.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  ASSERT_EQ(m.answers.size(), 1u);
+  EXPECT_EQ(m.answers.front().rdata, a_rdata(80));
+  EXPECT_EQ(wrong, 1);
 }
 
 TEST(DnsRecursor, CachesDenialsRfc2308) {

@@ -461,7 +461,7 @@ std::string generic_text(const std::vector<std::uint8_t>& rdata) {
     out += digits[octet & 0x0f];
   }
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 std::uint32_t get32(const std::vector<std::uint8_t>& data, std::size_t pos) {
   return static_cast<std::uint32_t>(data[pos]) << 24 | static_cast<std::uint32_t>(data[pos + 1]) << 16 | static_cast<std::uint32_t>(data[pos + 2]) << 8 |

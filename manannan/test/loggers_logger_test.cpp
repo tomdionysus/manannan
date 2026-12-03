@@ -8,14 +8,19 @@
 // as text or JSON with every string escaped, and the scoped logger's prefix
 // and forwarding.
 
+#include <dannan/status/log.h>
 #include <gtest/gtest.h>
 
 #include <iostream>
 #include <memory>
 #include <regex>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "fixtures/support.h"
+#include "manannan/loggers/logger_dannan.h"
 #include "manannan/loggers/logger_scoped.h"
 #include "manannan/loggers/logger_stdio.h"
 #include "manannan/loggers/util.h"
@@ -110,5 +115,42 @@ TEST(Logger, ScopedPrefixesAndForwards) {
 TEST(Logger, ScopedWithoutABaseIgnoresLevelChanges) {
   LoggerScoped logger("plug", nullptr);
   EXPECT_NO_THROW(logger.set_level(manannan::loggers::DEBUG));
+}
+
+// A Dannan sink that keeps every record it is given, at every level.
+class RecordingSink final : public dannan::status::LogSink {
+ public:
+  struct Line {
+    dannan::status::LogLevel level;
+    std::string scope;
+    std::string message;
+  };
+  bool enabled(dannan::status::LogLevel) const noexcept override { return true; }
+  void write(dannan::status::LogLevel level, std::string_view scope, std::string_view message) override {
+    lines.push_back(Line{level, std::string(scope), std::string(message)});
+  }
+  std::vector<Line> lines;
+};
+
+TEST(Logger, DannanWritesEachLevelToTheSinkUnderItsScope) {
+  auto sink = std::make_shared<RecordingSink>();
+  auto logger = std::make_shared<manannan::loggers::LoggerDannan>(dannan::status::ScopedLogger(sink, "plugins"));
+  logger->debug("a");
+  logger->info("b");
+  logger->warn("c");
+  logger->error("d");
+  logger->raw("e");
+  logger->set_level(manannan::loggers::ERROR);
+  logger->info("still written");
+  ASSERT_EQ(sink->lines.size(), 6U);
+  const dannan::status::LogLevel levels[] = {dannan::status::LogLevel::debug, dannan::status::LogLevel::info, dannan::status::LogLevel::warn,
+                                             dannan::status::LogLevel::error, dannan::status::LogLevel::info, dannan::status::LogLevel::info};
+  const char* messages[] = {"a", "b", "c", "d", "e", "still written"};
+  for (std::size_t i = 0; i < sink->lines.size(); ++i) {
+    EXPECT_EQ(sink->lines[i].level, levels[i]) << i;
+    EXPECT_EQ(sink->lines[i].scope, "plugins") << i;
+    EXPECT_EQ(sink->lines[i].message, messages[i]) << i;
+  }
+  EXPECT_EQ(logger->base_logger(), logger);
 }
 }  // namespace

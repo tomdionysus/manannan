@@ -17,9 +17,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,6 +43,7 @@ using manannan::test::soa_rdata;
 const ServerAddress root_server{10, 0, 0, 1};
 const ServerAddress tld_server{10, 0, 0, 2};
 const ServerAddress leaf_server{10, 0, 0, 3};
+const ServerAddress child_server{10, 0, 0, 4};
 
 std::string key(const ServerAddress& a) { return std::string(a.begin(), a.end()); }
 std::vector<std::uint8_t> v4(ServerAddress a) { return a; }
@@ -68,6 +72,8 @@ struct Signed {
   std::map<std::string, std::shared_ptr<Catalog>> servers;
   bool tamper = false;
   bool strip_proofs = false;
+  // Asked first: a response of its own making, or nothing to let the server answer.
+  std::function<std::optional<std::vector<std::uint8_t>>(const ServerAddress&, const Message&)> intercept;
 
   Signed() {
     auto r = std::make_shared<Catalog>();
@@ -103,6 +109,11 @@ struct Signed {
 
   Exchange exchange() {
     return [this](const ServerAddress& address, std::span<const std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
+      if (intercept) {
+        Message asked;
+        if (parse_message(query, asked) == ParseError::none)
+          if (auto made = intercept(address, asked)) return made;
+      }
       if (!servers.count(key(address))) return std::nullopt;
       auto response = respond(*servers.at(key(address)), query, Transport::tcp);
       if (tamper) {
@@ -148,6 +159,45 @@ Message ask(Recursor& recursor, const std::string& name, std::uint16_t type = rr
 
 std::size_t count(const std::vector<Record>& records, std::uint16_t type) {
   return static_cast<std::size_t>(std::count_if(records.begin(), records.end(), [&](const Record& r) { return r.type == type; }));
+}
+
+// A record and its RRSIG by `signer`, the key of the zone `zone`.
+std::vector<Record> signed_record(const std::string& owner, std::uint16_t type, std::vector<std::uint8_t> rdata, const Signer& signer,
+                                  const std::string& zone) {
+  const Record r = record(owner, type, 3600, std::move(rdata));
+  const auto rrsig =
+      sign_rrset(RRset{r.name, r.type, r.klass, r.ttl, {r.rdata}}, signer.key, key_tag(signer.dnskey()), dns_name(zone), {now() - 3600, now() + 86400});
+  return {r, record(owner, rr_type::rrsig, 3600, rrsig)};
+}
+
+// An NSEC3 RDATA (RFC 5155 3.2): SHA-1, no salt, no extra iterations, the next hash given.
+std::vector<std::uint8_t> nsec3_rdata(const std::array<std::uint8_t, 20>& next, bool opt_out) {
+  std::vector<std::uint8_t> rdata{1, static_cast<std::uint8_t>(opt_out ? 1 : 0), 0, 0, 0, 20};
+  rdata.insert(rdata.end(), next.begin(), next.end());
+  const auto bitmap = type_bitmap({rr_type::ns});
+  rdata.insert(rdata.end(), bitmap.begin(), bitmap.end());
+  return rdata;
+}
+
+// A referral to `child`, served at child_server, from a server of the zone
+// above it, with `authority` beside its NS record.
+std::vector<std::uint8_t> referral(const Message& asked, const std::string& child, const std::vector<Record>& authority) {
+  Writer writer;
+  writer.header().id = asked.header.id;
+  writer.header().qr = true;
+  EXPECT_TRUE(writer.add_question(asked.questions.front()));
+  EXPECT_TRUE(writer.add_record(Writer::Section::authority, record(child, rr_type::ns, 3600, name_rdata("ns." + child))));
+  for (const auto& r : authority) EXPECT_TRUE(writer.add_record(Writer::Section::authority, r));
+  EXPECT_TRUE(writer.add_record(Writer::Section::additional, record("ns." + child, rr_type::a, 3600, v4(child_server))));
+  return writer.finish();
+}
+
+// An unsigned zone `origin` holding www, served at child_server.
+void serve_child(Signed& s, const std::string& origin) {
+  auto c = std::make_shared<Catalog>();
+  c->add(zone(origin, {record(origin, rr_type::ns, 3600, name_rdata("ns." + origin)), record("www." + origin, rr_type::a, 60, a_rdata(84))}, nullptr,
+              Denial::nsec));
+  s.servers[key(child_server)] = c;
 }
 
 TEST(DnsValidation, AnswersSecureDataWithADRfc4035Section5) {
@@ -236,6 +286,122 @@ TEST(DnsValidation, AnswersBogusDataSERVFAILRfc4035Section5_5) {
   Recursor wrong({root_server}, u.exchange(), RecursorLimits{.validate = true});
   wrong.trust({ds_rdata(Name(), u.other.dnskey())});
   EXPECT_EQ(ask(wrong, "www.example.test").header.rcode, rcode::servfail);
+}
+
+TEST(DnsValidation, ProvesNoDataForATypeOutsideTheBitmapsWindowsRfc4034Section4_1_2) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  // CAA (257) is in window 1; the apex NSEC's bitmap has window 0 alone.
+  const Message m = ask(*recursor_, "test", 257);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_TRUE(m.answers.empty());
+  EXPECT_TRUE(m.header.ad);
+  EXPECT_GT(count(m.authorities, rr_type::nsec), 0u);
+}
+
+TEST(DnsValidation, TakesNoNsecThatShowsTheTypeAsProofOfNoDataRfc4035Section5_4) {
+  Signed s;
+  auto honest = s.recursor();
+  Message m = ask(*honest, "test", rr_type::soa);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_TRUE(m.header.ad);
+  EXPECT_EQ(count(m.answers, rr_type::soa), 1u);
+  // The TLD's NODATA for TXT given as the answer to SOA: the apex NSEC lists SOA, so it proves nothing.
+  Signed t;
+  t.intercept = [&t](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || asked.questions.front().type != rr_type::soa) return std::nullopt;
+    Message txt = asked;
+    txt.questions.front().type = rr_type::txt;
+    Message response;
+    if (parse_message(respond(*t.servers.at(key(tld_server)), *write_message(txt), Transport::tcp), response) != ParseError::none) return std::nullopt;
+    EXPECT_TRUE(response.answers.empty());
+    response.questions.front().type = rr_type::soa;
+    return write_message(response);
+  };
+  auto misled = t.recursor();
+  m = ask(*misled, "test", rr_type::soa);
+  EXPECT_EQ(m.header.rcode, rcode::servfail);
+  EXPECT_TRUE(m.answers.empty());
+}
+
+TEST(DnsValidation, AnswersAZoneWhoseDsNamesNoAlgorithmItSpeaksPlainlyRfc4035Section5_2) {
+  Signed s;
+  serve_child(s, "oldalg.test.");
+  // A signed DS for RSA/SHA-1 (algorithm 5), which this validator does not speak.
+  auto ds = ds_rdata(dns_name("oldalg.test."), s.other.dnskey());
+  ds[2] = 5;
+  const auto authority = signed_record("oldalg.test.", rr_type::ds, ds, s.tld, "test.");
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || !asked.questions.front().name.is_subdomain_of(dns_name("oldalg.test."))) return std::nullopt;
+    return referral(asked, "oldalg.test.", authority);
+  };
+  auto recursor_ = s.recursor();
+  const Message m = ask(*recursor_, "www.oldalg.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_FALSE(m.header.ad);
+  ASSERT_EQ(count(m.answers, rr_type::a), 1u);
+  EXPECT_EQ(m.answers.front().rdata, a_rdata(84));
+}
+
+TEST(DnsValidation, ProvesNoDsByNsec3OptOutRfc5155Section8_6) {
+  const std::array<std::uint8_t, 20> apex = nsec3_hash(dns_name("example.test."), {}, 0);
+  const std::array<std::uint8_t, 20> child = nsec3_hash(dns_name("child.example.test."), {}, 0);
+  std::array<std::uint8_t, 20> lowest{};
+  std::array<std::uint8_t, 20> highest{};
+  highest.fill(0xff);
+  std::array<std::uint8_t, 20> just_above_lowest{};
+  just_above_lowest[19] = 1;
+  // The apex's NSEC3, its span stopping short of the child's hash.
+  const auto apex_span = [&](const Signed& s) {
+    return signed_record(base32hex(apex) + ".example.test.", rr_type::nsec3, nsec3_rdata(base32hex(child) > base32hex(apex) ? child : highest, false), s.leaf,
+                         "example.test.");
+  };
+  // A span over nearly every hash, the child's among them.
+  const auto wide_span = [&](const Signed& s, bool opt_out) {
+    return signed_record(base32hex(lowest) + ".example.test.", rr_type::nsec3, nsec3_rdata(highest, opt_out), s.leaf, "example.test.");
+  };
+  // www.child.example.test, the delegation's referral carrying `proof` of its having no DS.
+  const auto asked_with = [&](Signed& s, const std::vector<Record>& proof) {
+    serve_child(s, "child.example.test.");
+    s.intercept = [&s, proof](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+      if (key(address) != key(leaf_server) || !asked.questions.front().name.is_subdomain_of(dns_name("child.example.test."))) return std::nullopt;
+      return referral(asked, "child.example.test.", proof);
+    };
+    auto recursor_ = s.recursor();
+    return ask(*recursor_, "www.child.example.test");
+  };
+
+  // The closest encloser matched and the child covered by an opt-out span: an unsigned delegation, insecure.
+  {
+    Signed s;
+    std::vector<Record> proof = wide_span(s, true);
+    const auto own = apex_span(s);
+    proof.insert(proof.end(), own.begin(), own.end());
+    const Message m = asked_with(s, proof);
+    EXPECT_EQ(m.header.rcode, rcode::noerror);
+    EXPECT_FALSE(m.header.ad);
+    ASSERT_EQ(count(m.answers, rr_type::a), 1u);
+    EXPECT_EQ(m.answers.front().rdata, a_rdata(84));
+  }
+  // Covered by a span without opt-out: the delegation should have had its own NSEC3, so bogus.
+  {
+    Signed s;
+    std::vector<Record> proof = wide_span(s, false);
+    const auto own = apex_span(s);
+    proof.insert(proof.end(), own.begin(), own.end());
+    EXPECT_EQ(asked_with(s, proof).header.rcode, rcode::servfail);
+  }
+  // The closest encloser matched, but nothing covers the child: bogus.
+  {
+    Signed s;
+    EXPECT_EQ(asked_with(s, apex_span(s)).header.rcode, rcode::servfail);
+  }
+  // No closest encloser matched at all: bogus.
+  {
+    Signed s;
+    const auto narrow = signed_record(base32hex(lowest) + ".example.test.", rr_type::nsec3, nsec3_rdata(just_above_lowest, true), s.leaf, "example.test.");
+    EXPECT_EQ(asked_with(s, narrow).header.rcode, rcode::servfail);
+  }
 }
 
 }  // namespace

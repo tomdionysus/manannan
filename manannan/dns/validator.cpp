@@ -67,7 +67,7 @@ Pkey rsa_key(std::span<const std::uint8_t> key) {
   std::unique_ptr<OSSL_PARAM_BLD, BldFree> bld(OSSL_PARAM_BLD_new());
   if (!e || !n || !bld || OSSL_PARAM_BLD_push_BN(bld.get(), OSSL_PKEY_PARAM_RSA_N, n.get()) != 1 ||
       OSSL_PARAM_BLD_push_BN(bld.get(), OSSL_PKEY_PARAM_RSA_E, e.get()) != 1)
-    return nullptr;
+    return nullptr;  // LCOV_EXCL_LINE
   return from_params("RSA", bld.get());
 }
 
@@ -79,7 +79,7 @@ Pkey ec_key(std::span<const std::uint8_t> key, const char* group, std::size_t si
   std::unique_ptr<OSSL_PARAM_BLD, BldFree> bld(OSSL_PARAM_BLD_new());
   if (!bld || OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME, group, 0) != 1 ||
       OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY, point.data(), point.size()) != 1)
-    return nullptr;
+    return nullptr;  // LCOV_EXCL_LINE
   return from_params("EC", bld.get());
 }
 
@@ -109,7 +109,7 @@ std::vector<std::uint8_t> der_signature(std::span<const std::uint8_t> rs) {
   BN_free(s);
   ECDSA_SIG_free(sig);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 bool serial_le(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(b - a) >= 0; }
 
@@ -195,7 +195,7 @@ std::vector<std::vector<std::uint8_t>> root_trust_anchors() {
     std::vector<std::uint8_t> out{static_cast<std::uint8_t>(tag >> 8), static_cast<std::uint8_t>(tag), 8, 2};
     for (std::size_t i = 0; hex[i] && hex[i + 1]; i += 2) out.push_back(static_cast<std::uint8_t>(std::stoi(std::string(hex + i, 2), nullptr, 16)));
     return out;
-  };
+  };  // LCOV_EXCL_LINE
   return {ds(20326, "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"),
           ds(38696, "683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16")};
 }

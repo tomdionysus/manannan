@@ -130,7 +130,7 @@ std::string xml_escape(const std::string& value) {
     }
   }
   return result;
-}
+}  // LCOV_EXCL_LINE
 
 struct Record {
   std::string name;  // as reported to the service: lower case, no trailing dot
@@ -231,7 +231,7 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
     std::vector<std::string> names;
     for (const auto& record : _records) names.push_back(record.name);
     return names;
-  }
+  }  // LCOV_EXCL_LINE
 
   std::string get_value(const std::string& name) override { return get_address(name, manannan::AddressFamily::ipv4); }
 

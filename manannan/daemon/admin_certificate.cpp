@@ -74,7 +74,7 @@ std::string fingerprint_of(X509* certificate) {
     out += digits[digest[i] & 0x0f];
   }
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 // The certificate there, when it is still fit for `names` at `now_unix`.
 bool usable(const fs::path& chain, const fs::path& key_path, const std::vector<std::string>& names, std::int64_t now_unix, std::string& fingerprint) {

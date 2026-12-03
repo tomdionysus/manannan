@@ -27,7 +27,7 @@ RolloverStep roll(RolloverState state, std::int64_t now, bool next_in_sets, cons
   if (state.generation > 0 && now < state.old_until) step.publish.push_back(state.generation - 1);
   step.state = state;
   return step;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::string encode_rollover(const RolloverState& state) {
   YAML::Emitter out;

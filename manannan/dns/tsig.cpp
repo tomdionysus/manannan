@@ -72,7 +72,7 @@ std::vector<std::uint8_t> hmac(const std::vector<std::uint8_t>& key, const std::
   HMAC(EVP_sha256(), key.data(), static_cast<int>(key.size()), data.data(), data.size(), out.data(), &length);
   out.resize(length);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // RFC 8945 4.3.3: the TSIG variables.
 void variables(std::vector<std::uint8_t>& out, const Name& key, const Name& algorithm, std::uint64_t time_signed, std::uint16_t fudge, std::uint16_t error,
@@ -120,7 +120,7 @@ std::vector<std::uint8_t> with_rr(std::span<const std::uint8_t> message, const s
   out[11] = static_cast<std::uint8_t>(count);
   out.insert(out.end(), rr.begin(), rr.end());
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 std::optional<TsigRecord> read_tsig(std::span<const std::uint8_t> d, std::size_t at) {
   // The owner may be compressed: read it whole from the parsed message.

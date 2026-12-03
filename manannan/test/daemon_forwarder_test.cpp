@@ -17,8 +17,13 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
+#include <chrono>
+#include <functional>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -119,6 +124,102 @@ std::optional<dns::Message> ask(std::uint16_t port, const std::string& name, boo
   return out;
 }
 
+// A query for `name`, type A, as a client sends it.
+std::vector<std::uint8_t> query_for(const std::string& name, std::optional<dns::Edns> edns = std::nullopt) {
+  dns::Writer writer;
+  writer.header().id = 0x3333;
+  writer.header().rd = true;
+  EXPECT_TRUE(writer.add_question({dns_name(name), dns::rr_type::a, dns::rr_class::in}));
+  if (edns) {
+    EXPECT_TRUE(writer.add_edns(*edns));
+  }
+  return writer.finish();
+}
+
+// Hands `name` to the forwarder; the reply arrives on the future.
+std::future<std::vector<std::uint8_t>> resolve_async(Forwarder& forwarder, const std::string& name, bool tcp) {
+  auto promise = std::make_shared<std::promise<std::vector<std::uint8_t>>>();
+  auto future = promise->get_future();
+  forwarder.resolve(query_for(name), tcp, [promise](std::vector<std::uint8_t> response) { promise->set_value(std::move(response)); });
+  return future;
+}
+
+// The reply, read, or nothing when none came within five seconds.
+std::optional<dns::Message> answer_of(std::future<std::vector<std::uint8_t>>& future) {
+  if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return std::nullopt;
+  const std::vector<std::uint8_t> response = future.get();
+  dns::Message m;
+  if (dns::parse_message(response, m) != dns::ParseError::none) return std::nullopt;
+  return m;
+}
+
+std::optional<dns::Message> resolve_with(Forwarder& forwarder, const std::string& name, bool tcp = false) {
+  auto future = resolve_async(forwarder, name, tcp);
+  return answer_of(future);
+}
+
+// A resolver on loopback, answering over UDP: the catalog taken before it
+// starts, so every listener answers from it at once.
+std::unique_ptr<DnsServer> upstream_serving(boost::asio::io_context& io, std::shared_ptr<const dns::Catalog> catalog,
+                                            const std::string& listen = "127.0.0.1:0") {
+  auto server = std::make_unique<DnsServer>(io, DnsServerSettings{.listen = {listen}, .rate = {.responses_per_second = 0}});
+  server->serve(std::move(catalog));
+  server->start();
+  return server;
+}
+
+// A resolver on 127.0.0.1 that answers each UDP query as `respond` says, or
+// not at all when it gives nothing.
+class FakeResolver {
+ public:
+  using Respond = std::function<std::optional<std::vector<std::uint8_t>>(std::vector<std::uint8_t>)>;
+
+  explicit FakeResolver(Respond respond) : _fd(::socket(AF_INET, SOCK_DGRAM, 0)), _respond(std::move(respond)) {
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    EXPECT_EQ(::bind(_fd, reinterpret_cast<sockaddr*>(&at), sizeof at), 0);
+    socklen_t length = sizeof at;
+    EXPECT_EQ(::getsockname(_fd, reinterpret_cast<sockaddr*>(&at), &length), 0);
+    _port = ntohs(at.sin_port);
+    timeval timeout{0, 100000};
+    ::setsockopt(_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    _thread = std::thread([this] { run(); });
+  }
+  ~FakeResolver() {
+    _stop = true;
+    _thread.join();
+    ::close(_fd);
+  }
+  FakeResolver(const FakeResolver&) = delete;
+  FakeResolver& operator=(const FakeResolver&) = delete;
+
+  std::uint16_t port() const { return _port; }
+  std::string server() const { return "127.0.0.1:" + std::to_string(_port); }
+  int asked() const { return _asked; }
+
+ private:
+  void run() {
+    std::vector<std::uint8_t> buffer(65535);
+    while (!_stop) {
+      sockaddr_storage from{};
+      socklen_t from_length = sizeof from;
+      const auto size = ::recvfrom(_fd, buffer.data(), buffer.size(), 0, reinterpret_cast<sockaddr*>(&from), &from_length);
+      if (size <= 0) continue;
+      ++_asked;
+      if (const auto response = _respond(std::vector<std::uint8_t>(buffer.begin(), buffer.begin() + size)))
+        ::sendto(_fd, response->data(), response->size(), 0, reinterpret_cast<sockaddr*>(&from), from_length);
+    }
+  }
+
+  int _fd;
+  std::uint16_t _port = 0;
+  Respond _respond;
+  std::atomic<bool> _stop{false};
+  std::atomic<int> _asked{0};
+  std::thread _thread;
+};
+
 TEST(Forwarder, KnowsAnInternalAddress) {
   for (const char* internal : {"127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "::1", "fd00::1", "fe80::1"})
     EXPECT_TRUE(internal_address(internal)) << internal;
@@ -206,6 +307,168 @@ TEST(Forwarder, ForwardsWhatTheClusterDoesNotServeAndCachesIt) {
   EXPECT_EQ(m->header.rcode, dns::rcode::servfail);
   EXPECT_TRUE(m->header.ra);
   resolver.stop();
+}
+
+TEST(Forwarder, AsksOverTcpWhenTheClientDid) {
+  Io io;
+  auto upstream = upstream_serving(io.io(), zone("example.org.", 9, 80));
+  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}});
+  // Not asked over UDP first: the whole answer, untruncated, the client's ID kept.
+  const auto m = resolve_with(forwarder, "big.example.org", true);
+  ASSERT_TRUE(m);
+  EXPECT_FALSE(m->header.tc);
+  EXPECT_EQ(m->answers.size(), 80u);
+  EXPECT_EQ(m->header.id, 0x3333);
+  upstream->stop();
+}
+
+TEST(Forwarder, AsksAgainOnceWhatItCachedHasExpired) {
+  Io io;
+  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .max_ttl = 1});
+  auto m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+  // The resolver's answer changes; within the TTL, capped at a second, the cached one is given.
+  upstream->serve(zone("example.org.", 7));
+  m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+  // Past it, the resolver is asked again.
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(7));
+  upstream->stop();
+}
+
+TEST(Forwarder, KeepsOneEntryForAQuestionAskedSeveralTimesAtOnce) {
+  Io io;
+  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}});
+  // Each is handed over before any is answered: each misses the cache, and each answer replaces the last kept.
+  std::vector<std::future<std::vector<std::uint8_t>>> pending;
+  for (int i = 0; i < 4; ++i) pending.push_back(resolve_async(forwarder, "www.example.org", true));
+  for (auto& future : pending) {
+    const auto m = answer_of(future);
+    ASSERT_TRUE(m);
+    ASSERT_EQ(m->answers.size(), 1u);
+    EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+  }
+  // Kept: answered with the resolver gone.
+  upstream->stop();
+  upstream.reset();
+  const auto m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+}
+
+TEST(Forwarder, ForgetsTheOldestBeyondItsEntries) {
+  Io io;
+  auto upstream = upstream_serving(io.io(), zone("example.org.", 9, 3));
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .cache_entries = 1});
+  auto m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+  // A second question takes the only entry.
+  m = resolve_with(forwarder, "big.example.org", true);
+  ASSERT_TRUE(m);
+  EXPECT_EQ(m->answers.size(), 3u);
+  // With the resolver gone, the second is still answered, and the first, forgotten, fails.
+  upstream->stop();
+  upstream.reset();
+  m = resolve_with(forwarder, "big.example.org", true);
+  ASSERT_TRUE(m);
+  EXPECT_EQ(m->answers.size(), 3u);
+  m = resolve_with(forwarder, "www.example.org", true);
+  ASSERT_TRUE(m);
+  EXPECT_EQ(m->header.rcode, dns::rcode::servfail);
+  EXPECT_TRUE(m->answers.empty());
+}
+
+TEST(Forwarder, GivesUpOnAResolverThatDoesNotAnswerInTime) {
+  Io io;
+  FakeResolver silent([](std::vector<std::uint8_t>) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; });
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {silent.server()}, .timeout = std::chrono::milliseconds(200)});
+  const auto started = std::chrono::steady_clock::now();
+  const auto m = resolve_with(forwarder, "www.example.org");
+  ASSERT_TRUE(m);
+  EXPECT_EQ(m->header.rcode, dns::rcode::servfail);
+  EXPECT_EQ(m->header.id, 0x3333);
+  EXPECT_GE(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(200));
+  EXPECT_EQ(silent.asked(), 1);
+}
+
+TEST(Forwarder, TakesNoResponseToAnotherQuestionAndAsksTheNextResolver) {
+  Io io;
+  // QR set and the query's ID, but another name in the question.
+  FakeResolver wrong([](std::vector<std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
+    dns::Message asked;
+    if (dns::parse_message(query, asked) != dns::ParseError::none) return std::nullopt;
+    dns::Writer writer;
+    writer.header().id = asked.header.id;
+    writer.header().qr = true;
+    if (!writer.add_question({dns_name("other.example.org"), dns::rr_type::a, dns::rr_class::in})) return std::nullopt;
+    return writer.finish();
+  });
+  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{{wrong.server(), "127.0.0.1:" + std::to_string(port_of(*upstream, false))}});
+  const auto m = resolve_with(forwarder, "www.example.org");
+  ASSERT_TRUE(m);
+  ASSERT_EQ(m->answers.size(), 1u);
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(9));
+  EXPECT_EQ(wrong.asked(), 1);
+  upstream->stop();
+}
+
+TEST(Forwarder, ExchangesOverIpv6AndGivesNothingWhereItCannotConnect) {
+  Io io;
+  auto server = upstream_serving(io.io(), zone("example.org.", 9), "[::1]:0");
+  std::vector<std::uint8_t> loopback6(16, 0);
+  loopback6[15] = 1;
+  const auto reply = network_exchange(port_of(*server, false), std::chrono::milliseconds(2000))(loopback6, query_for("www.example.org"));
+  ASSERT_TRUE(reply);
+  dns::Message m;
+  ASSERT_EQ(dns::parse_message(*reply, m), dns::ParseError::none);
+  ASSERT_EQ(m.answers.size(), 1u);
+  EXPECT_EQ(m.answers.front().rdata, a_rdata(9));
+  // Broadcast, without SO_BROADCAST: the connect itself is refused.
+  EXPECT_FALSE(network_exchange(53, std::chrono::milliseconds(300))({255, 255, 255, 255}, query_for("www.example.org")));
+  // Truncated over UDP, and nothing listening for TCP on that port: nothing.
+  FakeResolver truncating([](std::vector<std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
+    query[2] = static_cast<std::uint8_t>(query[2] | 0x82);  // QR and TC
+    return query;
+  });
+  EXPECT_FALSE(network_exchange(truncating.port(), std::chrono::milliseconds(300))({127, 0, 0, 1}, query_for("www.example.org")));
+  EXPECT_EQ(truncating.asked(), 1);
+  // Truncated, and the TCP listener's queue full: the connect is not answered within the deadline.
+  sockaddr_in at{};
+  at.sin_family = AF_INET;
+  at.sin_port = htons(truncating.port());
+  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_EQ(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at), 0);
+  ASSERT_EQ(::listen(listener, 0), 0);
+  const int filler = ::socket(AF_INET, SOCK_STREAM, 0);
+  EXPECT_EQ(::connect(filler, reinterpret_cast<sockaddr*>(&at), sizeof at), 0);
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_FALSE(network_exchange(truncating.port(), std::chrono::milliseconds(300))({127, 0, 0, 1}, query_for("www.example.org")));
+  EXPECT_GE(std::chrono::steady_clock::now() - started, std::chrono::milliseconds(300));
+  EXPECT_EQ(truncating.asked(), 2);
+  ::close(filler);
+  ::close(listener);
+  server->stop();
+}
+
+TEST(Forwarder, FitsAnAnswerToTheClientsEdnsLimit) {
+  const std::vector<std::uint8_t> response(1000, 0);
+  // Over 512 octets but within the client's EDNS size: as it is.
+  EXPECT_EQ(fit_for_client(response, query_for("www.example.org", dns::Edns{.udp_payload_size = 4096}), false), response);
 }
 
 }  // namespace

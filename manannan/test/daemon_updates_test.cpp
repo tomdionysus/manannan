@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -176,6 +177,35 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   zones.put_value(std::string(update_seal_prefix) + name + "/" + second, seal_secret(secret, box_second.public_key));
   EXPECT_TRUE(read_update_keys(zones).empty());
   EXPECT_EQ(sealer.reseal(sealers), 0u);
+}
+
+// A store that cannot be read; an update signed twice (FORMERR); and one
+// whose changes cannot be written, its key's zone not stored (SERVFAIL, signed).
+TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  Zones unopened(a.api());
+  EXPECT_THROW(read_update_keys(unopened), std::runtime_error);
+  EXPECT_THROW(put_update_key(unopened, {"k.example.com.", "example.com.", "example.com.", 600, {}}), std::runtime_error);
+
+  Zones zones(a.api());
+  zones.open();
+  const std::string node(32, 'a');
+  const BoxKeys box = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 9));
+  put_update_key(zones, {key.name.to_text(), "example.net.", "example.net.", 600, {{node, seal_secret(secret, box.public_key)}}});
+  Updates updates(zones, node, box);
+
+  const auto add = update("example.net", {{dns_name("pc.example.net"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
+  const dns::Message m = read(updates.handle(dns::append_tsig(add, key, now, 300, {}), now));
+  EXPECT_EQ(m.header.rcode, dns::rcode::servfail);
+  EXPECT_EQ(tsig_error_of(m), 0);
+  EXPECT_TRUE(zones.record_sets("example.net").empty());
+
+  const auto twice = dns::append_tsig(dns::append_tsig(add, key, now, 300, {}), key, now, 300, {});
+  EXPECT_EQ(read(updates.handle(twice, now)).header.rcode, dns::rcode::formerr);
 }
 
 }  // namespace

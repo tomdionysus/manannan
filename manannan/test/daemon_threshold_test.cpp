@@ -11,10 +11,15 @@
 // than the coordinator lease's, and a re-sharing waits for t old holders.
 
 #include <gtest/gtest.h>
+#include <sodium.h>
 
 #include <algorithm>
+#include <chrono>
+#include <map>
 #include <memory>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -28,6 +33,27 @@ using manannan::daemon::Threshold;
 using manannan::daemon::threshold_for;
 
 BoxKeys box(std::uint8_t fill) { return BoxKeys::from_seed(std::vector<std::uint8_t>(32, fill)); }
+
+std::string hex_of(std::span<const std::uint8_t> octets) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string out;
+  for (const auto o : octets) out += std::string{digits[o >> 4], digits[o & 0x0f]};
+  return out;
+}
+
+// Writes registers into the keys' space as another writer would, past what Threshold checks.
+void put_raw(dagda::test::ClusterNode& node, const std::map<std::string, std::string>& values) {
+  // The Threshold under test holds the space open on this node: the writes go to it by its id.
+  const auto space = node.api().heads().id_of(Threshold::space);
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& [key, value] : values) ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+  const auto written = node.api().registers().commit(space, std::move(ops), std::chrono::seconds(10));
+  ASSERT_TRUE(written.mutation.finished) << written.mutation.why;
+}
+
+bool says(const std::vector<std::string>& lines, const std::string& text) {
+  return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; });
+}
 
 struct Member {
   std::string node;
@@ -191,6 +217,102 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
   }
   ASSERT_TRUE(signed_now) << "never signed without c";
   EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, members[0].threshold->key()->dnskey()));
+}
+
+// What the space holds that this node cannot use: a share that is not one,
+// a signature that cannot be read, a sealing key that is not hex; and the
+// space read past one page.
+TEST(Threshold, PassesOverWhatItCannotUse) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string node(32, 'a');
+
+  // Never opened: nothing can be read.
+  Threshold unopened(a.api(), node, box(1));
+  EXPECT_THROW(unopened.sealers(), std::runtime_error);
+  EXPECT_THROW(unopened.sealing_keys(), std::runtime_error);
+  EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
+
+  Threshold threshold(a.api(), node, box(1));
+  threshold.open();
+  const manannan::frost::Scalar one{1};
+  put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
+  EXPECT_FALSE(threshold.holds_share());
+  // Not a map; not hex; sealed to it, but not a scalar.
+  put_raw(a, {{"held/" + node, "plain"}});
+  EXPECT_FALSE(threshold.holds_share());
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: 00zz}"}});
+  EXPECT_FALSE(threshold.holds_share());
+  const auto seal = [&](const manannan::frost::Scalar& plain) {
+    std::vector<std::uint8_t> sealed(plain.size() + crypto_box_SEALBYTES);
+    EXPECT_EQ(crypto_box_seal(sealed.data(), plain.data(), plain.size(), box(1).public_key.data()), 0);
+    return hex_of(sealed);
+  };
+  manannan::frost::Scalar too_large{};
+  too_large.fill(0xff);
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(too_large) + "}"}});
+  EXPECT_FALSE(threshold.holds_share());
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(one) + "}"}});
+  EXPECT_TRUE(threshold.holds_share());
+
+  // A signature that cannot be read is no signature.
+  put_raw(a, {{"rrsig/good.", "{dnskeys: [00ff], rrsig: abcd, expiration: 5}"}, {"rrsig/bad.", "plain"}});
+  const auto sets = threshold.signed_sets();
+  ASSERT_EQ(sets.size(), 1u);
+  EXPECT_EQ(sets.at("good.").expiration, 5u);
+  EXPECT_EQ(sets.at("good.").rrsig, (std::vector<std::uint8_t>{0xab, 0xcd}));
+
+  // Three hundred more sealers than fit a page; none of their keys is one.
+  for (int batch = 0; batch < 3; ++batch) {
+    std::map<std::string, std::string> fill;
+    for (int i = 0; i < 100; ++i) fill["box/n" + std::to_string(1000 + batch * 100 + i)] = "not hex";
+    put_raw(a, fill);
+  }
+  EXPECT_EQ(threshold.sealers().size(), 301u);
+  const auto keys = threshold.sealing_keys();
+  ASSERT_EQ(keys.size(), 1u);
+  EXPECT_EQ(keys.at(node), box(1).public_key);
+}
+
+// What a member says of a ceremony it cannot take part in, and a
+// coordinator of one that waits or has lost a member.
+TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string node(32, 'a');
+  const std::string other(32, 'b');
+  const std::string dealer(32, 'd');
+  Threshold threshold(a.api(), node, box(1));
+  threshold.open();
+  Threshold::Wanted wanted;
+  wanted.holders = {node};
+
+  // A re-sharing of a generation this node holds no share of.
+  put_raw(a, {{"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"}});
+  auto lines = threshold.step(wanted);
+  EXPECT_TRUE(says(lines, "ceremony 7: this node cannot deal, holding no share of generation 5")) << (lines.empty() ? "no lines" : lines.front());
+
+  // The coordinator waits for the dealing.
+  Threshold::Wanted coordinating = wanted;
+  coordinating.coordinator_epoch = 1;
+  lines = threshold.step(coordinating);
+  EXPECT_TRUE(says(lines, "ceremony 7 waits for a dealing from " + node)) << (lines.empty() ? "no lines" : lines.front());
+
+  // A member no longer here: the ceremony is abandoned.
+  coordinating.holders = {other};
+  lines = threshold.step(coordinating);
+  EXPECT_TRUE(says(lines, "ceremony 7 abandoned: a member is no longer here")) << (lines.empty() ? "no lines" : lines.front());
+
+  // A dealing that gives this node no share does not hold.
+  const manannan::frost::Scalar one{1};
+  put_raw(a, {{"ceremony", "{id: 8, epoch: 0, t: 1, members: [" + node + "], dealers: [" + dealer + "], from: 0}"},
+              {"dkg/8/" + dealer, "{dealer: 1, commitments: [], r: " + hex_of(manannan::frost::base_times(one)) + ", z: " + hex_of(one) + ", shares: {}}"}});
+  lines = threshold.step(wanted);
+  EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + dealer + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
 }
 
 }  // namespace

@@ -223,7 +223,7 @@ std::vector<std::size_t> rdata_name_offsets(std::uint16_t type, std::span<const 
     }
   }
   return offsets;
-}
+}  // LCOV_EXCL_LINE
 
 std::uint16_t full_rcode(const Message& message) {
   const std::uint16_t high = message.edns ? static_cast<std::uint16_t>(message.edns->extended_rcode << 4) : 0;

@@ -35,7 +35,7 @@ std::string to_hex(std::span<const std::uint8_t> octets) {
     text += digits[octet & 0x0f];
   }
   return text;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::optional<std::vector<std::uint8_t>> from_hex(const std::string& text) {
   if (text.size() % 2 != 0) return std::nullopt;

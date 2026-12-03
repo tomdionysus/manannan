@@ -49,7 +49,7 @@ std::vector<Grant> map_groups(const std::vector<std::string>& groups, const std:
   for (const auto& row : table)
     if (std::find(groups.begin(), groups.end(), row.group) != groups.end()) grants.push_back(row.grant);
   return grants;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 const char* role_name(Role role) {
   switch (role) {

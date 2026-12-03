@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -367,6 +368,63 @@ TEST(DnsServer, BoundsTcpPerClientAndClosesIdleConnections) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
   ADD_FAILURE() << "no connection admitted after the first closed";
+  server.stop();
+}
+
+TEST(DnsServer, AnOpenTcpConnectionTakesTheNewCatalog) {
+  Io io;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}});
+  server.start();
+  server.serve(catalog_with(1));
+  Client tcp(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(tcp.connect("127.0.0.1", port_of(server, true)));
+  tcp.send_framed(query(1));
+  auto framed = tcp.receive_framed();
+  ASSERT_TRUE(framed);
+  ASSERT_EQ(read(*framed).answers.size(), 1u);
+  EXPECT_EQ(read(*framed).answers.front().rdata, a_rdata(1));
+  // Served while the connection is open: the connection's next queries see it.
+  server.serve(catalog_with(2));
+  std::optional<Message> m;
+  for (std::uint16_t id = 2; id < 52; ++id) {
+    tcp.send_framed(query(id));
+    framed = tcp.receive_framed();
+    ASSERT_TRUE(framed);
+    m = read(*framed);
+    ASSERT_EQ(m->answers.size(), 1u);
+    if (m->answers.front().rdata == a_rdata(2)) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(m->answers.front().rdata, a_rdata(2));
+  server.stop();
+}
+
+TEST(DnsServer, RetriesAnAcceptThatFailsForWantOfDescriptors) {
+  Io io;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}});
+  server.start();
+  server.serve(catalog_with(1));
+  const std::uint16_t port = port_of(server, true);
+  // The client's descriptor is taken before the limit is lowered.
+  Client tcp(SOCK_STREAM, AF_INET);
+  rlimit saved{};
+  ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &saved), 0);
+  // The lowest free descriptor: every one below it is taken, so a limit there leaves none to accept with.
+  const int lowest = ::socket(AF_INET, SOCK_DGRAM, 0);
+  ASSERT_GE(lowest, 0);
+  ::close(lowest);
+  rlimit lowered = saved;
+  lowered.rlim_cur = static_cast<rlim_t>(lowest);
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &lowered), 0);
+  const bool connected = tcp.connect("127.0.0.1", port);
+  // Long enough for the acceptor to try and fail; it tries again 100 ms later, by when the limit is back.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &saved), 0);
+  ASSERT_TRUE(connected);
+  tcp.send_framed(query(1));
+  const auto framed = tcp.receive_framed();
+  ASSERT_TRUE(framed);
+  EXPECT_EQ(read(*framed).answers.size(), 1u);
   server.stop();
 }
 

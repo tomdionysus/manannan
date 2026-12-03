@@ -9,7 +9,10 @@
 // needs the plugin's configuration root, reports a factory's failure in full,
 // and unloads the library when the plugin is released.
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 #include <filesystem>
 #include <memory>
@@ -87,6 +90,25 @@ TEST(PluginLoader, SkipsDirectoriesItCannotUseAndScansEachOnce) {
   EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "plugin directory unavailable: " + (work / "file").string()));
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "already scanned"));
   EXPECT_NO_THROW((void)loader.create(PluginType::registry, "test_registry", registry_document));
+}
+
+// A directory that is there but cannot be opened: no descriptor is left to
+// open it with (permissions would not do, as the suite may run as root).
+TEST(PluginLoader, WarnsOfADirectoryItCannotOpen) {
+  auto logger = std::make_shared<RecordingLogger>();
+  PluginLoader loader(logger);
+  const auto work = work_directory("loader-unopenable");
+  const int lowest = ::open("/dev/null", O_RDONLY);
+  ASSERT_GE(lowest, 0);
+  ::close(lowest);
+  rlimit limit{};
+  ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &limit), 0);
+  rlimit lowered = limit;
+  lowered.rlim_cur = static_cast<rlim_t>(lowest);
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &lowered), 0);
+  loader.scan({work});
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &limit), 0);
+  EXPECT_TRUE(logger->logged(manannan::loggers::WARN, "cannot read plugin directory " + work.string()));
 }
 
 TEST(PluginLoader, SkipsFilesThatAreNotPluginsOfThisAbi) {

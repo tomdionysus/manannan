@@ -105,7 +105,7 @@ std::string environment_name(const std::string& path) {
   std::string name = "MANANNAN_";
   for (const unsigned char character : path) name += (character == '.' || character == '-') ? '_' : static_cast<char>(std::toupper(character));
   return name;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 loggers::LogLevel parse_log_level(std::string value) {
   value = lowercase(std::move(value));

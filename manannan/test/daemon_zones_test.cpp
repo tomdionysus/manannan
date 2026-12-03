@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <boost/asio/io_context.hpp>
+#include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -22,6 +24,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/engine.h"
+#include "manannan/dns/update.h"
 #include "manannan/dns/writer.h"
 
 namespace {
@@ -594,4 +597,39 @@ TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
   const auto last = zones.zone("example.com");
   ASSERT_EQ(last->sets.size(), 1u);
   EXPECT_EQ(last->sets[0].set.type, "CNAME");
+}
+
+// The space read past one page, and a record set that cannot be read left
+// out of what an update and the zone see; an update's removal written.
+TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  Zones unopened(a.api());
+  EXPECT_THROW(unopened.values(""), std::runtime_error);
+  EXPECT_THROW(unopened.origins(), std::runtime_error);
+
+  Zones zones(a.api());
+  zones.open();
+  for (int batch = 0; batch < 3; ++batch) {
+    std::map<std::string, std::optional<std::string>> fill;
+    for (int i = 0; i < 100; ++i) fill["fill/" + std::to_string(1000 + batch * 100 + i)] = "x";
+    zones.write_values(fill);
+  }
+  EXPECT_EQ(zones.values("fill/").size(), 300u);
+
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", {"www.example.com.", "A", 60, {"192.0.2.1"}});
+  zones.put_value("rrset/example.com./bad.example.com./A", "{ttl: 60");
+  EXPECT_EQ(zones.record_sets("example.com").size(), 1u);
+  const auto held = zones.zone("example.com");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.owner, "www.example.com.");
+
+  zones.apply_changes("example.com", {manannan::dns::UpdateChange{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt}}, 0);
+  EXPECT_TRUE(zones.record_sets("example.com").empty());
+  EXPECT_TRUE(zones.zone("example.com")->sets.empty());
 }

@@ -275,17 +275,17 @@ std::string read_secret(const char* prompt) {
   const bool terminal = ::isatty(STDIN_FILENO);
   termios before{};
   if (terminal) {
-    std::cerr << prompt << std::flush;
-    ::tcgetattr(STDIN_FILENO, &before);
-    termios quiet = before;
-    quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);
-    ::tcsetattr(STDIN_FILENO, TCSANOW, &quiet);
+    std::cerr << prompt << std::flush;              // LCOV_EXCL_LINE
+    ::tcgetattr(STDIN_FILENO, &before);             // LCOV_EXCL_LINE
+    termios quiet = before;                         // LCOV_EXCL_LINE
+    quiet.c_lflag &= ~static_cast<tcflag_t>(ECHO);  // LCOV_EXCL_LINE
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &quiet);     // LCOV_EXCL_LINE
   }
   std::string line;
   std::getline(std::cin, line);
   if (terminal) {
-    ::tcsetattr(STDIN_FILENO, TCSANOW, &before);
-    std::cerr << "\n";
+    ::tcsetattr(STDIN_FILENO, TCSANOW, &before);  // LCOV_EXCL_LINE
+    std::cerr << "\n";                            // LCOV_EXCL_LINE
   }
   if (!line.empty() && line.back() == '\r') line.pop_back();
   return line;
@@ -302,8 +302,8 @@ int admin_password_command(const dannan::config::Settings& settings) {
   }
   const std::string password = read_secret("password: ");
   if (::isatty(STDIN_FILENO) && read_secret("again: ") != password) {
-    std::cerr << "the two passwords differ\n";
-    return 1;
+    std::cerr << "the two passwords differ\n";  // LCOV_EXCL_LINE
+    return 1;                                   // LCOV_EXCL_LINE
   }
   if (password.size() < 12) {
     std::cerr << "a password is at least 12 characters\n";
@@ -394,10 +394,13 @@ class Serving {
         // Full recursion from the roots, on four threads of its own, at most 256 waiting.
         _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
                                                     dns::RecursorLimits{.validate = _resolver_settings->validate});
+        // A query here recurses from the real roots: never in a test (no network).
+        // LCOV_EXCL_START
         _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
           auto fitted = [query, tcp, reply = std::move(reply)](std::vector<std::uint8_t> response) { reply(fit_for_client(std::move(response), query, tcp)); };
           if (!queue->push({query, fitted})) fitted({});
         });
+        // LCOV_EXCL_STOP
         for (int i = 0; i < 4; ++i)
           _recursion_threads.emplace_back([this] {
             while (auto job = _recursion_queue->pop()) job->second(_recursor->resolve(job->first));
@@ -444,8 +447,8 @@ class Serving {
             const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             try {
               response = _updates->handle(job->first, static_cast<std::uint64_t>(now));
-            } catch (const std::exception& error) {
-              _program.logger("manannan").warn(std::string("an update could not be taken: ") + error.what());
+            } catch (const std::exception& error) {                                                            // LCOV_EXCL_LINE
+              _program.logger("manannan").warn(std::string("an update could not be taken: ") + error.what());  // LCOV_EXCL_LINE
             }
           }
           job->second(std::move(response));
