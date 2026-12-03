@@ -317,4 +317,18 @@ std::vector<AuditEntry> StoreBackend::audit(const std::optional<std::string>& be
   return entries;
 }
 
+std::map<std::string, daemon::UpdateKey> StoreBackend::update_keys() { return daemon::read_update_keys(_zones); }
+
+void StoreBackend::put_update_key(const daemon::UpdateKey& key) { daemon::put_update_key(_zones, key); }
+
+void StoreBackend::remove_update_key(const std::string& name) { daemon::remove_update_key(_zones, name); }
+
+std::map<std::string, std::array<std::uint8_t, 32>> StoreBackend::sealing_keys() { return _sources.sealing_keys(); }
+
+std::vector<std::uint8_t> StoreBackend::random_octets(std::size_t size) {
+  std::vector<std::uint8_t> octets(size);
+  randombytes_buf(octets.data(), octets.size());
+  return octets;
+}
+
 }  // namespace manannan::admin

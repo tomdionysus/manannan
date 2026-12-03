@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "manannan/admin/reader.h"
+#include "manannan/daemon/updates.h"
 #include "manannan/daemon/zones.h"
 
 namespace manannan::admin {
@@ -138,15 +139,31 @@ struct DnssecState {
 json::object dnssec_json(const DnssecState& state);
 
 // One change through the API (spec 9.3): who made it, when, what it did, to
-// what, and, for a change batch, its id.
+// what, and, for a change batch, its id; for an update key, its name.
 struct AuditEntry {
   std::string id;  // ordered by time: 20 decimal digits of wall nanoseconds, '-', 8 hex digits
   std::int64_t at_ns = 0;
   std::string who;
-  std::string action;  // "zone.create", "zone.update", "zone.delete", "changes.submit"
+  std::string action;  // "zone.create", "zone.update", "zone.delete", "changes.submit", "key.create", "key.delete"
   std::string target;  // the zone
   std::string detail{};
 };
 json::object audit_json(const AuditEntry& entry);
+
+// A key for signed dynamic updates to a zone (spec 8.4): {"name", "zone",
+// "subtree", "lifetime", "algorithm", "nodes"}, nodes being those its secret
+// is sealed to; never the secret. Asked for as {"name", "subtree",
+// "lifetime"}: the name is the TSIG key's; the subtree, at or below the zone,
+// defaults to the zone; the lifetime its records get defaults to 3600
+// seconds, from 60 to 604800.
+struct UpdateKeyRequest {
+  std::string name;
+  std::string subtree;
+  std::uint32_t lifetime = 3600;
+};
+UpdateKeyRequest read_update_key_request(const json::value& value, const std::string& origin);
+json::object update_key_json(const daemon::UpdateKey& key);
+constexpr std::uint32_t least_key_lifetime = 60;
+constexpr std::uint32_t most_key_lifetime = 604800;
 
 }  // namespace manannan::admin

@@ -11,6 +11,7 @@
 // removal needs If-Match with the zone's ETag: 428 without it, 412 when it
 // is stale. Failures answer {"error":{"code","message"}}.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -70,6 +71,15 @@ class Backend {
   // The newest entries first, older than the id `before` when given, at most
   // `limit`.
   virtual std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) = 0;
+  // The keys for signed dynamic updates (spec 8.4), every zone's, by name;
+  // their secrets only sealed. A key written replaces one of its name.
+  virtual std::map<std::string, daemon::UpdateKey> update_keys() = 0;
+  virtual void put_update_key(const daemon::UpdateKey& key) = 0;
+  virtual void remove_update_key(const std::string& name) = 0;
+  // Each node's published sealing key, by node id: those a key is sealed to.
+  virtual std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() = 0;
+  // `size` random octets, for a key's secret.
+  virtual std::vector<std::uint8_t> random_octets(std::size_t size) = 0;
 };
 
 struct Route {

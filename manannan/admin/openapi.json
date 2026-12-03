@@ -79,7 +79,7 @@
         }
       },
       "delete": {
-        "summary": "Remove a zone, its record sets and its change batches",
+        "summary": "Remove a zone, its record sets, its change batches and its update keys",
         "x-role": "administrator",
         "parameters": [{"$ref": "#/components/parameters/if_match"}],
         "responses": {
@@ -156,6 +156,45 @@
         }
       }
     },
+    "/zones/{zone}/keys": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}],
+      "get": {
+        "summary": "List the zone's keys for signed dynamic updates, without their secrets",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "The keys", "content": {"application/json": {"schema": {"type": "object", "properties": {"keys": {"type": "array", "items": {"$ref": "#/components/schemas/UpdateKey"}}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "summary": "Make a key for signed dynamic updates (TSIG, HMAC-SHA256) to the zone or a subtree of it, sealed to every node; its secret is given here once",
+        "x-role": "administrator",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKeyRequest"}}}},
+        "responses": {
+          "201": {"description": "The key made, with its secret", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKeyMade"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/keys/{name}": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {
+        "summary": "Read a key, without its secret",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "The key", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKey"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "delete": {
+        "summary": "Remove a key; what it wrote lives out its lifetime",
+        "x-role": "administrator",
+        "responses": {
+          "204": {"description": "Removed"},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/nodes": {
       "get": {
         "summary": "List the cluster's nodes",
@@ -209,6 +248,27 @@
           "subject": {"type": "string"}, "name": {"type": "string"}, "csrf_token": {"type": "string"},
           "grants": {"type": "array", "items": {"type": "object", "properties": {"role": {"enum": ["administrator", "editor", "read_only"]}, "zones": {"type": "array", "items": {"type": "string"}}}}}
         }
+      },
+      "UpdateKeyRequest": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "description": "The TSIG key's name"},
+          "subtree": {"type": "string", "description": "The names at or below this the key may change; the zone by default"},
+          "lifetime": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 3600, "description": "Seconds what it writes lives unless written again"}
+        }
+      },
+      "UpdateKey": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string"}, "zone": {"type": "string"}, "subtree": {"type": "string"}, "lifetime": {"type": "integer"},
+          "algorithm": {"enum": ["hmac-sha256"]},
+          "nodes": {"type": "array", "items": {"type": "string"}, "description": "The nodes its secret is sealed to"}
+        }
+      },
+      "UpdateKeyMade": {
+        "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "32 octets, base64: given once, never again"}}}]
       },
       "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}}}}},
       "Zone": {
@@ -277,7 +337,7 @@
         "type": "object",
         "properties": {
           "id": {"type": "string"}, "at_ns": {"type": "integer"}, "who": {"type": "string"},
-          "action": {"enum": ["zone.create", "zone.update", "zone.delete", "changes.submit"]}, "target": {"type": "string"}, "detail": {"type": "string"}
+          "action": {"enum": ["zone.create", "zone.update", "zone.delete", "changes.submit", "key.create", "key.delete"]}, "target": {"type": "string"}, "detail": {"type": "string"}
         }
       }
     }

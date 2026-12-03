@@ -706,6 +706,14 @@ void Zones::put_value(const std::string& key, const std::string& value) {
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
 }
 
+void Zones::write_values(const std::map<std::string, std::optional<std::string>>& writes) {
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& [key, value] : writes) ops.push_back(value ? dagda::heads::RegisterOp::put(key, bytes(*value)) : dagda::heads::RegisterOp::remove(key));
+  if (ops.empty()) return;
+  const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
+  if (!written.mutation.finished) throw std::runtime_error("cannot write " + writes.begin()->first + ": " + written.mutation.why);
+}
+
 std::optional<std::string> Zones::rollover(const std::string& node) {
   const auto held = _store.registers().get(_space, "rollover/" + node, _deadline);
   if (!held.finished) throw std::runtime_error("cannot read this node's rollover: " + held.why);

@@ -89,6 +89,10 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   EXPECT_EQ(key.t, 3u);
   EXPECT_EQ(key.holders.size(), 3u);
   for (const auto& m : members) EXPECT_TRUE(m.threshold->holds_share()) << m.node;
+  // Each member's sealing key, as it published it, for the update keys.
+  const auto sealing = members[0].threshold->sealing_keys();
+  ASSERT_EQ(sealing.size(), 3u);
+  EXPECT_EQ(sealing.at(members[1].node), box(2).public_key);
 
   // The DNSKEY set of a zone, signed by the key: two zone-signing keys and the group key.
   const std::string zone = "example.com.";

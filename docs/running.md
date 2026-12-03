@@ -149,6 +149,27 @@ subtree; what it writes lives for the key's lifetime and is gone unless the
 client renews it, so a registrant that dies leaves nothing behind. Updates
 are answered off the query path, at most 64 waiting.
 
+An administrator makes a key through the admin API, for a zone and
+optionally a subtree of it, with the lifetime its records get (an hour by
+default, from a minute to a week):
+
+```
+POST /api/v1/zones/example.com/keys
+{"name": "acme.example.com", "subtree": "_acme-challenge.www.example.com", "lifetime": 3600}
+```
+
+The answer gives the secret, base64, once: it is sealed to each node that
+serves the zones and held in clear nowhere. Give it to the client, such as
+`nsupdate -y hmac-sha256:acme.example.com:SECRET` or certbot's
+`dns-rfc2136` plugin, with any node that answers DNS as the server.
+`GET /api/v1/zones/example.com/keys` lists the zone's keys and the nodes
+each is sealed to; `DELETE /api/v1/zones/example.com/keys/acme.example.com`
+removes one, and removing the zone removes its keys. A node that joins
+later is sealed to by the others once it publishes its own sealing key
+(the log says `sealed the update keys to the nodes that joined`). A node
+removed from the cluster can still open a key sealed to it: to shut it
+out, make the key again under a new name and remove the old.
+
 ## DNSSEC
 
 A zone whose settings ask for DNSSEC is signed with Ed25519 by each node

@@ -56,6 +56,8 @@ struct NodeSources {
   // The threshold key, and a zone's signed DNSKEY set; none where there is none.
   std::function<std::optional<daemon::ThresholdKey>()> key;
   std::function<std::optional<daemon::SignedKeySet>(const std::string& origin)> signed_set;
+  // Each node's published sealing key, by node id; none where there is none.
+  std::function<std::map<std::string, std::array<std::uint8_t, 32>>()> sealing_keys;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -91,6 +93,11 @@ class StoreBackend : public Backend {
   void record(const AuditEntry& entry) noexcept override;
   // An entry that cannot be read is left out and told to `warn`.
   std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) override;
+  std::map<std::string, daemon::UpdateKey> update_keys() override;
+  void put_update_key(const daemon::UpdateKey& key) override;
+  void remove_update_key(const std::string& name) override;
+  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() override;
+  std::vector<std::uint8_t> random_octets(std::size_t size) override;
 
  private:
   daemon::Zones& _zones;

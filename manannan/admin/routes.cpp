@@ -6,9 +6,12 @@
 //
 #include "manannan/admin/routes.h"
 
+#include <sodium.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
+#include <span>
 #include <stdexcept>
 
 #include "manannan/dns/zone_file.h"
@@ -165,6 +168,9 @@ Reply delete_zone(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   check_match(call, zone_or_404(backend, origin));
   backend.remove_zone(origin);
+  // Its update keys go with it: a zone made again under its name opens to none.
+  for (const auto& [name, key] : backend.update_keys())
+    if (key.zone == origin) backend.remove_update_key(name);
   note(call, backend, "zone.delete", origin);
   return {204, nullptr};
 }
@@ -284,6 +290,78 @@ Reply list_audit(const Call& call, Backend& backend) {
   return {200, std::move(body)};
 }
 
+// The route's {name}, a key of the zone `origin`: 404 for any other.
+daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const std::string& origin) {
+  const auto& asked = call.parameters.at("name");
+  std::string name;
+  try {
+    name = daemon::key_name(asked);
+  } catch (const std::invalid_argument&) {
+    throw ApiError(404, "no_key", "no key " + asked + " in the zone " + origin);
+  }
+  const auto keys = backend.update_keys();
+  const auto found = keys.find(name);
+  if (found == keys.end() || found->second.zone != origin) throw ApiError(404, "no_key", "no key " + asked + " in the zone " + origin);
+  return found->second;
+}
+
+std::string base64(std::span<const std::uint8_t> octets) {
+  std::string out(sodium_base64_ENCODED_LEN(octets.size(), sodium_base64_VARIANT_ORIGINAL), '\0');
+  sodium_bin2base64(out.data(), out.size(), octets.data(), octets.size(), sodium_base64_VARIANT_ORIGINAL);
+  out.resize(out.size() - 1);  // its terminating NUL
+  return out;
+}
+
+Reply list_update_keys(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  json::array keys;
+  for (const auto& [name, key] : backend.update_keys())
+    if (key.zone == origin) keys.emplace_back(update_key_json(key));
+  return {200, json::object{{"keys", std::move(keys)}}};
+}
+
+// A key made: its secret sealed to every node that has published a sealing
+// key, and given here once, never again.
+Reply create_update_key(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  const auto request = read_update_key_request(body_of(call), origin);
+  const auto keys = backend.update_keys();
+  if (const auto held = keys.find(request.name); held != keys.end())
+    throw ApiError(409, "exists", "the key " + request.name + " exists, for the zone " + held->second.zone);
+  const auto sealers = backend.sealing_keys();
+  if (sealers.empty()) throw ApiError(503, "no_sealing_key", "no node has published a sealing key yet: one with key custody serving the zones does");
+  auto secret = backend.random_octets(32);
+  daemon::UpdateKey key{request.name, origin, request.subtree, request.lifetime, {}};
+  for (const auto& [node, public_key] : sealers) key.sealed[node] = daemon::seal_secret(secret, public_key);
+  backend.put_update_key(key);
+  note(call, backend, "key.create", origin, key.name);
+  auto out = update_key_json(key);
+  out["secret"] = base64(secret);
+  sodium_memzero(secret.data(), secret.size());
+  return {201, std::move(out), {}, base + "/" + origin + "/keys/" + key.name};
+}
+
+Reply get_update_key(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  return {200, update_key_json(update_key_or_404(call, backend, origin))};
+}
+
+Reply delete_update_key(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  const auto key = update_key_or_404(call, backend, origin);
+  backend.remove_update_key(key.name);
+  note(call, backend, "key.delete", origin, key.name);
+  return {204, nullptr};
+}
+
 std::vector<Route> make_routes() {
   const Need read_zone_need{Role::read_only, Scope::zone};
   const Need read_cluster_need{Role::read_only, Scope::cluster};
@@ -299,6 +377,11 @@ std::vector<Route> make_routes() {
       {"POST", base + "/{zone}/changes", {Role::editor, Scope::zone}, submit_changes, 1024 * 1024},
       {"GET", base + "/{zone}/changes/{id}", read_zone_need, get_batch},
       {"GET", base + "/{zone}/dnssec", read_zone_need, get_dnssec},
+      // A key's secret opens the zone to whoever holds it: an administrator's.
+      {"GET", base + "/{zone}/keys", {Role::administrator, Scope::zone}, list_update_keys},
+      {"POST", base + "/{zone}/keys", {Role::administrator, Scope::zone}, create_update_key},
+      {"GET", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, get_update_key},
+      {"DELETE", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, delete_update_key},
       {"GET", root + "/nodes", read_cluster_need, list_nodes},
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
