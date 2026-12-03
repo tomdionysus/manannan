@@ -2,53 +2,66 @@
 
 ## Resume here
 
-Paused 2026-12-01 by the owner's order on token cost: start fresh, and
-before the context passes about 200k tokens write this handoff and ask for
-a /clear.
+Handoff of 2026-12-02, written for a /clear. Keep sessions lean: before the
+context passes about 200k tokens, write this handoff and ask for a /clear.
 
-- State: develop at the commit holding this note, pushed to origin up to
-  7a83bba (the owner's yes of 2026-12-01); everything is on develop. Release
-  build and suite 311 of 311 on build-3. No claims held, no jobs
-  running. feature/validation is merged by cherry-pick and can be deleted.
-- Next, the owner's choice of 2026-12-01: step 6 groundwork, the API's
-  parts that need no HTTP server (request and response model, validation,
-  Lugh roles to permissions, handlers as pure functions with tests), ready
-  to plug into Dannan 0.13.0's HTTP core. Send its shape to Dannan before
-  code (the siblings' rule).
-- Then, when Dannan 0.13.0 is tagged: slots (named_slots), true_time
-  signing bounds, revocation (watch_revocations), plugin_config onto
-  Settings::document/node, external_ip per family. When Dagda's
-  lease-bound secret lands: step 4, the registrar plugins.
-- Owed to nobody. The owner: deleting the old RSA ACM certificates (below).
-- Rules added 2026-12-01 (from the coordinator): sanitizers and fuzz only
-  once per release, rerun only to fix what that run found or to hunt a
-  bug; no test repeated more than 10 times, so flakes are made
-  deterministic by reading the code.
+- Branch feature/api, nine commits ahead of develop (40f0ea3 to 54868b6),
+  none pushed; develop is one ahead of origin (8c3f9cb, the last handoff).
+  Release build and suite 338 of 338 on build-2 at 54868b6. No
+  claims held, no jobs running.
+- Next: the authentication plugin behind the admin API (the last part of
+  step 6 before the dashboard): sign-in start and finish routes (Lugh's
+  OIDC, through the plugin), bearer tokens checked by the plugin through
+  `BearerCheck` in admin/mount, Lugh groups mapped to grants by
+  `map_groups` (a table in the API's settings), admin.local defaulting to
+  off once a plugin is configured. State and design in
+  TODO/2026-12-01-api.md.
+- Build tree on the Pis: /root/mapi with manannan, dannan and dagda side
+  by side (build-2's is current). `rsync -a --checksum`, then
+  `chown -R root:root`, then `CI_JOBS=n nohup nice -n 19 tools/ci.sh
+  release` in the background.
+- A walkthrough of the admin API with curl against a throwaway loopback
+  node: /root/mapi/demo/run.sh on build-2 (its own state directory,
+  ports 8443 and 5399; it stops the node itself). Run it under a one-core
+  claim.
 
-0.4.2 is released and runs on all three production nodes: the address
-comes from Cloudflare's trace endpoint by address, with no RSA in the path
-(Decisions 20 and 21). The 0.4.x line takes fixes only until 0.5.0.
+## Where 0.5.0 stands
+
+0.4.2 is released and runs on all three production nodes (the address from
+Cloudflare's trace endpoint by address, no RSA in the path; Decisions 20
+and 21). The 0.4.x line takes fixes only until 0.5.0.
 
 0.5.0 is the design in TODO/2026-11-23-clustered-dns-spec.md (section 13
-the build order, section 15 the owner's answers). On develop already, ahead
-of the order because they need nothing from the stack: the DNS wire format,
-the query engine, zone files and the DNSSEC core (manannan/dns).
+the build order, section 15 the owner's answers). Steps, each with its
+notes:
 
-Step 1 (on the stack) is on develop (2ddca30, branches 2 to 5 squashed
-after the owner published Dannan 0.12.4 and Dagda 0.5.0); TSan passed over
-it (with step 2's first branch, 247 of 247). Step 2 (the
-DNS server) is on develop (dd7d8f5, 151a587, d50bd13: listeners, cookies
-and rate limiting; zones in Dagda with the repair; node-bound records and
-internal record sets), all but slots, which wait for Dannan 0.13.0's
-placement; its record and the owner's answers are in
-TODO/2026-12-01-dns-server.md. Step 3, DNSSEC:
-TODO/2026-12-01-dnssec.md; on develop but revocation and clock bounds,
-which wait for Dannan 0.13.0. Step 4 waits for Dagda's lease-bound secret
-and step 6 for Dannan 0.13.0's tag. Step 5 (the optional features) is on
-develop, complete: TODO/2026-12-01-optional-features.md. **The
-0.5.0 release needs Dannan 0.13.0** (about 2026-12-05: the HTTP server
-core, the DNS client and the four smaller asks) and Dagda's lease-bound
-secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
+1. On the stack: on develop (TODO/2026-11-30-on-the-stack.md).
+2. The DNS server: on develop but slots (TODO/2026-12-01-dns-server.md).
+3. DNSSEC: on develop but revocation and clock bounds, and the KSK roll
+   on demand, which comes with the API (TODO/2026-12-01-dnssec.md).
+4. Registrar plugins: waiting for Dagda's lease-bound secret (Decision 19).
+5. The optional features: on develop, complete
+   (TODO/2026-12-01-optional-features.md).
+6. The API and dashboard: in progress on feature/api
+   (TODO/2026-12-01-api.md).
+
+## What is left for 0.5.0, in order
+
+1. Step 6: the authentication plugin (above); then the dashboard; then the
+   routes that step 4 and the KSK roll need (upstreams, registrars,
+   plugins, a roll on demand). Squash feature/api onto develop when the
+   owner says.
+2. Dannan 0.13.0 (tagged, pinned in 191ce33): named_slots for slots
+   (step 2), true_time bounds for signing and watch_revocations for a lost
+   node (step 3), plugin_config onto Settings::document()/node() (so
+   "source" and "registry" stop warning as unknown keys, and Manannan's
+   own reader goes), external_ip per family.
+3. Dagda 0.5.1 when Dagda says it is tagged and its debs are up:
+   MANANNAN_DAGDA_REF 0.5.1, debian/control libdagda-dev (= 0.5.1),
+   libdannan-dev (>= 0.13.0), (<< 0.14~). libdagda0.5.1 is its own SONAME.
+4. Step 4, the registrar plugins, once Dagda's lease-bound secret lands.
+5. The release (a minor: the full matrix once), then the three nodes into
+   one cluster (Decision 25), on the owner's go.
 
 ## Principles
 
@@ -208,84 +221,51 @@ secret (Decision 19), which comes after Dagda 0.5.0 in its plan.
     people's zones (the root signs with RSA, so no alternative), in that one
     validator only, documented there; Manannan never makes, serves or
     accepts RSA in its own zones (Decision 20 stands).
+32. 2026-12-02: the admin listener is off until admin.listen names
+    addresses, each internal unless admin.public is true. Always HTTPS:
+    the operator's admin.certificate and admin.key, or else a self-signed
+    ECDSA P-256 certificate the node makes in its state directory at first
+    start, its SHA-256 fingerprint logged for pinning.
+33. 2026-12-02: dashboard sessions live in the store (a register space,
+    holding only a hash of each token), so a session works on any node and
+    survives restarts.
+34. 2026-12-02: the break-glass administrator's password hash (Argon2id,
+    Dannan's helper) lives in the store, one password for every node, set
+    by a `manannan` command.
+
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
+2. Pushes: develop (8c3f9cb) and, when squashed, feature/api.
 
-## What the siblings answered (2026-11-23)
+## The siblings, as they stand
 
-- Dannan (2026-12-01): for 0.13.0, on its develop: placement::named_slots
-  (ns1 to ns4, keep `previous` in a register, recompute on Nodes::watch),
-  context.time().true_time() for RRSIG windows (nothing while the clock is
-  out of bounds), external_ip per family (ExternalIpLookup takes timeout and
-  family), identity().watch_revocations. Taken at the 0.13.0 tag.
-- Dagda (2026-12-01): the lease-bound secret (Decision 19) is designed on
-  its develop as TODO/2026-12-01-lease-secret.md, with Manannan's answers:
-  any member may put, only the holder opens, Dagda rotates on a
-  custodian's revocation. Built after its caught-up signal.
-- Dannan (2026-12-01): 0.13.0's config reader gives Settings::document()
-  (config.yaml with secrets.yaml merged over it, as a YAML::Node),
-  Settings::node(dotted key) for a whole block, and Setting::Kind::node,
-  so "source" and "registry" can be declared and stop the unread-key
-  warnings. libdannan-dev will depend on libyaml-cpp-dev. Design note
-  TODO/2026-12-01-config-native.md on Dannan's develop. When it lands,
-  plugin_config moves onto it and Manannan's own reader goes.
+- Dannan 0.13.0 is tagged (main cfb3995, develop 3d75399; package
+  libdannan0.13; ABI kept across 0.13.x). Read "Adopting 0.13.0" in its
+  CHANGELOG before using a new part: decoding is lenient by default.
+  Settings::document() and Settings::node() and Setting::Kind::node take
+  plugin_config over. libdannan-dev depends on libyaml-cpp-dev.
+- Dagda 0.5.1: no date yet (feature/audit-bugs b4758ac gates it on Dannan
+  0.13.0). Its API is 0.5.0's plus contract 4's two owner reads. The tag
+  is its maintainer's call; the debs follow on the owner's timing. Dagda
+  says when both are done.
+- Dagda's lease-bound secret (Decision 19): designed on its develop as
+  TODO/2026-12-01-lease-secret.md with Manannan's answers (any member may
+  put, only the holder opens, Dagda rotates on a custodian's revocation;
+  AES-GCM, X25519 wrap to the holder, Shamir k-of-n custodians). Built
+  after Dagda's caught-up signal.
+- Lugh 0.6.0: app roles are in the ID token and userinfo, not in access
+  tokens, so roles map at sign-in, and an API call with only an access
+  token reads the user's groups. lugh_client 0.6.0 builds on Dannan
+  0.11.x (check it against 0.13.0 before taking it). No group-change push:
+  a role change lands at the next sign-in or groups read.
+- FROST is Manannan's (libsodium's group operations, Decision 29); it
+  moves to Dannan only if a second project needs it.
+- Rule from the coordinator (2026-12-01): sanitizers and fuzz only once
+  per release, rerun only to fix what that run found or to hunt a bug; no
+  test repeated more than ten times, so flakes are made deterministic by
+  reading the code.
 
-- Coordinator (2026-11-24): Dagda 0.5.0 is the group's top priority.
-  Dannan 0.13.0 builds the register layer first, then the HTTP core;
-  everything Manannan asked of it still lands in 0.13.0. Pin Dannan 0.12.1 (now 0.12.3, below).
-- Dannan (2026-11-30): 0.12.3 drops RSA (the owner's rule), same ABI as
-  0.12.2; it is the pin for step 1. Its TLS refuses RSA at both ends, chain
-  included. Helpers: identity::free_of_rsa(X509*), refuse_rsa(SSL_CTX*),
-  verify_without_rsa (a verify callback); 0.13.0 adds ClientTls::allow_rsa
-  for one connection to an outside system that forces RSA (the registry
-  API). On the stack, the trace source's own chain check gives way to
-  these (no duplication).
-- Dannan: reachability (NodeRecord path_class, Nodes::watch), agreement
-  (Context::agreement) and adverts and health (NodeRecord::adverts,
-  watch_advert, status::health_of from 0.12.0) exist. 0.12.0 is tagged
-  (2026-11-24) with the password credential; 0.13.0 (about 12-05) the HTTP
-  server core, the DNS client, named-slot placement (a pure function,
-  recomputed on Nodes::watch), a true-time interval for signing, a watch
-  on revocations, and the external address per family. JSON exists. Each
-  new shape comes to Manannan before code. FROST is built in Manannan:
-  it moves to Dannan only if a second project needs it.
-- Dagda: register maps (D6, context.registers()) are on its develop; leases
-  in head spaces with the epoch fence (D5) come with Dagda 0.5.0, in days.
-  The registrar's write is a register commit carrying the lease epoch. A
-  merge Manannan supplies exists today (heads().open with its own codec and
-  merge); watch exists (heads().watch, registers().changed). A node-sealed
-  space covers per-node credentials now. Not covered before Dagda 0.5.0: a
-  registrar credential only the lease holder can open (key wrapping to the
-  holder on takeover); it goes into Dagda's plan after 0.5.0 with Manannan
-  waiting, and its shape comes to Manannan first. Until then the spec's
-  section 7.3 registrar credential has no home; registrar plugins (step 4)
-  and the release wait on it (Decision 19).
-- Lugh: everything is at 0.6.0, and Manannan is in its dependants. App
-  roles are in the ID token and userinfo, not in access tokens: map roles
-  at sign-in, and for an API call with only an access token read the
-  user's groups. lugh_client 0.6.0 builds on Dannan 0.11.x. No group-change
-  push yet: a role change lands at the next sign-in or groups read.
-
-## The work, in order
-
-1. Done: 0.4.1 (Decision 21), released and running on all three nodes;
-   0.4.2 (the trace source's default endpoint by address, the owner's yes
-   of 2026-11-30) released and running on all three.
-2. Done: the DNS wire format, the query engine and zone files
-   (TODO/COMPLETED.md). Once the stack is there: listeners, rate
-   limiting, DNS cookies (RFC 7873).
-3. 0.5.0, in the order of the spec's section 13: on the stack (in
-   progress; its branches and open questions in
-   TODO/2026-11-30-on-the-stack.md); the DNS server; DNSSEC;
-   registrar plugins; the operator's optional features; the API and
-   dashboard. Each is a feature branch squashed onto develop, keeping R1 to
-   R7 working. The release cannot ship before Dannan 0.13.0 (the HTTP
-   server core, the DNS client, named slots, true time, the revocation
-   watch, addresses per family), Dagda 0.5.0 (register maps and leases),
-   and Dagda's lease-bound secret (shape confirmed by the owner 2026-11-30:
-   AES-GCM, X25519 wrap to the holder, Shamir k-of-n custodians; in Dagda's
-   plan after its 0.5.0).
-
-TODO/2026-11-23-alignment.md is the record of the 0.4.0 alignment, all done.
+TODO/2026-11-23-alignment.md is the record of the 0.4.0 alignment, all
+done. TODO/COMPLETED.md is the record of everything landed.

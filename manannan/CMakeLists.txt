@@ -15,13 +15,14 @@ target_link_libraries(manannan_api INTERFACE yaml-cpp::yaml-cpp)
 
 # Everything but main(), so the tests drive the same code the daemon runs.
 add_library(manannan_core STATIC
+  daemon/admin_certificate.cpp
+  daemon/admin_log.cpp
   daemon/clock.cpp
   daemon/config.cpp
   daemon/dns_server.cpp
   daemon/duration.cpp
   daemon/forwarder.cpp
   daemon/migrate.cpp
-  daemon/node.cpp
   daemon/plugin_loader.cpp
   daemon/rollover.cpp
   daemon/service.cpp
@@ -37,7 +38,8 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
                                                  MANANNAN_DEFAULT_SECRETS="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/secrets.yaml"
                                                  MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
 # The daemon is a Dannan node with Dagda's store beside it (dagda::dagda brings dannan::dannan).
-# OpenSSL for the digest that keys each upstream record in the store.
+# OpenSSL for the digest that keys each upstream record in the store, and the admin listener's
+# self-signed certificate.
 find_package(OpenSSL REQUIRED)
 target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda ${CMAKE_DL_LIBS} PRIVATE OpenSSL::Crypto manannan_warnings)
 
@@ -66,5 +68,25 @@ add_library(manannan_frost STATIC frost/frost.cpp)
 target_include_directories(manannan_frost PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(manannan_frost PUBLIC PkgConfig::SODIUM PRIVATE manannan_warnings)
 
+# The admin API's resources, roles and routes, as pure functions over a backend (spec 11.2),
+# mounted on Dannan's HTTP server.
+add_library(manannan_admin STATIC
+  admin/model.cpp
+  admin/mount.cpp
+  admin/reader.cpp
+  admin/roles.cpp
+  admin/routes.cpp
+  admin/sessions.cpp
+  admin/store_backend.cpp)
+target_include_directories(manannan_admin PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(manannan_admin PUBLIC manannan_core PRIVATE manannan_warnings)
+
+# The node: everything above composed and run (the admin API's library depends on the core, so
+# the node that serves it is a library of its own).
+add_library(manannan_node STATIC daemon/node.cpp)
+target_compile_definitions(manannan_node PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/config.yaml"
+                                                 MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
+target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core PRIVATE manannan_warnings)
+
 add_executable(manannan daemon/main.cpp)
-target_link_libraries(manannan PRIVATE manannan_core manannan_warnings)
+target_link_libraries(manannan PRIVATE manannan_node manannan_warnings)

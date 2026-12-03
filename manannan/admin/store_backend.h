@@ -1,0 +1,101 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The daemon's backend for the admin API: zones and record sets in the store
+// (daemon::Zones), and each change batch's record written in the batch's own
+// commit, so a batch and its record are applied whole or not at all.
+//
+// A batch's record holds its comment, who and when, what each change named,
+// and what it wrote: each record set put, with a digest of its stored value,
+// and each removed. Its status (spec 11.1):
+// - SUPERSEDED once a set it wrote holds something else, or a set it removed
+//   is back: a later change, or one that won a merge over it;
+// - INSYNC once every live node serving the zones has acknowledged it, each
+//   from the snapshot it serves (daemon::Zones::acknowledge);
+// - PENDING until then, with the live serving nodes that lack it listed as
+//   behind. A node that is down holds nothing at PENDING.
+//
+// The change log is the admin space's (daemon::AdminLog), each entry as
+// JSON. The nodes, the status and the threshold key come from the node.
+#pragma once
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "manannan/admin/routes.h"
+#include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/threshold.h"
+
+namespace manannan::admin {
+
+// A zone's DNSSEC from what the stores hold: its settings, every node's
+// published zone-signing keys ("dnskey/<node>": comma-separated hex DNSKEY
+// RDATA, as daemon::Zones keeps them), and the threshold key with the
+// zone's signed DNSKEY set where there are any. A published key that is not
+// an Ed25519 DNSKEY is left out, as the zone's build leaves it out.
+DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
+                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set);
+
+// A change log entry as stored, and read back; read_audit_entry throws
+// std::runtime_error for a value that is not one.
+std::string encode_audit_entry(const AuditEntry& entry);
+AuditEntry read_audit_entry(const std::string& id, const std::string& value);
+
+// What the node gives the backend beyond the stores.
+struct NodeSources {
+  // The nodes the roster knows, with their addresses; a node serves when its
+  // roster record carries daemon::serves_advert.
+  std::function<std::vector<NodeInfo>()> nodes;
+  // The answering node, its version and the last build's repairs; the
+  // backend fills in the nodes and the number of zones.
+  std::function<ClusterStatus()> status;
+  // The threshold key, and a zone's signed DNSKEY set; none where there is none.
+  std::function<std::optional<daemon::ThresholdKey>()> key;
+  std::function<std::optional<daemon::SignedKeySet>(const std::string& origin)> signed_set;
+  // Told what the backend could not do and need not fail for: a change log
+  // entry not written, one not read.
+  std::function<void(const std::string& line)> warn;
+};
+
+// A batch's record, as stored, and read back. read_batch_record throws
+// std::runtime_error for a value that is not one.
+struct BatchWrite {
+  daemon::SetKey key;
+  std::string digest;  // of the stored value, 32 lowercase hex digits; "" for a removal
+};
+std::string encode_batch_record(const Batch& batch, const Resolved& resolved);
+Batch read_batch_record(const std::string& origin, const std::string& id, const std::string& value, std::vector<BatchWrite>* writes);
+
+// The longest record a batch may have: within the store's bound on a value.
+constexpr std::size_t most_batch_record = 60000;
+
+class StoreBackend : public Backend {
+ public:
+  StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, NodeSources sources);
+
+  std::vector<std::string> origins() override;
+  std::optional<daemon::ZoneState> zone(const std::string& origin) override;
+  void put_zone(const std::string& origin, const daemon::ZoneSettings& zone) override;
+  void remove_zone(const std::string& origin) override;
+  // Refuses a batch whose record would pass most_batch_record (400 "too_large").
+  void submit(const Batch& batch, const Resolved& resolved) override;
+  std::optional<Batch> batch(const std::string& origin, const std::string& id) override;
+  std::string new_id() override;
+  std::vector<NodeInfo> nodes() override;
+  ClusterStatus status() override;
+  std::optional<DnssecState> dnssec(const std::string& origin) override;
+  void record(const AuditEntry& entry) noexcept override;
+  // An entry that cannot be read is left out and told to `warn`.
+  std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) override;
+
+ private:
+  daemon::Zones& _zones;
+  daemon::AdminLog& _log;
+  NodeSources _sources;
+};
+
+}  // namespace manannan::admin
