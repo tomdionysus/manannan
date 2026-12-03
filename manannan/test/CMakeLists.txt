@@ -24,6 +24,11 @@ function(manannan_test_plugin target directory)
 endfunction()
 
 add_executable(manannan_tests
+  admin_mount_test.cpp
+  admin_store_test.cpp
+  admin_sessions_test.cpp
+  admin_test.cpp
+  daemon_admin_certificate_test.cpp
   daemon_config_test.cpp
   daemon_dns_server_test.cpp
   daemon_duration_test.cpp
@@ -60,7 +65,7 @@ add_executable(manannan_tests
   plugins_secret_test.cpp
   plugins_sigv4_test.cpp)
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(manannan_tests PRIVATE manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
+target_link_libraries(manannan_tests PRIVATE manannan_admin manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace OpenSSL::SSL CURL::libcurl manannan_warnings
                                              dagda::test_fixtures GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
@@ -69,6 +74,7 @@ target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_ROUTE53_DIR="$<TARGET_FILE_DIR:manannan_registry_aws_route53>"
   MANANNAN_TEST_TRACE_DIR="$<TARGET_FILE_DIR:manannan_source_cloudflare_trace>"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"
+  MANANNAN_TEST_OPENAPI="${PROJECT_SOURCE_DIR}/manannan/admin/openapi.json"
   # Where Dagda's in-process cluster keeps its nodes' state.
   DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")
 add_dependencies(manannan_tests manannan manannan_source_amazon_check_ip manannan_registry_aws_route53 manannan_source_cloudflare_trace)

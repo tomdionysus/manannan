@@ -175,6 +175,30 @@ answered plainly. The validator checks RSA signatures, since the root and
 most zones sign with RSA; it never makes, serves or accepts an RSA key of
 its own. Forwarded answers are passed on as the forwarder gave them.
 
+### `admin`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Addresses to serve the admin API on, over HTTPS: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
+| `public` | false | Whether `listen` may name public addresses (or `0.0.0.0`); without it, only loopback, private, link-local or unique local ones |
+| `certificate` | none | The HTTPS certificate chain, PEM, leaf first; with `key` |
+| `key` | none | Its private key, PEM |
+| `local` | true | Whether the local administrator may sign in |
+
+With no `listen` there is no admin API, and it needs the store (key
+custody), as the zones do. The local administrator is one username and
+password for the whole cluster, kept in the store as an Argon2id hash and
+set with `manannan admin-password` (see [running.md](running.md)); turn
+`local` off on nodes where it should not be used. It is private by default: open it to the
+internet only on purpose, and prefer a VPN or an SSH tunnel.
+
+Without `certificate` and `key` the node makes its own: an ECDSA P-256 key
+and a self-signed certificate for the host's name, `localhost` and the
+addresses listened on, kept in the state directory's `admin` directory and
+made again within thirty days of its end. Its SHA-256 fingerprint is logged
+at each start, so a browser's warning can be checked against it. An RSA
+certificate is refused.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

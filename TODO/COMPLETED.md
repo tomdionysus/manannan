@@ -3,6 +3,47 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Step 6 of 0.5.0, the admin API so far, 2026-12-02 (feature/api 40f0ea3 to 54868b6)
+
+- 40f0ea3, groundwork without a server: manannan/admin (reader, roles,
+  model, routes: nine zone routes), Zones::origins, zone and apply_batch
+  with batch_repairs, admin_body_fuzz. 322 of 322 on build-1.
+- 7b69ca2, StoreBackend over the store: batch records beside the changes,
+  acknowledgements by serving nodes, PENDING, INSYNC, SUPERSEDED. 325 of
+  325 on build-2. 191ce33 moved the Dannan pin to 0.13.0.
+- d0b3399, admin/mount on Dannan's HTTP server. 328 of 328 on build-2.
+- 53f43f9, the dnssec, nodes, status and audit routes (AdminLog, register
+  space manannan/admin, NodeSources); fb3be34, openapi.json with its
+  route-table test. 332 of 332 on build-2.
+- 181cd6d, the node serves the API over HTTPS (Decision 32). 334 of 334 on
+  build-1.
+- 754980f, sessions in the store and the local administrator (Decisions 33
+  and 34). 338 of 338 on build-2.
+- 54868b6: a walkthrough with curl on a loopback node found that a node
+  with both dns.listen and admin.listen stopped at start (the zones space
+  opened twice); the API now shares the DNS server's Zones, and the daemon
+  test runs both. 338 of 338 on build-2. The walkthrough then passed end to
+  end: sign-in, CSRF refusal, zone create, a change batch PENDING then
+  INSYNC, record sets, DNSSEC keys and DS, nodes, status, the change log,
+  sign-out.
+
+## The siblings' earlier answers, 2026-11-23 to 2026-11-30 (superseded in ACTIVE.md)
+
+- Coordinator (2026-11-24): Dagda 0.5.0 was the group's top priority;
+  Dannan 0.13.0 built the register layer first, then the HTTP core.
+- Dannan 0.12.3 (2026-11-30) dropped RSA and was the pin for step 1:
+  identity::free_of_rsa, refuse_rsa, verify_without_rsa; 0.13.0 added
+  ClientTls::allow_rsa for one outside system that forces RSA.
+- Dannan 0.12.0 (2026-11-24): reachability (path_class, Nodes::watch),
+  Context::agreement, adverts and health, the password credential.
+- Dagda before 0.5.0: register maps (D6), leases with the epoch fence
+  (D5), heads().open with a supplied merge, heads().watch and
+  registers().changed, node-sealed spaces; the registrar credential had no
+  home until the lease-bound secret (Decision 19).
+- Dannan (2026-12-01): the 0.13.0 asks (named_slots, true_time,
+  external_ip per family, watch_revocations) and the native config reader,
+  all taken at the tag.
+
 ## Step 1 of 0.5.0, branch 1: plugin ABI 3, 2026-12-01 (develop 11dded0)
 
 - ABI 3: AAAA (a source's IPv6 address; a registry's families, get and
