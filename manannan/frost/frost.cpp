@@ -89,7 +89,7 @@ std::vector<std::uint32_t> ids_of(std::span<const Commitment> commitments) {
   std::vector<std::uint32_t> ids;
   for (const auto& c : commitments) ids.push_back(c.id);
   return ids;
-}
+}  // LCOV_EXCL_LINE
 
 // RFC 9591 4.3.
 std::vector<std::uint8_t> encode_commitments(std::span<const Commitment> commitments) {
@@ -101,7 +101,7 @@ std::vector<std::uint8_t> encode_commitments(std::span<const Commitment> commitm
     out.insert(out.end(), c.binding.begin(), c.binding.end());
   }
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // RFC 9591 4.5: the group commitment R, and each signer's binding factor.
 struct Binding {
@@ -120,7 +120,7 @@ Binding bind(const Element& group_key, const std::vector<Commitment>& commitment
     first = false;
   }
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // RFC 9591 4.6.
 Scalar challenge(const Element& group_commitment, const Element& group_key, std::span<const std::uint8_t> message) {

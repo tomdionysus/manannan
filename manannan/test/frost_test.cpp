@@ -98,6 +98,15 @@ TEST(Frost, MatchesRfc9591AppendixE1) {
   EXPECT_THROW(aggregate(commitments, message, group_key, {{1, s1}, {2, s3}}), std::invalid_argument);
   const std::vector<Commitment> twice{p1.commitment, p1.commitment};
   EXPECT_THROW(sign(1, shares.at(1), p1.nonces, message, twice, group_key), std::invalid_argument);
+  // A signer's commitment twice is refused by the share check too, not thrown.
+  EXPECT_FALSE(verify_share(1, base_times(shares.at(1)), s1, message, twice, group_key));
+}
+
+TEST(Frost, H2IsSha512ReducedWithoutAContextRfc9591Section6_1) {
+  // SHA-512("test") as a little-endian integer, reduced mod L.
+  EXPECT_EQ(hex(h2(message)), "359783a3ffa16cbe2daa08468982a0db01c93737965a00d03724d5def8ca7f08");
+  // H1 carries the context string and "rho"; H2 does not.
+  EXPECT_EQ(hex(h1(message)), "edc944fb8d293913ac9d23c891da2eae46e4488bf27b267517474c692552240d");
 }
 
 TEST(Frost, InterpolatesOverTheSignersChosen) {

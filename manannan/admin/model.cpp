@@ -20,7 +20,7 @@ json::array strings_json(const std::vector<std::string>& strings) {
   json::array out;
   for (const auto& s : strings) out.emplace_back(s);
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 // A name as the store keys it, or a 400.
 std::string stored_name(const std::string& text, const char* what) {
@@ -119,7 +119,7 @@ json::object record_set_json(const daemon::RecordSet& set) {
                                   {"priority", set.service->priority},
                                   {"weight", set.service->weight}};
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 daemon::RecordSet read_record_set(const json::value& value) {
   Reader reader(value, "the record set");
@@ -259,7 +259,7 @@ json::object node_json(const NodeInfo& node) {
   if (!node.ipv6.empty()) out["ipv6"] = node.ipv6;
   if (node.observed_ns != 0) out["observed_ns"] = node.observed_ns;
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 json::object status_json(const ClusterStatus& status) {
   std::size_t active = 0;
@@ -292,7 +292,7 @@ json::object audit_json(const AuditEntry& entry) {
   json::object out{{"id", entry.id}, {"at_ns", entry.at_ns}, {"who", entry.who}, {"action", entry.action}, {"target", entry.target}};
   if (!entry.detail.empty()) out["detail"] = entry.detail;
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::string etag(std::uint64_t stamp) {
   char text[19];

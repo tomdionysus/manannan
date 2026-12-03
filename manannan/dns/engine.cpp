@@ -80,7 +80,7 @@ std::vector<Name> path_below(const Name& origin, const Name& name) {
   for (std::optional<Name> at = name; at && !(*at == origin); at = at->parent()) path.push_back(*at);
   std::reverse(path.begin(), path.end());
   return path;
-}
+}  // LCOV_EXCL_LINE
 
 // The node holding authoritative data at exactly `name`: none if the name is
 // missing, or at or below a zone cut.

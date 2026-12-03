@@ -144,4 +144,69 @@ TEST(DnsValidator, VerifiesEd25519AndKnowsItsAlgorithms) {
   EXPECT_FALSE(verify_signature(dnskey_rdata(256, 3, std::vector<std::uint8_t>(20, 1)), std::vector<std::uint8_t>{1}, std::vector<std::uint8_t>{1}));
 }
 
+TEST(DnsValidator, ReadsAnRsaExponentLengthInThreeOctetsRfc3110Section2) {
+  // RFC 5702 6.2's key, its exponent length written as zero then two octets.
+  const auto one_octet = base64(
+      "AwEAAdHoNTOW+et86KuJOWRDp1pndvwb6Y83nSVXXyLA3DLroROUkN6X0O6pnWnjJQujX/AyhqFDxj13tOnD9u/1kTg7cV6rklMrZDtJCQ5PCl/D7QNPsgVsMu1J2Q8gpMpztNFLp"
+      "PBz1bWXjDtaR7ZQBlZ3PFY12ZTSncorffcGmhOL");
+  ASSERT_EQ(one_octet.front(), 3);
+  std::vector<std::uint8_t> three_octets{0, 0, 3};
+  three_octets.insert(three_octets.end(), one_octet.begin() + 1, one_octet.end());
+  const auto key = dnskey_rdata(256, 10, three_octets);
+  const auto sig = rrsig_record("www.example.net", rr_type::a, 10, 1893456000, 946684800, 3740, "example.net",
+                                "tsb4wnjRUDnB1BUi+t6TMTXThjVnG+eCkWqjvvjhzQL1d0YRoOe0CbxrVDYd0xDtsuJRaeUw1ep94PzEWzr0iGYgZBWm/zpq+9fOuagYJRfDqfReKBzMweOL"
+                                "DiNa8iP5g9vMhpuv6OPlvpXwm9Sa9ZXIbNl1MBGk0fthPgxdDLw=");
+  const auto rrsig = parse_rrsig(sig.rdata);
+  ASSERT_TRUE(rrsig.has_value());
+  const auto data = signed_data(*rrsig, www.front().name, rr_class::in, {www.front().rdata});
+  // The same public key, so the same signature verifies.
+  EXPECT_TRUE(verify_signature(key, data, rrsig->signature));
+  auto altered = data;
+  altered.back() ^= 1;
+  EXPECT_FALSE(verify_signature(key, altered, rrsig->signature));
+  // Zero, then fewer than two octets of length: no key.
+  EXPECT_FALSE(verify_signature(dnskey_rdata(256, 10, std::vector<std::uint8_t>{0, 1}), data, rrsig->signature));
+}
+
+TEST(DnsValidator, VerifiesEd448Rfc8080) {
+  EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED448, nullptr);
+  ASSERT_NE(ctx, nullptr);
+  EVP_PKEY* pkey = nullptr;
+  ASSERT_EQ(EVP_PKEY_keygen_init(ctx), 1);
+  ASSERT_EQ(EVP_PKEY_keygen(ctx, &pkey), 1);
+  EVP_PKEY_CTX_free(ctx);
+  std::vector<std::uint8_t> public_key(57);
+  std::size_t public_length = public_key.size();
+  ASSERT_EQ(EVP_PKEY_get_raw_public_key(pkey, public_key.data(), &public_length), 1);
+  ASSERT_EQ(public_length, 57u);
+  const std::vector<std::uint8_t> data{'s', 'i', 'g', 'n', 'e', 'd'};
+  std::vector<std::uint8_t> signature(114);
+  std::size_t signature_length = signature.size();
+  EVP_MD_CTX* md = EVP_MD_CTX_new();
+  ASSERT_EQ(EVP_DigestSignInit(md, nullptr, nullptr, nullptr, pkey), 1);
+  ASSERT_EQ(EVP_DigestSign(md, signature.data(), &signature_length, data.data(), data.size()), 1);
+  EVP_MD_CTX_free(md);
+  EVP_PKEY_free(pkey);
+  signature.resize(signature_length);
+
+  const auto key = dnskey_rdata(257, 16, public_key);
+  EXPECT_TRUE(verify_signature(key, data, signature));
+  auto altered = signature;
+  altered.front() ^= 1;
+  EXPECT_FALSE(verify_signature(key, data, altered));
+  // An Ed448 key is 57 octets (RFC 8080 3).
+  EXPECT_FALSE(verify_signature(dnskey_rdata(257, 16, std::vector<std::uint8_t>(public_key.begin(), public_key.end() - 1)), data, signature));
+}
+
+TEST(DnsValidator, RefusesADsDigestTypeNotSupported) {
+  const auto p256 = dnskey(257, 13, "GojIhhXUN/u4v54ZQqGSnyhWJwaubCvTmeexv7bR6edbkrSqQpF64cYbcB7wNcP+e+MAnLr+Wi9xMWyQLc8NAA==");
+  std::vector<std::uint8_t> ds{0xd9, 0x60, 13, 2};
+  const auto digest = unhex("b4c8c1fe2e7477127b27115656ad6256f424625bf5c1e2770ce6d6e37df61d17");
+  ds.insert(ds.end(), digest.begin(), digest.end());
+  ASSERT_TRUE(ds_matches(dns_name("example.net"), p256, ds));
+  // The same octets under SHA-1 (digest type 1), which is not taken.
+  ds[3] = 1;
+  EXPECT_FALSE(ds_matches(dns_name("example.net"), p256, ds));
+}
+
 }  // namespace

@@ -61,7 +61,7 @@ std::vector<std::pair<std::size_t, std::size_t>> labels_of(const Name& name) {
   const std::vector<std::uint8_t>& wire = name.wire();
   for (std::size_t pos = 0; wire[pos] != 0; pos += 1 + wire[pos]) labels.emplace_back(pos + 1, wire[pos]);
   return labels;
-}
+}  // LCOV_EXCL_LINE
 
 std::string owner_key(const Name& name) {
   const Name lowered = name.lowered();
@@ -79,7 +79,7 @@ std::vector<std::uint8_t> canonical_rdata(std::uint16_t type, std::span<const st
   if (!rdata_well_formed(type, rdata)) return out;
   for (const std::size_t at : rdata_name_offsets(type, rdata)) lower_name_at(out, at);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 bool canonical_less(const Name& a, const Name& b) {
   const auto la = labels_of(a);
@@ -115,7 +115,7 @@ std::vector<std::uint8_t> dnskey_rdata(std::uint16_t flags, std::uint8_t algorit
   out.push_back(algorithm);
   out.insert(out.end(), public_key.begin(), public_key.end());
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8_t> dnskey) {
   if (dnskey.size() < 4) throw std::invalid_argument("DNSKEY RDATA too short");
@@ -225,7 +225,7 @@ std::vector<std::uint8_t> rrsig_rdata(const Rrsig& rrsig) {
   out.insert(out.end(), rrsig.signer.wire().begin(), rrsig.signer.wire().end());
   out.insert(out.end(), rrsig.signature.begin(), rrsig.signature.end());
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 std::uint8_t rrsig_labels(const Name& owner) {
   const std::size_t count = owner.label_count();
@@ -293,7 +293,7 @@ std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types) {
     out.insert(out.end(), bits.begin(), bits.begin() + static_cast<std::ptrdiff_t>(length));
   }
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations) {
   std::vector<std::uint8_t> data = name.lowered().wire();
@@ -322,7 +322,7 @@ std::string base32hex(std::span<const std::uint8_t> data) {
   }
   if (bits > 0) out += alphabet[(buffer << (5 - bits)) & 0x1f];
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // Zone signing.
 
@@ -415,7 +415,7 @@ std::vector<Record> sign_zone(const Name& origin, const std::vector<Record>& rec
     for (const auto& [type, rrset] : found->second.rrsets) types.push_back(type);
     if (signs_at(name)) types.push_back(rr_type::rrsig);
     return types;
-  };
+  };  // LCOV_EXCL_LINE
 
   if (signing.denial == Denial::nsec) {
     // RFC 4035 2.3: each authoritative name points to the next in canonical order, the last to the apex.

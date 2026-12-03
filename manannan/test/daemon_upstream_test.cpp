@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
+#include <chrono>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -278,6 +279,37 @@ TEST(Upstream, SaysWhatItCannotDo) {
   EXPECT_THROW(upstream.imported(node_a), std::runtime_error);
   EXPECT_THROW(upstream.import(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.watch(io.get_executor(), [] {}), std::runtime_error);
+}
+
+// More nodes than fit a page, and one whose addresses cannot be read, which
+// gives none.
+TEST(Upstream, ReadsEveryNodesAddressesPastOneThatCannotBeRead) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Upstream upstream(a.api());
+  upstream.open();
+
+  // Upstream holds the space open on this node: the writes go to it by its id.
+  const auto space = a.api().heads().id_of(Upstream::nodes_space);
+  const auto commit = [&](const std::map<std::string, std::string>& values) {
+    std::vector<dagda::heads::RegisterOp> ops;
+    for (const auto& [key, value] : values) ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+    const auto written = a.api().registers().commit(space, std::move(ops), std::chrono::seconds(10));
+    ASSERT_TRUE(written.mutation.finished) << written.mutation.why;
+  };
+  for (int batch = 0; batch < 3; ++batch) {
+    std::map<std::string, std::string> nodes;
+    for (int i = 0; i < 100; ++i) nodes["n" + std::to_string(1000 + batch * 100 + i)] = encode_addresses({"192.0.2.1", "", 1});
+    commit(nodes);
+  }
+  commit({{"bad", "[unclosed"}});
+
+  const auto all = upstream.all_addresses();
+  EXPECT_EQ(all.size(), 300u);
+  EXPECT_EQ(all.count("bad"), 0u);
+  EXPECT_EQ(all.at("n1299").ipv4, "192.0.2.1");
 }
 
 }  // namespace

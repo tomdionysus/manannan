@@ -28,7 +28,7 @@ std::string to_hex(std::span<const std::uint8_t> octets) {
   std::string out;
   for (const auto o : octets) out += std::string{digits[o >> 4], digits[o & 0x0f]};
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::vector<std::uint8_t> from_hex(const std::string& hex) {
   const auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
@@ -63,7 +63,7 @@ std::vector<std::uint8_t> seal(std::span<const std::uint8_t> message, const std:
   std::vector<std::uint8_t> out(message.size() + crypto_box_SEALBYTES);
   if (crypto_box_seal(out.data(), message.data(), message.size(), to.data()) != 0) throw std::runtime_error("cannot seal");  // LCOV_EXCL_LINE
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only when sealing fails, which it cannot
 
 std::optional<frost::Scalar> unseal(std::span<const std::uint8_t> sealed, const BoxKeys& keys) {
   if (sealed.size() != 32 + crypto_box_SEALBYTES) return std::nullopt;

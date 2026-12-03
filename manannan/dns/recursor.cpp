@@ -61,7 +61,7 @@ std::vector<Record> matching(const std::vector<Record>& records, const Name& nam
   for (const auto& r : records)
     if (r.name.lowered() == name.lowered() && r.type == type && r.klass == rr_class::in && r.name.is_subdomain_of(zone)) out.push_back(r);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 ServerAddress address_of(const Record& r) { return ServerAddress(r.rdata.begin(), r.rdata.end()); }
 
@@ -72,7 +72,7 @@ std::vector<Record> sigs_for(const std::vector<Record>& records, const Name& nam
     if (r.type == rr_type::rrsig && r.name.lowered() == name.lowered() && r.rdata.size() >= 2 && (std::uint16_t{r.rdata[0]} << 8 | r.rdata[1]) == type)
       out.push_back(r);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // A denial's proof from an authority section: its NSEC and NSEC3 records and
 // every RRSIG beside them, within the zone.
@@ -81,7 +81,7 @@ std::vector<Record> denial_of(const std::vector<Record>& authority, const Name& 
   for (const auto& r : authority)
     if ((r.type == rr_type::nsec || r.type == rr_type::nsec3 || r.type == rr_type::rrsig) && r.name.is_subdomain_of(zone)) out.push_back(r);
   return out;
-}
+}  // LCOV_EXCL_LINE
 
 // Whether an NSEC or NSEC3 type bitmap (RFC 4034 4.1.2) holds `type`.
 bool bitmap_has(std::span<const std::uint8_t> bitmap, std::uint16_t type) {

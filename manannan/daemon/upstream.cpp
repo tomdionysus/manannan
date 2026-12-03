@@ -136,7 +136,7 @@ std::vector<std::string> secret_keys(const PluginDescriptor& descriptor) {
   for (std::size_t index = 0; index < descriptor.setting_count; ++index)
     if (descriptor.settings[index].kind == SettingKind::secret) keys.emplace_back(descriptor.settings[index].key);
   return keys;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 YAML::Node without_secrets(const YAML::Node& block, const std::vector<std::string>& secrets) {
   auto stripped = YAML::Clone(block);
@@ -164,7 +164,7 @@ YAML::Node without_secrets(const YAML::Node& block, const std::vector<std::strin
     for (auto record : stripped["records"])
       if (record.IsMap()) strip(record);
   return stripped;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc; nothing here throws on a map
 
 Target found_target(const std::string& plugin, const YAML::Node& block, const std::vector<std::string>& secrets, const std::string& node) {
   Target target{plugin, YAML::Node(YAML::NodeType::Map), {}, secrets};
@@ -323,7 +323,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
     auto held = registers.get(_upstream, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read the upstream targets: " + held.why);
     return held;
-  };
+  };  // LCOV_EXCL_LINE: imported() fails first on a space that cannot be read
   for (int attempt = 0; attempt < import_attempts; ++attempt) {
     if (imported(node)) return {};
     std::vector<dagda::heads::RegisterOp> ops;

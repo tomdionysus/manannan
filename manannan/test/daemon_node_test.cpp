@@ -444,8 +444,16 @@ const std::string serving_config = "manannan:\n  cadence: 1h\n  source: test_sou
                                    (test_plugin_dir / "good").string() +
                                    "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n";
 
+// The RCODE of the answer to `query` (ID 0x1234) over UDP, or -1 for none.
+int ask_udp(int port, const std::vector<std::uint8_t>& query);
+
 // The RCODE of the answer to a query for www.example.com over UDP, or -1 for none.
 int ask_udp(int port) {
+  // ID 0x1234, no flags, one question: www.example.com A IN.
+  return ask_udp(port, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'w', 'w', 'w', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1});
+}
+
+int ask_udp(int port, const std::vector<std::uint8_t>& query) {
   const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) return -1;
   timeval timeout{1, 0};
@@ -454,9 +462,6 @@ int ask_udp(int port) {
   to.sin_family = AF_INET;
   to.sin_port = htons(static_cast<std::uint16_t>(port));
   to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  // ID 0x1234, no flags, one question: www.example.com A IN.
-  const std::vector<std::uint8_t> query{0x12, 0x34, 0,   0,   0,   1,   0,   0, 0,   0,   0,   0, 3, 'w', 'w', 'w', 7,
-                                        'e',  'x',  'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1,   0,   1};
   std::uint8_t reply[512];
   int rcode = -1;
   if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size())) {
@@ -506,6 +511,24 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-forwarders", "127.0.0.1:53"});
   EXPECT_EQ(status, 2) << output;
   EXPECT_TRUE(contains(output, "resolver.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "127.0.0.1:" + std::to_string(free_port()),
+                                         "--resolver-forwarders", "nowhere"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.forwarders")) << output;
+  // With forwarders, a query is forwarded (to a loopback port nothing answers on: SERVFAIL, or no answer in time).
+  const int forwarding_port = free_port();
+  int forwarded = -2;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--resolver-listen",
+                                         "127.0.0.1:" + std::to_string(forwarding_port), "--resolver-forwarders", "127.0.0.1:" + std::to_string(free_port())},
+                                        [&, asked = false](pid_t, const std::string& so_far) mutable {
+                                          if (!asked && contains(so_far, "resolving for internal clients over TCP")) {
+                                            asked = true;
+                                            forwarded = ask_udp(forwarding_port);
+                                          }
+                                        });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_NE(forwarded, -2) << output;
+  EXPECT_NE(forwarded, 0) << output;
   // Without forwarders, a resolver that recurses from the roots.
   const int resolver_port = free_port();
   std::tie(status, output) = run_daemon(
@@ -537,6 +560,7 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   ASSERT_EQ(status, 0) << output;
   const int port = free_port();
   int rcode = -1;
+  int update = -1;
   std::vector<std::string> run{
       "--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", "127.0.0.1:" + std::to_string(port)};
   run.insert(run.end(), custody.begin(), custody.end());
@@ -544,6 +568,8 @@ TEST(Daemon, ServesTheZonesInItsStore) {
     if (!asked && contains(so_far, "serving 0 zones")) {
       asked = true;
       rcode = ask_udp(port);
+      // An UPDATE (opcode 5) for example.com, a zone it does not serve, through the update queue.
+      update = ask_udp(port, {0x12, 0x34, 0x28, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1});
     }
   });
   EXPECT_EQ(status, 0) << output;
@@ -552,13 +578,14 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   EXPECT_TRUE(contains(output, "this node's zone-signing key is published, key tag ")) << output;
   // A cluster of one makes its threshold key-signing key alone: one of one.
   EXPECT_TRUE(contains(output, "key-signing key: ceremony 1 opened: 1 of 1, a new key")) << output;
-  // The store holds no zone yet: every query REFUSED.
+  // The store holds no zone yet: every query REFUSED, and an update answered NOTAUTH or REFUSED.
   EXPECT_EQ(rcode, 5) << output;
+  EXPECT_TRUE(update == 5 || update == 9) << update << "\n" << output;
 }
 
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
 // and body, or the failure.
-std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}) {
+std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {}) {
   namespace asio = boost::asio;
   try {
     asio::io_context io;
@@ -569,12 +596,15 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     stream.handshake(asio::ssl::stream_base::client);
     std::string request = method + " " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
     if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+    if (!cookie.empty()) request += "Cookie: " + cookie + "\r\n";
     request += "\r\n" + body;
     asio::write(stream, asio::buffer(request));
     boost::beast::flat_buffer buffer;
     boost::beast::http::response<boost::beast::http::string_body> answer;
     boost::beast::http::read(stream, buffer, answer);
-    return std::to_string(answer.result_int()) + " " + answer.body();
+    std::string out = std::to_string(answer.result_int()) + " " + answer.body();
+    if (const auto set = answer.find(boost::beast::http::field::set_cookie); set != answer.end()) out += "\nSet-Cookie: " + std::string(set->value());
+    return out;
   } catch (const std::exception& error) {
     return std::string("failed: ") + error.what();
   }
@@ -605,7 +635,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
 
   // HTTPS with a certificate the node made: nobody without a session; the local administrator signs in.
   const int port = free_port();
-  std::string nobody, signed_in;
+  std::string nobody, signed_in, status_read, nodes_read;
   std::vector<std::string> run{
       "--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--admin-listen", "127.0.0.1:" + std::to_string(port)};
   run.insert(run.end(), custody.begin(), custody.end());
@@ -614,6 +644,13 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
       asked = true;
       nobody = ask_https(port, "/api/v1/zones");
       signed_in = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      const auto at = signed_in.find("Set-Cookie: ");
+      if (at != std::string::npos) {
+        const auto value = signed_in.substr(at + 12);
+        const auto cookie = value.substr(0, value.find(';'));
+        status_read = ask_https(port, "/api/v1/status", "GET", {}, cookie);
+        nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, cookie);
+      }
     }
   });
   EXPECT_EQ(status, 0) << output;
@@ -625,22 +662,59 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(nobody, "unauthenticated")) << nobody;
   EXPECT_TRUE(contains(signed_in, "201 ")) << signed_in;
   EXPECT_TRUE(contains(signed_in, "\"subject\":\"local:admin\"")) << signed_in;
+  // Signed in, the cluster as this node sees it: its status, and itself among the nodes.
+  EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
+  EXPECT_TRUE(contains(status_read, std::string("\"version\":\"") + manannan::version)) << status_read;
+  EXPECT_TRUE(contains(nodes_read, "200 ")) << nodes_read;
+  EXPECT_TRUE(contains(nodes_read, "\"active\":true")) << nodes_read;
   // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS
   // too, the API shares the DNS server's zones (a space is opened once per node).
   run.push_back("--admin-local=false");
   run.push_back("--dns-listen");
   run.push_back("127.0.0.1:" + std::to_string(free_port()));
   std::string off;
-  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+  // A record it cannot read is left for the operator; a reload looks again.
+  write_file(std::filesystem::path(state) / "admin-password", "not a record");
+  std::tie(status, output) = run_daemon(run, [&, asked = false, reloaded = false](pid_t child, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
       asked = true;
       off = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      ::kill(child, SIGHUP);
     }
+    if (!reloaded && contains(so_far, "reload: retrying every record now")) reloaded = true;
   });
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
   EXPECT_TRUE(contains(output, "the local administrator's sign-in is off")) << output;
   EXPECT_TRUE(contains(off, "local_sign_in_off")) << off;
+  EXPECT_TRUE(contains(output, "admin-password: set it again with manannan admin-password")) << output;
+  EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
+  std::filesystem::remove(std::filesystem::path(state) / "admin-password");
+  // A state directory it cannot write to.
+  std::tie(status, output) =
+      run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state + "/missing/deeper"}, {}, "correct horse battery\n");
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "cannot write ")) << output;
+
+  // A port another holds ends the start.
+  {
+    const int held = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(held, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(::bind(held, reinterpret_cast<sockaddr*>(&address), sizeof address), 0);
+    ASSERT_EQ(::listen(held, 1), 0);
+    socklen_t size = sizeof address;
+    ASSERT_EQ(::getsockname(held, reinterpret_cast<sockaddr*>(&address), &size), 0);
+    std::vector<std::string> taken{
+        "--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--admin-listen", "127.0.0.1:" + std::to_string(ntohs(address.sin_port))};
+    taken.insert(taken.end(), custody.begin(), custody.end());
+    std::tie(status, output) = run_daemon(taken);
+    ::close(held);
+    EXPECT_NE(status, 0) << output;
+    EXPECT_TRUE(contains(output, "cannot listen for the admin API on 127.0.0.1:")) << output;
+  }
 
   // Never on a public address unless opened; a certificate needs its key.
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "192.0.2.1:8443"});

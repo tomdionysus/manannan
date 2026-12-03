@@ -23,7 +23,7 @@ std::string to_hex(std::span<const std::uint8_t> octets) {
   std::string out;
   for (const auto o : octets) out += std::string{digits[o >> 4], digits[o & 0x0f]};
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::optional<std::vector<std::uint8_t>> from_hex(const std::string& hex) {
   const auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };

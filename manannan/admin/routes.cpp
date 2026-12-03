@@ -82,7 +82,7 @@ json::object zone_summary(const std::string& origin, const daemon::ZoneState& zo
   auto out = zone_json(origin, zone.settings);
   out["record_sets"] = zone.sets.size();
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::string hex(const std::string& text) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -92,7 +92,7 @@ std::string hex(const std::string& text) {
     out += digits[c & 0x0f];
   }
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::string unhex(const std::string& text) {
   const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
@@ -310,7 +310,7 @@ std::string base64(std::span<const std::uint8_t> octets) {
   sodium_bin2base64(out.data(), out.size(), octets.data(), octets.size(), sodium_base64_VARIANT_ORIGINAL);
   out.resize(out.size() - 1);  // its terminating NUL
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 Reply list_update_keys(const Call& call, Backend& backend) {
   check_query(call, {});
@@ -366,7 +366,7 @@ std::vector<Route> make_routes() {
   const Need read_zone_need{Role::read_only, Scope::zone};
   const Need read_cluster_need{Role::read_only, Scope::cluster};
   return {
-      {"GET", base, {Role::read_only, Scope::some_zone}, list_zones},
+      {"GET", base, {Role::read_only, Scope::some_zone}, list_zones},  // LCOV_EXCL_LINE: the list's unwinding, only by bad_alloc
       {"POST", base, {Role::administrator, Scope::cluster}, create_zone},
       {"GET", base + "/{zone}", read_zone_need, get_zone},
       {"PATCH", base + "/{zone}", {Role::administrator, Scope::zone}, patch_zone_route},

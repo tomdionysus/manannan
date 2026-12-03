@@ -139,6 +139,24 @@ TEST(DnsTsig, RefusesWhatIsMisplacedOrMalformedRfc8945Section5_2) {
   EXPECT_EQ(check_tsig(std::vector<std::uint8_t>(5, 0), find_key, 1).outcome, TsigCheck::Outcome::malformed);
 }
 
+TEST(DnsTsig, RefusesANameThatRunsOffTheEnd) {
+  // One question whose name's last label is not followed by the root.
+  const std::vector<std::uint8_t> cut{0x42, 0x42, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'a', 'b', 'c'};
+  EXPECT_EQ(check_tsig(cut, find_key, 1700000000).outcome, TsigCheck::Outcome::malformed);
+}
+
+TEST(DnsTsig, RefusesATsigWithATtlRfc8945Section4_2) {
+  const auto message = query();
+  auto signed_message = append_tsig(message, key, 1700000000, 300, {});
+  ASSERT_EQ(check_tsig(signed_message, find_key, 1700000000).outcome, TsigCheck::Outcome::verified);
+  // The TSIG's TTL follows its owner (update.example.com, 20 octets), type and class.
+  const std::size_t ttl_at = message.size() + 20 + 4;
+  signed_message[ttl_at + 3] = 1;
+  const TsigCheck check = check_tsig(signed_message, find_key, 1700000000);
+  EXPECT_EQ(check.outcome, TsigCheck::Outcome::malformed);
+  EXPECT_FALSE(check.record.has_value());
+}
+
 TEST(DnsTsig, SendsAnUnsignedErrorRfc8945Section5_3_2) {
   TsigRecord request;
   request.key = key.name;

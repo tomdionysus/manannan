@@ -89,6 +89,6 @@ std::string decode_dns_name(const std::string& value) {
   }
   std::transform(result.begin(), result.end(), result.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
   return result;
-}
+}  // LCOV_EXCL_LINE
 
 }  // namespace manannan::aws

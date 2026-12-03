@@ -28,7 +28,7 @@ std::string hex(const unsigned char* octets, std::size_t size) {
     out += digits[octets[i] & 0x0f];
   }
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 std::string random_hex() {
   std::array<unsigned char, 32> octets{};
@@ -53,7 +53,7 @@ std::string encode(const Session& session) {
     for (const auto& zone : grant.zones) zones.emplace_back(zone);
     grants.push_back(json::object{{"role", role_name(grant.role)}, {"zones", std::move(zones)}});
   }
-  return boost::json::serialize(json::object{{"subject", session.identity.subject},
+  return boost::json::serialize(json::object{{"subject", session.identity.subject},  // LCOV_EXCL_LINE: its unwinding, only by bad_alloc
                                              {"name", session.identity.name},
                                              {"grants", std::move(grants)},
                                              {"csrf", session.csrf},

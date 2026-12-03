@@ -189,7 +189,7 @@ struct DnsServer::Shared {
     for (const auto& weak : elements)
       if (auto element = weak.lock()) all.push_back(std::move(element));
     return all;
-  }
+  }  // LCOV_EXCL_LINE
 
   void release(const std::string& client) {
     const std::lock_guard lock(mutex);

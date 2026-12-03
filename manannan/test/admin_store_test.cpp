@@ -100,6 +100,7 @@ TEST(AdminStore, ABatchRecordReadsBackAndRefusesWhatIsNotOne) {
   for (const auto* bad :
        {"not json", R"({"submitted_by":"x","submitted_ns":"1","changes":[],"writes":[]})", R"({"submitted_by":"x","submitted_ns":1,"changes":{},"writes":[]})",
         R"({"submitted_by":"x","submitted_ns":1,"changes":[{"name":"a.","type":"A","action":"RENAME"}],"writes":[]})",
+        R"({"submitted_by":"x","submitted_ns":1,"changes":[{"name":"a.","type":"A","view":1,"action":"CREATE"}],"writes":[]})",
         R"({"submitted_by":"x","submitted_ns":1,"changes":[],"writes":[],"extra":1})"})
     EXPECT_THROW(read_batch_record("example.com.", batch.id, bad, nullptr), std::runtime_error) << bad;
 }
@@ -311,6 +312,39 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   EXPECT_THROW(unopened.get("session/a"), std::runtime_error);
   EXPECT_THROW(unopened.put("session/a", "x"), std::runtime_error);
   EXPECT_THROW(unopened.remove("session/a"), std::runtime_error);
+}
+
+// The change log read past one page; and stores that cannot be read, which
+// the status and the log say.
+TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  AdminLog log(a.api());
+  log.open();
+  std::vector<NodeInfo> roster{serving_node(node_a)};
+  std::vector<std::string> warnings;
+  StoreBackend backend(zones, log, sources(roster, warnings));
+
+  for (int i = 1; i <= 300; ++i) {
+    std::string id = std::to_string(i);
+    id = std::string(20 - id.size(), '0') + id + "-aaaaaaaa";
+    log.append(id, encode_audit_entry({id, now_ns(), "lugh:e", "zone.update", "example.com.", ""}), now_ns());
+  }
+  const auto entries = backend.audit(std::nullopt, 300);
+  ASSERT_EQ(entries.size(), 300u);
+  EXPECT_EQ(entries.front().id, "00000000000000000300-aaaaaaaa");
+  EXPECT_EQ(entries.back().id, "00000000000000000001-aaaaaaaa");
+  EXPECT_TRUE(warnings.empty());
+
+  Zones unopened_zones(a.api());
+  AdminLog unopened_log(a.api());
+  StoreBackend failing(unopened_zones, unopened_log, sources(roster, warnings));
+  EXPECT_THROW(failing.status(), std::runtime_error);
+  EXPECT_THROW(failing.audit(std::nullopt, 1), std::runtime_error);
 }
 
 }  // namespace

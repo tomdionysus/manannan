@@ -26,7 +26,7 @@ std::string hex(const unsigned char* octets, std::size_t size) {
     out += digits[octets[i] & 0x0f];
   }
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 // A digest of a record set as `origin` stores it: the same on every node.
 std::string digest(const std::string& origin, const daemon::RecordSet& set) {
@@ -40,7 +40,7 @@ json::object key_json(const daemon::SetKey& key) {
   json::object out{{"name", key.owner}, {"type", key.type}};
   if (!key.view.empty()) out["view"] = key.view;
   return out;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 daemon::SetKey read_key(Reader& reader) {
   daemon::SetKey key{reader.string("name"), reader.string("type")};
@@ -255,7 +255,7 @@ std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::s
         // The sets a zone reads back are those it could store: none fails here, but one that did would not be the batch's.
       } catch (const std::invalid_argument&) {  // LCOV_EXCL_LINE
         same = false;                           // LCOV_EXCL_LINE
-      }
+      }  // LCOV_EXCL_LINE
     }
     if (!same) {
       batch.status = BatchStatus::superseded;
@@ -301,7 +301,7 @@ void StoreBackend::record(const AuditEntry& entry) noexcept {
     try {
       _sources.warn("a change was not recorded (" + entry.action + " of " + entry.target + " by " + entry.who + "): " + error.what());
     } catch (...) {  // LCOV_EXCL_LINE
-    }
+    }  // LCOV_EXCL_LINE
   }
 }
 
@@ -329,6 +329,6 @@ std::vector<std::uint8_t> StoreBackend::random_octets(std::size_t size) {
   std::vector<std::uint8_t> octets(size);
   randombytes_buf(octets.data(), octets.size());
   return octets;
-}
+}  // LCOV_EXCL_LINE: nothing after the vector is made can throw
 
 }  // namespace manannan::admin

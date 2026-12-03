@@ -38,7 +38,7 @@ http::Response json_response(int status, const json::value& body, const std::str
     response.body = boost::json::serialize(body);
   }
   return response;
-}
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 void fail(const std::shared_ptr<http::Exchange>& exchange, int status, const std::string& code, const std::string& message) {
   exchange->respond(json_response(status, error_body(code, message)));
