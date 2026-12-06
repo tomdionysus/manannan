@@ -30,6 +30,12 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   alone is signed and accepted. Release build and suite 362/362 on
   build-2 (its trees given Dagda 0.7.0 and Dannan 0d02a8b by
   bundle).
+- 639f065, randomness on Dannan's Entropy port: the recursor's, forwarder's
+  and threshold signer's IDs and the DNS server's cookie secret and
+  rate-limiter key drawn from the root's one SystemEntropy, handed to each
+  constructor; the tests on a counting fake (fixtures/crypto.h), one
+  proving the recursor's query IDs come from it. Release build and suite
+  363/363 on build-2.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
