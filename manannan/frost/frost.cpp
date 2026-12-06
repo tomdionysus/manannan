@@ -18,9 +18,10 @@ namespace {
 
 constexpr std::string_view context_string = "FROST-ED25519-SHA512-v1";
 
+// libsodium started; sodium_init is idempotent and thread-safe, so no state
+// of ours records it.
 void ready() {
-  static const bool initialised = sodium_init() >= 0;
-  if (!initialised) throw std::runtime_error("libsodium could not start");  // LCOV_EXCL_LINE
+  if (sodium_init() < 0) throw std::runtime_error("libsodium could not start");  // LCOV_EXCL_LINE
 }
 
 std::array<std::uint8_t, 64> sha512(std::initializer_list<std::span<const std::uint8_t>> parts) {
@@ -70,9 +71,15 @@ Element times(const Element& p, const Scalar& s) {
   return out;
 }
 
-Scalar random_scalar() {
+// A uniform non-zero scalar: 64 octets from the Entropy port, reduced mod L.
+Scalar random_scalar(dannan::crypto::Entropy& entropy) {
   Scalar out{};
-  crypto_core_ed25519_scalar_random(out.data());
+  while (sodium_is_zero(out.data(), out.size())) {
+    std::array<std::uint8_t, 64> wide{};
+    entropy.fill(wide);
+    crypto_core_ed25519_scalar_reduce(out.data(), wide.data());
+    sodium_memzero(wide.data(), wide.size());
+  }
   return out;
 }
 
@@ -193,12 +200,12 @@ RoundOne commit(std::uint32_t id, const Scalar& secret, std::span<const std::uin
   return out;
 }
 
-RoundOne commit(std::uint32_t id, const Scalar& secret) {
+RoundOne commit(std::uint32_t id, const Scalar& secret, dannan::crypto::Entropy& entropy) {
   ready();
   std::array<std::uint8_t, 32> hiding{};
   std::array<std::uint8_t, 32> binding{};
-  randombytes_buf(hiding.data(), hiding.size());
-  randombytes_buf(binding.data(), binding.size());
+  entropy.fill(hiding);
+  entropy.fill(binding);
   return commit(id, secret, hiding, binding);
 }
 
@@ -284,18 +291,18 @@ Signature aggregate(std::span<const Commitment> commitments, std::span<const std
   return out;
 }
 
-Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context,
+Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context, dannan::crypto::Entropy& entropy,
              const std::optional<Scalar>& constant) {
   ready();
   if (t == 0 || t > recipients.size()) throw std::invalid_argument("a threshold from 1 to the number of participants");
   if (dealer == 0 || std::find(recipients.begin(), recipients.end(), 0u) != recipients.end()) throw std::invalid_argument("identifiers start at 1");
-  std::vector<Scalar> coefficients{constant.value_or(random_scalar())};
-  for (std::uint32_t k = 1; k < t; ++k) coefficients.push_back(random_scalar());
+  std::vector<Scalar> coefficients{constant ? *constant : random_scalar(entropy)};
+  for (std::uint32_t k = 1; k < t; ++k) coefficients.push_back(random_scalar(entropy));
   Dealing out;
   out.dealer = dealer;
   for (const auto& a : coefficients) out.commitments.push_back(base_times(a));
   // Schnorr's proof that the dealer knows a_0.
-  const Scalar k = random_scalar();
+  const Scalar k = random_scalar(entropy);
   out.proof_r = base_times(k);
   out.proof_z = scalar_add(k, multiply(coefficients.front(), proof_challenge(context, dealer, out.commitments.front(), out.proof_r)));
   for (const auto recipient : recipients) out.shares[recipient] = evaluate(coefficients, identifier(recipient));
