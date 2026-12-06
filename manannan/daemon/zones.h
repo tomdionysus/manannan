@@ -169,6 +169,8 @@ struct Snapshot {
   std::vector<std::string> repairs;
   // The zones signed with NSEC3, so with SHA-1: each a use of "dnssec.nsec3".
   std::vector<std::string> nsec3_zones{};
+  // The zones signed, each with Ed25519: a use of "dnssec.sign" apiece.
+  std::vector<std::string> signed_zones{};
   // Each zone that asks for DNSSEC, and every published zone-signing key:
   // the DNSKEY set the key-signing key is to sign.
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;

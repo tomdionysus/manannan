@@ -501,6 +501,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       // NSEC3 needs SHA-1; where the root refuses it, NSEC whatever the settings ask.
       const bool nsec = settings.nsec || keys.nsec3_sha1 == nullptr;
       const bool signs = threshold_signed || (settings.dnssec && keys.zone_signing && keys.key_signing);
+      if (signs) snapshot.signed_zones.push_back(origin_key);
       if (signs && !nsec) snapshot.nsec3_zones.push_back(origin_key);
       if (threshold_signed) {
         const auto& [dnskeys, rrsig] = threshold_set->second;
@@ -535,10 +536,13 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   for (const auto& repair : snapshot.repairs)
     if (std::find(repairs.begin(), repairs.end(), repair) == repairs.end()) repairs.push_back(repair);
   snapshot.repairs = std::move(repairs);
-  std::vector<std::string> nsec3_zones;
-  for (const auto& zone : snapshot.nsec3_zones)
-    if (std::find(nsec3_zones.begin(), nsec3_zones.end(), zone) == nsec3_zones.end()) nsec3_zones.push_back(zone);
-  snapshot.nsec3_zones = std::move(nsec3_zones);
+  // Each zone once, though every view signed it.
+  for (auto* list : {&snapshot.nsec3_zones, &snapshot.signed_zones}) {
+    std::vector<std::string> once;
+    for (const auto& zone : *list)
+      if (std::find(once.begin(), once.end(), zone) == once.end()) once.push_back(zone);
+    *list = std::move(once);
+  }
   snapshot.catalog = view_catalogs.at("").first;
   snapshot.internal = view_catalogs.at("").second;
   for (auto& [view, catalogs] : view_catalogs)

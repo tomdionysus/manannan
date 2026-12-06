@@ -299,7 +299,8 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
   m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
-  EXPECT_EQ(snapshot.nsec3_zones, std::vector<std::string>{"example.com."});  // for the root's WARN (Decision 40)
+  EXPECT_EQ(snapshot.nsec3_zones, std::vector<std::string>{"example.com."});   // for the root's WARN (Decision 40)
+  EXPECT_EQ(snapshot.signed_zones, std::vector<std::string>{"example.com."});  // and "dnssec.sign"'s (Decision 39)
 
   // NSEC3 refused, its SHA-1 not given: NSEC, whatever the settings ask.
   manannan::daemon::SigningKeys refusing = keys;
@@ -323,8 +324,10 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}});
   EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
   EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
+  EXPECT_TRUE(snapshot.signed_zones.empty());
   snapshot = build_snapshot(registers, {}, {});
   EXPECT_TRUE(mentions(snapshot.repairs, "served unsigned: no zone-signing key on this node"));
+  EXPECT_TRUE(snapshot.signed_zones.empty());
 
   // A published key that is not an Ed25519 DNSKEY is dropped.
   registers.push_back({"dnskey/" + std::string(32, 'c'), "zz", stamp_at(4), std::string(32, 'c')});
@@ -350,6 +353,7 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
   EXPECT_EQ(snapshot.key_sets.at("example.com.").size(), 0u);  // no key published in the store here
+  EXPECT_EQ(snapshot.signed_zones, std::vector<std::string>{"example.com."});
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
   EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk, dnssec.ed25519));
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
