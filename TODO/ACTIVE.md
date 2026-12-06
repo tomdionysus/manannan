@@ -76,15 +76,15 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   future IdP JWT verification (verify-only).
 - Beside it, on feature/acme-ttl from develop (Ilmarinen's request,
   Decision 42): records an update writes at an _acme-challenge name are
-  kept with TTL 0. Code, test, running.md and CHANGELOG are in the tree,
-  uncommitted, waiting in the claim queue for its release build and suite;
-  then squashed onto develop and Ilmarinen told. It reaches git.tomcully.com
-  only when manannan-dev is rebuilt, on the owner's go. Ilmarinen confirmed
+  kept with TTL 0. On develop as 427f96a (release build and suite
+  372/372 on build-3; Ilmarinen told). It reaches git.tomcully.com
+  only when manannan-dev is rebuilt from develop, on the owner's go. Ilmarinen confirmed
   all three certbots send to the one process on site A, so the
   cross-node race (two nodes rewriting one RRset) does not arise today; a
   version-checked write goes in before that zone moves to the cluster.
 - Waits on the owner: the pushes of develop, main and the 0.5.0 tag;
-  later, site A's manannan-dev.service to the package.
+  the go to rebuild manannan-dev from develop for the TTL cap; later,
+  site A's manannan-dev.service to the package.
 - Site B as the second name server (agreed with Lir, 2026-12-06), in
   order, nothing on the node before the owner's go: 0.5.0 published (done); his
   go to upgrade; dns.listen <site B's LAN address>:53 (Ilmarinen's figure, confirmed
@@ -414,7 +414,7 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
-2. Pushes: develop (36714a8), main (947bab0) and the tag 0.5.0. Every push, once Tom gives it, also
+2. Pushes: develop (427f96a), main (947bab0) and the tag 0.5.0. Every push, once Tom gives it, also
    goes to git.tomcully.com (all branches and tags; the maintainer's
    order via Lir, 2026-12-06; the remote and authentication come from
    Ilmarinen).

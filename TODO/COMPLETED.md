@@ -9,6 +9,12 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   file headers, debian/control, the man page, the unit, the system user
   and the README. Text alone; no build.
 
+## The _acme-challenge TTL cap, 2026-12-06 (develop 427f96a, not pushed)
+
+- Records a signed update writes at an _acme-challenge name are stored and
+  served with TTL 0 (Decision 42; Ilmarinen's request). Release build and
+  suite 372/372 on build-3.
+
 ## 0.6.0 step C, in part, 2026-12-06 (feature/pq-crypto, not pushed)
 
 - 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
