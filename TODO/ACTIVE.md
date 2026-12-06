@@ -11,15 +11,18 @@ State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
   exclusions), 150995e (use-after-move fix in the update queue). Pins:
   Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
 - The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
-- main is d769bb0 (develop merged), tagged 0.5.0 (annotated), not
-  pushed. Blocked: the deb build needs libdagda-dev 0.6.0, which is in
-  no apt tree and on no Pi (apt offers 0.5.0 at most).
-- Next, in order: build the debs from a fresh clone of the tag on
-  a trixie arm64 Pi (tools/build-deb.sh, lintian clean); stage them in
-  tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
+- Dagda 0.6.0 will not be published (two bugs fixed since); 0.5.0 is
+  pinned to Dagda 0.6.1 (in apt), release build and suite 372/372 on it.
+  The gate's other results stand (the change is only the pin).
+- Next, in order: build the debs from a fresh clone of the 0.5.0 tag on a
+  trixie arm64 Pi (tools/build-deb.sh, lintian clean); check the built
+  deb's Depends names libdagda0.6.1 (from ${shlibs:Depends}); stage them
+  in tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
   (uds:/tmp/cc-socks/61681.sock) where and which architectures.
-- Waits on the owner: Dagda 0.6.0's debs in apt (the 0.5.0 deb build
-  needs libdagda-dev 0.6.0); the pushes of develop, main and the tag.
+- The IoC audit (the owner's new rule in ~/.claude/CLAUDE.md, via the
+  coordinator): report the breaches to the coordinator; fixes come after
+  the mission.
+- Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
   bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
   steps in order (nice 19, CI_JOBS=4) into gate-<step>.log and
@@ -49,7 +52,7 @@ notes:
 
 ## What is left for 0.5.0, in order
 
-0.5.0 is the name work alone (Decision 36), on Dagda 0.6.0 and Dannan
+0.5.0 is the name work alone (Decision 36), on Dagda 0.6.1 and Dannan
 0.13. Tagged when the gate passes; no dates.
 
 0. Live since 2026-12-03 on the owner's go: manannan-dev.service on
@@ -68,8 +71,8 @@ notes:
    owner's go: move the zone and keys to the packaged service and remove
    manannan-dev.
 1. The 0.5.0 gate: passed at 150995e.
-2. Merged and tagged 0.5.0 (d769bb0). Build, stage, tell the
-   coordinator: waits on Dagda 0.6.0 in apt.
+2. On Dagda 0.6.1 (372/372). Merge, tag, build, stage, tell the
+   coordinator.
 3. Left for later: the cluster settings for three sites (Decision 25), the
    upgrade and zone set-up as a runbook.
 

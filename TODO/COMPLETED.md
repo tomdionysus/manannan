@@ -3,7 +3,7 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
-## The name work for 0.5.0, 2026-12-03 (develop f529989 to 150995e)
+## The name work for 0.5.0, 2026-12-03 (develop f529989 to the 0.5.0 tag)
 
 - f529989, feature/api squashed onto develop; 8618fab, TSIG update keys
   made, listed and removed through the admin API (feature/update-keys,
@@ -25,6 +25,8 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   Tidy passed on build-2; TSan (clang 19) 372/372 on
   build-1; fuzz passed on build-3 (its targets unchanged
   since 6af781f).
+- Dagda 0.6.0 withdrawn by the maintainer; repinned to Dagda 0.6.1:
+  release build and suite 372/372 on build-2.
 
 ## Step 6 of 0.5.0, the admin API so far, 2026-12-02 (feature/api 40f0ea3 to 54868b6)
 
