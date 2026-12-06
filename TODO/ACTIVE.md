@@ -10,7 +10,7 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
   plugins (Decision 38), released together as 0.6.0. Pinned (uncommitted,
-  with the SigV4 work) to Dannan's feature/crypto-ports at f90b703.
+  committed with the SigV4 work) to Dannan's feature/crypto-ports at f90b703.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -21,22 +21,24 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      EvpHkdf, EvpAead, EvpKem, EvpSigner, EvpVerifier (RSA verify only),
      Argon2id; Crypto.*:CryptoOpenssl.* 40/40 on build-1. The fakes and
      crypto::Relaxation follow on the same branch. Hash ids are 0xF02x:
-     use the named constants, never the numbers. In progress: SigV4 on
-     the Hash and Mac ports (aws::Signing, wired in node.cpp's root;
-     tests use the real adapters through test/fixtures/crypto.h, since
-     the vectors are known answers), its release gate on build-4. TSIG is
-     done in the tree, not yet built (dns/tsig.cpp on the Mac port, a
-     truncated MAC compared over its prefix with
-     identity::constant_time_equal; Updates receives the root's
-     EvpHmac); its gate and commit follow SigV4's, as a commit of its own.
-     The validator is done in the tree, not yet built: dns::ValidatorPorts
-     (six EvpVerifiers, SHA-256 and SHA-384 EvpHash) from the root through
-     the Recursor; DNSKEY keys laid out as SPKI DER by dnskey_spki, tested
-     octet for octet against OpenSSL's i2d_PUBKEY; ECDSA stays raw r||s.
-     Its tests and fuzz targets are being moved to the ports
-     (fixtures/crypto.h ValidatorAdapters); gate and commit of its own,
-     after TSIG's. Next: dnssec (ds_rdata on the Hash, Ed25519Key on
-     EvpSigner derive, ed25519_verify on the Verifier).
+     use the named constants, never the numbers. Done: SigV4 on the Hash
+     and Mac ports (42423bb; release build and 358/358 tests on build-4).
+     TSIG is done in the tree, not yet built (dns/tsig.cpp on the Mac
+     port, a truncated MAC compared over its prefix with
+     identity::constant_time_equal; Updates receives the root's EvpHmac):
+     next, its gate (sync to a claimed Pi) and a commit of its own.
+     The validator is done in the tree with its tests and fuzz target, not
+     yet built: dns::ValidatorPorts (six EvpVerifiers, SHA-256 and SHA-384
+     EvpHash) from the root through the Recursor; DNSKEY keys laid out as
+     SPKI DER by dnskey_spki, tested octet for octet against OpenSSL's
+     i2d_PUBKEY; ECDSA stays raw r||s. Gate and commit of its own, after
+     TSIG's. In progress: dnssec. dnssec.h and .cpp are moved (ds_rdata on
+     a Hash; Ed25519Key over the root's Ed25519 Signer, a PKCS#8 Secret,
+     from_seed through derive, seed() dropped; verify_rrsig on a Verifier
+     through dnskey_spki; ed25519_verify gone). Its callers are not yet:
+     node.cpp derived_key (needs SystemEntropy and an ed25519 EvpSigner in
+     the root), zones, store_backend's ds_rdata, the tests (a DNSSEC
+     adapter struct in fixtures/crypto.h) and fuzz/dnssec_rrsig_fuzz.
      Blocked on Dannan: NSEC3's SHA-1 (RFC 5155 allows nothing else, for
      serving and validating) has no Hash id; asked of Dannan for an
      external-forced sha1 on EvpHash. Then recursor, upstream, forwarder, dns_server,
