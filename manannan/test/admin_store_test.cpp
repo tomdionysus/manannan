@@ -25,6 +25,7 @@
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/dnssec.h"
+#include "manannan/test/fixtures/crypto.h"
 
 namespace {
 using namespace manannan::admin;
@@ -119,7 +120,9 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   AdminLog log(a.api());
   log.open();
   std::vector<std::string> warnings;
-  StoreBackend backend(on_a, log, sources(roster, warnings));
+  const manannan::test::Sha256Ports crypto;
+
+  StoreBackend backend(on_a, log, crypto.sha256, sources(roster, warnings));
 
   backend.put_zone("example.com", example);
   EXPECT_EQ(backend.origins(), std::vector<std::string>{"example.com."});
@@ -199,7 +202,9 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   auto node_side = sources(roster, warnings);
   const std::array<std::uint8_t, 32> sealing{7};
   node_side.sealing_keys = [&sealing] { return std::map<std::string, std::array<std::uint8_t, 32>>{{node_a, sealing}}; };
-  StoreBackend backend(zones, log, std::move(node_side));
+  const manannan::test::Sha256Ports crypto;
+
+  StoreBackend backend(zones, log, crypto.sha256, std::move(node_side));
 
   EXPECT_EQ(backend.sealing_keys().at(node_a), sealing);
   const auto secret = backend.random_octets(32);
@@ -231,7 +236,9 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
     asked = origin;
     return std::optional(manannan::daemon::SignedKeySet{{}, {}, 1234});
   };
-  StoreBackend backend(zones, log, std::move(node_side));
+  const manannan::test::Sha256Ports crypto;
+
+  StoreBackend backend(zones, log, crypto.sha256, std::move(node_side));
 
   ZoneSettings signed_zone = example;
   signed_zone.dnssec = true;
@@ -244,7 +251,8 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   EXPECT_EQ(backend.nodes().size(), 1u);
 
   // Each node's published zone-signing keys; one that is not an Ed25519 DNSKEY is left out.
-  const auto zsk = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zsk = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer));
   zones.publish_keys(node_a, {zsk, {1, 2, 3}});
   auto state = backend.dnssec("Example.COM");
   ASSERT_TRUE(state);
@@ -297,7 +305,8 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   // A log that cannot be written: the change stands, the node's log is told.
   AdminLog unopened(a.api());
   std::vector<NodeInfo> none;
-  StoreBackend failing(zones, unopened, sources(none, warnings));
+
+  StoreBackend failing(zones, unopened, crypto.sha256, sources(none, warnings));
   failing.record({"00000000000000000005-eeeeeeee", now_ns(), "lugh:e", "zone.delete", "example.com.", ""});
   EXPECT_EQ(warnings.size(), 2u);
 
@@ -327,7 +336,9 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   log.open();
   std::vector<NodeInfo> roster{serving_node(node_a)};
   std::vector<std::string> warnings;
-  StoreBackend backend(zones, log, sources(roster, warnings));
+  const manannan::test::Sha256Ports crypto;
+
+  StoreBackend backend(zones, log, crypto.sha256, sources(roster, warnings));
 
   for (int i = 1; i <= 300; ++i) {
     std::string id = std::to_string(i);
@@ -342,7 +353,8 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
 
   Zones unopened_zones(a.api());
   AdminLog unopened_log(a.api());
-  StoreBackend failing(unopened_zones, unopened_log, sources(roster, warnings));
+
+  StoreBackend failing(unopened_zones, unopened_log, crypto.sha256, sources(roster, warnings));
   EXPECT_THROW(failing.status(), std::runtime_error);
   EXPECT_THROW(failing.audit(std::nullopt, 1), std::runtime_error);
 }

@@ -26,6 +26,7 @@
 #include "manannan/dns/engine.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/writer.h"
+#include "manannan/test/fixtures/crypto.h"
 
 namespace {
 using manannan::daemon::build_snapshot;
@@ -255,7 +256,8 @@ std::string hex_of(const std::vector<std::uint8_t>& octets) {
 }
 
 // The RRset of `type` in `section`, and whether one of the RRSIGs there over it verifies with `dnskey`.
-bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t type, const std::vector<std::uint8_t>& dnskey) {
+bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t type, const std::vector<std::uint8_t>& dnskey,
+               const dannan::crypto::Verifier& ed25519) {
   manannan::dns::RRset rrset;
   for (const auto& r : section)
     if (r.type == type) {
@@ -263,16 +265,17 @@ bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t 
       rrset.rdatas.push_back(r.rdata);
     }
   for (const auto& r : section)
-    if (r.type == rr_type::rrsig && manannan::dns::parse_rrsig(r.rdata)->type_covered == type && manannan::dns::verify_rrsig(rrset, r.rdata, dnskey))
+    if (r.type == rr_type::rrsig && manannan::dns::parse_rrsig(r.rdata)->type_covered == type && manannan::dns::verify_rrsig(rrset, r.rdata, dnskey, ed25519))
       return true;
   return false;
 }
 
 TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   using manannan::dns::Ed25519Key;
-  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
-  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
-  const Ed25519Key other = Ed25519Key::generate();
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key other = Ed25519Key::generate(dnssec.ed25519_signer);
   ZoneSettings settings = example;
   settings.dnssec = true;
   EXPECT_EQ(decode_zone(encode_zone(settings)), settings);
@@ -281,19 +284,19 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
       set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
       {"dnskey/" + std::string(32, 'b'), hex_of(manannan::daemon::zone_signing_dnskey(other)), stamp_at(3), std::string(32, 'b')},
   };
-  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, {1, 0xffffffffu}};
+  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, {1, 0xffffffffu}};
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
 
   // Every node's key and the key-signing key, the set signed by the latter.
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
   EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 3);
-  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing)));
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing), dnssec.ed25519));
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
   EXPECT_EQ(m.answers.front().rdata, manannan::daemon::key_signing_dnskey(*key_signing));
   // The rest by this node's zone-signing key, with NSEC3 denial.
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
-  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
   m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
 
@@ -304,7 +307,7 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
 
   // Without a key-signing key on this node, served unsigned, and said.
-  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, {1, 0xffffffffu}});
+  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, &dnssec.sha256, {1, 0xffffffffu}});
   EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
   EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
   snapshot = build_snapshot(registers, {}, {});
@@ -317,8 +320,9 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
 
 TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   using manannan::dns::Ed25519Key;
-  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
-  const Ed25519Key group = Ed25519Key::generate();  // stands in for the threshold key here
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);  // stands in for the threshold key here
   ZoneSettings settings = example;
   settings.dnssec = true;
   const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
@@ -327,26 +331,26 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
   const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
   const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, nullptr, {1, 0xffffffffu}};
+  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, {1, 0xffffffffu}};
   keys.signed_sets["example.com."] = {dnskeys, rrsig};
 
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
   EXPECT_EQ(snapshot.key_sets.at("example.com.").size(), 0u);  // no key published in the store here
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
-  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk));
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk, dnssec.ed25519));
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
-  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
   // CDS and CDNSKEY name the key-signing key, for the parent (RFC 7344 3, RFC 8078).
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
   ASSERT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == manannan::dns::rr_type::cdnskey; }), 1);
   EXPECT_EQ(m.answers.front().rdata, ksk);
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cds);
-  EXPECT_EQ(m.answers.front().rdata, manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk));
-  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  EXPECT_EQ(m.answers.front().rdata, manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk, dnssec.sha256));
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
 
   // A node whose key the signed set lacks does not serve the zone.
-  keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
   snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. not served here: this node's key is not yet in its signed DNSKEY set"));
   EXPECT_TRUE(snapshot.origins.empty());
@@ -473,11 +477,12 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   int moves = 0;
   on_b.watch(io.get_executor(), [&] { ++moves; });
   // A node's published key; publishing it again writes nothing.
-  const auto dnskey = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  const manannan::test::DnssecAdapters dnssec;
+  const auto dnskey = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer));
   on_a.publish_keys(std::string(32, 'a'), {dnskey});
   on_a.publish_keys(std::string(32, 'a'), {dnskey});
   // Two keys, the current and the next pre-published, both in the DNSKEY set.
-  const auto next = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  const auto next = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer));
   on_a.publish_keys(std::string(32, 'a'), {dnskey, next});
   EXPECT_FALSE(on_a.rollover(std::string(32, 'a')));
   on_a.save_rollover(std::string(32, 'a'), "{generation: 0, since: 1, next_in_set: 0, old_until: 0}");

@@ -6,14 +6,7 @@
 //
 #include "manannan/dns/validator.h"
 
-#include <openssl/bn.h>
-#include <openssl/core_names.h>
-#include <openssl/ecdsa.h>
-#include <openssl/evp.h>
-#include <openssl/param_build.h>
-#include <openssl/sha.h>
-
-#include <memory>
+#include <algorithm>
 #include <string>
 
 #include "manannan/dns/dnssec.h"
@@ -21,95 +14,80 @@
 namespace manannan::dns {
 namespace {
 
-struct PkeyFree {
-  void operator()(EVP_PKEY* k) const { EVP_PKEY_free(k); }
-};
-struct CtxFree {
-  void operator()(EVP_PKEY_CTX* c) const { EVP_PKEY_CTX_free(c); }
-};
-struct MdFree {
-  void operator()(EVP_MD_CTX* c) const { EVP_MD_CTX_free(c); }
-};
-struct BldFree {
-  void operator()(OSSL_PARAM_BLD* b) const { OSSL_PARAM_BLD_free(b); }
-};
-struct ParamFree {
-  void operator()(OSSL_PARAM* p) const { OSSL_PARAM_free(p); }
-};
-struct BnFree {
-  void operator()(BIGNUM* b) const { BN_free(b); }
-};
-using Pkey = std::unique_ptr<EVP_PKEY, PkeyFree>;
+using Octets = std::vector<std::uint8_t>;
 
-Pkey from_params(const char* type, OSSL_PARAM_BLD* bld) {
-  std::unique_ptr<OSSL_PARAM, ParamFree> params(OSSL_PARAM_BLD_to_param(bld));
-  std::unique_ptr<EVP_PKEY_CTX, CtxFree> ctx(EVP_PKEY_CTX_new_from_name(nullptr, type, nullptr));
-  EVP_PKEY* key = nullptr;
-  if (!params || !ctx || EVP_PKEY_fromdata_init(ctx.get()) != 1 || EVP_PKEY_fromdata(ctx.get(), &key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1) return nullptr;
-  return Pkey(key);
+// A DER tag and length (X.690 8.1.3), then `content`.
+Octets der(std::uint8_t tag, std::span<const std::uint8_t> content) {
+  Octets out{tag};
+  const std::size_t n = content.size();
+  if (n < 0x80) {
+    out.push_back(static_cast<std::uint8_t>(n));
+  } else {
+    Octets length;
+    for (std::size_t v = n; v != 0; v >>= 8) length.insert(length.begin(), static_cast<std::uint8_t>(v));
+    out.push_back(static_cast<std::uint8_t>(0x80 | length.size()));
+    out.insert(out.end(), length.begin(), length.end());
+  }
+  out.insert(out.end(), content.begin(), content.end());
+  return out;
 }
 
+Octets joined(std::initializer_list<Octets> parts) {
+  Octets out;
+  for (const auto& part : parts) out.insert(out.end(), part.begin(), part.end());
+  return out;
+}
+
+// An unsigned big-endian number as a DER INTEGER: no leading zeros, and one
+// when the high bit is set, so it stays positive.
+Octets der_unsigned(std::span<const std::uint8_t> value) {
+  std::size_t skip = 0;
+  while (skip + 1 < value.size() && value[skip] == 0) ++skip;
+  Octets content;
+  if (value[skip] & 0x80) content.push_back(0);
+  content.insert(content.end(), value.begin() + static_cast<std::ptrdiff_t>(skip), value.end());
+  return der(0x02, content);
+}
+
+// SEQUENCE { the algorithm identifier (already DER), BIT STRING { no unused bits, the key } }.
+Octets spki(const Octets& algorithm, std::span<const std::uint8_t> key) {
+  Octets bits{0};
+  bits.insert(bits.end(), key.begin(), key.end());
+  return der(0x30, joined({algorithm, der(0x03, bits)}));
+}
+
+// The algorithm identifiers (RFC 3279 2.3.1, RFC 5480 2.1.1, RFC 8410 3).
+const Octets rsa_encryption{0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00};
+const Octets ec_p256{0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07};
+const Octets ec_p384{0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22};
+const Octets id_ed25519{0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70};
+const Octets id_ed448{0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x71};
+
 // RFC 3110 2: an exponent length (one octet, or zero and two), the exponent, the modulus.
-Pkey rsa_key(std::span<const std::uint8_t> key) {
-  if (key.empty()) return nullptr;
+std::optional<Octets> rsa_spki(std::span<const std::uint8_t> key) {
+  if (key.empty()) return std::nullopt;
   std::size_t at = 1;
   std::size_t exponent_length = key[0];
   if (exponent_length == 0) {
-    if (key.size() < 3) return nullptr;
+    if (key.size() < 3) return std::nullopt;
     exponent_length = std::size_t{key[1]} << 8 | key[2];
     at = 3;
   }
-  if (exponent_length == 0 || at + exponent_length >= key.size()) return nullptr;
+  if (exponent_length == 0 || at + exponent_length >= key.size()) return std::nullopt;
+  const auto exponent = key.subspan(at, exponent_length);
   const auto modulus = key.subspan(at + exponent_length);
-  if (modulus.size() * 8 < 1024 || modulus.size() * 8 > 4096) return nullptr;  // RFC 8624 3.1: too weak, or too costly
-  std::unique_ptr<BIGNUM, BnFree> e(BN_bin2bn(key.data() + at, static_cast<int>(exponent_length), nullptr));
-  std::unique_ptr<BIGNUM, BnFree> n(BN_bin2bn(modulus.data(), static_cast<int>(modulus.size()), nullptr));
-  std::unique_ptr<OSSL_PARAM_BLD, BldFree> bld(OSSL_PARAM_BLD_new());
-  if (!e || !n || !bld || OSSL_PARAM_BLD_push_BN(bld.get(), OSSL_PKEY_PARAM_RSA_N, n.get()) != 1 ||
-      OSSL_PARAM_BLD_push_BN(bld.get(), OSSL_PKEY_PARAM_RSA_E, e.get()) != 1)
-    return nullptr;  // LCOV_EXCL_LINE
-  return from_params("RSA", bld.get());
+  if (modulus.size() * 8 < 1024 || modulus.size() * 8 > 4096) return std::nullopt;  // RFC 8624 3.1: too weak, or too costly
+  // RFC 8017 A.1.1: RSAPublicKey ::= SEQUENCE { modulus, publicExponent }.
+  return spki(rsa_encryption, der(0x30, joined({der_unsigned(modulus), der_unsigned(exponent)})));
 }
 
 // RFC 6605 4: the point's x and y, uncompressed.
-Pkey ec_key(std::span<const std::uint8_t> key, const char* group, std::size_t size) {
-  if (key.size() != 2 * size) return nullptr;
-  std::vector<std::uint8_t> point{0x04};
+std::optional<Octets> ec_spki(const Octets& algorithm, std::span<const std::uint8_t> key, std::size_t size) {
+  if (key.size() != 2 * size) return std::nullopt;
+  Octets point{0x04};
   point.insert(point.end(), key.begin(), key.end());
-  std::unique_ptr<OSSL_PARAM_BLD, BldFree> bld(OSSL_PARAM_BLD_new());
-  if (!bld || OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME, group, 0) != 1 ||
-      OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY, point.data(), point.size()) != 1)
-    return nullptr;  // LCOV_EXCL_LINE
-  return from_params("EC", bld.get());
+  return spki(algorithm, point);
 }
-
-bool digest_verify(EVP_PKEY* key, const EVP_MD* md, std::span<const std::uint8_t> data, std::span<const std::uint8_t> signature) {
-  std::unique_ptr<EVP_MD_CTX, MdFree> ctx(EVP_MD_CTX_new());
-  return ctx && EVP_DigestVerifyInit(ctx.get(), nullptr, md, nullptr, key) == 1 &&
-         EVP_DigestVerify(ctx.get(), signature.data(), signature.size(), data.data(), data.size()) == 1;
-}
-
-// RFC 6605 4: r and s side by side, as the DER that OpenSSL reads.
-std::vector<std::uint8_t> der_signature(std::span<const std::uint8_t> rs) {
-  ECDSA_SIG* sig = ECDSA_SIG_new();
-  const std::size_t half = rs.size() / 2;
-  BIGNUM* r = BN_bin2bn(rs.data(), static_cast<int>(half), nullptr);
-  BIGNUM* s = BN_bin2bn(rs.data() + half, static_cast<int>(half), nullptr);
-  std::vector<std::uint8_t> out;
-  if (sig && r && s && ECDSA_SIG_set0(sig, r, s) == 1) {
-    r = s = nullptr;  // the signature owns them now
-    const int length = i2d_ECDSA_SIG(sig, nullptr);
-    if (length > 0) {
-      out.resize(static_cast<std::size_t>(length));
-      unsigned char* at = out.data();
-      i2d_ECDSA_SIG(sig, &at);
-    }
-  }
-  BN_free(r);
-  BN_free(s);
-  ECDSA_SIG_free(sig);
-  return out;
-}  // LCOV_EXCL_LINE
 
 bool serial_le(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(b - a) >= 0; }
 
@@ -121,56 +99,61 @@ bool validator_supports(std::uint8_t algorithm) {
 
 bool validator_supports_digest(std::uint8_t digest) { return digest == 2 || digest == 4; }
 
-bool verify_signature(std::span<const std::uint8_t> dnskey, std::span<const std::uint8_t> data, std::span<const std::uint8_t> signature) {
-  if (dnskey.size() < 5 || dnskey[2] != 3) return false;  // protocol 3 (RFC 4034 2.1.2)
-  const std::uint8_t algorithm = dnskey[3];
-  const auto key = dnskey.subspan(4);
+std::optional<std::vector<std::uint8_t>> dnskey_spki(std::uint8_t algorithm, std::span<const std::uint8_t> key) {
   switch (algorithm) {
     case 8:
-    case 10: {
-      const auto rsa = rsa_key(key);
-      return rsa && digest_verify(rsa.get(), algorithm == 8 ? EVP_sha256() : EVP_sha512(), data, signature);
-    }
+    case 10:
+      return rsa_spki(key);
     case 13:
-    case 14: {
-      const std::size_t size = algorithm == 13 ? 32 : 48;
-      if (signature.size() != 2 * size) return false;
-      const auto ec = ec_key(key, algorithm == 13 ? "P-256" : "P-384", size);
-      const auto der = der_signature(signature);
-      return ec && !der.empty() && digest_verify(ec.get(), algorithm == 13 ? EVP_sha256() : EVP_sha384(), data, der);
-    }
+      return ec_spki(ec_p256, key, 32);
+    case 14:
+      return ec_spki(ec_p384, key, 48);
     case 15:
-      return key.size() == 32 && ed25519_verify(key, data, signature);
-    case 16: {
-      if (key.size() != 57) return false;
-      const Pkey ed448(EVP_PKEY_new_raw_public_key(EVP_PKEY_ED448, nullptr, key.data(), key.size()));
-      return ed448 && digest_verify(ed448.get(), nullptr, data, signature);
-    }
+      if (key.size() != 32) return std::nullopt;
+      return spki(id_ed25519, key);
+    case 16:
+      if (key.size() != 57) return std::nullopt;
+      return spki(id_ed448, key);
     default:
-      return false;
+      return std::nullopt;
   }
 }
 
-bool ds_matches(const Name& owner, std::span<const std::uint8_t> dnskey, std::span<const std::uint8_t> ds) {
+bool verify_signature(std::span<const std::uint8_t> dnskey, std::span<const std::uint8_t> data, std::span<const std::uint8_t> signature,
+                      const ValidatorPorts& ports) {
+  if (dnskey.size() < 5 || dnskey[2] != 3) return false;  // protocol 3 (RFC 4034 2.1.2)
+  const std::uint8_t algorithm = dnskey[3];
+  const auto key = dnskey_spki(algorithm, dnskey.subspan(4));
+  if (!key) return false;
+  switch (algorithm) {
+    case 8:
+      return ports.rsa_sha256.verify(*key, data, signature);
+    case 10:
+      return ports.rsa_sha512.verify(*key, data, signature);
+    case 13:
+      return ports.ecdsa_p256.verify(*key, data, signature);
+    case 14:
+      return ports.ecdsa_p384.verify(*key, data, signature);
+    case 15:
+      return ports.ed25519.verify(*key, data, signature);
+    default:  // 16: dnskey_spki took no other
+      return ports.ed448.verify(*key, data, signature);
+  }
+}
+
+bool ds_matches(const Name& owner, std::span<const std::uint8_t> dnskey, std::span<const std::uint8_t> ds, const ValidatorPorts& ports) {
   if (ds.size() < 4 || dnskey.size() < 4) return false;
   if ((std::uint16_t{ds[0]} << 8 | ds[1]) != key_tag(dnskey) || ds[2] != dnskey[3]) return false;
+  const dannan::crypto::Hash* hash = ds[3] == 2 ? &ports.sha256 : ds[3] == 4 ? &ports.sha384 : nullptr;
+  if (hash == nullptr) return false;
   std::vector<std::uint8_t> input = owner.lowered().wire();
   input.insert(input.end(), dnskey.begin(), dnskey.end());
-  std::vector<std::uint8_t> digest;
-  if (ds[3] == 2) {
-    digest.resize(SHA256_DIGEST_LENGTH);
-    SHA256(input.data(), input.size(), digest.data());
-  } else if (ds[3] == 4) {
-    digest.resize(SHA384_DIGEST_LENGTH);
-    SHA384(input.data(), input.size(), digest.data());
-  } else {
-    return false;
-  }
+  const auto digest = hash->digest(input);
   return ds.size() == 4 + digest.size() && std::equal(digest.begin(), digest.end(), ds.begin() + 4);
 }
 
 bool rrset_verifies(const std::vector<Record>& rrset, const std::vector<Record>& rrsigs, const std::vector<std::vector<std::uint8_t>>& dnskeys,
-                    const Name& signer, std::uint32_t now) {
+                    const Name& signer, std::uint32_t now, const ValidatorPorts& ports) {
   if (rrset.empty()) return false;
   RRset set{rrset.front().name, rrset.front().type, rrset.front().klass, rrset.front().ttl, {}};
   for (const auto& r : rrset) set.rdatas.push_back(r.rdata);
@@ -183,7 +166,7 @@ bool rrset_verifies(const std::vector<Record>& rrset, const std::vector<Record>&
     const auto data = signed_data(*rrsig, set.owner, set.klass, set.rdatas);
     for (const auto& key : dnskeys) {
       if (key.size() < 4 || (key[0] & 0x01) == 0 || key[3] != rrsig->algorithm || key_tag(key) != rrsig->key_tag) continue;  // a zone key (RFC 4034 2.1.1)
-      if (verify_signature(key, data, rrsig->signature)) return true;
+      if (verify_signature(key, data, rrsig->signature, ports)) return true;
     }
   }
   return false;

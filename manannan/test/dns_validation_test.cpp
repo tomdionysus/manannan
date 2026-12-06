@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/engine.h"
@@ -53,7 +54,8 @@ std::uint32_t now() {
 }
 
 struct Signer {
-  Ed25519Key key = Ed25519Key::generate();
+  explicit Signer(const dannan::crypto::Signer& ed25519) : key(Ed25519Key::generate(ed25519)) {}
+  Ed25519Key key;
   std::vector<std::uint8_t> dnskey() const { return dnskey_rdata(257, algorithm_ed25519, key.public_key()); }
 };
 
@@ -68,7 +70,9 @@ std::shared_ptr<const Zone> zone(const std::string& origin, std::vector<Record> 
 }
 
 struct Signed {
-  Signer root, tld, leaf, named, other;
+  const manannan::test::ValidatorAdapters adapters;
+  const manannan::test::DnssecAdapters dnssec;
+  Signer root{dnssec.ed25519_signer}, tld{dnssec.ed25519_signer}, leaf{dnssec.ed25519_signer}, named{dnssec.ed25519_signer}, other{dnssec.ed25519_signer};
   std::map<std::string, std::shared_ptr<Catalog>> servers;
   bool tamper = false;
   bool strip_proofs = false;
@@ -80,19 +84,19 @@ struct Signed {
     r->add(zone(".",
                 {record(".", rr_type::ns, 3600, name_rdata("a.root.")), record("a.root.", rr_type::a, 3600, v4(root_server)),
                  record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
-                 record("test.", rr_type::ds, 3600, ds_rdata(dns_name("test."), tld.dnskey()))},
+                 record("test.", rr_type::ds, 3600, ds_rdata(dns_name("test."), tld.dnskey(), dnssec.sha256))},
                 &root, Denial::nsec));
     auto t = std::make_shared<Catalog>();
-    t->add(
-        zone("test.",
-             {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
-              record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
-              record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey())),
-              record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
-              // Its DS names one key; the zone signs with another.
-              record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
-              record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey())), record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
-             &tld, Denial::nsec));
+    t->add(zone("test.",
+                {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
+                 record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
+                 record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey(), dnssec.sha256)),
+                 record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
+                 // Its DS names one key; the zone signs with another.
+                 record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
+                 record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey(), dnssec.sha256)),
+                 record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
+                &tld, Denial::nsec));
     auto l = std::make_shared<Catalog>();
     l->add(zone("example.test.",
                 {record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
@@ -138,8 +142,8 @@ struct Signed {
   }
 
   std::unique_ptr<Recursor> recursor(bool validate = true) {
-    auto out = std::make_unique<Recursor>(std::vector<ServerAddress>{root_server}, exchange(), RecursorLimits{.validate = validate});
-    out->trust({ds_rdata(Name(), root.dnskey())});
+    auto out = std::make_unique<Recursor>(std::vector<ServerAddress>{root_server}, exchange(), adapters.ports(), RecursorLimits{.validate = validate});
+    out->trust({ds_rdata(Name(), root.dnskey(), dnssec.sha256)});
     return out;
   }
 };
@@ -283,8 +287,8 @@ TEST(DnsValidation, AnswersBogusDataSERVFAILRfc4035Section5_5) {
   EXPECT_EQ(ask(*tampered, "www.example.test").header.rcode, rcode::servfail);
   // A trust anchor the root does not match: everything below it is bogus.
   Signed u;
-  Recursor wrong({root_server}, u.exchange(), RecursorLimits{.validate = true});
-  wrong.trust({ds_rdata(Name(), u.other.dnskey())});
+  Recursor wrong({root_server}, u.exchange(), u.adapters.ports(), RecursorLimits{.validate = true});
+  wrong.trust({ds_rdata(Name(), u.other.dnskey(), u.dnssec.sha256)});
   EXPECT_EQ(ask(wrong, "www.example.test").header.rcode, rcode::servfail);
 }
 
@@ -328,7 +332,7 @@ TEST(DnsValidation, AnswersAZoneWhoseDsNamesNoAlgorithmItSpeaksPlainlyRfc4035Sec
   Signed s;
   serve_child(s, "oldalg.test.");
   // A signed DS for RSA/SHA-1 (algorithm 5), which this validator does not speak.
-  auto ds = ds_rdata(dns_name("oldalg.test."), s.other.dnskey());
+  auto ds = ds_rdata(dns_name("oldalg.test."), s.other.dnskey(), s.dnssec.sha256);
   ds[2] = 5;
   const auto authority = signed_record("oldalg.test.", rr_type::ds, ds, s.tld, "test.");
   s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {

@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "manannan/dns/validator.h"
+
 namespace manannan::dns {
 namespace {
 
@@ -47,11 +49,12 @@ void lower_name_at(std::vector<std::uint8_t>& data, std::size_t pos) {
   }
 }
 
-template <std::size_t N>
-std::array<std::uint8_t, N> digest(const EVP_MD* md, std::span<const std::uint8_t> data) {
-  std::array<std::uint8_t, N> out{};
+// SHA-1, for NSEC3 alone, until Dannan's Hash offers it.
+std::array<std::uint8_t, 20> sha1(std::span<const std::uint8_t> data) {
+  std::array<std::uint8_t, 20> out{};
   unsigned int length = 0;
-  if (EVP_Digest(data.data(), data.size(), out.data(), &length, md, nullptr) != 1 || length != N) throw std::runtime_error("digest failed");  // LCOV_EXCL_LINE
+  if (EVP_Digest(data.data(), data.size(), out.data(), &length, EVP_sha1(), nullptr) != 1 || length != out.size())
+    throw std::runtime_error("digest failed");  // LCOV_EXCL_LINE
   return out;
 }
 
@@ -117,12 +120,12 @@ std::vector<std::uint8_t> dnskey_rdata(std::uint16_t flags, std::uint8_t algorit
   return out;
 }  // LCOV_EXCL_LINE
 
-std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8_t> dnskey) {
+std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8_t> dnskey, const dannan::crypto::Hash& sha256) {
   if (dnskey.size() < 4) throw std::invalid_argument("DNSKEY RDATA too short");
   if (is_rsa_algorithm(dnskey[3])) throw std::invalid_argument("RSA keys are refused (algorithm " + std::to_string(dnskey[3]) + ")");
   std::vector<std::uint8_t> data = owner.lowered().wire();
   data.insert(data.end(), dnskey.begin(), dnskey.end());
-  const auto hash = digest<32>(EVP_sha256(), data);
+  const auto hash = sha256.digest(data);
   std::vector<std::uint8_t> out;
   put16(out, key_tag(dnskey));
   out.push_back(dnskey[3]);
@@ -131,63 +134,29 @@ std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8
   return out;
 }
 
-// Ed25519 through OpenSSL's EVP interface.
+// Ed25519 through Dannan's Signer.
 
-void Ed25519Key::Free::operator()(evp_pkey_st* key) const { EVP_PKEY_free(key); }
-
-Ed25519Key Ed25519Key::generate() {
-  EVP_PKEY* key = nullptr;
-  EVP_PKEY_CTX* context = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
-  const bool made = context != nullptr && EVP_PKEY_keygen_init(context) == 1 && EVP_PKEY_keygen(context, &key) == 1;
-  EVP_PKEY_CTX_free(context);
-  if (!made) throw std::runtime_error("Ed25519 key generation failed");  // LCOV_EXCL_LINE
-  return Ed25519Key(key);
+Ed25519Key::Ed25519Key(const dannan::crypto::Signer& signer, dannan::crypto::Secret private_key) : _signer(&signer), _private(std::move(private_key)) {
+  // Its SubjectPublicKeyInfo is the 32-octet key laid out as a DNSKEY's is.
+  const auto spki = signer.public_key(_private);
+  if (spki.size() < _public.size()) throw std::invalid_argument("not an Ed25519 key");
+  std::copy(spki.end() - static_cast<std::ptrdiff_t>(_public.size()), spki.end(), _public.begin());
+  if (dnskey_spki(algorithm_ed25519, _public) != spki) throw std::invalid_argument("not an Ed25519 key");
 }
 
-Ed25519Key Ed25519Key::from_seed(std::span<const std::uint8_t> seed) {
+Ed25519Key Ed25519Key::generate(const dannan::crypto::Signer& signer) { return Ed25519Key(signer, signer.generate()); }
+
+Ed25519Key Ed25519Key::from_seed(const dannan::crypto::Signer& signer, std::span<const std::uint8_t> seed) {
   if (seed.size() != 32) throw std::invalid_argument("an Ed25519 seed is 32 octets");
-  EVP_PKEY* key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, seed.data(), seed.size());
-  if (key == nullptr) throw std::runtime_error("Ed25519 key import failed");  // LCOV_EXCL_LINE
-  return Ed25519Key(key);
-}
-
-std::array<std::uint8_t, 32> Ed25519Key::public_key() const {
-  std::array<std::uint8_t, 32> out{};
-  std::size_t length = out.size();
-  if (EVP_PKEY_get_raw_public_key(_key.get(), out.data(), &length) != 1 || length != out.size())
-    throw std::runtime_error("Ed25519 key export failed");  // LCOV_EXCL_LINE
-  return out;
-}
-
-std::array<std::uint8_t, 32> Ed25519Key::seed() const {
-  std::array<std::uint8_t, 32> out{};
-  std::size_t length = out.size();
-  if (EVP_PKEY_get_raw_private_key(_key.get(), out.data(), &length) != 1 || length != out.size())
-    throw std::runtime_error("Ed25519 key export failed");  // LCOV_EXCL_LINE
-  return out;
+  return Ed25519Key(signer, signer.derive(dannan::crypto::Secret(seed)));
 }
 
 std::array<std::uint8_t, 64> Ed25519Key::sign(std::span<const std::uint8_t> message) const {
+  const auto signature = _signer->sign(_private, message);
   std::array<std::uint8_t, 64> out{};
-  std::size_t length = out.size();
-  EVP_MD_CTX* context = EVP_MD_CTX_new();
-  const bool signed_ok = context != nullptr && EVP_DigestSignInit(context, nullptr, nullptr, nullptr, _key.get()) == 1 &&
-                         EVP_DigestSign(context, out.data(), &length, message.data(), message.size()) == 1 && length == out.size();
-  EVP_MD_CTX_free(context);
-  if (!signed_ok) throw std::runtime_error("Ed25519 signing failed");  // LCOV_EXCL_LINE
+  if (signature.size() != out.size()) throw std::runtime_error("Ed25519 signing failed");  // LCOV_EXCL_LINE
+  std::copy(signature.begin(), signature.end(), out.begin());
   return out;
-}
-
-bool ed25519_verify(std::span<const std::uint8_t> public_key, std::span<const std::uint8_t> message, std::span<const std::uint8_t> signature) {
-  if (public_key.size() != 32 || signature.size() != 64) return false;
-  EVP_PKEY* key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, public_key.data(), public_key.size());
-  if (key == nullptr) return false;  // LCOV_EXCL_LINE
-  EVP_MD_CTX* context = EVP_MD_CTX_new();
-  const bool valid = context != nullptr && EVP_DigestVerifyInit(context, nullptr, nullptr, nullptr, key) == 1 &&
-                     EVP_DigestVerify(context, signature.data(), signature.size(), message.data(), message.size()) == 1;
-  EVP_MD_CTX_free(context);
-  EVP_PKEY_free(key);
-  return valid;
 }
 
 // RRSIGs.
@@ -267,12 +236,13 @@ std::vector<std::uint8_t> sign_rrset(const RRset& rrset, const Ed25519Key& key, 
   return rrsig_rdata(rrsig);
 }
 
-bool verify_rrsig(const RRset& rrset, std::span<const std::uint8_t> rdata, std::span<const std::uint8_t> dnskey) {
+bool verify_rrsig(const RRset& rrset, std::span<const std::uint8_t> rdata, std::span<const std::uint8_t> dnskey, const dannan::crypto::Verifier& ed25519) {
   const std::optional<Rrsig> rrsig = parse_rrsig(rdata);
   if (!rrsig || dnskey.size() != 36 || dnskey[2] != 3 || dnskey[3] != algorithm_ed25519) return false;
   if (rrsig->algorithm != algorithm_ed25519 || rrsig->type_covered != rrset.type || rrsig->key_tag != key_tag(dnskey)) return false;
   if (rrsig->labels > rrsig_labels(rrset.owner) || !rrset.owner.is_subdomain_of(rrsig->signer)) return false;
-  return ed25519_verify(dnskey.subspan(4), signed_data(*rrsig, rrset.owner, rrset.klass, rrset.rdatas), rrsig->signature);
+  const auto key = dnskey_spki(algorithm_ed25519, dnskey.subspan(4));
+  return key && ed25519.verify(*key, signed_data(*rrsig, rrset.owner, rrset.klass, rrset.rdatas), rrsig->signature);
 }
 
 std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types) {
@@ -298,11 +268,11 @@ std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types) {
 std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations) {
   std::vector<std::uint8_t> data = name.lowered().wire();
   data.insert(data.end(), salt.begin(), salt.end());
-  std::array<std::uint8_t, 20> hash = digest<20>(EVP_sha1(), data);
+  std::array<std::uint8_t, 20> hash = sha1(data);
   for (std::uint16_t i = 0; i < iterations; ++i) {
     data.assign(hash.begin(), hash.end());
     data.insert(data.end(), salt.begin(), salt.end());
-    hash = digest<20>(EVP_sha1(), data);
+    hash = sha1(data);
   }
   return hash;
 }

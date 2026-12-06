@@ -34,6 +34,7 @@
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/engine.h"
 #include "manannan/dns/writer.h"
+#include "manannan/test/fixtures/crypto.h"
 
 namespace {
 using namespace manannan::dns;
@@ -48,11 +49,12 @@ struct SignedZone {
   std::shared_ptr<Catalog> catalog;
 };
 
-SignedZone signed_zone(Denial denial) {
-  static const Ed25519Key key = Ed25519Key::generate();
+// A zone signed by a new key, through `dnssec`.
+SignedZone signed_zone(Denial denial, const manannan::test::DnssecAdapters& dnssec) {
+  const Ed25519Key key = Ed25519Key::generate(dnssec.ed25519_signer);
   SignedZone out;
   out.dnskey = dnskey_rdata(257, algorithm_ed25519, key.public_key());
-  const Ed25519Key child = Ed25519Key::generate();
+  const Ed25519Key child = Ed25519Key::generate(dnssec.ed25519_signer);
   const std::vector<Record> records{
       record("example.com", rr_type::soa, 3600, soa_rdata("ns1.example.com", "admin.example.com", 300)),
       record("example.com", rr_type::ns, 3600, name_rdata("ns1.example.com")),
@@ -62,7 +64,8 @@ SignedZone signed_zone(Denial denial) {
       record("*.wild.example.com", rr_type::a, 60, a_rdata(30)),
       record("deep.a.b.example.com", rr_type::a, 60, a_rdata(31)),
       record("secure.example.com", rr_type::ns, 3600, name_rdata("ns.secure.example.com")),
-      record("secure.example.com", rr_type::ds, 3600, ds_rdata(dns_name("secure.example.com"), dnskey_rdata(257, algorithm_ed25519, child.public_key()))),
+      record("secure.example.com", rr_type::ds, 3600,
+             ds_rdata(dns_name("secure.example.com"), dnskey_rdata(257, algorithm_ed25519, child.public_key()), dnssec.sha256)),
       record("ns.secure.example.com", rr_type::a, 3600, a_rdata(40)),
       record("insecure.example.com", rr_type::ns, 3600, name_rdata("ns.insecure.example.com")),
       record("ns.insecure.example.com", rr_type::a, 3600, a_rdata(41)),
@@ -92,7 +95,7 @@ std::vector<const Record*> of_type(const std::vector<Record>& records, std::uint
 
 // Every RRSIG in a section verifies against the zone's key, and every other
 // RRset there has one.
-void expect_signed(const std::vector<Record>& section, const std::vector<std::uint8_t>& dnskey) {
+void expect_signed(const std::vector<Record>& section, const std::vector<std::uint8_t>& dnskey, const dannan::crypto::Verifier& ed25519) {
   std::map<std::pair<std::string, std::uint16_t>, RRset> rrsets;
   for (const auto& r : section) {
     if (r.type == rr_type::rrsig) continue;
@@ -104,7 +107,7 @@ void expect_signed(const std::vector<Record>& section, const std::vector<std::ui
     const Rrsig rrsig = *parse_rrsig(r.rdata);
     const auto key = std::make_pair(r.name.lowered().to_text(), rrsig.type_covered);
     ASSERT_TRUE(rrsets.count(key)) << "an RRSIG for an RRset not sent: " << key.first << " " << key.second;
-    EXPECT_TRUE(verify_rrsig(rrsets.at(key), r.rdata, dnskey)) << key.first << " " << key.second;
+    EXPECT_TRUE(verify_rrsig(rrsets.at(key), r.rdata, dnskey, ed25519)) << key.first << " " << key.second;
     covered.insert(key);
   }
   for (const auto& [key, rrset] : rrsets) EXPECT_TRUE(covered.count(key)) << "no RRSIG for " << key.first << " " << key.second;
@@ -137,17 +140,22 @@ bool nsec3_covers(const std::vector<Record>& authority, const std::string& name)
   return false;
 }
 
-TEST(DnsDnssecAnswers, SignsEachAnswerOnlyWhenAskedRfc4035Section3_1_1) {
-  const SignedZone zone = signed_zone(Denial::nsec3);
+class DnsDnssecAnswers : public ::testing::Test {
+ protected:
+  const manannan::test::DnssecAdapters dnssec;
+};
+
+TEST_F(DnsDnssecAnswers, SignsEachAnswerOnlyWhenAskedRfc4035Section3_1_1) {
+  const SignedZone zone = signed_zone(Denial::nsec3, dnssec);
   Message m = ask(*zone.catalog, "www.example.com", rr_type::a);
   EXPECT_EQ(of_type(m.answers, rr_type::a).size(), 1u);
   EXPECT_EQ(of_type(m.answers, rr_type::rrsig).size(), 1u);
-  expect_signed(m.answers, zone.dnskey);
+  expect_signed(m.answers, zone.dnskey, dnssec.ed25519);
   EXPECT_FALSE(m.header.ad);  // an authoritative server never sets AD
   // The DNSKEY RRset, signed.
   m = ask(*zone.catalog, "example.com", rr_type::dnskey);
   EXPECT_EQ(of_type(m.answers, rr_type::dnskey).size(), 1u);
-  expect_signed(m.answers, zone.dnskey);
+  expect_signed(m.answers, zone.dnskey, dnssec.ed25519);
   // Without DO, no DNSSEC records (RFC 3225 3).
   m = ask(*zone.catalog, "www.example.com", rr_type::a, false);
   EXPECT_TRUE(of_type(m.answers, rr_type::rrsig).empty());
@@ -155,17 +163,17 @@ TEST(DnsDnssecAnswers, SignsEachAnswerOnlyWhenAskedRfc4035Section3_1_1) {
   EXPECT_TRUE(of_type(m.authorities, rr_type::nsec3).empty());
 }
 
-TEST(DnsDnssecAnswers, ProvesNoDataRfc5155Section7_2_3) {
-  const SignedZone zone = signed_zone(Denial::nsec3);
+TEST_F(DnsDnssecAnswers, ProvesNoDataRfc5155Section7_2_3) {
+  const SignedZone zone = signed_zone(Denial::nsec3, dnssec);
   const Message m = ask(*zone.catalog, "www.example.com", rr_type::txt);
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   EXPECT_TRUE(m.answers.empty());
   EXPECT_TRUE(nsec3_matches(m.authorities, "www.example.com"));
-  expect_signed(m.authorities, zone.dnskey);
+  expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
 }
 
-TEST(DnsDnssecAnswers, ProvesANameDoesNotExistRfc5155Section7_2_2) {
-  const SignedZone zone = signed_zone(Denial::nsec3);
+TEST_F(DnsDnssecAnswers, ProvesANameDoesNotExistRfc5155Section7_2_2) {
+  const SignedZone zone = signed_zone(Denial::nsec3, dnssec);
   // The closest encloser of x.y.www is www: it matches, y.www (the next closer) and *.www are covered.
   const Message m = ask(*zone.catalog, "x.y.www.example.com", rr_type::a);
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
@@ -173,11 +181,11 @@ TEST(DnsDnssecAnswers, ProvesANameDoesNotExistRfc5155Section7_2_2) {
   EXPECT_TRUE(nsec3_covers(m.authorities, "y.www.example.com"));
   EXPECT_TRUE(nsec3_covers(m.authorities, "*.www.example.com"));
   EXPECT_EQ(of_type(m.authorities, rr_type::soa).size(), 1u);
-  expect_signed(m.authorities, zone.dnskey);
+  expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
 }
 
-TEST(DnsDnssecAnswers, ProvesAWildcardAnswerRfc5155Section7_2_6) {
-  const SignedZone zone = signed_zone(Denial::nsec3);
+TEST_F(DnsDnssecAnswers, ProvesAWildcardAnswerRfc5155Section7_2_6) {
+  const SignedZone zone = signed_zone(Denial::nsec3, dnssec);
   const Message m = ask(*zone.catalog, "host.wild.example.com", rr_type::a);
   ASSERT_EQ(of_type(m.answers, rr_type::a).size(), 1u);
   // The RRSIG's labels say it was synthesized from *.wild (RFC 4035 5.3.2).
@@ -185,7 +193,7 @@ TEST(DnsDnssecAnswers, ProvesAWildcardAnswerRfc5155Section7_2_6) {
   ASSERT_EQ(sigs.size(), 1u);
   EXPECT_EQ(parse_rrsig(sigs.front()->rdata)->labels, 3);
   EXPECT_TRUE(nsec3_covers(m.authorities, "host.wild.example.com"));
-  expect_signed(m.authorities, zone.dnskey);
+  expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
   // A wildcard without the type: the closest encloser, the next closer, and the wildcard's own NSEC3 (7.2.5).
   const Message nodata = ask(*zone.catalog, "host.wild.example.com", rr_type::txt);
   EXPECT_EQ(nodata.header.rcode, rcode::noerror);
@@ -194,8 +202,8 @@ TEST(DnsDnssecAnswers, ProvesAWildcardAnswerRfc5155Section7_2_6) {
   EXPECT_TRUE(nsec3_matches(nodata.authorities, "*.wild.example.com"));
 }
 
-TEST(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
-  const SignedZone zone = signed_zone(Denial::nsec3);
+TEST_F(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
+  const SignedZone zone = signed_zone(Denial::nsec3, dnssec);
   Message m = ask(*zone.catalog, "host.secure.example.com", rr_type::a);
   EXPECT_FALSE(m.header.aa);
   EXPECT_EQ(of_type(m.authorities, rr_type::ds).size(), 1u);
@@ -211,15 +219,15 @@ TEST(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
   m = ask(*zone.catalog, "secure.example.com", rr_type::ds);
   EXPECT_TRUE(m.header.aa);
   EXPECT_EQ(of_type(m.answers, rr_type::ds).size(), 1u);
-  expect_signed(m.answers, zone.dnskey);
+  expect_signed(m.answers, zone.dnskey, dnssec.ed25519);
   m = ask(*zone.catalog, "insecure.example.com", rr_type::ds);
   EXPECT_TRUE(m.header.aa);
   EXPECT_TRUE(m.answers.empty());
   EXPECT_TRUE(nsec3_matches(m.authorities, "insecure.example.com"));
 }
 
-TEST(DnsDnssecAnswers, ProvesDenialByNsecRfc4035Section3_1_3) {
-  const SignedZone zone = signed_zone(Denial::nsec);
+TEST_F(DnsDnssecAnswers, ProvesDenialByNsecRfc4035Section3_1_3) {
+  const SignedZone zone = signed_zone(Denial::nsec, dnssec);
   // NXDOMAIN: an NSEC covering the name, and one covering the wildcard.
   Message m = ask(*zone.catalog, "nothing.example.com", rr_type::a);
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
@@ -239,14 +247,14 @@ TEST(DnsDnssecAnswers, ProvesDenialByNsecRfc4035Section3_1_3) {
   };
   EXPECT_TRUE(covers("nothing.example.com"));
   EXPECT_TRUE(covers("*.example.com"));
-  expect_signed(m.authorities, zone.dnskey);
+  expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
   // NODATA: the NSEC at the name itself.
   m = ask(*zone.catalog, "www.example.com", rr_type::txt);
   ASSERT_EQ(of_type(m.authorities, rr_type::nsec).size(), 1u);
   EXPECT_EQ(of_type(m.authorities, rr_type::nsec).front()->name, dns_name("www.example.com"));
 }
 
-TEST(DnsDnssecAnswers, LeavesAnUnsignedZoneAsItWas) {
+TEST_F(DnsDnssecAnswers, LeavesAnUnsignedZoneAsItWas) {
   Catalog catalog;
   catalog.add(std::make_shared<const Zone>(dns_name("example.org"),
                                            std::vector<Record>{record("example.org", rr_type::soa, 600, soa_rdata("ns.example.org", "admin.example.org", 60)),

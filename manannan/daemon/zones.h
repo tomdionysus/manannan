@@ -71,6 +71,8 @@ struct ZoneSettings {
 struct SigningKeys {
   std::shared_ptr<const dns::Ed25519Key> zone_signing;
   std::shared_ptr<const dns::Ed25519Key> key_signing;  // a whole key held here, or none
+  // SHA-256, for the CDS records' digests (RFC 4509); set with zone_signing.
+  const dannan::crypto::Hash* sha256 = nullptr;
   dns::SignatureWindow window;
   // The DNSKEY sets the threshold key has signed, by zone origin: each set
   // and its RRSIG RDATA, served as they are.

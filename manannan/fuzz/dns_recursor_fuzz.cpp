@@ -13,10 +13,22 @@
 #include <span>
 #include <vector>
 
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "manannan/dns/recursor.h"
 #include "manannan/dns/writer.h"
 
 using namespace manannan::dns;
+
+namespace {
+namespace algorithm = dannan::crypto::algorithm;
+using dannan::crypto::openssl::EvpHash;
+using dannan::crypto::openssl::EvpVerifier;
+// The root's adapters, made once for every input.
+const EvpVerifier rsa_sha256{algorithm::rs256}, rsa_sha512{algorithm::rs512}, ecdsa_p256{algorithm::es256}, ecdsa_p384{algorithm::es384},
+    ed25519{algorithm::ed25519}, ed448{algorithm::ed448};
+const EvpHash sha256{algorithm::sha256}, sha384{algorithm::sha384};
+}  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   const std::vector<std::uint8_t> bytes(data, data + size);
@@ -31,6 +43,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         response[1] = query[1];
         return response;
       },
+      ValidatorPorts{rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384},
       RecursorLimits{.queries = 16, .time = std::chrono::milliseconds(1000)});
   Writer writer;
   writer.header().id = 1;

@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/admin/routes.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/threshold.h"
@@ -36,9 +37,11 @@ namespace manannan::admin {
 // published zone-signing keys ("dnskey/<node>": comma-separated hex DNSKEY
 // RDATA, as daemon::Zones keeps them), and the threshold key with the
 // zone's signed DNSKEY set where there are any. A published key that is not
-// an Ed25519 DNSKEY is left out, as the zone's build leaves it out.
+// an Ed25519 DNSKEY is left out, as the zone's build leaves it out. The DS
+// digests are `sha256`'s (RFC 4509).
 DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
-                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set);
+                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set,
+                         const dannan::crypto::Hash& sha256);
 
 // A change log entry as stored, and read back; read_audit_entry throws
 // std::runtime_error for a value that is not one.
@@ -77,7 +80,8 @@ constexpr std::size_t most_batch_record = 60000;
 
 class StoreBackend : public Backend {
  public:
-  StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, NodeSources sources);
+  // `sha256` digests the DS records the DNSSEC state shows; it outlives the backend.
+  StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, NodeSources sources);
 
   std::vector<std::string> origins() override;
   std::optional<daemon::ZoneState> zone(const std::string& origin) override;
@@ -102,6 +106,7 @@ class StoreBackend : public Backend {
  private:
   daemon::Zones& _zones;
   daemon::AdminLog& _log;
+  const dannan::crypto::Hash& _sha256;
   NodeSources _sources;
 };
 
