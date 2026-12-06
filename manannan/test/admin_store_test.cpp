@@ -78,12 +78,13 @@ TEST(AdminStore, AcknowledgementsOwedAreThoseOfRecordsNotYetAcknowledged) {
 }
 
 TEST(AdminStore, ABatchRecordReadsBackAndRefusesWhatIsNotOne) {
+  const manannan::test::Sha256Ports crypto;
   Batch batch{std::string(32, 'c'), "example.com.", "", {{Action::create, {"www.example.com.", "A", 60, {"192.0.2.1"}}}}, "lugh:e", 7};
   batch.changes.push_back({Action::remove, {"old.example.com.", "A", 60, {"192.0.2.9"}, {}, false, std::nullopt, "office"}});
   batch.changes.push_back({Action::upsert, {"mx.example.com.", "MX", 60, {"10 mx.example.net."}}});
   const Resolved resolved{{batch.changes[0].set}, {SetKey{"old.example.com.", "A", "office"}}};
   std::vector<BatchWrite> writes;
-  const auto read = read_batch_record("example.com.", batch.id, encode_batch_record(batch, resolved), &writes);
+  const auto read = read_batch_record("example.com.", batch.id, encode_batch_record(batch, resolved, crypto.sha256), &writes);
   EXPECT_EQ(read.submitted_by, "lugh:e");
   EXPECT_EQ(read.submitted_ns, 7);
   EXPECT_TRUE(read.comment.empty());
@@ -92,11 +93,11 @@ TEST(AdminStore, ABatchRecordReadsBackAndRefusesWhatIsNotOne) {
   EXPECT_EQ(read.changes[1].set.view, "office");
   EXPECT_EQ(read.changes[2].action, Action::upsert);
   ASSERT_EQ(writes.size(), 2u);
-  EXPECT_EQ(writes[0].digest.size(), 32u);
+  EXPECT_EQ(writes[0].digest.size(), 64u);
   EXPECT_EQ(writes[1].key, (SetKey{"old.example.com.", "A", "office"}));
   EXPECT_TRUE(writes[1].digest.empty());
   // Without a place for the writes, the batch alone.
-  EXPECT_EQ(read_batch_record("example.com.", batch.id, encode_batch_record(batch, resolved), nullptr).changes.size(), 3u);
+  EXPECT_EQ(read_batch_record("example.com.", batch.id, encode_batch_record(batch, resolved, crypto.sha256), nullptr).changes.size(), 3u);
 
   for (const auto* bad :
        {"not json", R"({"submitted_by":"x","submitted_ns":"1","changes":[],"writes":[]})", R"({"submitted_by":"x","submitted_ns":1,"changes":{},"writes":[]})",
@@ -121,8 +122,9 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   log.open();
   std::vector<std::string> warnings;
   const manannan::test::Sha256Ports crypto;
+  manannan::test::CountingEntropy entropy;
 
-  StoreBackend backend(on_a, log, crypto.sha256, sources(roster, warnings));
+  StoreBackend backend(on_a, log, crypto.sha256, entropy, sources(roster, warnings));
 
   backend.put_zone("example.com", example);
   EXPECT_EQ(backend.origins(), std::vector<std::string>{"example.com."});
@@ -203,8 +205,9 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   const std::array<std::uint8_t, 32> sealing{7};
   node_side.sealing_keys = [&sealing] { return std::map<std::string, std::array<std::uint8_t, 32>>{{node_a, sealing}}; };
   const manannan::test::Sha256Ports crypto;
+  manannan::test::CountingEntropy entropy;
 
-  StoreBackend backend(zones, log, crypto.sha256, std::move(node_side));
+  StoreBackend backend(zones, log, crypto.sha256, entropy, std::move(node_side));
 
   EXPECT_EQ(backend.sealing_keys().at(node_a), sealing);
   const auto secret = backend.random_octets(32);
@@ -237,8 +240,9 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
     return std::optional(manannan::daemon::SignedKeySet{{}, {}, 1234});
   };
   const manannan::test::Sha256Ports crypto;
+  manannan::test::CountingEntropy entropy;
 
-  StoreBackend backend(zones, log, crypto.sha256, std::move(node_side));
+  StoreBackend backend(zones, log, crypto.sha256, entropy, std::move(node_side));
 
   ZoneSettings signed_zone = example;
   signed_zone.dnssec = true;
@@ -306,7 +310,7 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   AdminLog unopened(a.api());
   std::vector<NodeInfo> none;
 
-  StoreBackend failing(zones, unopened, crypto.sha256, sources(none, warnings));
+  StoreBackend failing(zones, unopened, crypto.sha256, entropy, sources(none, warnings));
   failing.record({"00000000000000000005-eeeeeeee", now_ns(), "lugh:e", "zone.delete", "example.com.", ""});
   EXPECT_EQ(warnings.size(), 2u);
 
@@ -337,8 +341,9 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   std::vector<NodeInfo> roster{serving_node(node_a)};
   std::vector<std::string> warnings;
   const manannan::test::Sha256Ports crypto;
+  manannan::test::CountingEntropy entropy;
 
-  StoreBackend backend(zones, log, crypto.sha256, sources(roster, warnings));
+  StoreBackend backend(zones, log, crypto.sha256, entropy, sources(roster, warnings));
 
   for (int i = 1; i <= 300; ++i) {
     std::string id = std::to_string(i);
@@ -354,7 +359,7 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   Zones unopened_zones(a.api());
   AdminLog unopened_log(a.api());
 
-  StoreBackend failing(unopened_zones, unopened_log, crypto.sha256, sources(roster, warnings));
+  StoreBackend failing(unopened_zones, unopened_log, crypto.sha256, entropy, sources(roster, warnings));
   EXPECT_THROW(failing.status(), std::runtime_error);
   EXPECT_THROW(failing.audit(std::nullopt, 1), std::runtime_error);
 }

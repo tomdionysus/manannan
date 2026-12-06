@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "fixtures/crypto.h"
 #include "fixtures/memory_store.h"
 #include "manannan/admin/sessions.h"
 
@@ -26,8 +27,10 @@ constexpr std::int64_t minute = std::int64_t{60} * 1'000'000'000;
 
 TEST(AdminSessions, AreFoundByTheirTokenUntilIdleOrOld) {
   MemoryStore store;
+  manannan::test::CountingEntropy entropy;
+  const manannan::test::Sha256Ports crypto;
   std::int64_t now = 1000 * minute;
-  Sessions sessions(store.key_value(), [&] { return now; });
+  Sessions sessions(store.key_value(), [&] { return now; }, entropy, crypto.sha256);
   const Identity who{"lugh:e", "E", {{Role::editor, {"example.com."}}, {Role::read_only}}};
   const auto [token, made] = sessions.open(who);
   EXPECT_EQ(token.size(), 64u);

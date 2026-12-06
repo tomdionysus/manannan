@@ -6,14 +6,14 @@
 //
 #include "manannan/admin/routes.h"
 
-#include <sodium.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
 #include <span>
 #include <stdexcept>
 
+#include "dannan/encoding/base.h"
+#include "dannan/identity/crypto.h"
 #include "manannan/dns/zone_file.h"
 
 namespace manannan::admin {
@@ -305,13 +305,6 @@ daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const st
   return found->second;
 }
 
-std::string base64(std::span<const std::uint8_t> octets) {
-  std::string out(sodium_base64_ENCODED_LEN(octets.size(), sodium_base64_VARIANT_ORIGINAL), '\0');
-  sodium_bin2base64(out.data(), out.size(), octets.data(), octets.size(), sodium_base64_VARIANT_ORIGINAL);
-  out.resize(out.size() - 1);  // its terminating NUL
-  return out;
-}  // LCOV_EXCL_LINE: unwound only by bad_alloc
-
 Reply list_update_keys(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
@@ -340,8 +333,8 @@ Reply create_update_key(const Call& call, Backend& backend) {
   backend.put_update_key(key);
   note(call, backend, "key.create", origin, key.name);
   auto out = update_key_json(key);
-  out["secret"] = base64(secret);
-  sodium_memzero(secret.data(), secret.size());
+  out["secret"] = dannan::encoding::base64(secret);
+  dannan::identity::cleanse(secret);
   return {201, std::move(out), {}, base + "/" + origin + "/keys/" + key.name};
 }
 

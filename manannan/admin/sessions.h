@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/admin/roles.h"
 
 namespace manannan::daemon {
@@ -53,7 +54,9 @@ struct Session {
 
 class Sessions {
  public:
-  Sessions(KeyValue store, std::function<std::int64_t()> now_ns);
+  // Tokens are drawn from `entropy` and kept by their `sha256` (SHA-256:
+  // the store's keys are its digests); both must outlive the sessions.
+  Sessions(KeyValue store, std::function<std::int64_t()> now_ns, dannan::crypto::Entropy& entropy, const dannan::crypto::Hash& sha256);
 
   // A new session for `identity`: its token (64 hex digits, for the cookie
   // alone) and the session.
@@ -67,6 +70,8 @@ class Sessions {
  private:
   KeyValue _store;
   std::function<std::int64_t()> _now_ns;
+  dannan::crypto::Entropy& _entropy;
+  const dannan::crypto::Hash& _sha256;
 };
 
 // The local administrator's record: {"username", "password": an Argon2id PHC

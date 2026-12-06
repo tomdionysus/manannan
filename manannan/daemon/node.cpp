@@ -661,7 +661,7 @@ class Serving {
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
     sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, std::array<std::uint8_t, 32>>{}; };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
-    _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, std::move(sources));
+    _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));
 
     const auto now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
     const auto run = [this](std::function<void()> job) {
@@ -669,7 +669,7 @@ class Serving {
       return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
     };
     _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
-    _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns);
+    _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns, _entropy, _sha256);
     take_local_administrator();
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 

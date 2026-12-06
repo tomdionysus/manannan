@@ -70,9 +70,10 @@ struct NodeSources {
 // std::runtime_error for a value that is not one.
 struct BatchWrite {
   daemon::SetKey key;
-  std::string digest;  // of the stored value, 32 lowercase hex digits; "" for a removal
+  std::string digest;  // the stored value's SHA-256, 64 lowercase hex digits; "" for a removal
 };
-std::string encode_batch_record(const Batch& batch, const Resolved& resolved);
+// `sha256` (SHA-256) digests the writes.
+std::string encode_batch_record(const Batch& batch, const Resolved& resolved, const dannan::crypto::Hash& sha256);
 Batch read_batch_record(const std::string& origin, const std::string& id, const std::string& value, std::vector<BatchWrite>* writes);
 
 // The longest record a batch may have: within the store's bound on a value.
@@ -80,8 +81,10 @@ constexpr std::size_t most_batch_record = 60000;
 
 class StoreBackend : public Backend {
  public:
-  // `sha256` digests the DS records the DNSSEC state shows; it outlives the backend.
-  StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, NodeSources sources);
+  // `sha256` (SHA-256) digests the DS records the DNSSEC state shows and a
+  // batch's writes; `entropy` gives the batch IDs and update-key secrets.
+  // Both outlive the backend.
+  StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, dannan::crypto::Entropy& entropy, NodeSources sources);
 
   std::vector<std::string> origins() override;
   std::optional<daemon::ZoneState> zone(const std::string& origin) override;
@@ -107,6 +110,7 @@ class StoreBackend : public Backend {
   daemon::Zones& _zones;
   daemon::AdminLog& _log;
   const dannan::crypto::Hash& _sha256;
+  dannan::crypto::Entropy& _entropy;
   NodeSources _sources;
 };
 
