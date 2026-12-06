@@ -12,15 +12,23 @@
 // AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN from the environment file fill
 // whatever that block left empty, as the plugin's fallback did. LOG_LEVEL in
 // the environment file becomes log.level. Any other variable cannot be
-// placed, so the migration is refused, naming it, and nothing is written. A
-// missing environment file is an empty one.
+// placed, so the migration is refused, naming it. A missing environment file
+// is an empty one.
 #pragma once
 #include <filesystem>
+#include <string>
 
 namespace manannan::daemon {
 
-// Writes config (mode 0644) and secrets (mode 0600), each replaced whole.
-void migrate(const std::filesystem::path& old_config, const std::filesystem::path& environment, const std::filesystem::path& config,
-             const std::filesystem::path& secrets);
+// What the two files are to hold. The composition root writes them:
+// config.yaml at mode 0644, secrets.yaml at 0600.
+struct Migration {
+  std::string config;
+  std::string secrets;
+};
+
+// Reads the 0.3 files and returns the 0.4 ones; throws std::runtime_error
+// for what it cannot place, before anything could be written.
+Migration migrate(const std::filesystem::path& old_config, const std::filesystem::path& environment);
 
 }  // namespace manannan::daemon
