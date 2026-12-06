@@ -27,8 +27,9 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         COMPLETED.md). The clock breaches are done (7b7b0db: COMPLETED.md);
         the clock reads left are adapters (SystemClock, network_exchange's
         poll deadlines, the loggers' timestamps), for step 6's IoC check to
-        allow. Left in step 3: sessions' sign-in onto the PasswordHash
-        port (Argon2id) in place of identity::verify_password. The fuzz
+        allow. Sign-in is on the PasswordHash port (see COMPLETED.md),
+        so step 3 is done. The root keeps identity::from_phc, a parse,
+        to check the record it takes from the state directory. The fuzz
         target's change builds only at the 0.6.0 matrix.
      3b. Sealing to peers (Decision 37's first item): updates.cpp's
         seal_secret and open_secret (TSIG secrets) and threshold.cpp's
