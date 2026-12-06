@@ -39,10 +39,11 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
   endif()
 endif()
 
-# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.13.0 (the HTTP
-# server, the register layer, named slots, true time, the revocation watch) and Dagda 0.6.1
-# (register maps, head-backed leases), built from source against it. Not cache variables: a moved
-# pin must take effect without clearing the build tree.
+# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan's
+# feature/crypto-ports (0.14 on Boost 1.92, with the crypto ports 0.15.0 will release) and Dagda
+# 0.7.0 (0.6.1's register maps and head-backed leases on Dannan 0.14), built from source against
+# it. The ref is what is fetched; the version is what an installed package must be. Not cache
+# variables: a moved pin must take effect without clearing the build tree.
 # The repositories default to the sibling checkouts, or to $MANANNAN_DANNAN_REPOSITORY and
 # $MANANNAN_DAGDA_REPOSITORY where a build machine holds bundles of the pinned tags instead.
 foreach(dependency DANNAN DAGDA)
@@ -54,11 +55,12 @@ foreach(dependency DANNAN DAGDA)
   endif()
   set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
 endforeach()
-set(MANANNAN_DANNAN_REF "0.13.0")
-set(MANANNAN_DAGDA_REF "0.6.1")
+set(MANANNAN_DANNAN_REF "cca29884df9708de9864fdeb4b5cb206e09f20a5")
+set(MANANNAN_DANNAN_VERSION "0.14.0")
+set(MANANNAN_DAGDA_REF "0.7.0")
 include(FetchContent)
 if(MANANNAN_SYSTEM_DEPENDENCIES)
-  find_package(dannan ${MANANNAN_DANNAN_REF} CONFIG REQUIRED)
+  find_package(dannan ${MANANNAN_DANNAN_VERSION} CONFIG REQUIRED)
   # Dagda's package matches its release exactly.
   find_package(dagda ${MANANNAN_DAGDA_REF} EXACT CONFIG REQUIRED)
 else()

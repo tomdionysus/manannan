@@ -12,9 +12,9 @@ Build-Depends:
  libboost-dev,
  libsodium-dev,
  pkg-config,
- libdannan-dev (>= 0.13.0),
- libdannan-dev (<< 0.14~),
- libdagda-dev (= 0.6.1),
+ libdannan-dev (>= 0.15.0),
+ libdannan-dev (<< 0.16~),
+ libdagda-dev (= 0.7.0),
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/manannan
 Vcs-Git: https://github.com/tomdionysus/manannan.git
