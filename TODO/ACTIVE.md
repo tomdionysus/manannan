@@ -10,7 +10,7 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
   plugins (Decision 38), released together as 0.6.0, pinned to Dannan's
-  feature/crypto-ports at 0d02a8b.
+  feature/crypto-ports at fa4c75f.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -23,14 +23,11 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
      relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2), randomness on the
      Entropy port (639f065, 363/363 on build-2). Remaining, in order:
-     3. The admin's libsodium sites are done (57198c1, 363/363 on build-4:
-        COMPLETED.md). The clock breaches are done (7b7b0db: COMPLETED.md);
-        the clock reads left are adapters (SystemClock, network_exchange's
-        poll deadlines, the loggers' timestamps), for step 6's IoC check to
-        allow. Sign-in is on the PasswordHash port (see COMPLETED.md),
-        so step 3 is done. The root keeps identity::from_phc, a parse,
-        to check the record it takes from the state directory. The fuzz
-        target's change builds only at the 0.6.0 matrix.
+     3. Done (the admin's libsodium sites, the clock ports, sign-in on
+        PasswordHash: COMPLETED.md). The clock reads left are adapters
+        (SystemClock, network_exchange's poll deadlines, the loggers'
+        timestamps), for step 6's IoC check to allow. The fuzz target's
+        change builds only at the 0.6.0 matrix.
      3b. Sealing to peers (Decision 37's first item): updates.cpp's
         seal_secret and open_secret (TSIG secrets) and threshold.cpp's
         seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium
@@ -45,8 +42,8 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         Dannan's Relaxation, so it follows step 4's repin.
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
         crypto::Relaxation (5eaddeb), and dnssec.validate (50758f2): see
-        COMPLETED.md. Left: dnssec.sign (Ed25519 signing's WARN and refuse), FROST behind
-        Manannan's own port. The TLS cases (aws.checkip, aws.route53,
+        COMPLETED.md. Left: dnssec.sign (Ed25519 signing's WARN and
+        refuse), FROST behind Manannan's own port. The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
         no relaxation at fa4c75f. build-2 and build-4 hold fa4c75f; build-3
         and build-1 need the bundle.
@@ -131,7 +128,7 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
 ## Aonbharr's requests (after P0 and Ilmarinen's mission, the owner's ranking)
 
 From Aonbharr's TODO/2026-12-06-requests.md, "Manannan". None starts
-before 0.6.0 ships.
+before 0.6.0 ships. Aonbharr has been told where each sits.
 
 - M3, ACME DNS-01 for many tenant names: mostly in place. A key made
   for one zone with subtree `_acme-challenge.<name>` (POST
