@@ -16,6 +16,10 @@
 // by a key for its zone; what it changes is written as record sets that
 // expire after the key's lifetime unless renewed. Responses are signed over
 // the request's MAC. All of it runs off the query path.
+//
+// Records at an "_acme-challenge" name (RFC 8555 8.4) are written with
+// acme_challenge_ttl, whatever TTL the update gave: a CA validating one
+// node's challenge must not be answered from a cache holding another's.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -27,6 +31,8 @@
 #include "manannan/daemon/zones.h"
 
 namespace manannan::daemon {
+
+inline constexpr std::uint32_t acme_challenge_ttl = 0;
 
 struct UpdateKey {
   std::string name;                           // the TSIG key's name
