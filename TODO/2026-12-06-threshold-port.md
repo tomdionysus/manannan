@@ -31,13 +31,15 @@ with the scheme, and nothing below them:
 an interface over opaque octet strings. The daemon stores them as hex and
 never looks inside.
 
-- `dnskey_algorithm()` and `dnskey_public(group_key)`.
-- `deal(dealer, t, recipients, context, reshare) -> Dealing{public,
-  secrets: map<id, Secret>}`. `reshare` is optional `{old_ids, old_share}`;
-  the coefficient times the share stays inside the adapter.
-- `check_dealing(public, context) -> bool`, and
-  `check_secret(recipient, secret, public) -> bool`.
-- `combine(recipient, secrets) -> Held{share: Secret, public_share}`.
+- `dnskey_algorithm()`; the group key's octets are the DNSKEY's public
+  key field as they stand.
+- `deal(dealer, t, recipients, context) -> Dealing{published, secrets:
+  map<id, Secret>}`, and `reshare(dealer, dealers, share, t, recipients,
+  context)`, where `dealers` are the old holders' identifiers; the
+  Lagrange coefficient times the share stays inside the adapter.
+- `check_dealing(recipient, secret, published, context) -> bool`: the
+  proof, and the value sent to this recipient against the commitments.
+- `combine(secrets) -> optional<Held{share: Secret, public_share}>`.
 - `close(publics, members) -> optional<Closed{group_key,
   public_shares}>`: nullopt when the public parts do not make one key.
 - `commit(id, share) -> RoundOne{nonces: Secret, commitment}`.

@@ -44,11 +44,16 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
         dnssec.sign (65a8884): see COMPLETED.md. Left: FROST behind
         Manannan's own port. Its randomness is on the Entropy port
-        (31c81e9, COMPLETED.md). Next, the port, per
-        TODO/2026-12-06-threshold-port.md (ThresholdScheme over opaque
-        octets, FrostEd25519 its adapter, the round registers renamed so
-        0.5.0 and 0.6.0 nodes ignore each other's rounds; FROST stays
-        under dnssec.sign). The TLS cases (aws.checkip, aws.route53,
+        (31c81e9, COMPLETED.md). In progress, per
+        TODO/2026-12-06-threshold-port.md step 2: written, not yet
+        committed or built, manannan/daemon/threshold_scheme.h (the port)
+        and manannan/frost/frost_ed25519.h (the adapter's header). Next,
+        in order: frost_ed25519.cpp on the frost:: functions; ThresholdKey
+        to octets and Threshold taking ThresholdScheme& (node.cpp's root
+        builds FrostEd25519 on its Entropy); the registers commit/, part/
+        and dkg/ renamed round1/, round2/ and deal/ (threshold.h's comment,
+        daemon_threshold_test); clang-format, build and suite on a claimed
+        Pi, commit, record; then step 3, docs/running.md. The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
         no relaxation at fa4c75f. build-2, build-4 and build-3 hold fa4c75f;
         build-1 needs the bundle.
