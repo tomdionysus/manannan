@@ -53,8 +53,8 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      the unit's comment and every doc (PLUGINS.md rewritten for built-in
      kinds); daemon_node_test's free_port picks a random port below the
      ephemeral range that binds TCP and UDP (the port race in step A's
-     run, 371/372). Next: the release build and suite on build-2 (running),
-     then commits: the repin and plan notes, the free_port fix, step B.
+     run, 371/372). Step B is done: 6cdad82, 358/358 on build-2; the repin
+     alone (050dce1) 372/372.
   C. Dannan's first OpenSSL adapters are on feature/crypto-ports at
      158dd92 (dannan/crypto/openssl/adapters.h: SystemEntropy, EvpHash,
      EvpHmac, EvpHkdf, EvpAead); KEM, signer, verifier and Argon2id
