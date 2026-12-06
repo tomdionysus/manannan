@@ -8,6 +8,10 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 - 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
   EvpHmac SHA-256 in the root, for the Route 53 connection only; Dannan
   pinned at f90b703): release build and suite 358/358 on build-4.
+- c4e84f1, TSIG signed and checked through Dannan's Mac port (the root's
+  EvpHmac SHA-256 handed to Updates; a truncated MAC compared over its
+  prefix in constant time): release build and suite 359/359 on
+  build-4.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
