@@ -28,7 +28,11 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         and NSEC alone is served and accepted. The setting lives in
         Manannan's own config until Dannan's crypto::Relaxation lands
         (its next commit, with RelaxedVerifier and the fakes), so the
-        move is a type swap.
+        move is a type swap. In progress, uncommitted: the source (dns/,
+        daemon/zones, node.cpp's relaxations.dnssec.nsec3.refuse), the pin
+        and the fixtures are done; left are the remaining test and fuzz
+        sites, the new tests, docs/configuration.md, the build on a claimed
+        Pi, and the commit.
      2. Randomness on the Entropy port: the forwarder, recursor and
         threshold query ids, dns_server's cookie secret.
      3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the
