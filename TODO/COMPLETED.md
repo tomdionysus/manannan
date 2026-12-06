@@ -61,6 +61,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   is held; admin-password hashes through the same adapter (its record
   checked by hand on build-2: m=65536,t=3,p=4). Release build and
   suite 363/363 on build-2.
+- 5eaddeb, Dannan repinned to fa4c75f; dnssec.nsec3 is its
+  crypto::Relaxation, built in the root from the refuse setting. The
+  validator asks nsec3_admit before each NSEC3 proof, and a proof whose
+  WARN cannot be written is bogus (tested). Release build and suite
+  363/363 on build-4.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
