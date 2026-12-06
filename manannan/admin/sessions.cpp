@@ -6,8 +6,8 @@
 //
 #include "manannan/admin/sessions.h"
 
+#include <dannan/identity/crypto.h>
 #include <dannan/identity/password.h>
-#include <sodium.h>
 
 #include <array>
 #include <boost/json/serialize.hpp>
@@ -20,6 +20,13 @@
 namespace manannan::admin {
 namespace {
 
+// Whether two strings hold the same octets, in time that depends on their
+// lengths alone.
+bool same_octets(std::string_view a, std::string_view b) {
+  return dannan::identity::constant_time_equal({reinterpret_cast<const std::uint8_t*>(a.data()), a.size()},
+                                               {reinterpret_cast<const std::uint8_t*>(b.data()), b.size()});
+}
+
 std::string hex(const unsigned char* octets, std::size_t size) {
   static constexpr char digits[] = "0123456789abcdef";
   std::string out;
@@ -30,17 +37,16 @@ std::string hex(const unsigned char* octets, std::size_t size) {
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-std::string random_hex() {
+std::string random_hex(dannan::crypto::Entropy& entropy) {
   std::array<unsigned char, 32> octets{};
-  randombytes_buf(octets.data(), octets.size());
+  entropy.fill(octets);
   return hex(octets.data(), octets.size());
 }
 
 bool is_token(const std::string& token) { return token.size() == 64 && token.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
-std::string session_key(const std::string& token) {
-  std::array<unsigned char, crypto_hash_sha256_BYTES> digest{};
-  crypto_hash_sha256(digest.data(), reinterpret_cast<const unsigned char*>(token.data()), token.size());
+std::string session_key(const dannan::crypto::Hash& sha256, const std::string& token) {
+  const auto digest = sha256.digest({reinterpret_cast<const std::uint8_t*>(token.data()), token.size()});
   return "session/" + hex(digest.data(), digest.size());
 }
 
@@ -103,21 +109,20 @@ KeyValue key_value(daemon::AdminLog& log) {
           [&log](const std::string& key) { log.remove(key); }};
 }
 
-Sessions::Sessions(KeyValue store, std::function<std::int64_t()> now_ns) : _store(std::move(store)), _now_ns(std::move(now_ns)) {
-  if (sodium_init() < 0) throw std::runtime_error("libsodium cannot start");  // LCOV_EXCL_LINE
-}
+Sessions::Sessions(KeyValue store, std::function<std::int64_t()> now_ns, dannan::crypto::Entropy& entropy, const dannan::crypto::Hash& sha256)
+    : _store(std::move(store)), _now_ns(std::move(now_ns)), _entropy(entropy), _sha256(sha256) {}
 
 std::pair<std::string, Session> Sessions::open(const Identity& identity) {
   const auto now = _now_ns();
-  Session session{identity, random_hex(), now, now};
-  std::string token = random_hex();
-  _store.put(session_key(token), encode(session), now + nanoseconds(session_lifetime));
+  Session session{identity, random_hex(_entropy), now, now};
+  std::string token = random_hex(_entropy);
+  _store.put(session_key(_sha256, token), encode(session), now + nanoseconds(session_lifetime));
   return {std::move(token), std::move(session)};
 }
 
 std::optional<Session> Sessions::find(const std::string& token) {
   if (!is_token(token)) return std::nullopt;
-  const auto key = session_key(token);
+  const auto key = session_key(_sha256, token);
   const auto value = _store.get(key);
   if (!value) return std::nullopt;
   auto session = decode(*value);
@@ -134,7 +139,7 @@ std::optional<Session> Sessions::find(const std::string& token) {
 }
 
 void Sessions::close(const std::string& token) {
-  if (is_token(token)) _store.remove(session_key(token));
+  if (is_token(token)) _store.remove(session_key(_sha256, token));
 }
 
 std::string encode_local_administrator(const std::string& username, const std::string& phc) {
@@ -159,7 +164,7 @@ std::optional<Identity> sign_in_locally(KeyValue& store, const std::string& user
   }
   // The name is compared after the work, in constant time, so neither tells.
   const bool matched = held ? dannan::identity::verify_password(octets(password), *held) : (dannan::identity::verify_decoy(octets(password)), false);
-  const bool same_name = held_name.size() == username.size() && sodium_memcmp(held_name.data(), username.data(), username.size()) == 0;
+  const bool same_name = same_octets(held_name, username);
   if (!matched || !same_name) return std::nullopt;
   return Identity{"local:" + username, username, {{Role::administrator}}};
 }

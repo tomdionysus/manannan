@@ -7,7 +7,7 @@
 #include "manannan/admin/mount.h"
 
 #include <dannan/http/forms.h>
-#include <sodium.h>
+#include <dannan/identity/crypto.h>
 
 #include <algorithm>
 #include <boost/json/serialize.hpp>
@@ -25,6 +25,13 @@ namespace {
 
 namespace http = dannan::http;
 namespace field = boost::beast::http;
+
+// Whether two strings hold the same octets, in time that depends on their
+// lengths alone.
+bool same_octets(std::string_view a, std::string_view b) {
+  return dannan::identity::constant_time_equal({reinterpret_cast<const std::uint8_t*>(a.data()), a.size()},
+                                               {reinterpret_cast<const std::uint8_t*>(b.data()), b.size()});
+}
 
 http::Response json_response(int status, const json::value& body, const std::string& etag = {}, const std::string& location = {}) {
   http::Response response;
@@ -130,8 +137,7 @@ std::function<std::optional<Identity>(const http::Exchange&)> session_authentica
     if (!session) return std::nullopt;
     if (changes(exchange.head().method())) {
       const std::string sent = header(exchange, csrf_header);
-      if (sent.size() != session->csrf.size() || sodium_memcmp(sent.data(), session->csrf.data(), sent.size()) != 0)
-        throw ApiError(403, "csrf", "a change from the dashboard needs its session's X-CSRF-Token");
+      if (!same_octets(sent, session->csrf)) throw ApiError(403, "csrf", "a change from the dashboard needs its session's X-CSRF-Token");
     }
     return session->identity;
   };
@@ -215,8 +221,7 @@ void mount_sessions(http::Router& router, SessionOptions options) {
         const auto session = token ? shared->options.sessions->find(*token) : std::nullopt;
         if (!session) return fail(exchange, 401, "unauthenticated", "no session: sign in");
         const std::string sent = header(*exchange, csrf_header);
-        if (sent.size() != session->csrf.size() || sodium_memcmp(sent.data(), session->csrf.data(), sent.size()) != 0)
-          return fail(exchange, 403, "csrf", "signing out needs the session's X-CSRF-Token");
+        if (!same_octets(sent, session->csrf)) return fail(exchange, 403, "csrf", "signing out needs the session's X-CSRF-Token");
         shared->options.sessions->close(*token);
         auto response = json_response(204, json::value());
         response.headers.set(field::field::set_cookie, cookie_value("", std::chrono::seconds(0)));

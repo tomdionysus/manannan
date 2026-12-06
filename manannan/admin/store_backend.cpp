@@ -6,13 +6,12 @@
 //
 #include "manannan/admin/store_backend.h"
 
-#include <sodium.h>
-
 #include <algorithm>
 #include <array>
 #include <boost/json/serialize.hpp>
 #include <stdexcept>
 
+#include "dannan/encoding/base.h"
 #include "manannan/dns/dnssec.h"
 
 namespace manannan::admin {
@@ -28,11 +27,10 @@ std::string hex(const unsigned char* octets, std::size_t size) {
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-// A digest of a record set as `origin` stores it: the same on every node.
-std::string digest(const std::string& origin, const daemon::RecordSet& set) {
+// A digest of a record set as `origin` stores it (SHA-256): the same on every node.
+std::string digest(const dannan::crypto::Hash& sha256, const std::string& origin, const daemon::RecordSet& set) {
   const std::string value = daemon::stored_record_set(origin, set).value;
-  std::array<unsigned char, 16> out{};
-  crypto_generichash(out.data(), out.size(), reinterpret_cast<const unsigned char*>(value.data()), value.size(), nullptr, 0);
+  const auto out = sha256.digest({reinterpret_cast<const std::uint8_t*>(value.data()), value.size()});
   return hex(out.data(), out.size());
 }
 
@@ -63,9 +61,7 @@ std::optional<std::vector<std::uint8_t>> from_hex(const std::string& text) {
 
 // A DNSKEY's RDATA in presentation form (RFC 4034 2.2): flags, protocol, algorithm, the key in base64.
 std::string dnskey_text(const std::vector<std::uint8_t>& rdata) {
-  std::string key(sodium_base64_ENCODED_LEN(rdata.size() - 4, sodium_base64_VARIANT_ORIGINAL), '\0');
-  sodium_bin2base64(key.data(), key.size(), rdata.data() + 4, rdata.size() - 4, sodium_base64_VARIANT_ORIGINAL);
-  key.resize(std::char_traits<char>::length(key.c_str()));
+  const std::string key = dannan::encoding::base64(std::span(rdata).subspan(4));
   return std::to_string(rdata[0] << 8 | rdata[1]) + " " + std::to_string(rdata[2]) + " " + std::to_string(rdata[3]) + " " + key;
 }
 
@@ -83,7 +79,7 @@ std::string ds_text(const std::vector<std::uint8_t>& rdata) {
 
 }  // namespace
 
-std::string encode_batch_record(const Batch& batch, const Resolved& resolved) {
+std::string encode_batch_record(const Batch& batch, const Resolved& resolved, const dannan::crypto::Hash& sha256) {
   json::array changes;
   for (const auto& change : batch.changes) {
     auto one = key_json({change.set.owner, change.set.type, change.set.view});
@@ -93,7 +89,7 @@ std::string encode_batch_record(const Batch& batch, const Resolved& resolved) {
   json::array writes;
   for (const auto& set : resolved.puts) {
     auto one = key_json({set.owner, set.type, set.view});
-    one["digest"] = digest(batch.zone, set);
+    one["digest"] = digest(sha256, batch.zone, set);
     writes.emplace_back(std::move(one));
   }
   for (const auto& key : resolved.removes) writes.emplace_back(key_json(key));
@@ -204,10 +200,9 @@ AuditEntry read_audit_entry(const std::string& id, const std::string& value) {
   }
 }
 
-StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, NodeSources sources)
-    : _zones(zones), _log(log), _sha256(sha256), _sources(std::move(sources)) {
-  if (sodium_init() < 0) throw std::runtime_error("libsodium cannot start");  // LCOV_EXCL_LINE
-}
+StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, dannan::crypto::Entropy& entropy,
+                           NodeSources sources)
+    : _zones(zones), _log(log), _sha256(sha256), _entropy(entropy), _sources(std::move(sources)) {}
 
 std::vector<std::string> StoreBackend::origins() { return _zones.origins(); }
 
@@ -218,7 +213,7 @@ void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSetting
 void StoreBackend::remove_zone(const std::string& origin) { _zones.remove_zone(origin); }
 
 void StoreBackend::submit(const Batch& batch, const Resolved& resolved) {
-  std::string record = encode_batch_record(batch, resolved);
+  std::string record = encode_batch_record(batch, resolved, _sha256);
   if (record.size() > most_batch_record)
     throw ApiError(400, "too_large",
                    "the change batch's record would be " + std::to_string(record.size()) + " bytes, past " + std::to_string(most_batch_record) + ": split it");
@@ -253,7 +248,7 @@ std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::s
       same = now == zone->sets.end();
     } else if (now != zone->sets.end()) {
       try {
-        same = digest(batch.zone, now->set) == write.digest;
+        same = digest(_sha256, batch.zone, now->set) == write.digest;
         // The sets a zone reads back are those it could store: none fails here, but one that did would not be the batch's.
       } catch (const std::invalid_argument&) {  // LCOV_EXCL_LINE
         same = false;                           // LCOV_EXCL_LINE
@@ -276,7 +271,7 @@ std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::s
 
 std::string StoreBackend::new_id() {
   std::array<unsigned char, 16> octets{};
-  randombytes_buf(octets.data(), octets.size());
+  _entropy.fill(octets);
   return hex(octets.data(), octets.size());
 }
 
@@ -329,7 +324,7 @@ std::map<std::string, std::array<std::uint8_t, 32>> StoreBackend::sealing_keys()
 
 std::vector<std::uint8_t> StoreBackend::random_octets(std::size_t size) {
   std::vector<std::uint8_t> octets(size);
-  randombytes_buf(octets.data(), octets.size());
+  _entropy.fill(octets);
   return octets;
 }  // LCOV_EXCL_LINE: nothing after the vector is made can throw
 

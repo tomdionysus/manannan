@@ -28,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+#include "fixtures/crypto.h"
 #include "fixtures/memory_backend.h"
 #include "fixtures/memory_store.h"
 #include "manannan/admin/mount.h"
@@ -130,7 +131,9 @@ struct WithSessions {
   manannan::test::MemoryStore store;
   manannan::admin::KeyValue local = store.key_value();
   std::int64_t now = 1'000'000'000'000;
-  Sessions sessions{store.key_value(), [this] { return now; }};
+  manannan::test::CountingEntropy entropy;
+  manannan::test::Sha256Ports crypto;
+  Sessions sessions{store.key_value(), [this] { return now; }, entropy, crypto.sha256};
   std::atomic<bool> local_on{true};
   std::atomic<bool> full{false};
   std::vector<std::string> warnings;
