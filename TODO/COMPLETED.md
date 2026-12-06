@@ -55,6 +55,12 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   acknowledgements) from its one SystemWallClock; the recursor's and
   forwarder's expiry tests step a fake time (fixtures/clocks.h) instead of
   sleeping. Release build and suite 363/363 on build-2.
+- 48b4a6e, the local administrator's password on Dannan's PasswordHash port:
+  sign-in verifies through the root's openssl::Argon2id, against a decoy
+  PHC string at local_administrator_cost (64 MiB, t=3, p=4) when no record
+  is held; admin-password hashes through the same adapter (its record
+  checked by hand on build-2: m=65536,t=3,p=4). Release build and
+  suite 363/363 on build-2.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
