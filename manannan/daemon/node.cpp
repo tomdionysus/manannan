@@ -7,6 +7,7 @@
 #include "manannan/daemon/node.h"
 
 #include <dagda/domain/storage_key.h>
+#include <dagda/domain/wrap.h>
 #include <dagda/lease/keeper.h>
 #include <dagda/node.h>
 #include <dannan/config/config.h>
@@ -27,6 +28,7 @@
 #include <dannan/sched/work.h>
 #include <dannan/sched/worker_pool.h>
 #include <dannan/status/readiness.h>
+#include <dannan/storage/file_system.h>
 #include <dannan/supervise/node_program.h>
 #include <sys/stat.h>
 #include <termios.h>
@@ -252,9 +254,9 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
 // state directory (0600), and it listens on loopback on a port of its own
 // choosing, since there is no peer to reach it (as Lugh's does). Naming a
 // cluster later is a configuration change.
-// Whether it made one.
-bool cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig& node) {
-  if (settings.text("cluster.key") || !settings.list("cluster.bootstrap").empty()) return false;
+// The key file, when it made one; the caller loads it.
+std::optional<std::filesystem::path> cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig& node) {
+  if (settings.text("cluster.key") || !settings.list("cluster.bootstrap").empty()) return std::nullopt;
   namespace fs = std::filesystem;
   const auto key = node.state_path / "cluster.key";
   if (!fs::exists(key)) {
@@ -273,11 +275,29 @@ bool cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig
     }
     fs::permissions(key, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
   }
-  node.key = dannan::identity::load_cluster_key(key);
   node.listen_host = "127.0.0.1";
   node.advertise_host = "127.0.0.1";
   node.port = 0;
-  return true;
+  return key;
+}
+
+// The cluster key file as Dannan takes it: version 2 (SHA-384, HKDF-SHA384).
+dannan::identity::ClusterKey cluster_key_v2(const std::filesystem::path& path) {
+  const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha384);
+  return dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
+                                            std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
+                                            dannan::identity::cluster_key_v2);
+}
+
+// Domain v1's storage key, Dagda's: the same file loaded as version 1 (SHA-256, HKDF-SHA256), so
+// the store's data sealed under it still opens. A bridge until Dagda's layout v20 re-keys the
+// store (Decision 46).
+std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(const std::filesystem::path& path) {
+  const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha256);
+  const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
+                                                     std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
+                                                     dannan::identity::cluster_key_v1);
+  return std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
 }
 
 // The credential the package's postinst seals the custody root into, and its
@@ -1291,7 +1311,17 @@ int run_node(int argc, char** argv) {
   spec.commands["migrate"] = migrate_command;
   spec.commands["admin-password"] = admin_password_command;
 
+  // The store's wrap (Dagda's wrap/2): X25519MLKEM768, HKDF-SHA384, AES-256-GCM and SHA-384 on the
+  // system's entropy; the identity verifier is Ed25519 until Dannan's identity moves onto the Suite.
+  dannan::crypto::openssl::SystemEntropy store_entropy;
+  const dannan::crypto::openssl::EvpKem store_kem(dannan::crypto::algorithm::x25519_ml_kem_768, store_entropy);
+  const dannan::crypto::openssl::EvpHkdf store_kdf(dannan::crypto::algorithm::sha384);
+  const dannan::crypto::openssl::EvpAead store_aead(dannan::crypto::algorithm::aes_256_gcm);
+  const dannan::crypto::openssl::EvpVerifier store_verifier(dannan::crypto::algorithm::ed25519);
+  const dannan::crypto::openssl::EvpHash store_hash(dannan::crypto::algorithm::sha384);
+  const dagda::domain::WrapSuite store_wrap{store_kem, store_kdf, store_aead, store_entropy, store_verifier, store_hash};
   std::optional<dagda::NodeOptions> store_options;
+  std::shared_ptr<const dagda::domain::StorageKey> store_key;
   DnsServerSettings dns;
   std::optional<ResolverSettings> resolver;
   AdminSettings admin;
@@ -1303,20 +1333,25 @@ int run_node(int argc, char** argv) {
     admin = admin_settings(settings);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     admin.state = node.state_path;
-    const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
+    auto key_file = cluster_of_one(settings, node);
+    if (key_file) {
+      node.key = cluster_key_v2(*key_file);
+    } else {
+      key_file = settings.path_of("cluster.key");
+    }
     packaged_custody(node);
     // The store needs key custody and the cluster key its storage key derives from.
-    if (node.custody && has_cluster_key) {
+    if (node.custody && key_file) {
       dagda::NodeOptions options;
       options.state = node.state_path / "store";
-      options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(node.key));
+      store_key = storage_key_v1(*key_file);
       store_options = std::move(options);
     }
   };
   std::unique_ptr<dagda::Node> store;
   spec.prepare = [&](dannan::Node& node) {
     // Dagda registers its message types here, before the node starts; it opens later.
-    if (store_options) store = std::make_unique<dagda::Node>(node.context(), std::move(*store_options), dagda::Node::OpenLater{});
+    if (store_options) store = std::make_unique<dagda::Node>(node.context(), store_wrap, store_key, std::move(*store_options), dagda::Node::OpenLater{});
   };
 
   std::unique_ptr<Serving> serving;
