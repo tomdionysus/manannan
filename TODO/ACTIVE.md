@@ -23,17 +23,11 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
      relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2), randomness on the
      Entropy port (639f065, 363/363 on build-2). Remaining, in order:
-     3. The admin's libsodium sites (in progress, uncommitted): the CSRF
-        and username compares on identity::constant_time_equal, base64 on
-        dannan::encoding::base64, the TSIG secret's wipe on
-        identity::cleanse (done in the tree, not yet built); then
-        sessions' random_hex and store_backend's new_id and random_octets
-        on Entropy, session_key's SHA-256 on the Hash port, store_backend's
-        BLAKE2b-16 digest (open: BLAKE2b with a 16-octet output is not
-        BLAKE2b-512 truncated, and Dannan's EvpHash has no output length,
-        so either Dannan takes one or the digest changes, with its
-        mixed-version effect checked first), the sodium_init calls gone;
-        then the IoC breaches (recursor's clocks, node.cpp's system_clock).
+     3. The admin's libsodium sites are done (57198c1, 363/363 on build-4:
+        COMPLETED.md). Left in step 3: the IoC breaches (the recursor's
+        clocks; node.cpp's system_clock for the admin's now_ns and the
+        update thread's now) and sessions' sign-in onto the PasswordHash
+        port (Argon2id) in place of identity::verify_password.
      3b. Sealing to peers (Decision 37's first item): updates.cpp's
         seal_secret and open_secret (TSIG secrets) and threshold.cpp's
         seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium
@@ -80,8 +74,17 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   FROST, behind Manannan's port), the browser-facing admin listener (ECDSA
   P-256 certificate, key exchange X25519MLKEM768 only), TSIG (HMAC), and
   future IdP JWT verification (verify-only).
-- Waits on the owner: the pushes of develop, main and the 0.5.0 tag, and
-  the upload; later, site A's manannan-dev.service to the package.
+- Beside it, on feature/acme-ttl from develop (Ilmarinen's request,
+  Decision 42): records an update writes at an _acme-challenge name are
+  kept with TTL 0. Code, test, running.md and CHANGELOG are in the tree,
+  uncommitted, waiting in the claim queue for its release build and suite;
+  then squashed onto develop and Ilmarinen told. It reaches git.tomcully.com
+  only when manannan-dev is rebuilt, on the owner's go. Ilmarinen confirmed
+  all three certbots send to the one process on site A, so the
+  cross-node race (two nodes rewriting one RRset) does not arise today; a
+  version-checked write goes in before that zone moves to the cluster.
+- Waits on the owner: the pushes of develop, main and the 0.5.0 tag;
+  later, site A's manannan-dev.service to the package.
 - Site B as the second name server (agreed with Lir, 2026-12-06), in
   order, nothing on the node before the owner's go: 0.5.0 published (done); his
   go to upgrade; dns.listen <site B's LAN address>:53 (Ilmarinen's figure, confirmed
@@ -393,13 +396,25 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
     man page, unit, system user and README say so (c1c1c23); keeping
     outside records on the host's address is what each node also does.
     Reason: the cluster serving the zones from its store is what it now is.
+42. 2026-12-06: records a dynamic update writes at an "_acme-challenge"
+    name are stored and served with TTL 0, whatever TTL the client sent
+    (Ilmarinen's request, from Lir's review). Reason: three nodes renew
+    certificates for one name, and a CA resolver caching one node's 120 s
+    challenge TXT fails another's validation; TTL 0 asks resolvers not to
+    cache. Adds merge and NONE-class deletes remove only their own rdata,
+    so concurrent renewals on one serving node are safe.
+43. 2026-12-06: the admin's write-batch digest is SHA-256 (64 hex digits)
+    through the Hash port, where it was libsodium's BLAKE2b with a 16-octet
+    output. Reason: Dannan's EvpHash has no output length, and BLAKE2b-128
+    is not truncated BLAKE2b-512, so keeping the values would have meant a
+    hand-rolled primitive; a batch pending across the upgrade reads as
+    superseded and is submitted again.
 
 ## Waiting on the owner
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
-2. Pushes: develop (36714a8), main (947bab0) and the tag 0.5.0; the
-   0.5.0 debs signed and uploaded. Every push, once Tom gives it, also
+2. Pushes: develop (36714a8), main (947bab0) and the tag 0.5.0. Every push, once Tom gives it, also
    goes to git.tomcully.com (all branches and tags; the maintainer's
    order via Lir, 2026-12-06; the remote and authentication come from
    Ilmarinen).
