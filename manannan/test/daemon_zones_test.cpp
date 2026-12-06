@@ -1,0 +1,635 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The zones in Dagda: the register values, the catalog built from them with
+// its serial and its deterministic repair (spec 9.1: a record set that
+// cannot be held dropped, the apex SOA and NS only from the zone's settings,
+// a CNAME losing to other data unless it is the later change), and the
+// space on a two-node cluster on loopback, served from each node's replica.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <boost/asio/io_context.hpp>
+#include <map>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dagda/test/fixtures/cluster.h"
+#include "manannan/daemon/zones.h"
+#include "manannan/dns/engine.h"
+#include "manannan/dns/update.h"
+#include "manannan/dns/writer.h"
+
+namespace {
+using manannan::daemon::build_snapshot;
+using manannan::daemon::decode_record_set;
+using manannan::daemon::decode_zone;
+using manannan::daemon::encode_record_set;
+using manannan::daemon::encode_zone;
+using manannan::daemon::key_name;
+using manannan::daemon::RecordSet;
+using manannan::daemon::Snapshot;
+using manannan::daemon::StoredRegister;
+using manannan::daemon::Zones;
+using manannan::daemon::ZoneSettings;
+using manannan::dns::Message;
+namespace rr_type = manannan::dns::rr_type;
+namespace rcode = manannan::dns::rcode;
+
+const ZoneSettings example{"ns1.example.com.", "hostmaster.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com.", "ns2.example.net."}};
+
+// A stamp at `seconds` past the epoch, plus `logical`.
+std::uint64_t stamp_at(std::uint64_t seconds, std::uint16_t logical = 0) { return ((seconds * 1000) << 16) | logical; }
+
+StoredRegister zone_register(const std::string& origin, const ZoneSettings& zone, std::uint64_t stamp) {
+  return {"zone/" + origin, encode_zone(zone), stamp, std::string(32, 'a')};
+}
+
+StoredRegister set_register(const std::string& origin, const RecordSet& set, std::uint64_t stamp, char node = 'a') {
+  return {"rrset/" + origin + "/" + set.owner + "/" + set.type, encode_record_set(set), stamp, std::string(32, node)};
+}
+
+Message ask(const Snapshot& snapshot, const std::string& name, std::uint16_t type) {
+  manannan::dns::Writer writer;
+  writer.header().id = 7;
+  EXPECT_TRUE(writer.add_question({*manannan::dns::Name::from_text(name), type, manannan::dns::rr_class::in}));
+  Message message;
+  EXPECT_EQ(manannan::dns::parse_message(manannan::dns::respond(*snapshot.catalog, writer.finish(), manannan::dns::Transport::tcp), message),
+            manannan::dns::ParseError::none);
+  return message;
+}
+
+// The serial of the zone's SOA, as a query for it answers.
+std::uint32_t serial_of(const Snapshot& snapshot, const std::string& origin) {
+  const Message m = ask(snapshot, origin, rr_type::soa);
+  EXPECT_EQ(m.answers.size(), 1u);
+  if (m.answers.empty()) return 0;
+  const auto& rdata = m.answers.front().rdata;
+  const std::size_t at = rdata.size() - 20;
+  return std::uint32_t{rdata[at]} << 24 | std::uint32_t{rdata[at + 1]} << 16 | std::uint32_t{rdata[at + 2]} << 8 | rdata[at + 3];
+}
+
+bool mentions(const std::vector<std::string>& lines, const std::string& part) {
+  return std::any_of(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(part) != std::string::npos; });
+}
+
+TEST(Zones, EncodesAZoneAndARecordSetAndBack) {
+  EXPECT_EQ(decode_zone(encode_zone(example)), example);
+  const RecordSet set{"www.example.com.", "A", 60, {"192.0.2.1", "192.0.2.2"}};
+  EXPECT_EQ(decode_record_set(set.owner, set.type, encode_record_set(set)), set);
+  EXPECT_THROW(decode_zone("primary: ns1.example.com.\n"), std::runtime_error);
+  EXPECT_THROW(decode_zone("[not, a, map]"), std::runtime_error);
+  EXPECT_THROW(decode_zone("{primary: a, contact: b, refresh: x, retry: 1, expire: 1, minimum: 1, ttl: 1, ns: []}"), std::runtime_error);
+  EXPECT_THROW(decode_record_set("a.", "A", "{ttl: 60"), std::runtime_error);
+}
+
+TEST(Zones, KeysNamesLowercaseAndAbsolute) {
+  EXPECT_EQ(key_name("WWW.Example.COM"), "www.example.com.");
+  EXPECT_EQ(key_name("a\\/b.example.com."), "a\\047b.example.com.");
+  EXPECT_THROW(key_name("a..b"), std::invalid_argument);
+}
+
+TEST(Zones, BuildsTheCatalogWithTheNewestStampAsItsSerial) {
+  const Snapshot snapshot = build_snapshot({
+      zone_register("example.com.", example, stamp_at(1700000000)),
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1", "192.0.2.2"}}, stamp_at(1700000100)),
+      set_register("example.com.", {"example.com.", "MX", 3600, {"10 mail.example.com."}}, stamp_at(1700000050)),
+      set_register("example.com.", {"ns1.example.com.", "A", 3600, {"192.0.2.53"}}, stamp_at(1700000010)),
+  });
+  EXPECT_TRUE(snapshot.repairs.empty());
+  EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
+  Message m = ask(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(m.header.aa);
+  EXPECT_EQ(m.answers.size(), 2u);
+  m = ask(snapshot, "example.com.", rr_type::ns);
+  EXPECT_EQ(m.answers.size(), 2u);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 1700000100u);
+  // A name in no zone served: REFUSED.
+  EXPECT_EQ(ask(snapshot, "www.example.org.", rr_type::a).header.rcode, rcode::refused);
+}
+
+TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
+  std::vector<StoredRegister> registers{
+      zone_register("example.com.", example, stamp_at(100)),
+      // Unreadable, and one the zone could not hold.
+      {"rrset/example.com./bad.example.com./A", "{ttl: 60", stamp_at(101), std::string(32, 'a')},
+      set_register("example.com.", {"addr.example.com.", "A", 60, {"not-an-address"}}, stamp_at(102)),
+      // The apex SOA and NS come only from the zone's settings.
+      set_register("example.com.", {"example.com.", "NS", 60, {"ns9.example.org."}}, stamp_at(103)),
+      // A CNAME, the later change, beside an A: the A goes.
+      set_register("example.com.", {"later.example.com.", "A", 60, {"192.0.2.9"}}, stamp_at(110)),
+      set_register("example.com.", {"later.example.com.", "CNAME", 60, {"www.example.com."}}, stamp_at(111)),
+      // A CNAME, the earlier change, beside a TXT: the CNAME goes.
+      set_register("example.com.", {"earlier.example.com.", "CNAME", 60, {"www.example.com."}}, stamp_at(120)),
+      set_register("example.com.", {"earlier.example.com.", "TXT", 60, {"\"kept\""}}, stamp_at(121)),
+      // Equal stamps: the writer's id decides.
+      set_register("example.com.", {"tie.example.com.", "CNAME", 60, {"www.example.com."}}, stamp_at(130), 'b'),
+      set_register("example.com.", {"tie.example.com.", "A", 60, {"192.0.2.7"}}, stamp_at(130), 'a'),
+      // A record set left behind by a zone removed meanwhile.
+      set_register("gone.example.", {"www.gone.example.", "A", 60, {"192.0.2.1"}}, stamp_at(140)),
+      // A zone whose settings cannot be served.
+      zone_register("broken.example.", ZoneSettings{"ns.broken.example.", "h.broken.example.", 1, 1, 1, 1, 1, {}}, stamp_at(150)),
+  };
+  const Snapshot snapshot = build_snapshot(registers);
+  EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
+  EXPECT_TRUE(mentions(snapshot.repairs, "bad.example.com./A dropped: the record set bad.example.com. A is not YAML")) << snapshot.repairs.size();
+  EXPECT_TRUE(mentions(snapshot.repairs, "addr.example.com./A dropped"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "example.com./NS dropped: the apex SOA and NS come from the zone's settings"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "later.example.com. A dropped: a CNAME and other data at one name, and the CNAME is the later change"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "earlier.example.com. CNAME dropped: a CNAME and other data at one name, and the CNAME is not the later change"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "tie.example.com. A dropped"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "gone.example./www.gone.example./A dropped: no zone holds it"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone broken.example. not served"));
+  EXPECT_EQ(ask(snapshot, "later.example.com.", rr_type::a).answers.front().type, rr_type::cname);
+  EXPECT_EQ(ask(snapshot, "earlier.example.com.", rr_type::txt).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "example.com.", rr_type::ns).answers.size(), 2u);
+
+  // Every order gives the same catalog and the same repairs.
+  std::mt19937 shuffle(5);
+  for (int round = 0; round < 5; ++round) {
+    std::shuffle(registers.begin(), registers.end(), shuffle);
+    const Snapshot again = build_snapshot(registers);
+    EXPECT_EQ(again.repairs, snapshot.repairs);
+    EXPECT_EQ(again.origins, snapshot.origins);
+    EXPECT_EQ(ask(again, "tie.example.com.", rr_type::a).answers.front().type, rr_type::cname);
+  }
+}
+
+TEST(Zones, ServesNestedZonesEachWithItsOwnSets) {
+  ZoneSettings child = example;
+  child.primary = "ns1.child.example.com.";
+  child.ns = {"ns1.child.example.com."};
+  const Snapshot snapshot = build_snapshot({
+      zone_register("example.com.", example, stamp_at(1)),
+      zone_register("child.example.com.", child, stamp_at(2)),
+      set_register("child.example.com.", {"www.child.example.com.", "A", 60, {"192.0.2.3"}}, stamp_at(3)),
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.4"}}, stamp_at(4)),
+  });
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(snapshot.origins.size(), 2u);
+  EXPECT_EQ(ask(snapshot, "www.child.example.com.", rr_type::a).answers.size(), 1u);
+  // Each zone's serial is its own newest stamp.
+  EXPECT_EQ(serial_of(snapshot, "child.example.com."), 3u);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
+}
+
+TEST(Zones, AnswersABoundSetWithItsLiveNodesAddresses) {
+  const std::string one(32, '1');
+  const std::string two(32, '2');
+  const std::string natted(32, '3');
+  const std::string unknown(32, '4');
+  const std::int64_t now = 1700000000LL * 1000000000LL;
+  const std::int64_t minute = 60LL * 1000000000LL;
+  manannan::daemon::Bindings bindings;
+  bindings.now_ns = now;
+  bindings.nodes[one] = {"192.0.2.1", "2001:db8::1", now - minute, true, true};
+  bindings.nodes[two] = {"192.0.2.2", "", now - minute, true, true};
+  bindings.nodes[natted] = {"192.0.2.3", "", now - minute, true, false};
+  const RecordSet ns{"ns.example.com.", "A", 60, {}, {one, two, natted, unknown}};
+  const RecordSet ns6{"ns.example.com.", "AAAA", 60, {}, {one, two}};
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", ns, stamp_at(2)),
+                                              set_register("example.com.", ns6, stamp_at(3))};
+
+  // The live, public, fresh nodes; never the one behind NAT; a binding with no address dropped.
+  Snapshot snapshot = build_snapshot(registers, bindings);
+  std::vector<std::vector<std::uint8_t>> answered;
+  for (const auto& record : ask(snapshot, "ns.example.com.", rr_type::a).answers) answered.push_back(record.rdata);
+  EXPECT_EQ(answered, (std::vector<std::vector<std::uint8_t>>{{192, 0, 2, 1}, {192, 0, 2, 2}}));
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::aaaa).answers.size(), 1u);
+  EXPECT_TRUE(mentions(snapshot.repairs, "its binding to node " + unknown + " dropped: no address of its family"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "its binding to node " + two + " dropped: no address of its family"));
+
+  // A node that left, or whose address went stale, leaves the set.
+  bindings.nodes[two].active = false;
+  bindings.nodes[one].observed_ns = now - 31 * minute;
+  bindings.nodes[natted].public_path = true;
+  snapshot = build_snapshot(registers, bindings);
+  ASSERT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 3}));
+
+  // When every node has left, the last known values rather than an empty answer.
+  bindings.nodes[natted].active = false;
+  snapshot = build_snapshot(registers, bindings);
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).answers.size(), 3u);
+
+  // With no node that has an address, the set is dropped.
+  snapshot = build_snapshot(registers, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "ns.example.com./A dropped: no node it is bound to has an address"));
+  EXPECT_EQ(ask(snapshot, "ns.example.com.", rr_type::a).header.rcode, rcode::nxdomain);
+
+  // A binding of the wrong shape is dropped too.
+  const RecordSet mx{"example.com.", "MX", 60, {}, {one}};
+  const RecordSet both{"both.example.com.", "A", 60, {"192.0.2.9"}, {one}};
+  const RecordSet bad_id{"bad.example.com.", "A", 60, {}, {"not-a-node"}};
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", mx, stamp_at(2)),
+                             set_register("example.com.", both, stamp_at(3)), set_register("example.com.", bad_id, stamp_at(4))},
+                            bindings);
+  EXPECT_TRUE(mentions(snapshot.repairs, "only an A or AAAA record set can be bound to nodes"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a record set bound to nodes holds no records of its own"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "not a node id: not-a-node"));
+}
+
+Message ask_signed(const Snapshot& snapshot, const std::string& name, std::uint16_t type) {
+  manannan::dns::Writer writer;
+  writer.header().id = 8;
+  EXPECT_TRUE(writer.add_question({*manannan::dns::Name::from_text(name), type, manannan::dns::rr_class::in}));
+  EXPECT_TRUE(writer.add_edns(manannan::dns::Edns{.udp_payload_size = 4096, .dnssec_ok = true}));
+  Message message;
+  EXPECT_EQ(manannan::dns::parse_message(manannan::dns::respond(*snapshot.catalog, writer.finish(), manannan::dns::Transport::tcp), message),
+            manannan::dns::ParseError::none);
+  return message;
+}
+
+std::string hex_of(const std::vector<std::uint8_t>& octets) {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string text;
+  for (const auto octet : octets) text += std::string{digits[octet >> 4], digits[octet & 0x0f]};
+  return text;
+}
+
+// The RRset of `type` in `section`, and whether one of the RRSIGs there over it verifies with `dnskey`.
+bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t type, const std::vector<std::uint8_t>& dnskey) {
+  manannan::dns::RRset rrset;
+  for (const auto& r : section)
+    if (r.type == type) {
+      rrset = {r.name, r.type, r.klass, r.ttl, rrset.rdatas};
+      rrset.rdatas.push_back(r.rdata);
+    }
+  for (const auto& r : section)
+    if (r.type == rr_type::rrsig && manannan::dns::parse_rrsig(r.rdata)->type_covered == type && manannan::dns::verify_rrsig(rrset, r.rdata, dnskey))
+      return true;
+  return false;
+}
+
+TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
+  using manannan::dns::Ed25519Key;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const Ed25519Key other = Ed25519Key::generate();
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  EXPECT_EQ(decode_zone(encode_zone(settings)), settings);
+  std::vector<StoredRegister> registers{
+      zone_register("example.com.", settings, stamp_at(1)),
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
+      {"dnskey/" + std::string(32, 'b'), hex_of(manannan::daemon::zone_signing_dnskey(other)), stamp_at(3), std::string(32, 'b')},
+  };
+  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, {1, 0xffffffffu}};
+  Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+
+  // Every node's key and the key-signing key, the set signed by the latter.
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 3);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing)));
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
+  EXPECT_EQ(m.answers.front().rdata, manannan::daemon::key_signing_dnskey(*key_signing));
+  // The rest by this node's zone-signing key, with NSEC3 denial.
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
+  EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
+
+  // NSEC by choice.
+  settings.nsec = true;
+  registers[0] = zone_register("example.com.", settings, stamp_at(1));
+  m = ask_signed(build_snapshot(registers, {}, keys), "nothing.example.com.", rr_type::a);
+  EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
+
+  // Without a key-signing key on this node, served unsigned, and said.
+  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, {1, 0xffffffffu}});
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
+  EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
+  snapshot = build_snapshot(registers, {}, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "served unsigned: no zone-signing key on this node"));
+
+  // A published key that is not an Ed25519 DNSKEY is dropped.
+  registers.push_back({"dnskey/" + std::string(32, 'c'), "zz", stamp_at(4), std::string(32, 'c')});
+  EXPECT_TRUE(mentions(build_snapshot(registers, {}, keys).repairs, "the key dnskey/" + std::string(32, 'c') + " dropped: not an Ed25519 DNSKEY"));
+}
+
+TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
+  using manannan::dns::Ed25519Key;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  const Ed25519Key group = Ed25519Key::generate();  // stands in for the threshold key here
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
+                                              set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
+  const auto ksk = manannan::daemon::key_signing_dnskey(group);
+  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
+  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
+  const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
+  manannan::daemon::SigningKeys keys{zone_signing, nullptr, {1, 0xffffffffu}};
+  keys.signed_sets["example.com."] = {dnskeys, rrsig};
+
+  Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(snapshot.key_sets.at("example.com.").size(), 0u);  // no key published in the store here
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk));
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+  // CDS and CDNSKEY name the key-signing key, for the parent (RFC 7344 3, RFC 8078).
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
+  ASSERT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == manannan::dns::rr_type::cdnskey; }), 1);
+  EXPECT_EQ(m.answers.front().rdata, ksk);
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cds);
+  EXPECT_EQ(m.answers.front().rdata, manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk));
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, manannan::daemon::zone_signing_dnskey(*zone_signing)));
+
+  // A node whose key the signed set lacks does not serve the zone.
+  keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate());
+  snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. not served here: this node's key is not yet in its signed DNSKEY set"));
+  EXPECT_TRUE(snapshot.origins.empty());
+}
+
+TEST(Zones, AnswersAServiceWithTheNodesOfferingItSpecSection8_4) {
+  using manannan::daemon::ServiceBinding;
+  const std::string one(32, '1');
+  const std::string two(32, '2');
+  const std::string three(32, '3');
+  manannan::daemon::Bindings bindings;
+  bindings.nodes[one] = {"192.0.2.1", "2001:db8::1", 0, true, true, {{"sip", "5060"}}, 0};
+  bindings.nodes[two] = {"192.0.2.2", "", 0, true, true, {{"sip", "5070"}}, 1};
+  bindings.nodes[three] = {"192.0.2.3", "", 0, true, true, {{"sip", "5080"}}, 2};  // draining
+  RecordSet hosts{"sip.example.com.", "A", 60, {}};
+  hosts.service = ServiceBinding{"sip"};
+  RecordSet srv{"_sip._udp.example.com.", "SRV", 60, {}};
+  srv.service = ServiceBinding{"sip", true, 0, 10, 5};
+  EXPECT_EQ(decode_record_set(srv.owner, srv.type, encode_record_set(srv)), srv);
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", hosts, stamp_at(2)),
+                                              set_register("example.com.", srv, stamp_at(3))};
+
+  // The ready and the degraded, never the draining.
+  Snapshot snapshot = build_snapshot(registers, bindings);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 2u);
+  Message m = ask(snapshot, "_sip._udp.example.com.", rr_type::srv);
+  ASSERT_EQ(m.answers.size(), 2u);
+  // Each member by its own host name, with its port from its advert, and that name's addresses.
+  const std::string host_one = one.substr(0, 12) + "._sip._udp.example.com.";
+  EXPECT_EQ(ask(snapshot, host_one, rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, host_one, rr_type::aaaa).answers.size(), 1u);
+  EXPECT_EQ(m.answers.front().rdata[5], 5060 & 0xff);
+
+  // When nothing is healthy, the not-ready answer; the draining still not.
+  bindings.nodes[one].health = 3;
+  bindings.nodes[two].health = 2;
+  snapshot = build_snapshot(registers, bindings);
+  ASSERT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 1}));
+  // Not following health, every node carrying the advert.
+  RecordSet everyone = hosts;
+  everyone.service->follow_health = false;
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", everyone, stamp_at(2))}, bindings);
+  EXPECT_EQ(ask(snapshot, "sip.example.com.", rr_type::a).answers.size(), 3u);
+  // With no node offering it, the set is dropped and said.
+  snapshot = build_snapshot(registers, {});
+  EXPECT_TRUE(mentions(snapshot.repairs, "sip.example.com./A dropped: no node offers the service"));
+  // Shapes refused: a service of another type, or with records of its own.
+  RecordSet txt{"t.example.com.", "TXT", 60, {}};
+  txt.service = ServiceBinding{"sip"};
+  RecordSet own = hosts;
+  own.records = {"192.0.2.9"};
+  RecordSet unnamed = hosts;
+  unnamed.service->advert.clear();
+  snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)),
+                             set_register("example.com.", txt, stamp_at(2)),
+                             {"rrset/example.com./own.example.com./A", encode_record_set(own), stamp_at(3), std::string(32, 'a')},
+                             {"rrset/example.com./unnamed.example.com./A", encode_record_set(unnamed), stamp_at(4), std::string(32, 'a')}},
+                            bindings);
+  EXPECT_TRUE(mentions(snapshot.repairs, "only an A, AAAA or SRV record set can be a service's"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a service's record set holds no records or nodes of its own"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "a service names the advert that marks its members"));
+}
+
+TEST(Zones, AnswersEachViewWithItsOwnSetsSpecSection8_4) {
+  RecordSet lan{"printer.example.com.", "A", 60, {"10.0.0.5"}};
+  lan.view = "lan";
+  RecordSet office{"printer.example.com.", "A", 60, {"10.1.0.5"}};
+  office.view = "office";
+  EXPECT_EQ(decode_record_set(lan.owner, lan.type, encode_record_set(lan)), lan);
+  const Snapshot snapshot = build_snapshot({
+      zone_register("example.com.", example, stamp_at(1)),
+      {"view/lan", "{networks: [10.0.0.0/8]}", stamp_at(1), std::string(32, 'a')},
+      {"view/office", "{networks: [10.1.0.0/16]}", stamp_at(1), std::string(32, 'a')},
+      {"view/broken", "[not, a, map]", stamp_at(1), std::string(32, 'a')},
+      set_register("example.com.", {"printer.example.com.", "A", 60, {"192.0.2.5"}}, stamp_at(2)),
+      {"rrset/example.com./printer.example.com./A@lan", encode_record_set(lan), stamp_at(3), std::string(32, 'a')},
+      {"rrset/example.com./printer.example.com./A@office", encode_record_set(office), stamp_at(4), std::string(32, 'a')},
+      set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(5)),
+  });
+  EXPECT_TRUE(mentions(snapshot.repairs, "view broken dropped"));
+  // Everyone else: the default set.
+  EXPECT_EQ(ask(snapshot, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 5}));
+  // Each view its own set, and the default's where it has none of its own.
+  ASSERT_EQ(snapshot.views.size(), 2u);
+  Snapshot in_lan = snapshot;
+  in_lan.catalog = snapshot.views.at("lan").catalog;
+  EXPECT_EQ(ask(in_lan, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{10, 0, 0, 5}));
+  EXPECT_EQ(ask(in_lan, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(snapshot.views.at("lan").networks, std::vector<std::string>{"10.0.0.0/8"});
+  Snapshot in_office = snapshot;
+  in_office.catalog = snapshot.views.at("office").catalog;
+  EXPECT_EQ(ask(in_office, "printer.example.com.", rr_type::a).answers.front().rdata, (std::vector<std::uint8_t>{10, 1, 0, 5}));
+}
+
+TEST(Zones, KeepsAnInternalSetOutOfThePublicCatalog) {
+  RecordSet inside{"intranet.example.com.", "A", 60, {"10.0.0.1"}};
+  inside.internal = true;
+  EXPECT_EQ(decode_record_set(inside.owner, inside.type, encode_record_set(inside)), inside);
+  const Snapshot snapshot = build_snapshot({zone_register("example.com.", example, stamp_at(1)), set_register("example.com.", inside, stamp_at(2)),
+                                            set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(3))});
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "intranet.example.com.", rr_type::a).header.rcode, rcode::nxdomain);
+  Snapshot inner = snapshot;
+  inner.catalog = snapshot.internal;
+  EXPECT_EQ(ask(inner, "intranet.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(inner, "www.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
+  boost::asio::io_context io;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  Zones on_a(a.api());
+  Zones on_b(b.api());
+  on_a.open();
+  on_b.open();
+  EXPECT_TRUE(on_a.load().origins.empty());
+  int moves = 0;
+  on_b.watch(io.get_executor(), [&] { ++moves; });
+  // A node's published key; publishing it again writes nothing.
+  const auto dnskey = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  on_a.publish_keys(std::string(32, 'a'), {dnskey});
+  on_a.publish_keys(std::string(32, 'a'), {dnskey});
+  // Two keys, the current and the next pre-published, both in the DNSKEY set.
+  const auto next = manannan::daemon::zone_signing_dnskey(manannan::dns::Ed25519Key::generate());
+  on_a.publish_keys(std::string(32, 'a'), {dnskey, next});
+  EXPECT_FALSE(on_a.rollover(std::string(32, 'a')));
+  on_a.save_rollover(std::string(32, 'a'), "{generation: 0, since: 1, next_in_set: 0, old_until: 0}");
+  EXPECT_EQ(*on_a.rollover(std::string(32, 'a')), "{generation: 0, since: 1, next_in_set: 0, old_until: 0}");
+
+  // A record set needs its zone; the zone must hold with its apex alone.
+  EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}}), std::invalid_argument);
+  EXPECT_THROW(on_a.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 1, 1, 1, 1, 1, {}}), std::invalid_argument);
+  on_a.put_zone("Example.COM", example);
+  on_a.put_record_set("example.com", {"WWW.example.com", "a", 60, {"192.0.2.1"}});
+  EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.org", "A", 60, {"192.0.2.1"}}), std::invalid_argument);
+  EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1\nevil.example.com. 60 IN A 192.0.2.66"}}), std::invalid_argument);
+  EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "A", 60, {}}), std::invalid_argument);
+  EXPECT_THROW(on_a.put_record_set("example.com", {"www.example.com", "NOTATYPE", 60, {"x"}}), std::invalid_argument);
+  // A set bound to nodes holds no records; only A and AAAA can be bound.
+  on_a.put_record_set("example.com", {"ns.example.com", "AAAA", 60, {}, {std::string(32, 'c')}, true});
+  // A service's record set holds nothing of its own; an SRV one is checked with a stand-in.
+  RecordSet service{"_sip._udp.example.com", "SRV", 60, {}};
+  service.service = manannan::daemon::ServiceBinding{"sip"};
+  on_a.put_record_set("example.com", service);
+  EXPECT_THROW(on_a.put_record_set("example.com", {"example.com", "MX", 60, {}, {std::string(32, 'c')}}), std::invalid_argument);
+
+  // b serves it from its own replica once the write arrives.
+  std::uint32_t first = 0;
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    const Snapshot snapshot = on_b.load();
+    if (snapshot.origins.size() != 1 || ask(snapshot, "www.example.com.", rr_type::a).answers.size() != 1) return false;
+    first = serial_of(snapshot, "example.com.");
+    return true;
+  })) << "b never served a's zone";
+  EXPECT_GT(first, 1700000000u);
+
+  // A removal moves the serial on too: it never goes back.
+  on_b.remove_record_set("example.com", "www.example.com", "A");
+  EXPECT_THROW(on_b.remove_record_set("example.org", "www.example.org", "A"), std::invalid_argument);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    const Snapshot snapshot = on_a.load();
+    return snapshot.origins.size() == 1 && ask(snapshot, "www.example.com.", rr_type::a).header.rcode == rcode::nxdomain &&
+           serial_of(snapshot, "example.com.") >= first;
+  })) << "a never saw b's removal";
+
+  // Removing the zone takes its record sets with it.
+  on_a.put_record_set("example.com", {"mail.example.com", "A", 60, {"192.0.2.25"}});
+  on_a.remove_zone("example.com");
+  EXPECT_TRUE(on_a.load().origins.empty());
+  EXPECT_TRUE(on_a.load().repairs.empty());
+  io.run();
+  EXPECT_GE(moves, 1);
+  on_b.watch(io.get_executor(), [] {});
+  on_b.unwatch();
+  on_b.unwatch();
+}
+
+}  // namespace
+
+// A batch is checked on the zone as it would be (spec 9.1, 11.1): one the
+// repair would cut is refused, though each set alone could be held.
+TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
+  using manannan::daemon::batch_repairs;
+  using manannan::daemon::SetKey;
+  const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
+  std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(100)), set_register("example.com.", www, stamp_at(100))};
+  // A repair the zone needs already is not the batch's.
+  registers.push_back({"rrset/example.com./bad.example.com./A", "not: [a, set", stamp_at(50), std::string(32, 'a')});
+
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"mail.example.com", "a", 60, {"192.0.2.25"}}}, {}).empty());
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {}, {SetKey{"WWW.example.com", "a"}}).empty());
+  // A CNAME beside the A: the A would lose to the later change.
+  const auto cname = batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {});
+  ASSERT_EQ(cname.size(), 1u);
+  EXPECT_NE(cname.front().find("CNAME"), std::string::npos);
+  // Replacing the A by the CNAME in one batch keeps the zone whole.
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {SetKey{"www.example.com", "A"}}).empty());
+  // A set changed twice, a set the zone cannot hold, and the apex NS.
+  EXPECT_THROW(batch_repairs(registers, "example.com", {www}, {SetKey{"www.example.com", "A"}}), std::invalid_argument);
+  EXPECT_THROW(batch_repairs(registers, "example.com", {{"www.example.org", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
+  EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}).size(), 1u);
+  // With no zone register, every set is dropped.
+  EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}).empty());
+}
+
+TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+
+  EXPECT_FALSE(zones.zone("example.com"));
+  EXPECT_THROW(zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
+  zones.put_zone("example.com", example);
+  // A zone whose name begins with another's is not read as it.
+  zones.put_zone("example.com.au", ZoneSettings{"ns1.example.net.", "h.example.net.", 1, 1, 1, 1, 1, {"ns1.example.net."}});
+  EXPECT_EQ(zones.origins(), (std::vector<std::string>{"example.com.", "example.com.au."}));
+  const auto empty = zones.zone("EXAMPLE.com");
+  ASSERT_TRUE(empty);
+  EXPECT_EQ(empty->settings, example);
+  EXPECT_TRUE(empty->sets.empty());
+
+  zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}, {"mail.example.com", "A", 60, {"192.0.2.25"}}}, {});
+  const auto two = zones.zone("example.com");
+  ASSERT_EQ(two->sets.size(), 2u);
+  EXPECT_EQ(two->sets[0].set.owner, "mail.example.com.");
+  EXPECT_EQ(two->sets[1].set.records, std::vector<std::string>{"192.0.2.1"});
+  EXPECT_GT(two->stamp, empty->stamp);
+  EXPECT_GE(two->stamp, two->sets[0].stamp);
+
+  // Refused whole: nothing of it is written.
+  EXPECT_THROW(zones.apply_batch("example.com", {{"ftp.example.com", "A", 60, {"192.0.2.2"}}, {"www.example.com", "CNAME", 60, {"web.example.net."}}}, {}),
+               std::invalid_argument);
+  EXPECT_EQ(zones.zone("example.com")->sets.size(), 2u);
+  EXPECT_EQ(zones.zone("example.com")->stamp, two->stamp);
+
+  zones.apply_batch("example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}},
+                    {manannan::daemon::SetKey{"www.example.com", "A"}, manannan::daemon::SetKey{"mail.example.com", "A"}});
+  const auto last = zones.zone("example.com");
+  ASSERT_EQ(last->sets.size(), 1u);
+  EXPECT_EQ(last->sets[0].set.type, "CNAME");
+}
+
+// The space read past one page, and a record set that cannot be read left
+// out of what an update and the zone see; an update's removal written.
+TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  Zones unopened(a.api());
+  EXPECT_THROW(unopened.values(""), std::runtime_error);
+  EXPECT_THROW(unopened.origins(), std::runtime_error);
+
+  Zones zones(a.api());
+  zones.open();
+  for (int batch = 0; batch < 3; ++batch) {
+    std::map<std::string, std::optional<std::string>> fill;
+    for (int i = 0; i < 100; ++i) fill["fill/" + std::to_string(1000 + batch * 100 + i)] = "x";
+    zones.write_values(fill);
+  }
+  EXPECT_EQ(zones.values("fill/").size(), 300u);
+
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", {"www.example.com.", "A", 60, {"192.0.2.1"}});
+  zones.put_value("rrset/example.com./bad.example.com./A", "{ttl: 60");
+  EXPECT_EQ(zones.record_sets("example.com").size(), 1u);
+  const auto held = zones.zone("example.com");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.owner, "www.example.com.");
+
+  zones.apply_changes("example.com", {manannan::dns::UpdateChange{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt}}, 0);
+  EXPECT_TRUE(zones.record_sets("example.com").empty());
+  EXPECT_TRUE(zones.zone("example.com")->sets.empty());
+}

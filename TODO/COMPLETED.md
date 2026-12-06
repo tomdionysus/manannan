@@ -3,6 +3,246 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The name work for 0.5.0, 2026-12-03 (develop f529989 to the 0.5.0 tag)
+
+- f529989, feature/api squashed onto develop; 8618fab, TSIG update keys
+  made, listed and removed through the admin API (feature/update-keys,
+  341 of 341 on build-2).
+- The nsupdate (bind9-dnsutils 9.20) and certbot 4.0 dns-rfc2136 interop
+  check against a loopback node passed: add, deletes, REFUSED outside the
+  subtree, BADSIG for a wrong secret, certbot's zone discovery.
+- git.tomcully.com served live from a develop build on site A beside
+  0.4.2 (ACTIVE.md item 0), delegated by NS in Route 53, three TSIG keys
+  for Ilmarinen's certbot.
+- 6af781f, version 0.5.0 on Dagda 0.6.0 and Dannan 0.13: release
+  341/341, ASan+UBSan 341/341, check, the package consumer and clang
+  passed there; coverage did not (96.5% of lines).
+- 8757c5a, tests for the uncovered lines and LCOV_EXCL_LINE on those no
+  test can reach (a terminal, recursion from the real roots, bad_alloc):
+  coverage 99.6% (8199 of 8232 lines), 372/372, on build-2.
+- 150995e, an update the full queue refuses is answered from a copy of
+  the reply, not a moved-from one (clang-tidy bugprone-use-after-move).
+  Tidy passed on build-2; TSan (clang 19) 372/372 on
+  build-1; fuzz passed on build-3 (its targets unchanged
+  since 6af781f).
+- Dagda 0.6.0 withdrawn by the maintainer; repinned to Dagda 0.6.1:
+  release build and suite 372/372 on build-2.
+
+## Step 6 of 0.5.0, the admin API so far, 2026-12-02 (feature/api 40f0ea3 to 54868b6)
+
+- 40f0ea3, groundwork without a server: manannan/admin (reader, roles,
+  model, routes: nine zone routes), Zones::origins, zone and apply_batch
+  with batch_repairs, admin_body_fuzz. 322 of 322 on build-1.
+- 7b69ca2, StoreBackend over the store: batch records beside the changes,
+  acknowledgements by serving nodes, PENDING, INSYNC, SUPERSEDED. 325 of
+  325 on build-2. 191ce33 moved the Dannan pin to 0.13.0.
+- d0b3399, admin/mount on Dannan's HTTP server. 328 of 328 on build-2.
+- 53f43f9, the dnssec, nodes, status and audit routes (AdminLog, register
+  space manannan/admin, NodeSources); fb3be34, openapi.json with its
+  route-table test. 332 of 332 on build-2.
+- 181cd6d, the node serves the API over HTTPS (Decision 32). 334 of 334 on
+  build-1.
+- 754980f, sessions in the store and the local administrator (Decisions 33
+  and 34). 338 of 338 on build-2.
+- 54868b6: a walkthrough with curl on a loopback node found that a node
+  with both dns.listen and admin.listen stopped at start (the zones space
+  opened twice); the API now shares the DNS server's Zones, and the daemon
+  test runs both. 338 of 338 on build-2. The walkthrough then passed end to
+  end: sign-in, CSRF refusal, zone create, a change batch PENDING then
+  INSYNC, record sets, DNSSEC keys and DS, nodes, status, the change log,
+  sign-out.
+
+## The siblings' earlier answers, 2026-11-23 to 2026-11-30 (superseded in ACTIVE.md)
+
+- Coordinator (2026-11-24): Dagda 0.5.0 was the group's top priority;
+  Dannan 0.13.0 built the register layer first, then the HTTP core.
+- Dannan 0.12.3 (2026-11-30) dropped RSA and was the pin for step 1:
+  identity::free_of_rsa, refuse_rsa, verify_without_rsa; 0.13.0 added
+  ClientTls::allow_rsa for one outside system that forces RSA.
+- Dannan 0.12.0 (2026-11-24): reachability (path_class, Nodes::watch),
+  Context::agreement, adverts and health, the password credential.
+- Dagda before 0.5.0: register maps (D6), leases with the epoch fence
+  (D5), heads().open with a supplied merge, heads().watch and
+  registers().changed, node-sealed spaces; the registrar credential had no
+  home until the lease-bound secret (Decision 19).
+- Dannan (2026-12-01): the 0.13.0 asks (named_slots, true_time,
+  external_ip per family, watch_revocations) and the native config reader,
+  all taken at the tag.
+
+## Step 1 of 0.5.0, branch 1: plugin ABI 3, 2026-12-01 (develop 11dded0)
+
+- ABI 3: AAAA (a source's IPv6 address; a registry's families, get and
+  set per family; the service reconciles A and AAAA apart), the registrar
+  and authentication plugin kinds, a settings schema per plugin. Existing
+  plugins build unchanged. aws_route53 writes both families;
+  cloudflare_trace reads IPv6 when asked.
+- Gates, run on branch 2 above it on claimed Pis: clang, ASan+UBSan and
+  TSan (clang 19) 210 of 210, tidy clean, coverage 99.2%, fuzz clean.
+- Branch 2 (feature/on-dannan) passed the same gates and waits for
+  branches 3 to 5 (TODO/2026-11-30-on-the-stack.md).
+
+## 0.4.2 and the DNSSEC core, 2026-11-30 (main 291c28d, tag 0.4.2)
+
+- Pushed and published on the owner's word; all three nodes upgraded in
+  turn (/etc/manannan backed up to /root/manannan-pre042-<stamp>), each
+  starting on https://1.1.1.1/cdn-cgi/trace and reading its records back
+  as current at debug, then back to info; no credential in any journal.
+
+- 0.4.2: cloudflare_trace's default endpoint is https://1.1.1.1/cdn-cgi/trace,
+  named by the address its certificate covers, so a resolver that answers
+  for one.one.one.one itself cannot stop the source; the source logs its
+  endpoint at start. Gates on a claimed Pi: clang, ASan+UBSan and TSan
+  (clang 19) 100 of 100, tidy and check clean, package consumer OK,
+  coverage 99.4% (the plugin 100%), fuzz clean. Packages from a fresh
+  clone of the tag: 100 of 100, lintian clean, staged in
+  incoming/manannan/0.4.2.
+- The DNSSEC core squashed onto develop (378a957): canonical form, Ed25519
+  RRSIGs, NSEC and NSEC3 signing, RSA refused in zones and in DS making.
+  Gates: clang, ASan+UBSan and TSan 200 of 200, tidy and check clean,
+  coverage 99.4% (the misses gcov's closing-brace artefacts), seven fuzz
+  targets clean.
+- The CloudFront certificates the audit found were moved to ECDSA by the
+  owner and checked from outside.
+
+## 0.4.1 on all three nodes, 2026-11-30
+
+- The owner uploaded 0.4.1 (with tomcully-apt/release.sh, written for him
+  this day: publish, ask, upload pool first, check the live index and
+  signature). Each node in turn: /etc/manannan backed up to
+  /root/manannan-pre041-<stamp>, apt upgrade (configuration kept), the
+  source switched to cloudflare_trace, one cycle at debug, back to info.
+  Every record read back as current from the new source; no credential in
+  any journal.
+- The third production node (on Manannan since 2026-11-24) was not in this
+  project's notes; it is now. Its site's resolver hijacks one.one.one.one,
+  so the source refused there until its endpoint was set to
+  https://1.1.1.1/cdn-cgi/trace, which works.
+
+## 0.4.1, a security release, 2026-11-30 (main c84700d, tag 0.4.1)
+
+- The owner's RSA audit (a possible break of RSA-2048): Manannan's code,
+  the apt signing key and both nodes' SSH were clean; the address source's
+  endpoint served only RSA. Rulings are Decisions 20 to 23.
+- cloudflare_trace: the address from a trace endpoint over HTTPS with no
+  RSA anywhere (ECDSA and EdDSA signatures only at the handshake, and the
+  verified chain checked before any of the answer is read). Packaged
+  default; amazon_check_ip kept, documented as RSA-bound.
+- Gates on claimed Pis: release, clang, ASan+UBSan and TSan (clang 19)
+  100 of 100; tidy and check clean; package consumer OK; coverage 99.4% of
+  lines, the new plugin 100%; fuzz 120 s per target, all clean. A live
+  read of the real endpoint on a build Pi gave the nodes' address.
+- Packages from a fresh clone of the tag on trixie arm64: the package
+  build's tests 100 of 100, lintian clean, staged in
+  incoming/manannan/0.4.1.
+
+## Zone files, 2026-11-24
+
+- manannan/dns/zone_file: parse_zone_file (RFC 1035 5, $ORIGIN, $TTL,
+  $INCLUDE refused, ten types in presentation form and any in RFC 3597's
+  generic form, bounded, every fault naming its line) and to_zone_text,
+  whose output reads back to the same records.
+- Gates on a claimed Pi: release, clang and ASan+UBSan 171 of 171; check
+  clean; coverage 99.6% of lines overall, zone_file.cpp 99.7% (one closing
+  brace, gcov's unwind path); fuzz 120 s per target, dns_zone_file a
+  million inputs round-tripped with no fault, and the other four clean.
+
+## The query engine, 2026-11-24 (develop 1011c28)
+
+- manannan/dns: Zone and Catalog (an immutable snapshot, checked as it is
+  built) and respond() (query octets in, response octets out): answers,
+  CNAME chains, referrals with glue, wildcards, NXDOMAIN and NODATA,
+  minimal ANY, EDNS with BADVERS, truncation by whole RRsets. Not yet:
+  DNS cookies, rate limiting, listeners, DNSSEC.
+- Gates on a claimed Pi (one core): release, clang and ASan+UBSan 159 of
+  159; check clean; coverage 99.6% of lines overall, every manannan/dns
+  file 100% but engine.cpp at 99.3% (one closing brace, gcov's unwind
+  path); fuzz 120 s per target, dns_engine 1.86 million queries and
+  dns_message 2.23 million round trips with no fault. CI on develop was
+  green for the wire format.
+
+## The DNS wire format, 2026-11-24 (develop f738fc3)
+
+- manannan/dns: Name, the message parser and the writer, as
+  manannan_dns, ahead of section 13's order on the owner's go. Bounded
+  in size, record count, name length and label type; compression
+  pointers only strictly backwards; RDATA names decompressed for the RFC
+  3597 types; OPT lifted into Edns. The writer compresses owner and
+  question names and refuses what does not fit, unchanged.
+- Gates on a claimed Pi: release 128 of 128 tests, clang 128 of 128,
+  ASan+UBSan 128 of 128, check clean; coverage 99.6% of lines overall,
+  100% of manannan/dns; fuzz 120 s per target, dns_message 2.76 million
+  round trips with no fault. TSan not run: nothing here is threaded.
+
+## 0.4.0 on both nodes, and the sibling requests sent, 2026-11-23
+
+- On the owner's go, both production nodes upgraded from 0.3.0 to 0.4.0
+  through apt, one at a time, each with /etc/manannan backed up first under
+  /root/manannan-pre040-<stamp>. On each: the manannan user created,
+  config.yaml and secrets.yaml (0600, owned by manannan) written by the
+  migration, the old files gone, the service running as manannan from
+  /usr/bin. One cycle at debug level on each: every record read back as
+  current, no error, and no credential in the journal. No rollback needed.
+- On the owner's go, the spec's section 14 requests sent through the
+  coordinating session. Replies from the network, storage and directory
+  projects are summarised in TODO/ACTIVE.md, "What the siblings answered".
+- develop was already in step with origin; nothing to push.
+
+## Second history rewrite, 2026-11-23
+
+- A record entry written this day (first committed as 861a244) named a
+  production node, a record and the node's public address. On the owner's
+  word the entry was rewritten forward and then removed from history with
+  git filter-repo (six literal replacements), and main, develop and the
+  0.4.0 tag were force-pushed with leases on their old tips.
+- Old to new: 861a244 to 36d778a, 3d7c225 to 05798b8 (main, and the 0.4.0
+  tag's commit), 55b82a9 to 3a08abd, af4a3de to c61681c, f24b34b to
+  d30206d, 9ea2693 to 4e96da4 (the spec), 85cb935 to 417aeaf. Every commit
+  before 861a244 is unchanged, and so are the tags before 0.4.0. The map and
+  a bundle of every ref before the rewrite are in build/history-rewrite-2/
+  (untracked).
+- The 0.4.0 tag's tree differs from the one the staged packages were built
+  from only in TODO/COMPLETED.md, which is not packaged, so the packages in
+  incoming/manannan/0.4.0 stand.
+- GitHub still serves the old commits by hash until it collects them.
+
+## Handoff, 2026-11-23: 0.4.0 pushed, the 0.5.0 design settled
+
+- On the owner's "push": main, develop and the 0.4.0 tag pushed,
+  both fast-forwards. CI (all jobs) and CodeQL green on main.
+- The 0.5.0 design written and settled with the owner question by question:
+  TODO/2026-11-23-clustered-dns-spec.md (committed 4e96da4). Manannan
+  becomes a clustered authoritative DNS server on Dannan and Dagda, keeping
+  every 0.4 function. 32 answers recorded in its section 15; nothing open.
+- The design went through a critique before the owner's later rounds. What
+  it changed: each node publishes only its own address (no shared publisher
+  to split-brain); a restarted node serves its saved zones at once; merges
+  end in a deterministic repair rule; DNSSEC keys are per node with a FROST
+  threshold key-signing key no node holds, so a stolen node exposes no zone
+  key; credentials are per node with least privilege.
+- Corrections taken on the way: Dannan depends on Manannan in nothing, and
+  reachability is Dannan's (no test of Manannan's own); the DNS needs five
+  sibling projects sent in on a coordinator's wrong steer were withdrawn the
+  same day, so the spec names no consumer.
+- A Chrome attempt to file a GitHub Support request was stopped by the
+  owner; the request was then dropped for good (Decision 16) and the owner's
+  global rule now forbids browser use unasked (Decision 18).
+- PLUGINS.md now describes the 0.4.0 back-off. No code changed.
+
+## 0.4.0 built and staged, 2026-11-23 (main 05798b8, tag 0.4.0)
+
+- On the owner's word: main and the tags 0.2.0, 0.3.0, v0.2.0 and v0.3.0
+  force-pushed onto the rewritten history (main with a lease on the old
+  tip), develop pushed, the stale dependabot branch deleted; the repository's
+  description and topics set. Hosted CI on develop: all 15 jobs green.
+- develop merged to main and tagged 0.4.0, locally. Packages built from a
+  fresh clone of the tag on a claimed trixie arm64 Pi: 89 tests run, 89
+  passed in the build; lintian clean. Staged in the apt tree's
+  incoming/manannan/0.4.0/ (sha256 of manannan_0.4.0_arm64.deb begins
+  97dd59ad002b).
+- The GitHub Support request for the pull-request refs was not filed: a
+  browser attempt was stopped and browser use is now the owner's to ask
+  for. It is listed under "Waiting on the owner".
+
 ## Handoff, 2026-11-23: 0.4.0 gated locally, waiting on the push
 
 - Version 0.4.0 on develop (99e4957). Release gates, each once, on claimed
@@ -16,11 +256,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   gates ran before this test-only change).
 - Not done: hosted CI, merge to main, tag, package build and staging. They
   wait on the push (ACTIVE.md).
-- On the owner's go, one production node's 0.3.0 configuration gained the record
-  a record in a second zone (asked by the SIP server project's session; backup
-  a backup named in CLAUDE.local.md on the node). After a restart, the journal
-  shows "set aws_route53:<record> to <the node's address>", and it
-  resolves at the zone's nameserver and publicly. That is also the first
+- On the owner's go, one production node's 0.3.0 configuration gained a
+  record in a second zone (asked by the SIP server project's session; the
+  node, record and backup are in CLAUDE.local.md). After a restart, the
+  journal showed the record set to the node's address, and it resolved at
+  the zone's name server and publicly. That is also the first
   real record write under the hardened unit, which the plan was waiting to
   observe.
 

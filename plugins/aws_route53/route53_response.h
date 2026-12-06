@@ -20,8 +20,10 @@ namespace manannan::aws {
 // is well under a kilobyte.
 inline constexpr std::size_t max_response_bytes = 1 << 20;
 
-// The value of the first A record set named fqdn (lower case, with its
-// trailing dot), or nothing when there is none.
+// The value of the first record set of `type` ("A", "AAAA") named fqdn
+// (lower case, with its trailing dot), or nothing when there is none.
+std::optional<std::string> find_record(const std::string& response, const std::string& fqdn, const std::string& type);
+// find_record for type A.
 std::optional<std::string> find_a_record(const std::string& response, const std::string& fqdn);
 
 // XML's five predefined entities decoded, everything else left as it is.

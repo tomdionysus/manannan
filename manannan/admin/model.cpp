@@ -1,0 +1,326 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+#include "manannan/admin/model.h"
+
+#include <cstdio>
+#include <map>
+#include <optional>
+#include <tuple>
+
+#include "manannan/dns/zone_file.h"
+
+namespace manannan::admin {
+namespace {
+
+json::array strings_json(const std::vector<std::string>& strings) {
+  json::array out;
+  for (const auto& s : strings) out.emplace_back(s);
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+// A name as the store keys it, or a 400.
+std::string stored_name(const std::string& text, const char* what) {
+  try {
+    return daemon::key_name(text);
+  } catch (const std::invalid_argument&) {
+    throw ApiError(400, "invalid_name", std::string(what) + " is not a name: " + text);
+  }
+}
+
+std::string stored_type(const std::string& text) {
+  const auto type = dns::type_from_text(text);
+  if (!type) throw ApiError(400, "invalid_type", "not a record type: " + text);
+  return dns::type_to_text(*type);
+}
+
+}  // namespace
+
+daemon::RecordSet keyed(daemon::RecordSet set) {
+  set.owner = stored_name(set.owner, "the record set's name");
+  set.type = stored_type(set.type);
+  return set;
+}
+
+namespace {
+
+using Key = std::tuple<std::string, std::string, std::string>;
+Key key_of(const daemon::RecordSet& set) { return {set.owner, set.type, set.view}; }
+
+std::string describe(const daemon::RecordSet& set) { return set.owner + " " + set.type + (set.view.empty() ? "" : " in the view " + set.view); }
+
+}  // namespace
+
+json::object zone_json(const std::string& origin, const daemon::ZoneSettings& zone) {
+  json::object out{{"name", origin},        {"primary", zone.primary}, {"contact", zone.contact}, {"refresh", zone.refresh},     {"retry", zone.retry},
+                   {"expire", zone.expire}, {"minimum", zone.minimum}, {"ttl", zone.ttl},         {"ns", strings_json(zone.ns)}, {"dnssec", zone.dnssec},
+                   {"nsec", zone.nsec}};
+  return out;
+}
+
+namespace {
+
+void read_zone_fields(Reader& reader, daemon::ZoneSettings& zone, bool required) {
+  const auto text = [&](const char* name, std::string& into) {
+    if (required)
+      into = reader.string(name);
+    else if (auto read = reader.optional_string(name))
+      into = *read;
+  };
+  text("primary", zone.primary);
+  text("contact", zone.contact);
+  if (required)
+    zone.ns = reader.optional_strings("ns").value_or(std::vector<std::string>{});
+  else if (auto ns = reader.optional_strings("ns"))
+    zone.ns = *ns;
+  if (required && zone.ns.empty()) throw ApiError(400, "missing_field", "the zone names no name servers (ns)");
+  const std::pair<const char*, std::uint32_t*> numbers[] = {
+      {"refresh", &zone.refresh}, {"retry", &zone.retry}, {"expire", &zone.expire}, {"minimum", &zone.minimum}, {"ttl", &zone.ttl}};
+  for (const auto& [name, into] : numbers)
+    if (auto read = reader.optional_uint32(name)) *into = *read;
+  if (auto read = reader.optional_boolean("dnssec")) zone.dnssec = *read;
+  if (auto read = reader.optional_boolean("nsec")) zone.nsec = *read;
+}
+
+}  // namespace
+
+daemon::ZoneSettings read_zone(const json::value& value, bool with_name, std::string* name) {
+  Reader reader(value, "the zone");
+  daemon::ZoneSettings zone;
+  if (with_name) {
+    const std::string read = stored_name(reader.string("name"), "the zone's name");
+    if (name) *name = read;
+  }
+  read_zone_fields(reader, zone, true);
+  reader.done();
+  return zone;
+}
+
+daemon::ZoneSettings patch_zone(const json::value& value, daemon::ZoneSettings zone) {
+  Reader reader(value, "the zone");
+  read_zone_fields(reader, zone, false);
+  reader.done();
+  return zone;
+}
+
+json::object record_set_json(const daemon::RecordSet& set) {
+  json::object out{{"name", set.owner}, {"type", set.type}, {"ttl", set.ttl}};
+  if (!set.records.empty() || (set.nodes.empty() && !set.service)) out["records"] = strings_json(set.records);
+  if (!set.nodes.empty()) out["nodes"] = strings_json(set.nodes);
+  if (set.internal) out["internal"] = true;
+  if (!set.view.empty()) out["view"] = set.view;
+  if (set.service)
+    out["service"] = json::object{{"advert", set.service->advert},
+                                  {"follow_health", set.service->follow_health},
+                                  {"port", set.service->port},
+                                  {"priority", set.service->priority},
+                                  {"weight", set.service->weight}};
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+daemon::RecordSet read_record_set(const json::value& value) {
+  Reader reader(value, "the record set");
+  daemon::RecordSet set;
+  set.owner = reader.string("name");
+  set.type = reader.string("type");
+  if (auto ttl = reader.optional_uint32("ttl")) set.ttl = *ttl;
+  set.records = reader.optional_strings("records").value_or(std::vector<std::string>{});
+  set.nodes = reader.optional_strings("nodes").value_or(std::vector<std::string>{});
+  set.internal = reader.optional_boolean("internal").value_or(false);
+  set.view = reader.optional_string("view").value_or("");
+  if (const auto* service = reader.optional_value("service")) {
+    Reader inner(*service, "the record set's service");
+    daemon::ServiceBinding binding;
+    binding.advert = inner.string("advert");
+    binding.follow_health = inner.optional_boolean("follow_health").value_or(true);
+    binding.port = inner.optional_uint16("port").value_or(0);
+    binding.priority = inner.optional_uint16("priority").value_or(0);
+    binding.weight = inner.optional_uint16("weight").value_or(0);
+    inner.done();
+    set.service = binding;
+  }
+  reader.done();
+  return set;
+}
+
+const char* action_name(Action action) {
+  switch (action) {
+    case Action::create:
+      return "CREATE";
+    case Action::upsert:
+      return "UPSERT";
+    case Action::remove:
+      return "DELETE";
+  }
+  return "";  // LCOV_EXCL_LINE
+}
+
+const char* status_name(BatchStatus status) {
+  switch (status) {
+    case BatchStatus::pending:
+      return "PENDING";
+    case BatchStatus::insync:
+      return "INSYNC";
+    case BatchStatus::superseded:
+      return "SUPERSEDED";
+  }
+  return "";  // LCOV_EXCL_LINE
+}
+
+ChangeRequest read_change_request(const json::value& value, std::size_t most_changes) {
+  Reader reader(value, "the change batch");
+  ChangeRequest request;
+  request.comment = reader.optional_string("comment").value_or("");
+  const auto& changes = reader.value("changes");
+  if (!changes.is_array()) throw ApiError(400, "wrong_type", "the change batch: changes is not an array");
+  if (changes.get_array().empty()) throw ApiError(400, "no_changes", "the change batch holds no changes");
+  if (changes.get_array().size() > most_changes)
+    throw ApiError(400, "too_many_changes", "the change batch holds more than " + std::to_string(most_changes) + " changes");
+  for (const auto& item : changes.get_array()) {
+    Reader change(item, "a change");
+    const std::string action = change.string("action");
+    Change read;
+    if (action == "CREATE")
+      read.action = Action::create;
+    else if (action == "UPSERT")
+      read.action = Action::upsert;
+    else if (action == "DELETE")
+      read.action = Action::remove;
+    else
+      throw ApiError(400, "invalid_action", "not an action: " + action + " (CREATE, UPSERT or DELETE)");
+    read.set = read_record_set(change.value("record_set"));
+    change.done();
+    request.changes.push_back(std::move(read));
+  }
+  reader.done();
+  return request;
+}
+
+json::object batch_json(const Batch& batch) {
+  json::array changes;
+  for (const auto& change : batch.changes) {
+    json::object one{{"action", action_name(change.action)}, {"name", change.set.owner}, {"type", change.set.type}};
+    if (!change.set.view.empty()) one["view"] = change.set.view;
+    changes.emplace_back(std::move(one));
+  }
+  json::object out{{"id", batch.id},
+                   {"zone", batch.zone},
+                   {"status", status_name(batch.status)},
+                   {"submitted_by", batch.submitted_by},
+                   {"submitted_ns", batch.submitted_ns},
+                   {"changes", std::move(changes)}};
+  if (!batch.comment.empty()) out["comment"] = batch.comment;
+  if (!batch.behind.empty()) {
+    json::array behind;
+    for (const auto& node : batch.behind) behind.emplace_back(node);
+    out["behind"] = std::move(behind);
+  }
+  return out;
+}
+
+Resolved resolve(const std::vector<daemon::ZoneState::Stored>& sets, const std::vector<Change>& changes) {
+  std::map<Key, std::optional<daemon::RecordSet>> held;
+  for (const auto& stored : sets) held[key_of(stored.set)] = stored.set;
+  const auto before = held;
+  for (const auto& change : changes) {
+    const auto set = keyed(change.set);
+    auto& slot = held[key_of(set)];
+    switch (change.action) {
+      case Action::create:
+        if (slot) throw ApiError(400, "conflict", "CREATE of a record set that exists: " + describe(set));
+        slot = set;
+        break;
+      case Action::upsert:
+        slot = set;
+        break;
+      case Action::remove:
+        if (!slot) throw ApiError(400, "conflict", "DELETE of a record set that does not exist: " + describe(set));
+        if (!(*slot == set)) throw ApiError(400, "conflict", "DELETE of a record set that differs from the one held: " + describe(set));
+        slot.reset();
+        break;
+    }
+  }
+  Resolved resolved;
+  for (const auto& [key, now] : held) {
+    const auto was = before.find(key);
+    const bool existed = was != before.end() && was->second;
+    if (now && (!existed || !(*was->second == *now))) resolved.puts.push_back(*now);
+    if (!now && existed) resolved.removes.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key)});
+  }
+  return resolved;
+}
+
+json::object node_json(const NodeInfo& node) {
+  json::object out{{"id", node.id}, {"active", node.active}, {"public", node.public_path}, {"serves", node.serves}, {"health", node.health}};
+  if (!node.ipv4.empty()) out["ipv4"] = node.ipv4;
+  if (!node.ipv6.empty()) out["ipv6"] = node.ipv6;
+  if (node.observed_ns != 0) out["observed_ns"] = node.observed_ns;
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+json::object status_json(const ClusterStatus& status) {
+  std::size_t active = 0;
+  std::size_t serving = 0;
+  for (const auto& node : status.nodes) {
+    active += node.active ? 1 : 0;
+    serving += node.active && node.serves ? 1 : 0;
+  }
+  return {{"node", status.node},
+          {"version", status.version},
+          {"nodes", json::object{{"known", status.nodes.size()}, {"active", active}, {"serving", serving}}},
+          {"zones", status.zones},
+          {"repairs", strings_json(status.repairs)}};
+}
+
+json::object dnssec_json(const DnssecState& state) {
+  json::array keys;
+  for (const auto& key : state.keys) {
+    json::object one{{"role", key.role}, {"key_tag", key.key_tag}, {"algorithm", key.algorithm}, {"dnskey", key.dnskey}};
+    if (!key.node.empty()) one["node"] = key.node;
+    keys.emplace_back(std::move(one));
+  }
+  json::object out{{"signing", state.signing}, {"nsec", state.nsec}, {"keys", std::move(keys)}, {"ds", strings_json(state.ds)}};
+  if (state.signed_until != 0) out["signed_until"] = state.signed_until;
+  if (state.threshold != 0) out["threshold"] = json::object{{"t", state.threshold}, {"holders", strings_json(state.holders)}};
+  return out;
+}
+
+json::object audit_json(const AuditEntry& entry) {
+  json::object out{{"id", entry.id}, {"at_ns", entry.at_ns}, {"who", entry.who}, {"action", entry.action}, {"target", entry.target}};
+  if (!entry.detail.empty()) out["detail"] = entry.detail;
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+std::string etag(std::uint64_t stamp) {
+  char text[19];
+  std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(stamp));
+  return "\"" + std::string(text) + "\"";
+}
+
+UpdateKeyRequest read_update_key_request(const json::value& value, const std::string& origin) {
+  Reader reader(value, "the key");
+  UpdateKeyRequest request;
+  request.name = stored_name(reader.string("name"), "the key's name");
+  request.subtree = origin;
+  if (auto subtree = reader.optional_string("subtree")) request.subtree = stored_name(*subtree, "the key's subtree");
+  if (auto lifetime = reader.optional_uint32("lifetime")) request.lifetime = *lifetime;
+  reader.done();
+  if (request.subtree != origin && origin != "." && !request.subtree.ends_with("." + origin))
+    throw ApiError(400, "invalid_subtree", "the key's subtree " + request.subtree + " is not in the zone " + origin);
+  if (request.lifetime < least_key_lifetime || request.lifetime > most_key_lifetime)
+    throw ApiError(400, "invalid_lifetime",
+                   "the key's lifetime is not from " + std::to_string(least_key_lifetime) + " to " + std::to_string(most_key_lifetime) + " seconds");
+  return request;
+}
+
+json::object update_key_json(const daemon::UpdateKey& key) {
+  json::array nodes;
+  for (const auto& [node, sealed] : key.sealed) nodes.emplace_back(node);
+  return {{"name", key.name},         {"zone", key.zone},           {"subtree", key.subtree},
+          {"lifetime", key.lifetime}, {"algorithm", "hmac-sha256"}, {"nodes", std::move(nodes)}};
+}
+
+}  // namespace manannan::admin

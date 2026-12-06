@@ -178,4 +178,34 @@ TEST(TraceBody, ChainCheckAllowsOnlyEcdsaAndEddsa) {
   EXPECT_EQ(rsa_in_chain(chain), "certificate 0 in the chain has a key that is neither ECDSA nor EdDSA");
   sk_X509_free(chain);
 }
+TEST_F(Trace, ReadsTheIpv6AddressWhenAsked) {
+  const TestChain chain(KeyKind::ecdsa, KeyKind::ecdsa);
+  TlsServer server(chain, 200, "h=x\nip=2001:db8::7\n", true);
+  const auto directory = manannan::test::work_directory("trace-v6");
+  const auto ca = manannan::test::write_file(directory / "root.pem", chain.root_pem());
+  auto asked = create("{endpoint_ipv6: '" + server.url() + "', ipv6: true, ca_file: '" + ca.string() + "', timeout_seconds: 5}");
+  EXPECT_EQ(static_cast<manannan::SourcePlugin&>(asked.instance()).get_ipv6_value(), "2001:db8::7");
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "external IPv6 address is 2001:db8::7"));
+  auto not_asked = create("{endpoint_ipv6: '" + server.url() + "', ca_file: '" + ca.string() + "'}");
+  EXPECT_EQ(static_cast<manannan::SourcePlugin&>(not_asked.instance()).get_ipv6_value(), "");
+  // An IPv4 answer where IPv6 was asked for is refused.
+  TlsServer wrong(chain, 200, trace_body, true);
+  auto mistaken = create("{endpoint_ipv6: '" + wrong.url() + "', ipv6: true, ca_file: '" + ca.string() + "', timeout_seconds: 5}");
+  try {
+    (void)static_cast<manannan::SourcePlugin&>(mistaken.instance()).get_ipv6_value();
+    ADD_FAILURE() << "an IPv4 answer was taken as IPv6";
+  } catch (const std::runtime_error& error) {
+    EXPECT_STREQ(error.what(), "trace answer's address is not IPv6");
+  }
+  EXPECT_THROW((void)create("{endpoint_ipv6: 'http://[::1]/cdn-cgi/trace'}"), std::runtime_error);
+}
+
+TEST(TraceBody, ReadsIpv6Addresses) {
+  using manannan::trace::Family;
+  using manannan::trace::parse_body;
+  EXPECT_EQ(parse_body("ip=2606:4700:4700::1111\n", Family::ipv6), "2606:4700:4700::1111");
+  EXPECT_THROW((void)parse_body("ip=192.0.2.1\n", Family::ipv6), std::runtime_error);
+  EXPECT_THROW((void)parse_body("ip=2001:db8::1\n", Family::ipv4), std::runtime_error);
+}
+
 }  // namespace

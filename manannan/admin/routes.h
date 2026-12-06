@@ -1,0 +1,104 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The admin API's routes (spec 11.2), as pure functions of a call and a
+// backend, with no HTTP server: Dannan 0.13.0's server mounts the table.
+//
+// Every route is named once, here, with the role it needs. A change or a
+// removal needs If-Match with the zone's ETag: 428 without it, 412 when it
+// is stale. Failures answer {"error":{"code","message"}}.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "manannan/admin/model.h"
+#include "manannan/admin/roles.h"
+
+namespace manannan::admin {
+
+// One request, as the server hands it over.
+struct Call {
+  std::string method;                             // "GET", "POST", "PATCH", "DELETE"
+  std::map<std::string, std::string> parameters;  // the route's {name} captures, decoded
+  std::multimap<std::string, std::string> query;
+  std::optional<std::string> if_match;
+  std::optional<json::value> body;  // none: no body
+  Identity identity;
+  std::int64_t now_ns = 0;  // wall nanoseconds
+};
+
+// The answer.
+struct Reply {
+  int status = 200;
+  json::value body{};
+  std::string etag{};      // none: ""
+  std::string location{};  // a created resource's path, or ""
+};
+
+// What the routes read and write. The daemon's runs over Zones and the admin
+// space; the tests' is in memory. Each call may block. A refusal of what was
+// asked throws std::invalid_argument (400); a store that cannot be reached,
+// std::runtime_error (503).
+class Backend {
+ public:
+  virtual ~Backend() = default;
+  virtual std::vector<std::string> origins() = 0;
+  virtual std::optional<daemon::ZoneState> zone(const std::string& origin) = 0;
+  virtual void put_zone(const std::string& origin, const daemon::ZoneSettings& zone) = 0;
+  virtual void remove_zone(const std::string& origin) = 0;
+  // Writes the resolved changes whole and records the batch, whose id and
+  // time the route has set.
+  virtual void submit(const Batch& batch, const Resolved& resolved) = 0;
+  virtual std::optional<Batch> batch(const std::string& origin, const std::string& id) = 0;
+  // 128 random bits as 32 lowercase hex digits.
+  virtual std::string new_id() = 0;
+  // The nodes the roster knows, by id.
+  virtual std::vector<NodeInfo> nodes() = 0;
+  virtual ClusterStatus status() = 0;
+  // None: no such zone.
+  virtual std::optional<DnssecState> dnssec(const std::string& origin) = 0;
+  // Records a change made (spec 9.3). Never throws: the change stands, and a
+  // record that cannot be written is told to the node's log.
+  virtual void record(const AuditEntry& entry) noexcept = 0;
+  // The newest entries first, older than the id `before` when given, at most
+  // `limit`.
+  virtual std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) = 0;
+  // The keys for signed dynamic updates (spec 8.4), every zone's, by name;
+  // their secrets only sealed. A key written replaces one of its name.
+  virtual std::map<std::string, daemon::UpdateKey> update_keys() = 0;
+  virtual void put_update_key(const daemon::UpdateKey& key) = 0;
+  virtual void remove_update_key(const std::string& name) = 0;
+  // Each node's published sealing key, by node id: those a key is sealed to.
+  virtual std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() = 0;
+  // `size` random octets, for a key's secret.
+  virtual std::vector<std::uint8_t> random_octets(std::size_t size) = 0;
+};
+
+struct Route {
+  std::string method;
+  std::string pattern;  // "/api/v1/zones/{zone}"
+  Need need;
+  std::function<Reply(const Call&, Backend&)> handle;
+  std::uint64_t body_limit = 64 * 1024;  // the most body it reads
+};
+
+// The table, in the order the server tries them.
+const std::vector<Route>& routes();
+
+// A call to `route`: the caller's role checked (403), the handler run, and
+// every failure turned into its error body.
+Reply dispatch(const Route& route, const Call& call, Backend& backend);
+
+// Bounds on lists (spec 11.2).
+constexpr std::size_t default_page = 100;
+constexpr std::size_t most_page = 1000;
+
+}  // namespace manannan::admin

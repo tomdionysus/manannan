@@ -126,6 +126,79 @@ Attach it to a dedicated IAM user and issue that user an access key.
 | `level` | `info` | `all`, `debug`, `info`, `warn` or `error` |
 | `format` | `text` | `text`, or `json` for one JSON object per line |
 
+### `cluster`
+
+The node's settings, read by Dannan's configuration reader; `manannan --help`
+lists them all. The ones an operator sets:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `cluster.state` | `/var/lib/manannan` | The node's state directory |
+| `cluster.key` | a cluster of one | The cluster key file every node of the cluster holds |
+| `cluster.bootstrap` | none | Peers to join, `HOST:PORT` |
+| `cluster.listen.address`, `.port` | loopback, any port, as a cluster of one | Where the node listens for its peers |
+| `cluster.custody.credential` | none | The systemd credential holding the key custody's root (see [running.md](running.md)) |
+
+With neither `cluster.key` nor `cluster.bootstrap` the node is a cluster of
+one, as 0.4 was a single process: see [running.md](running.md).
+
+### `dns`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Addresses to answer DNS on, UDP and TCP: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
+| `rate_limit` | `20` | Responses a second over UDP to one client prefix (a /24, or a /56 for IPv6); `0` for no limit |
+| `internal_networks` | none | Networks, `ADDRESS/PREFIX`, whose queries are also answered the internal record sets |
+
+With no `listen` the node answers no DNS. Over the rate limit, responses are
+dropped, and every second one is sent truncated so that a real client
+retries over TCP; TCP, and queries carrying a valid DNS cookie, are not
+limited. See [running.md](running.md).
+
+### `resolver`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Internal addresses to resolve for clients on, `ADDRESS:PORT`: loopback, private, link-local or unique local only |
+| `forwarders` | none | The resolvers names outside the cluster's zones are forwarded to, `ADDRESS:PORT` |
+| `validate` | true | Whether recursion validates DNSSEC |
+
+With no `listen` there is no resolver. It answers the cluster's zones
+itself, and every other name by forwarding to `forwarders`, or, with none
+named, by recursion from the root servers; either way answers are cached
+by their TTL.
+
+Recursion validates DNSSEC from the root's published trust anchors: a
+signed answer that verifies carries the AD flag (to clients that ask with
+DO or AD), one that does not is SERVFAIL, and a name in an unsigned zone is
+answered plainly. The validator checks RSA signatures, since the root and
+most zones sign with RSA; it never makes, serves or accepts an RSA key of
+its own. Forwarded answers are passed on as the forwarder gave them.
+
+### `admin`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | none | Addresses to serve the admin API on, over HTTPS: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
+| `public` | false | Whether `listen` may name public addresses (or `0.0.0.0`); without it, only loopback, private, link-local or unique local ones |
+| `certificate` | none | The HTTPS certificate chain, PEM, leaf first; with `key` |
+| `key` | none | Its private key, PEM |
+| `local` | true | Whether the local administrator may sign in |
+
+With no `listen` there is no admin API, and it needs the store (key
+custody), as the zones do. The local administrator is one username and
+password for the whole cluster, kept in the store as an Argon2id hash and
+set with `manannan admin-password` (see [running.md](running.md)); turn
+`local` off on nodes where it should not be used. It is private by default: open it to the
+internet only on purpose, and prefer a VPN or an SSH tunnel.
+
+Without `certificate` and `key` the node makes its own: an ECDSA P-256 key
+and a self-signed certificate for the host's name, `localhost` and the
+addresses listened on, kept in the state directory's `admin` directory and
+made again within thirty days of its end. Its SHA-256 fingerprint is logged
+at each start, so a browser's warning can be checked against it. An RSA
+certificate is refused.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint
@@ -140,6 +213,8 @@ source reached through one of them is refused.
 | Setting | Default | |
 | --- | --- | --- |
 | `endpoint` | `https://1.1.1.1/cdn-cgi/trace` | An `https://` URL answering `key=value` lines with one `ip=` |
+| `ipv6` | `false` | Also read the IPv6 address, for AAAA records |
+| `endpoint_ipv6` | `https://[2606:4700:4700::1111]/cdn-cgi/trace` | The same, reached over IPv6 |
 | `ca_file` | the system's roots | PEM file of the roots to trust instead |
 | `timeout_seconds` | `10` | |
 
@@ -159,6 +234,7 @@ is the weaker choice: prefer `cloudflare_trace`.
 | --- | --- | --- |
 | `records` | required | List of records, below |
 | `ttl` | `60` | Default TTL in seconds |
+| `families` | `[ipv4]` | Record types kept by default: `ipv4` (A), `ipv6` (AAAA), or both |
 | `credentials` | `AWS_*` environment | `access_key_id`, `secret_access_key`, `session_token` |
 | `timeout_seconds` | `10` | |
 | `endpoint` | `route53.amazonaws.com` | Host name, optionally with a port and an `http://` or `https://` scheme (default `https`) |
@@ -171,4 +247,5 @@ Each record:
 | `name` | required | Record name; case and trailing dot are ignored |
 | `hosted_zone_id` | required | With or without the `/hostedzone/` prefix |
 | `ttl` | plugin `ttl` | |
+| `families` | plugin `families` | `ipv4`, `ipv6` or both: keep an AAAA record from the source's IPv6 address |
 | `credentials` | plugin credentials | Complete replacement, no environment fallback |

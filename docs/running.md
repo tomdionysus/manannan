@@ -10,7 +10,217 @@ journalctl -u manannan -f              # follow the log
 
 The service starts at boot once the network is online. It runs as the
 `manannan` system user with no capabilities, a read-only view of the system
-and a restricted set of system calls.
+but its state directory, `/var/lib/manannan`, and a restricted set of system
+calls.
+
+## The node
+
+Manannan is a node of a cluster built on Dannan, the group's network layer,
+with Dagda's store beside it. With no cluster named (no `cluster.key` and no
+`cluster.bootstrap`), a node is a cluster of one: at its first start it makes
+its own cluster key in its state directory, readable by it alone, and it
+listens only on loopback, so it opens no port to the network. It then keeps
+its records exactly as 0.4 did.
+
+The store opens when the node has key custody: the root its private keys are
+sealed under, kept as an encrypted systemd credential and never on disk in
+clear. The package makes it once, when it is installed or upgraded: the
+postinst makes the node's custody and seals its root at once with
+`systemd-creds` into `/etc/credstore.encrypted/manannan-custody`, bound to
+this machine, and the unit imports it at each start. Without it the node
+runs as above and says, once at start:
+
+```
+no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)
+```
+
+If the postinst could not make it (it says so), make it by hand, with the
+service stopped:
+
+```sh
+sudo systemctl stop manannan
+sudo -u manannan manannan --cluster-state /var/lib/manannan --init-custody \
+    --cluster-custody-credential manannan-custody \
+  | sudo systemd-creds encrypt --name=manannan-custody - /etc/credstore.encrypted/manannan-custody
+sudo systemctl start manannan
+```
+
+`--init-custody` prints the new root once, straight into `systemd-creds`,
+which encrypts it to this machine. A node never replaces its custody: to
+start again, remove both `/var/lib/manannan` and the credential.
+
+## The registries in the store
+
+With the store open, the registries move into it, shared by every node of
+the cluster. Once, at its first start with custody, a node puts its
+configuration's registries in the store, each record bound to itself, and
+says so:
+
+```
+put 1 records of aws_route53 in the store, bound to this node
+```
+
+A node joining a cluster does the same: its records are added beside the
+others', bound to it, and the cluster's settings for the registry stand. A
+record the same as one another node already keeps is not imported, and the
+log names the node that keeps it. Each record is its own entry in the
+store: two nodes adding records at once both keep theirs, and should two
+add the same record before either has heard of the other's, it is bound
+to the later and the other node lets it go.
+
+From then on the node keeps the records the store binds to it, and only
+those: an address is written upstream only by the node that observed it.
+The configuration's block for a registry in the store only lends the node
+its secrets (`secrets.yaml` and any per-record credentials); the rest of it
+may be removed. Whenever the registries in the store change, every node
+loads them again at once.
+
+Credentials never go into the store. Each plugin's settings schema says
+which of its settings are secret (for `aws_route53`, `credentials`, for
+the plugin or for a record); they stay in each node's `secrets.yaml`, so
+each node has its own credential, which may change only that node's
+records. A registry whose plugin describes no settings is not put in the
+store, since nothing says which of its settings are secret: it stays in the
+node's configuration, as before.
+
+Each node also records in the store the addresses it last observed, and
+when.
+
+`manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
+node's (`cluster.*`, `log.*`, `node.*`).
+
+## Answering DNS
+
+A node answers DNS only on the addresses `dns.listen` names, and none by
+default, so an upgrade changes nothing on the network. For each address it
+listens on UDP and TCP and logs `answering DNS over UDP on ADDRESS port
+PORT`, then the same for TCP. The unit grants the service
+`CAP_NET_BIND_SERVICE` for port 53.
+
+With the store open, the node serves the zones the cluster keeps there,
+from its own copy: after a restart it answers at once, whether or not it
+can reach the other nodes, and takes newer changes as they arrive. It logs
+`serving N zones` and their names whenever the set changes. A query for a
+name in no zone served is answered REFUSED, and so is every query while the
+store holds no zone (zones are written through the admin API, below).
+
+Each node applies the same repair to what the cluster's merged edits left:
+a record set that cannot be read or held is dropped, the apex SOA and NS
+come only from the zone's own settings, and a CNAME loses to other data at
+its name unless it is the later change. Each drop is logged as a warning
+beginning `zone repair:`. The SOA serial is the time of the zone's latest
+change, so it never goes backwards.
+
+An A or AAAA record set may be bound to nodes instead of holding addresses:
+it answers with the addresses those nodes last recorded. A node leaves the
+answer while the cluster sees it as down, while it is behind NAT (not
+reachable from outside), or once its address is more than thirty minutes
+old; if every bound node has left, the last known addresses are served
+rather than nothing. The answers follow each change within a minute.
+
+A record set may be internal: it is answered only to queries from the
+networks in `dns.internal_networks`, and is absent to everyone else.
+
+A record set may answer for a service instead: it names the roster advert
+that marks the nodes offering it. A and AAAA answer with those nodes'
+addresses; SRV with each one's port (fixed, or its advert's value) and its
+own host name, the first twelve hex digits of its id under the record
+set's name, whose addresses the zone carries too. Membership follows the
+nodes' health: ready and degraded nodes are in, draining and not-ready ones
+out, and the not-ready answer only when nothing healthy is left. Nothing
+appears unless a zone holds such a record set.
+
+## Views
+
+A view answers one name differently to a network: it names the networks
+it serves, and a record set may belong to it. A client from a view's
+networks gets the view's own record set where there is one at that owner
+and type, and the default one elsewhere; everyone else gets the defaults.
+The first view whose networks hold the client is the one it gets. Views
+combine with internal record sets.
+
+## Self-registration
+
+A zone, or a subtree of it, can be opened to signed dynamic updates
+(RFC 2136 with TSIG, HMAC-SHA256 only) by a key the cluster holds, its
+secret sealed to each node so that any node takes an update. An update must
+be signed by a key for its zone and may change only names in the key's
+subtree; what it writes lives for the key's lifetime and is gone unless the
+client renews it, so a registrant that dies leaves nothing behind. Updates
+are answered off the query path, at most 64 waiting.
+
+An administrator makes a key through the admin API, for a zone and
+optionally a subtree of it, with the lifetime its records get (an hour by
+default, from a minute to a week):
+
+```
+POST /api/v1/zones/example.com/keys
+{"name": "acme.example.com", "subtree": "_acme-challenge.www.example.com", "lifetime": 3600}
+```
+
+The answer gives the secret, base64, once: it is sealed to each node that
+serves the zones and held in clear nowhere. Give it to the client, such as
+`nsupdate -y hmac-sha256:acme.example.com:SECRET` or certbot's
+`dns-rfc2136` plugin, with any node that answers DNS as the server.
+`GET /api/v1/zones/example.com/keys` lists the zone's keys and the nodes
+each is sealed to; `DELETE /api/v1/zones/example.com/keys/acme.example.com`
+removes one, and removing the zone removes its keys. A node that joins
+later is sealed to by the others once it publishes its own sealing key
+(the log says `sealed the update keys to the nodes that joined`). A node
+removed from the cluster can still open a key sealed to it: to shut it
+out, make the key again under a new name and remove the old.
+
+## DNSSEC
+
+A zone whose settings ask for DNSSEC is signed with Ed25519 by each node
+with its own zone-signing key, derived from the node's key custody and
+never stored or sent; its public half is published for the zone's DNSKEY
+set. The key-signing key, the one the parent's DS names, is a threshold
+key: the nodes make it together, any three of five (every node, where
+there are fewer than three) sign the DNSKEY set with it, and no node ever
+holds it. One node at a time coordinates (a Dagda lease); every node logs
+its part, each line beginning `key-signing key:`, including what a step
+waits for. When the nodes change, the key is re-shared among them with its
+public key kept, which needs the old threshold of its holders present.
+
+A node serves a signed zone only once its own key is in the DNSKEY set the
+threshold key has signed; until then it leaves that zone to the others.
+
+A node answering the whole internet must not amplify an attack: responses
+over UDP are limited per client prefix (`dns.rate_limit`), with every
+second one over the limit sent truncated instead, so a real client retries
+over TCP. TCP connections are bounded in total and per client address, and
+one idle for ten seconds is closed. DNS cookies are answered, and a query
+whose cookie this node issued is not rate limited.
+
+## The admin API
+
+With `admin.listen` set (see [configuration.md](configuration.md)), the
+node serves the admin API over HTTPS under `/api/v1/`, described by
+`/usr/share/manannan/openapi.json`. Every node serves it, and a change made
+on one reaches the others through the store.
+
+To set the local administrator, on any node:
+
+```sh
+sudo manannan admin-password admin
+sudo systemctl reload manannan
+```
+
+The command asks for the password twice (at least 12 characters), or reads
+one line from standard input, and leaves its Argon2id hash in the state
+directory; the node takes it into the store at its next start or reload,
+logs `the local administrator is now admin`, and removes the file. Setting
+it again replaces it, for every node.
+
+Sign in with `POST /api/v1/session` and `{"username", "password"}`: the
+answer sets the session's cookie and gives its CSRF token, which every
+change must send back as `X-CSRF-Token`. A session ends after 30 minutes
+idle or 12 hours in all, and works on any node. Ten failed sign-ins from
+one address are refused for 15 minutes, and each is logged.
+
+Each change through the API is recorded, with who made it, in the change
+log (`GET /api/v1/audit`), kept 90 days.
 
 ## Changing the source
 
@@ -27,15 +237,15 @@ At `info`, Manannan logs plugin loads, the records it manages and each change
 it makes. Records that are already current are logged only at `debug`:
 
 ```
-[INFO ] loaded plugin cloudflare_trace
-[INFO ] loaded plugin aws_route53
-[INFO ] managing aws_route53:home.example.com
-[INFO ] Manannan 0.4.0 started
-[INFO ] set aws_route53:home.example.com to 203.0.113.7
+loaded plugin cloudflare_trace
+loaded plugin aws_route53
+managing aws_route53:home.example.com
+Manannan 0.5.0 started
+set aws_route53:home.example.com to 203.0.113.7
 ```
 
-With `log.format: json` each line is a JSON object with `time`, `level` and
-`message`.
+Each line also carries its time, level and the part of the node that wrote it
+(`manannan` for these). With `log.format: json` each line is a JSON object.
 
 Configuration errors stop startup with a message naming the offending setting:
 unknown keys, duplicate records, missing zones and incomplete credentials are
@@ -47,7 +257,7 @@ again. Each failure in a row doubles the wait, from one cadence up to 64. After
 8 failures in a row the record is parked, which the log says once:
 
 ```
-[ERROR] aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on SIGHUP
+aws_route53:home.example.com: Route 53 returned HTTP 403: ...; parked after 8 failures: retrying every 5h20m, when the value changes, or at once on reload (SIGHUP)
 ```
 
 A parked record is still tried every 64 cadences, and at once when the

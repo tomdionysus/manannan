@@ -1,0 +1,162 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The upstream settings in Dagda, shared by every node of the cluster.
+//
+// manannan/upstream holds one register per target, "target/<plugin>": the
+// registry plugin's settings, the same YAML-shaped block it read from
+// config.yaml in 0.4, and the keys its schema marks secret; and one register
+// per record, "record/<plugin>/<digest>", bound to the node that publishes
+// it. The record is the unit of change: two nodes adding records at once
+// both keep theirs, and a record two nodes add is bound to the later. A node publishes only the records bound to it, so an address is only
+// ever written upstream by the node that observed it. Credentials are never
+// in the store: each node keeps its own, scoped to its own records, in its
+// secrets.yaml, and its own block there is merged over the shared settings.
+//
+// manannan/nodes holds one register per node, keyed by its id: the addresses
+// it last observed and when.
+//
+// Both are register spaces: the later write of a key wins, by HLC stamp.
+#pragma once
+#include <dagda/context.h>
+#include <yaml-cpp/yaml.h>
+
+#include <boost/asio/any_io_executor.hpp>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "manannan/plugin.h"
+
+namespace manannan::daemon {
+
+// A record of a target, and the node that publishes it.
+struct BoundRecord {
+  std::string node;   // the node's id, 32 lowercase hex digits
+  YAML::Node record;  // the record as the plugin reads it from its records list
+};
+
+// A registry plugin and what it keeps.
+struct Target {
+  std::string plugin;
+  YAML::Node settings;  // the plugin's block, without its records or secrets; a map
+  std::vector<BoundRecord> records;
+  std::vector<std::string> secrets;  // the keys the plugin marks secret, which no node's copy of the target holds
+};
+
+// What a node's import came to for one plugin: how many of its records were
+// put in, and those left out because another node's record is the same,
+// each as YAML in flow style with the node it is bound to.
+struct Imported {
+  std::string plugin;
+  std::size_t added = 0;
+  std::vector<std::pair<std::string, std::string>> clashes;
+};
+
+// What a node observed of its own addresses.
+struct NodeAddresses {
+  std::string ipv4;
+  std::string ipv6;
+  std::int64_t observed_ns = 0;  // wall nanoseconds
+};
+
+// The register value of a target, and back. decode_target throws
+// std::runtime_error for a value that is not one.
+std::string encode_target(const Target& target);
+Target decode_target(const std::string& plugin, const std::string& text);
+std::string encode_addresses(const NodeAddresses& addresses);
+NodeAddresses decode_addresses(const std::string& text);
+// A record's register value, and back; decode_record throws
+// std::runtime_error for a value that is not one.
+std::string encode_record(const BoundRecord& record);
+BoundRecord decode_record(const std::string& text);
+// The key of a plugin's record in the upstream space: "record/<plugin>/"
+// and the SHA-256 of its content, alike for alike content whatever its
+// style, so a record is one register however many nodes import it.
+std::string record_key(const std::string& plugin, const YAML::Node& record);
+
+// The keys a plugin's settings schema marks secret, dotted for a nested one.
+std::vector<std::string> secret_keys(const PluginDescriptor& descriptor);
+// A plugin's block without its secret keys, at its top level and in each of
+// its records.
+YAML::Node without_secrets(const YAML::Node& block, const std::vector<std::string>& secrets);
+// A target founded from a node's own block (0.4's registry.<plugin>): its
+// settings without the secrets or the records, and each record, without its
+// secrets, bound to `node`.
+Target found_target(const std::string& plugin, const YAML::Node& block, const std::vector<std::string>& secrets, const std::string& node);
+
+// The configuration document a target's plugin reads on `node`: `local` (the
+// node's config.yaml with secrets.yaml merged over it) with
+// registry.<plugin> made of the target's settings, the node's own block from
+// `local` merged over them, and only the records bound to `node`. Empty
+// records when none are. A bound record that the node's own block also
+// lists, the same once both are without the target's secrets, is taken from
+// the node's block, so a record's own credentials stay in the node's files.
+YAML::Node document_for(const Target& target, const std::string& node, const YAML::Node& local);
+
+// The two spaces, through Dagda's registers. Every call waits on the store
+// and must not run on an io thread; each throws std::runtime_error with the
+// store's reason when it cannot be done.
+class Upstream {
+ public:
+  static constexpr const char* upstream_space = "manannan/upstream";
+  static constexpr const char* nodes_space = "manannan/nodes";
+
+  explicit Upstream(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  ~Upstream();
+  Upstream(const Upstream&) = delete;
+  Upstream& operator=(const Upstream&) = delete;
+
+  // Opens or joins both spaces and waits for a head of each.
+  void open();
+  std::vector<Target> targets();
+  void put(const Target& target);
+  void remove(const std::string& plugin);
+  // Whether `node` has made its import.
+  bool imported(const std::string& node);
+  // A node's own targets, as found_target() makes them from its
+  // configuration, merged into the store once: each record not already
+  // there is added, bound to `node`; one another node keeps is left out and
+  // reported. A plugin new to the store brings its settings; one already
+  // there keeps the cluster's, and gains any secret key it lacked. The
+  // registers and the node's mark are one commit, conditional on what was
+  // read, made again if any changed meanwhile. A node that has imported
+  // already imports nothing.
+  std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
+  void record(const std::string& node, const NodeAddresses& addresses);
+  std::optional<NodeAddresses> addresses(const std::string& node);
+  // Every node's addresses, by node id, from this node's replica.
+  std::map<std::string, NodeAddresses> all_addresses();
+  // Calls `moved` on `executor` each time the nodes space's head moves here.
+  // One such watch at a time, withdrawn by unwatch_nodes() and the destructor.
+  void watch_nodes(boost::asio::any_io_executor executor, std::function<void()> moved);
+  void unwatch_nodes();
+  // Calls `moved` on `executor` each time the upstream space's head moves
+  // here, by a commit on this node or one taken from a peer. One watch at a
+  // time; unwatch() withdraws it, and the destructor too.
+  void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
+  void unwatch();
+
+ private:
+  // Brings this node's view of a space to the newest head it knows of.
+  void converge(const dagda::heads::SpaceId& space, const char* name);
+  // Every live register under a prefix of the upstream space: key and value.
+  std::vector<std::pair<std::string, std::string>> list(const std::string& prefix);
+
+  dagda::Context& _store;
+  std::chrono::milliseconds _deadline;
+  dagda::heads::SpaceId _upstream{};
+  dagda::heads::SpaceId _nodes{};
+  std::optional<std::uint64_t> _watch;
+  std::optional<std::uint64_t> _nodes_watch;
+};
+
+}  // namespace manannan::daemon

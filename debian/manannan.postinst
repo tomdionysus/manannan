@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 #
 # Manannan - plugin-based dynamic DNS updater
 #
@@ -7,15 +7,23 @@
 #
 # manannan postinst: the manannan system user; on an upgrade from 0.3, the
 # migration of manannan.yaml and the environment file to config.yaml and
-# secrets.yaml (before the service restarts below); and secrets.yaml, owned
-# by the service's user and readable by it alone. secrets.yaml is not a
-# conffile: it is the site's, never the package's.
+# secrets.yaml (before the service restarts below); secrets.yaml, owned by
+# the service's user and readable by it alone (it is the site's, never the
+# package's); and, once, the node's key custody, its root sealed at once by
+# systemd-creds into an encrypted credential bound to this host, so it is
+# never on disk in clear. Without custody the node runs with its store
+# closed, as 0.4 did; a failure here says so and leaves the install whole.
+# bash, for pipefail: the root goes from one command to the other by a pipe.
 
 set -e
+set -o pipefail
 
 CONF=/etc/manannan
 SECRETS=$CONF/secrets.yaml
 OLD=$CONF/manannan.yaml.pre-0.4.0
+STATE=/var/lib/manannan
+CREDSTORE=/etc/credstore.encrypted
+CREDENTIAL=manannan-custody
 
 case "$1" in
     configure)
@@ -34,6 +42,31 @@ case "$1" in
         fi
         chown manannan:manannan "$SECRETS"
         chmod 600 "$SECRETS"
+
+        # Before the service starts, so the custody it makes is the service's;
+        # systemd's StateDirectory= keeps it so afterwards.
+        mkdir -p "$STATE"
+        chown manannan:manannan "$STATE"
+        chmod 0700 "$STATE"
+        mkdir -p "$CREDSTORE"
+        chmod 0700 "$CREDSTORE"
+        # Made when the credential or the custody is missing (a credential left
+        # from a purged node opens nothing). Dannan never replaces custody that
+        # exists, so trying is safe, and a credential is replaced only by one
+        # just made.
+        if [ ! -e "$CREDSTORE/$CREDENTIAL" ] || [ ! -e "$STATE/identity/custody" ]; then
+            if command -v systemd-creds >/dev/null &&
+                runuser -u manannan -- manannan --cluster-state "$STATE" --init-custody --cluster-custody-credential "$CREDENTIAL" |
+                systemd-creds encrypt --name="$CREDENTIAL" - "$CREDSTORE/$CREDENTIAL.new"; then
+                mv "$CREDSTORE/$CREDENTIAL.new" "$CREDSTORE/$CREDENTIAL"
+                echo "manannan: made the node's key custody, sealed in $CREDSTORE/$CREDENTIAL"
+            else
+                rm -f "$CREDSTORE/$CREDENTIAL.new"
+                if [ ! -e "$CREDSTORE/$CREDENTIAL" ]; then
+                    echo "manannan: the node's key custody was not made; it runs with its store closed. See /usr/share/doc/manannan/running.md.gz." >&2
+                fi
+            fi
+        fi
         ;;
 esac
 
