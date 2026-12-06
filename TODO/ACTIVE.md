@@ -41,9 +41,9 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         each node reseals its own held share, so no reshare). It needs
         Dannan's Relaxation, so it follows step 4's repin.
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
-        crypto::Relaxation (5eaddeb), and dnssec.validate (50758f2): see
-        COMPLETED.md. Left: dnssec.sign (Ed25519 signing's WARN and
-        refuse), FROST behind Manannan's own port. The TLS cases (aws.checkip, aws.route53,
+        crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
+        dnssec.sign (65a8884): see COMPLETED.md. Left: FROST behind
+        Manannan's own port. The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
         no relaxation at fa4c75f. build-2 and build-4 hold fa4c75f; build-3
         and build-1 need the bundle.
