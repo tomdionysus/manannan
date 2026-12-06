@@ -9,43 +9,38 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   15:43Z), as are Dagda 0.7.1 and Dannan 0.14.0. The nodes stay on 0.4.2
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
-  plugins (Decision 38), released together as 0.6.0. Pinned (uncommitted,
-  committed with the SigV4 work) to Dannan's feature/crypto-ports at f90b703.
+  plugins (Decision 38), released together as 0.6.0, pinned to Dannan's
+  feature/crypto-ports at f90b703.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
 - Steps A (repin, 050dce1) and B (the plugins built in, 6cdad82) are
   done: COMPLETED.md. Next steps, in order:
-  C. Dannan's OpenSSL adapters are all on feature/crypto-ports at f90b703
-     (dannan/crypto/openssl/adapters.h): SystemEntropy, EvpHash, EvpHmac,
-     EvpHkdf, EvpAead, EvpKem, EvpSigner, EvpVerifier (RSA verify only),
-     Argon2id; Crypto.*:CryptoOpenssl.* 40/40 on build-1. The fakes and
-     crypto::Relaxation follow on the same branch. Hash ids are 0xF02x:
-     use the named constants, never the numbers. Done: SigV4 on the Hash
-     and Mac ports (42423bb; release build and 358/358 tests on build-4).
-     TSIG on the Mac port is done (c4e84f1, 359/359 on build-4).
-     DNSSEC validation and signing on the ports are done (773f0e3,
-     360/360 on build-4).
-     NSEC3's SHA-1: Dannan added algorithm::sha1 (0xF02F; HMAC-SHA1
-     0xF12F) on feature/crypto-ports at 0d02a8b (41/41 on build-3). The
-     maintainer's ruling: it is Manannan's own named relaxation,
-     "dnssec.nsec3" (Decision 40), WARN-logged, with a refuse setting (serve and accept NSEC
-     only); Dannan's table carries the row. Next:
-     repin to 0d02a8b, nsec3_hash on the root's EvpHash(sha1), the WARN
-     and the setting (in Manannan's own config until Dannan's
-     crypto::Relaxation lands, its next commit, so the move is a type
-     swap; refused, the root builds no SHA-1 Hash and NSEC alone is served
-     and accepted). Then randomness on the Entropy port (forwarder,
-     recursor and threshold query ids, dns_server's cookie secret) and
-     mount.cpp's sodium_memcmp to identity::constant_time_equal.
-     admin_certificate waits on Dannan's Certificates adapter (only the
-     interface, dannan/crypto/certificates.h, is on the branch). Then recursor, upstream, forwarder, dns_server,
-     admin_certificate, the libsodium sites (admin mount, routes,
-     sessions, store_backend, threshold, updates), the IoC breaches in
-     those files with them, the
-     Decision 39 relaxations (WARN, and a setting to refuse each) on
-     Relaxation once it lands, FROST behind Manannan's own port, then
-     the IoC check test and the docs.
+  C. Crypto onto Dannan's ports (dannan/crypto/openssl/adapters.h:
+     SystemEntropy, EvpHash, EvpHmac, EvpHkdf, EvpAead, EvpKem, EvpSigner,
+     EvpVerifier, Argon2id; use the named algorithm constants, never the
+     numbers). Done: SigV4 (42423bb), TSIG (c4e84f1), DNSSEC validation
+     and signing (773f0e3, 360/360 on build-4). Remaining, in order:
+     1. Repin to 0d02a8b (Dannan's algorithm::sha1 and HMAC-SHA1, 41/41
+        on build-3); nsec3_hash on the root's EvpHash(sha1) under
+        "dnssec.nsec3" (Decision 40): WARN per zone signed with NSEC3 and
+        per NSEC3 proof validated; refused, the root builds no SHA-1 Hash
+        and NSEC alone is served and accepted. The setting lives in
+        Manannan's own config until Dannan's crypto::Relaxation lands
+        (its next commit, with RelaxedVerifier and the fakes), so the
+        move is a type swap.
+     2. Randomness on the Entropy port: the forwarder, recursor and
+        threshold query ids, dns_server's cookie secret.
+     3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the
+        other libsodium sites (routes, sessions, store_backend,
+        threshold, updates) and the IoC breaches in those files
+        (recursor's clocks, node.cpp's system_clock uses, store_backend's
+        sodium_init and randombytes).
+     4. The Decision 39 relaxations on Relaxation once it lands; FROST
+        behind Manannan's own port.
+     5. admin_certificate, once Dannan's Certificates adapter lands (only
+        the interface, dannan/crypto/certificates.h, is on the branch).
+     6. The IoC check test, and the docs.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
