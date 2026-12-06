@@ -20,9 +20,9 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <thread>
 #include <vector>
 
+#include "fixtures/clocks.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
 #include "manannan/dns/engine.h"
@@ -56,6 +56,7 @@ std::string key(const ServerAddress& a) { return std::string(a.begin(), a.end())
 struct Hierarchy {
   const manannan::test::ValidatorAdapters adapters;
   manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
   std::map<std::string, std::shared_ptr<Catalog>> servers;
   std::set<std::string> down;
   int exchanges = 0;
@@ -116,7 +117,7 @@ Message ask(Recursor& recursor, const std::string& name, std::uint16_t type = rr
 
 TEST(DnsRecursor, FollowsReferralsFromTheRootsRfc1034Section5_3_3) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy);
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   Message m = ask(recursor, "www.example.test");
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   EXPECT_TRUE(m.header.ra);
@@ -140,7 +141,7 @@ TEST(DnsRecursor, DrawsEachQueryIdFromTheEntropyPort) {
     ids.push_back(static_cast<std::uint16_t>(query[0] << 8 | query[1]));
     return inner(address, query);
   };
-  Recursor recursor({root_server}, exchange, h.adapters.ports(), h.entropy);
+  Recursor recursor({root_server}, exchange, h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
   // The counter's octets, two to a query: the root, the TLD, the leaf.
   EXPECT_EQ(ids, (std::vector<std::uint16_t>{0x0102, 0x0304, 0x0506}));
@@ -149,7 +150,7 @@ TEST(DnsRecursor, DrawsEachQueryIdFromTheEntropyPort) {
 
 TEST(DnsRecursor, FollowsCnamesAndResolvesGluelessServers) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy);
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   Message m = ask(recursor, "alias.example.test");
   ASSERT_EQ(m.answers.size(), 2u);
   EXPECT_EQ(m.answers[0].type, rr_type::cname);
@@ -169,20 +170,23 @@ TEST(DnsRecursor, FollowsCnamesAndResolvesGluelessServers) {
 
 TEST(DnsRecursor, AsksAgainOnceWhatItCachedHasExpired) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, RecursorLimits{.max_ttl = 1});
+  // Expiry follows the injected time, not the process's clock.
+  manannan::test::SteppedTime time;
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, time, h.clocks.wall, RecursorLimits{.max_ttl = 1});
   EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
   EXPECT_EQ(h.exchanges, 3);
+  time.advance(std::chrono::milliseconds(999));
   ask(recursor, "www.example.test");
   EXPECT_EQ(h.exchanges, 3);
   // Kept a second at most: past it, from the roots again.
-  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  time.advance(std::chrono::milliseconds(1));
   EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
   EXPECT_EQ(h.exchanges, 6);
 }
 
 TEST(DnsRecursor, ForgetsTheOldestBeyondItsEntries) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, RecursorLimits{.cache_entries = 1});
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall, RecursorLimits{.cache_entries = 1});
   ask(recursor, "www.example.test");
   EXPECT_EQ(h.exchanges, 3);
   // The last kept, the answer, is all that is left.
@@ -208,7 +212,7 @@ TEST(DnsRecursor, TakesNoResponseThatDoesNotAnswerItsQuery) {
     if (response) (*response)[0] ^= 0xff;
     return response;
   };
-  Recursor recursor({wrong_root, root_server}, exchange, h.adapters.ports(), h.entropy);
+  Recursor recursor({wrong_root, root_server}, exchange, h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   const Message m = ask(recursor, "www.example.test");
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   ASSERT_EQ(m.answers.size(), 1u);
@@ -218,7 +222,7 @@ TEST(DnsRecursor, TakesNoResponseThatDoesNotAnswerItsQuery) {
 
 TEST(DnsRecursor, CachesDenialsRfc2308) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy);
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   Message m = ask(recursor, "nothing.example.test");
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
   ASSERT_EQ(m.authorities.size(), 1u);
@@ -236,7 +240,7 @@ TEST(DnsRecursor, CachesDenialsRfc2308) {
 TEST(DnsRecursor, BelievesNothingOutsideAServersZone) {
   Hierarchy h;
   h.poison = true;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy);
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall);
   EXPECT_EQ(ask(recursor, "www.example.test").answers.front().rdata, a_rdata(80));
   // The TLD's stray record was not kept: the name is asked of the root, which has no such zone.
   const Message m = ask(recursor, "www.elsewhere");
@@ -246,14 +250,14 @@ TEST(DnsRecursor, BelievesNothingOutsideAServersZone) {
 
 TEST(DnsRecursor, EndsWhatCannotBeResolvedInSERVFAIL) {
   Hierarchy h;
-  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, RecursorLimits{.queries = 32});
+  Recursor recursor({root_server}, h.exchange(), h.adapters.ports(), h.entropy, h.clocks.time, h.clocks.wall, RecursorLimits{.queries = 32});
   // A delegation loop: bounded, then SERVFAIL.
   EXPECT_EQ(ask(recursor, "www.loop-a.test").header.rcode, rcode::servfail);
   EXPECT_LE(h.exchanges, 32);
   // A dead TLD.
   Hierarchy dead;
   dead.down.insert(key(tld_server));
-  Recursor alone({root_server}, dead.exchange(), dead.adapters.ports(), dead.entropy);
+  Recursor alone({root_server}, dead.exchange(), dead.adapters.ports(), dead.entropy, dead.clocks.time, dead.clocks.wall);
   EXPECT_EQ(ask(alone, "www.example.test").header.rcode, rcode::servfail);
   // Not IN: refused; a message that cannot be read: nothing.
   Writer chaos;

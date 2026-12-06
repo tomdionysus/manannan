@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/ports.h"
 #include "manannan/dns/message.h"
 #include "manannan/dns/validator.h"
@@ -58,8 +59,11 @@ using Exchange = std::function<std::optional<std::vector<std::uint8_t>>(const Se
 class Recursor {
  public:
   // `crypto`: the validator's ports, from the root; used only when `limits.validate`.
-  // `entropy`: the root's, for each query's ID.
-  Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy, RecursorLimits limits = {});
+  // `entropy`: the root's, for each query's ID. `time` decides when a cached
+  // answer or key expires and when a resolution's time is up; `wall` is the
+  // date signatures are checked against.
+  Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy,
+           const dannan::contract::TimeSource& time, const dannan::contract::WallClock& wall, RecursorLimits limits = {});
 
   // The response to a client's `query`: RA set, the answer and any CNAMEs
   // before it, or the denial with its SOA; SERVFAIL when it cannot be
@@ -78,6 +82,8 @@ class Recursor {
  private:
   struct Budget;
   Result resolve_name(Name name, std::uint16_t type, Budget& budget, std::size_t depth);
+  // The wall clock's seconds since the epoch, as RRSIG validity has them.
+  std::uint32_t unix_now() const;
   std::vector<ServerAddress> addresses_of(const Name& host, Budget& budget, std::size_t depth);
 
   struct Keys {
@@ -108,6 +114,8 @@ class Recursor {
   Exchange _exchange;
   ValidatorPorts _crypto;
   dannan::crypto::Entropy& _entropy;
+  const dannan::contract::TimeSource& _time;
+  const dannan::contract::WallClock& _wall;
   RecursorLimits _limits;
   std::vector<std::vector<std::uint8_t>> _anchors;
   std::mutex _mutex;

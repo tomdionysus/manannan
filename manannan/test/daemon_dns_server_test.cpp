@@ -32,6 +32,7 @@
 #include <thread>
 #include <vector>
 
+#include "fixtures/clocks.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
 #include "manannan/daemon/dns_server.h"
@@ -202,7 +203,8 @@ TEST(DnsServer, ReadsListenAddresses) {
 TEST(DnsServer, AnswersOverUdpAndTcpFromTheCatalogServed) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0", "[::1]:0"}}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0", "[::1]:0"}}, entropy, clocks.time, clocks.wall);
   server.start();
   ASSERT_EQ(server.bound().size(), 4u);
   const std::uint16_t port = port_of(server, false);
@@ -254,8 +256,10 @@ TEST(DnsServer, AnswersOverUdpAndTcpFromTheCatalogServed) {
 TEST(DnsServer, SwapsTheCatalogWhileAnswering) {
   Io io;
   manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
   // No rate limit: two hundred queries from one address would be over it.
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 3, .rate = {.responses_per_second = 0}}, entropy);
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 3, .rate = {.responses_per_second = 0}}, entropy, clocks.time,
+                   clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   std::atomic<bool> done{false};
@@ -279,9 +283,10 @@ TEST(DnsServer, SwapsTheCatalogWhileAnswering) {
 TEST(DnsServer, RateLimitsUdpWithASlip) {
   Io io;
   manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
   DnsServerSettings settings{.listen = {"127.0.0.1:0"}};
   settings.rate = {.responses_per_second = 2, .slip = 2};
-  DnsServer server(io.io(), settings, entropy);
+  DnsServer server(io.io(), settings, entropy, clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   Client udp(SOCK_DGRAM, AF_INET);
@@ -322,9 +327,10 @@ TEST(DnsServer, RateLimitsUdpWithASlip) {
 TEST(DnsServer, AValidCookieIsNotRateLimited) {
   Io io;
   manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
   DnsServerSettings settings{.listen = {"127.0.0.1:0"}};
   settings.rate = {.responses_per_second = 1, .slip = 0};
-  DnsServer server(io.io(), settings, entropy);
+  DnsServer server(io.io(), settings, entropy, clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   Client udp(SOCK_DGRAM, AF_INET);
@@ -350,7 +356,9 @@ TEST(DnsServer, AValidCookieIsNotRateLimited) {
 TEST(DnsServer, BoundsTcpPerClientAndClosesIdleConnections) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .tcp_per_client = 1, .tcp_timeout = std::chrono::milliseconds(300)}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .tcp_per_client = 1, .tcp_timeout = std::chrono::milliseconds(300)}, entropy,
+                   clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   const std::uint16_t port = port_of(server, true);
@@ -381,7 +389,8 @@ TEST(DnsServer, BoundsTcpPerClientAndClosesIdleConnections) {
 TEST(DnsServer, AnOpenTcpConnectionTakesTheNewCatalog) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   Client tcp(SOCK_STREAM, AF_INET);
@@ -410,7 +419,8 @@ TEST(DnsServer, AnOpenTcpConnectionTakesTheNewCatalog) {
 TEST(DnsServer, RetriesAnAcceptThatFailsForWantOfDescriptors) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
   const std::uint16_t port = port_of(server, true);
@@ -440,7 +450,8 @@ TEST(DnsServer, RetriesAnAcceptThatFailsForWantOfDescriptors) {
 TEST(DnsServer, BoundsTcpInTotal) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .tcp_connections = 1}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .tcp_connections = 1}, entropy, clocks.time, clocks.wall);
   server.start();
   const std::uint16_t port = port_of(server, true);
   Client first(SOCK_STREAM, AF_INET);
@@ -456,7 +467,8 @@ TEST(DnsServer, BoundsTcpInTotal) {
 TEST(DnsServer, StopClosesEverything) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  auto server = std::make_unique<DnsServer>(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy);
+  manannan::test::RealClocks clocks;
+  auto server = std::make_unique<DnsServer>(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
   server->start();
   const std::uint16_t port = port_of(*server, true);
   Client open(SOCK_STREAM, AF_INET);
@@ -488,14 +500,17 @@ TEST(DnsServer, ReadsNetworks) {
     EXPECT_THROW(manannan::daemon::parse_network(bad), std::invalid_argument) << bad;
   Io io;
   manannan::test::CountingEntropy entropy;
-  EXPECT_THROW(DnsServer(io.io(), DnsServerSettings{.internal_networks = {"10.0.0.0"}}, entropy), std::invalid_argument);
+  manannan::test::RealClocks clocks;
+  EXPECT_THROW(DnsServer(io.io(), DnsServerSettings{.internal_networks = {"10.0.0.0"}}, entropy, clocks.time, clocks.wall), std::invalid_argument);
 }
 
 TEST(DnsServer, AnswersTheInternalNetworksFromTheInternalCatalog) {
   for (const bool loopback_internal : {true, false}) {
     Io io;
     manannan::test::CountingEntropy entropy;
-    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .internal_networks = {loopback_internal ? "127.0.0.0/8" : "10.0.0.0/8"}}, entropy);
+    manannan::test::RealClocks clocks;
+    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .internal_networks = {loopback_internal ? "127.0.0.0/8" : "10.0.0.0/8"}}, entropy,
+                     clocks.time, clocks.wall);
     server.start();
     server.serve(catalog_with(1), catalog_with(2));
     Client udp(SOCK_DGRAM, AF_INET);
@@ -518,7 +533,8 @@ TEST(DnsServer, AnswersAViewsNetworksFromItsCatalog) {
   for (const bool loopback_in_view : {true, false}) {
     Io io;
     manannan::test::CountingEntropy entropy;
-    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy);
+    manannan::test::RealClocks clocks;
+    DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
     server.start();
     server.serve(catalog_with(1), nullptr, {{{loopback_in_view ? "127.0.0.0/8" : "10.0.0.0/8", "not a network"}, catalog_with(3), nullptr}});
     Client udp(SOCK_DGRAM, AF_INET);
@@ -540,7 +556,8 @@ TEST(DnsServer, AnswersAViewsNetworksFromItsCatalog) {
 TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
   std::atomic<int> handled{0};
   // The handler answers from a thread of its own, as the daemon's does.
   server.on_update([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -578,17 +595,18 @@ TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
 TEST(DnsServer, SaysWhatItCannotBind) {
   Io io;
   manannan::test::CountingEntropy entropy;
-  DnsServer first(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 1}, entropy);
+  manannan::test::RealClocks clocks;
+  DnsServer first(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 1}, entropy, clocks.time, clocks.wall);
   first.start();
   const std::string taken = "127.0.0.1:" + std::to_string(port_of(first, false));
-  DnsServer second(io.io(), DnsServerSettings{.listen = {taken}, .udp_sockets = 1}, entropy);
+  DnsServer second(io.io(), DnsServerSettings{.listen = {taken}, .udp_sockets = 1}, entropy, clocks.time, clocks.wall);
   try {
     second.start();
     ADD_FAILURE() << "bound a port in use";
   } catch (const std::runtime_error& error) {
     EXPECT_NE(std::string(error.what()).find("cannot listen for DNS on " + taken), std::string::npos) << error.what();
   }
-  DnsServer unread(io.io(), DnsServerSettings{.listen = {"nowhere:53"}}, entropy);
+  DnsServer unread(io.io(), DnsServerSettings{.listen = {"nowhere:53"}}, entropy, clocks.time, clocks.wall);
   EXPECT_THROW(unread.start(), std::invalid_argument);
   first.stop();
 }

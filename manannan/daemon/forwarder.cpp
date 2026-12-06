@@ -37,6 +37,8 @@ using asio::ip::udp;
 using boost::system::error_code;
 
 struct Forwarder::State {
+  explicit State(const dannan::contract::TimeSource& source) : time(source) {}
+  const dannan::contract::TimeSource& time;
   ForwarderSettings settings;
   std::vector<asio::ip::address> addresses;
   std::vector<std::uint16_t> ports;
@@ -54,7 +56,7 @@ struct Forwarder::State {
     const std::lock_guard lock(mutex);
     const auto found = cache.find(key);
     if (found == cache.end()) return std::nullopt;
-    if (found->second.expires <= std::chrono::steady_clock::now()) {
+    if (found->second.expires <= time.now()) {
       order.erase(found->second.order);
       cache.erase(found);
       return std::nullopt;
@@ -70,7 +72,7 @@ struct Forwarder::State {
       cache.erase(found);
     }
     order.push_back(key);
-    cache[key] = Entry{std::move(response), std::chrono::steady_clock::now() + std::chrono::seconds(ttl), std::prev(order.end())};
+    cache[key] = Entry{std::move(response), time.now() + std::chrono::seconds(ttl), std::prev(order.end())};
     while (cache.size() > settings.cache_entries) {
       cache.erase(order.front());
       order.pop_front();
@@ -345,8 +347,8 @@ bool internal_address(const std::string& text) {
   return (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80);
 }
 
-Forwarder::Forwarder(asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy)
-    : _io(io), _entropy(entropy), _state(std::make_shared<State>()) {
+Forwarder::Forwarder(asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy, const dannan::contract::TimeSource& time)
+    : _io(io), _entropy(entropy), _state(std::make_shared<State>(time)) {
   _state->settings = std::move(settings);
   for (const auto& text : _state->settings.servers) {
     const auto [host, port] = parse_listen(text);

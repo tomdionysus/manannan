@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "manannan/dns/recursor.h"
@@ -34,6 +35,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   const std::vector<std::uint8_t> bytes(data, data + size);
   std::size_t asked = 0;
   dannan::crypto::openssl::SystemEntropy entropy;
+  const dannan::contract::SteadyTimeSource time;
+  const dannan::contract::SystemWallClock wall;
   Recursor recursor(
       {{192, 0, 2, 1}},
       [&](const ServerAddress&, std::span<const std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
@@ -44,7 +47,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         response[1] = query[1];
         return response;
       },
-      ValidatorPorts{rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, &sha1}, entropy,
+      ValidatorPorts{rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, &sha1}, entropy, time, wall,
       RecursorLimits{.queries = 16, .time = std::chrono::milliseconds(1000)});
   Writer writer;
   writer.header().id = 1;

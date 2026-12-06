@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/ports.h"
 #include "manannan/dns/engine.h"
 #include "manannan/dns/rate_limit.h"
@@ -72,8 +73,9 @@ struct Bound {
 class DnsServer {
  public:
   // `entropy`: the root's, drawn on here for the cookie secret and the rate
-  // limiter's key.
-  DnsServer(boost::asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy);
+  // limiter's key. `time` paces the rate limiter; `wall` dates the cookies.
+  DnsServer(boost::asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy, const dannan::contract::TimeSource& time,
+            const dannan::contract::WallClock& wall);
   ~DnsServer();
   DnsServer(const DnsServer&) = delete;
   DnsServer& operator=(const DnsServer&) = delete;
