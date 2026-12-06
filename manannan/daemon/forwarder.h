@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
+
 namespace manannan::daemon {
 
 struct ForwarderSettings {
@@ -47,7 +49,8 @@ std::vector<std::uint8_t> fit_for_client(std::vector<std::uint8_t> response, std
 
 class Forwarder {
  public:
-  Forwarder(boost::asio::io_context& io, ForwarderSettings settings);
+  // `entropy`: the root's, for each query's ID.
+  Forwarder(boost::asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy);
   ~Forwarder();
   Forwarder(const Forwarder&) = delete;
   Forwarder& operator=(const Forwarder&) = delete;
@@ -61,6 +64,7 @@ class Forwarder {
 
  private:
   boost::asio::io_context& _io;
+  dannan::crypto::Entropy& _entropy;
   std::shared_ptr<State> _state;
 };
 

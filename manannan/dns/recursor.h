@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/dns/message.h"
 #include "manannan/dns/validator.h"
 
@@ -57,7 +58,8 @@ using Exchange = std::function<std::optional<std::vector<std::uint8_t>>(const Se
 class Recursor {
  public:
   // `crypto`: the validator's ports, from the root; used only when `limits.validate`.
-  Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, RecursorLimits limits = {});
+  // `entropy`: the root's, for each query's ID.
+  Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy, RecursorLimits limits = {});
 
   // The response to a client's `query`: RA set, the answer and any CNAMEs
   // before it, or the denial with its SOA; SERVFAIL when it cannot be
@@ -105,6 +107,7 @@ class Recursor {
   std::vector<ServerAddress> _roots;
   Exchange _exchange;
   ValidatorPorts _crypto;
+  dannan::crypto::Entropy& _entropy;
   RecursorLimits _limits;
   std::vector<std::vector<std::uint8_t>> _anchors;
   std::mutex _mutex;

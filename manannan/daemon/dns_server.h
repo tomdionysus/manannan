@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/dns/engine.h"
 #include "manannan/dns/rate_limit.h"
 #include "manannan/dns/zone.h"
@@ -70,7 +71,9 @@ struct Bound {
 
 class DnsServer {
  public:
-  DnsServer(boost::asio::io_context& io, DnsServerSettings settings);
+  // `entropy`: the root's, drawn on here for the cookie secret and the rate
+  // limiter's key.
+  DnsServer(boost::asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy);
   ~DnsServer();
   DnsServer(const DnsServer&) = delete;
   DnsServer& operator=(const DnsServer&) = delete;

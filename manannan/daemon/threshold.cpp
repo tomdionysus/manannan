@@ -214,9 +214,9 @@ std::vector<std::uint8_t> to_sign(const dns::Name& origin, const Request& reques
   return dns::signed_data(rrsig_fields(origin, request, ksk), origin, dns::rr_class::in, request.dnskeys);
 }
 
-std::string random_id() {
+std::string random_id(dannan::crypto::Entropy& entropy) {
   std::array<std::uint8_t, 8> octets{};
-  randombytes_buf(octets.data(), octets.size());
+  entropy.fill(octets);
   return to_hex(octets);
 }
 
@@ -234,8 +234,8 @@ std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdat
 
 std::uint32_t threshold_for(std::size_t nodes) { return nodes < 3 ? static_cast<std::uint32_t>(nodes) : 3; }
 
-Threshold::Threshold(dagda::Context& store, std::string node, BoxKeys box, std::chrono::milliseconds deadline)
-    : _store(store), _node(std::move(node)), _box(box), _deadline(deadline) {}
+Threshold::Threshold(dagda::Context& store, std::string node, BoxKeys box, dannan::crypto::Entropy& entropy, std::chrono::milliseconds deadline)
+    : _store(store), _node(std::move(node)), _box(box), _entropy(entropy), _deadline(deadline) {}
 
 void Threshold::open() {
   const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), _deadline);
@@ -471,7 +471,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
         const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
         if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || stalled)) {
-          request = Request{random_id(), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
+          request =
+              Request{random_id(_entropy), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
           lines.push_back(stalled ? "asked again for the DNSKEY set of " + zone + ": a chosen holder did not answer in time"
                                   : "asked the key's holders to sign the DNSKEY set of " + zone);

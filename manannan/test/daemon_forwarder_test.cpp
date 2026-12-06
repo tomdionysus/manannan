@@ -29,6 +29,7 @@
 #include <thread>
 #include <vector>
 
+#include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/forwarder.h"
@@ -160,9 +161,9 @@ std::optional<dns::Message> resolve_with(Forwarder& forwarder, const std::string
 
 // A resolver on loopback, answering over UDP: the catalog taken before it
 // starts, so every listener answers from it at once.
-std::unique_ptr<DnsServer> upstream_serving(boost::asio::io_context& io, std::shared_ptr<const dns::Catalog> catalog,
+std::unique_ptr<DnsServer> upstream_serving(boost::asio::io_context& io, dannan::crypto::Entropy& entropy, std::shared_ptr<const dns::Catalog> catalog,
                                             const std::string& listen = "127.0.0.1:0") {
-  auto server = std::make_unique<DnsServer>(io, DnsServerSettings{.listen = {listen}, .rate = {.responses_per_second = 0}});
+  auto server = std::make_unique<DnsServer>(io, DnsServerSettings{.listen = {listen}, .rate = {.responses_per_second = 0}}, entropy);
   server->serve(std::move(catalog));
   server->start();
   return server;
@@ -229,7 +230,8 @@ TEST(Forwarder, KnowsAnInternalAddress) {
 
 TEST(Forwarder, ExchangesWithAServerOverUdpThenTcp) {
   Io io;
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}});
+  manannan::test::CountingEntropy entropy;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}}, entropy);
   server.start();
   server.serve(zone("example.org.", 9, 80));
   const auto exchange = network_exchange(port_of(server, false), std::chrono::milliseconds(2000));
@@ -263,12 +265,13 @@ TEST(Forwarder, ExchangesWithAServerOverUdpThenTcp) {
 
 TEST(Forwarder, ForwardsWhatTheClusterDoesNotServeAndCachesIt) {
   Io io;
+  manannan::test::CountingEntropy entropy;
   // The resolver the operator named: here another server on loopback, holding example.org.
-  auto upstream = std::make_unique<DnsServer>(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}});
+  auto upstream = std::make_unique<DnsServer>(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}}, entropy);
   upstream->start();
   upstream->serve(zone("example.org.", 9, 80));
-  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, false))}});
-  DnsServer resolver(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}});
+  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, false))}}, entropy);
+  DnsServer resolver(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}}, entropy);
   resolver.on_resolve([&forwarder](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
     forwarder.resolve(std::move(query), tcp, std::move(reply));
   });
@@ -311,8 +314,9 @@ TEST(Forwarder, ForwardsWhatTheClusterDoesNotServeAndCachesIt) {
 
 TEST(Forwarder, AsksOverTcpWhenTheClientDid) {
   Io io;
-  auto upstream = upstream_serving(io.io(), zone("example.org.", 9, 80));
-  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}});
+  manannan::test::CountingEntropy entropy;
+  auto upstream = upstream_serving(io.io(), entropy, zone("example.org.", 9, 80));
+  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}}, entropy);
   // Not asked over UDP first: the whole answer, untruncated, the client's ID kept.
   const auto m = resolve_with(forwarder, "big.example.org", true);
   ASSERT_TRUE(m);
@@ -324,8 +328,9 @@ TEST(Forwarder, AsksOverTcpWhenTheClientDid) {
 
 TEST(Forwarder, AsksAgainOnceWhatItCachedHasExpired) {
   Io io;
-  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
-  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .max_ttl = 1});
+  manannan::test::CountingEntropy entropy;
+  auto upstream = upstream_serving(io.io(), entropy, zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .max_ttl = 1}, entropy);
   auto m = resolve_with(forwarder, "www.example.org", true);
   ASSERT_TRUE(m);
   ASSERT_EQ(m->answers.size(), 1u);
@@ -347,8 +352,9 @@ TEST(Forwarder, AsksAgainOnceWhatItCachedHasExpired) {
 
 TEST(Forwarder, KeepsOneEntryForAQuestionAskedSeveralTimesAtOnce) {
   Io io;
-  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
-  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}});
+  manannan::test::CountingEntropy entropy;
+  auto upstream = upstream_serving(io.io(), entropy, zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{{"127.0.0.1:" + std::to_string(port_of(*upstream, true))}}, entropy);
   // Each is handed over before any is answered: each misses the cache, and each answer replaces the last kept.
   std::vector<std::future<std::vector<std::uint8_t>>> pending;
   for (int i = 0; i < 4; ++i) pending.push_back(resolve_async(forwarder, "www.example.org", true));
@@ -369,8 +375,9 @@ TEST(Forwarder, KeepsOneEntryForAQuestionAskedSeveralTimesAtOnce) {
 
 TEST(Forwarder, ForgetsTheOldestBeyondItsEntries) {
   Io io;
-  auto upstream = upstream_serving(io.io(), zone("example.org.", 9, 3));
-  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .cache_entries = 1});
+  manannan::test::CountingEntropy entropy;
+  auto upstream = upstream_serving(io.io(), entropy, zone("example.org.", 9, 3));
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {"127.0.0.1:" + std::to_string(port_of(*upstream, true))}, .cache_entries = 1}, entropy);
   auto m = resolve_with(forwarder, "www.example.org", true);
   ASSERT_TRUE(m);
   ASSERT_EQ(m->answers.size(), 1u);
@@ -393,8 +400,9 @@ TEST(Forwarder, ForgetsTheOldestBeyondItsEntries) {
 
 TEST(Forwarder, GivesUpOnAResolverThatDoesNotAnswerInTime) {
   Io io;
+  manannan::test::CountingEntropy entropy;
   FakeResolver silent([](std::vector<std::uint8_t>) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; });
-  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {silent.server()}, .timeout = std::chrono::milliseconds(200)});
+  Forwarder forwarder(io.io(), ForwarderSettings{.servers = {silent.server()}, .timeout = std::chrono::milliseconds(200)}, entropy);
   const auto started = std::chrono::steady_clock::now();
   const auto m = resolve_with(forwarder, "www.example.org");
   ASSERT_TRUE(m);
@@ -406,6 +414,7 @@ TEST(Forwarder, GivesUpOnAResolverThatDoesNotAnswerInTime) {
 
 TEST(Forwarder, TakesNoResponseToAnotherQuestionAndAsksTheNextResolver) {
   Io io;
+  manannan::test::CountingEntropy entropy;
   // QR set and the query's ID, but another name in the question.
   FakeResolver wrong([](std::vector<std::uint8_t> query) -> std::optional<std::vector<std::uint8_t>> {
     dns::Message asked;
@@ -416,8 +425,8 @@ TEST(Forwarder, TakesNoResponseToAnotherQuestionAndAsksTheNextResolver) {
     if (!writer.add_question({dns_name("other.example.org"), dns::rr_type::a, dns::rr_class::in})) return std::nullopt;
     return writer.finish();
   });
-  auto upstream = upstream_serving(io.io(), zone("example.org.", 9));
-  Forwarder forwarder(io.io(), ForwarderSettings{{wrong.server(), "127.0.0.1:" + std::to_string(port_of(*upstream, false))}});
+  auto upstream = upstream_serving(io.io(), entropy, zone("example.org.", 9));
+  Forwarder forwarder(io.io(), ForwarderSettings{{wrong.server(), "127.0.0.1:" + std::to_string(port_of(*upstream, false))}}, entropy);
   const auto m = resolve_with(forwarder, "www.example.org");
   ASSERT_TRUE(m);
   ASSERT_EQ(m->answers.size(), 1u);
@@ -428,7 +437,8 @@ TEST(Forwarder, TakesNoResponseToAnotherQuestionAndAsksTheNextResolver) {
 
 TEST(Forwarder, ExchangesOverIpv6AndGivesNothingWhereItCannotConnect) {
   Io io;
-  auto server = upstream_serving(io.io(), zone("example.org.", 9), "[::1]:0");
+  manannan::test::CountingEntropy entropy;
+  auto server = upstream_serving(io.io(), entropy, zone("example.org.", 9), "[::1]:0");
   std::vector<std::uint8_t> loopback6(16, 0);
   loopback6[15] = 1;
   const auto reply = network_exchange(port_of(*server, false), std::chrono::milliseconds(2000))(loopback6, query_for("www.example.org"));

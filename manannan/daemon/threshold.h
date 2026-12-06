@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/frost/frost.h"
 
@@ -83,7 +84,9 @@ class Threshold {
   static constexpr const char* lease_scope = "manannan/dnssec";
   static constexpr const char* lease_name = "coordinator";
 
-  Threshold(dagda::Context& store, std::string node, BoxKeys box, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  // `entropy`: the root's, for each signing request's ID.
+  Threshold(dagda::Context& store, std::string node, BoxKeys box, dannan::crypto::Entropy& entropy,
+            std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space and publishes this node's sealing key.
   void open();
@@ -135,6 +138,7 @@ class Threshold {
   dagda::Context& _store;
   std::string _node;
   BoxKeys _box;
+  dannan::crypto::Entropy& _entropy;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _space{};
   // Round one's nonces, by zone and request id: in memory only, and none
