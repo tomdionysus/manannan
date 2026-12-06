@@ -23,11 +23,26 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
      relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2), randomness on the
      Entropy port (639f065, 363/363 on build-2). Remaining, in order:
-     3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the
-        other libsodium sites (routes, sessions, store_backend,
-        threshold, updates) and the IoC breaches in those files
-        (recursor's clocks, node.cpp's system_clock uses, store_backend's
-        sodium_init and randombytes).
+     3. The admin's libsodium sites (in progress, uncommitted): the CSRF
+        and username compares on identity::constant_time_equal, base64 on
+        dannan::encoding::base64, the TSIG secret's wipe on
+        identity::cleanse (done in the tree, not yet built); then
+        sessions' random_hex and store_backend's new_id and random_octets
+        on Entropy, session_key's SHA-256 on the Hash port, store_backend's
+        BLAKE2b-16 digest (open: BLAKE2b with a 16-octet output is not
+        BLAKE2b-512 truncated, and Dannan's EvpHash has no output length,
+        so either Dannan takes one or the digest changes, with its
+        mixed-version effect checked first), the sodium_init calls gone;
+        then the IoC breaches (recursor's clocks, node.cpp's system_clock).
+     3b. Sealing to peers (Decision 37's first item): updates.cpp's
+        seal_secret and open_secret (TSIG secrets) and threshold.cpp's
+        seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium
+        X25519 sealed boxes. They move to EvpKem(x25519_ml_kem_768) with
+        Kem::derive from the custody seed ("manannan/sealing/0") and an
+        AEAD (EvpAead) keyed by HKDF of the shared secret. The stored
+        format changes: sealed values carry a version, and the old ones
+        are resealed (TSIG keys, by any node that can open them) or
+        reshared (FROST) at upgrade. Design before code.
      4. Repin to fa4c75f, where Dannan's crypto::Relaxation
         (relaxation.h: admit(), RelaxedVerifier; fakes in
         test/fixtures/crypto_fakes.h) has landed; dnssec.nsec3 onto it, and
