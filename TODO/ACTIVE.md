@@ -2,15 +2,12 @@
 
 ## Resume here
 
-State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
-/clear is asked for).
+State at 2026-12-06.
 
-- develop is 150995e, six commits ahead of origin, none pushed: f529989
-  (feature/api squashed), 8618fab (feature/update-keys squashed),
-  acd0c4c, 6af781f (release 0.5.0 pins), 8757c5a (coverage tests and
-  exclusions), 150995e (use-after-move fix in the update queue). Pins:
-  Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
-- The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
+- develop and main (947bab0, annotated tag 0.5.0) are not pushed. Pins:
+  Dannan 0.13.0, Dagda 0.6.1 (Dagda 0.6.0 was never published). The
+  0.5.0 gate passed at 150995e; the release build and suite on 0.6.1
+  passed at e99ba2b (COMPLETED.md has the counts).
 - 0.5.0 is tagged (947bab0 on main, on Dagda 0.6.1) and its debs are
   staged in tomcully-apt/incoming/manannan/0.5.0/ (arm64 and all; built
   on build-4 from a fresh clone of the tag, 372/372, lintian clean,
@@ -19,11 +16,15 @@ State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
   which Dagda 0.6.1 refuses. build-3 has no tomcully apt source.
 - Sent to the coordinator: the crypto inventory and the IoC audit (the
   owner's new rules: post-quantum by default behind crypto ports, and
-  inversion of control). Next, once the owner confirms the post-quantum
-  work and Dannan sends its crypto port design: sealing between nodes
-  (ML-KEM-768 + X25519), TSIG HMAC-SHA-512, DS SHA-384, session hash
-  SHA-512, then the DNSSEC signers as adapters; the IoC breaches in
-  those files with them, the rest after.
+  inversion of control). The coordinator accepted the order: sealing to
+  peers first (KEM port, X25519+ML-KEM-768 hybrid), TSIG HMAC-SHA-512 for
+  new keys, DS digest type 4, the session-token hash, then DNSSEC Ed25519
+  and FROST as classical adapters behind the signature port; RSA and
+  ECDSA validation stay verify-only. The IoC breaches in those files go
+  with them, the rest after. Blocked: no code until Dannan's port design
+  (dannan::crypto, Dannan 0.15.0) arrives, and the owner has not yet
+  confirmed the work directly. IoC item H (the plugin descriptor) waits
+  on the owner; leave it.
 - Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
   bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
