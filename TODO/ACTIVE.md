@@ -2,46 +2,41 @@
 
 ## Resume here
 
-State at 2026-12-06.
+State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
 
-- develop and main (947bab0, annotated tag 0.5.0) are not pushed. Pins:
-  Dannan 0.13.0, Dagda 0.6.1 (Dagda 0.6.0 was never published). The
-  0.5.0 gate passed at 150995e; the release build and suite on 0.6.1
-  passed at e99ba2b (COMPLETED.md has the counts).
-- 0.5.0 is tagged (947bab0 on main, on Dagda 0.6.1) and its debs are
-  staged in tomcully-apt/incoming/manannan/0.5.0/ (arm64 and all; built
-  on build-4 from a fresh clone of the tag, 372/372, lintian clean,
-  Depends libdagda0.6.1 and libdannan0.13 >= 0.13.1). The coordinator is
-  told. Building needs libdannan-dev 0.13.x by name: apt picks 0.14.0,
-  which Dagda 0.6.1 refuses. build-3 has no tomcully apt source.
-- Sent to the coordinator: the crypto inventory and the IoC audit (the
-  owner's new rules: post-quantum by default behind crypto ports, and
-  inversion of control). The coordinator accepted the order: sealing to
-  peers first (KEM port, X25519+ML-KEM-768 hybrid), TSIG HMAC-SHA-512 for
-  new keys, DS digest type 4, the session-token hash, then DNSSEC Ed25519
-  and FROST as classical adapters behind the signature port; RSA and
-  ECDSA validation stay verify-only. The IoC breaches in those files go
-  with them, the rest after. Dannan's design arrived:
-  dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md (branch
-  feature/crypto-ports, 954cb47). It defines the ports, a Suite and
-  dannan/ports.h (one ports struct from the root). identity::* is
-  deprecated in 0.15 and removed in 0.16. Handshake v3 only, so a cluster
-  restarts together. Gaps sent to Dannan: Signer key import from a seed
-  (DNSSEC keys derived from custody); Verifier lacks RSASHA512, ECDSA
-  P-384 and Ed448 (the validator); an Argon2id port; FROST kept as
-  Manannan's libsodium adapter; the BLAKE2b store-key format; TLS groups
-  into the plugins (a plugin ABI bump); self-signed admin certificates.
-  Dannan answered all eight (8e2cece). The owner said to start now on
-  Dannan's branch (Decision 37); the plugins become C++20 classes in the
-  same step (Decision 38). Work on feature/pq-crypto. Blocked on Dannan
-  committing the port headers (asked), and on whether ports.h has an HTTP
-  client port; if not, Manannan makes one with a curl adapter. The
-  coordinator agreed to dropping manannan-dev in 0.6.0. Coming: Dagda's
-  storage layout v20 (hashes move to SHA-384, with a migration; the
-  owner's ruling). Dagda will send its plan, and Manannan's stores
-  migrate with it. IoC item H (the plugin descriptor) waits
-  on the owner; leave it.
-- Waits on the owner: the pushes of develop, main and the tag.
+- 0.5.0 is tagged (947bab0 on main) and staged in
+  tomcully-apt/incoming/manannan/0.5.0/; develop, main and the tag wait on
+  the owner's push and upload. COMPLETED.md has the counts.
+- In progress: the P0 post-quantum work (Decision 37) and the C++20
+  plugins (Decision 38), released together as 0.6.0. Dannan's port
+  headers are on its feature/crypto-ports at cca2988 (headers only; the
+  OpenSSL adapters follow, and Dannan says when they are on develop).
+  The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
+  HTTP goes through Dannan's port, dannan/http/requester.h
+  (Requester::send(request, deadline, executor, done)), not curl;
+  http::Client is its real adapter (until Client derives from it, a thin
+  adapter in the root forwards to it), built on a dns::Resolver.
+- Next steps, in order:
+  A. Repin to Dagda 0.7.0 and Dannan cca2988 (Boost 1.92 from
+     /opt/dannan/boost-1.92.0, on every Pi); debian/control to match;
+     bundles to the Pis; release build and suite on a claimed Pi.
+  B. The plugins as C++20 classes built in node.cpp's root by kind from
+     the configuration: settings struct, http::Requester&, executor,
+     logger, environment (AWS credentials). A blocking bridge over the
+     Requester for the Service thread. Clients: one with
+     ClientTls.allow_rsa for Route 53 and checkip.amazonaws.com (both
+     serve only RSA: external, forced), the default no-RSA one for
+     Cloudflare's trace. Remove libcurl, plugin.h's descriptor and ABI,
+     PluginLoader, plugin_dir, manannan-dev (install rules,
+     debian/control, docs/PLUGINS.md). Tests on a fake Requester. SigV4
+     stays on OpenSSL until C.
+  C. When the adapters land: each crypto site onto the ports in the
+     accepted order, the IoC breaches in those files with them, FROST
+     behind Manannan's own port, then the IoC check test and the docs.
+  D. Dagda's storage layout v20 (SHA-384, with a migration): migrate the
+     stores when Dagda sends its plan.
+- Waits on the owner: the pushes of develop, main and the 0.5.0 tag, and
+  the upload; later, site A's manannan-dev.service to the package.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
   bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
   steps in order (nice 19, CI_JOBS=4) into gate-<step>.log and
@@ -49,63 +44,30 @@ State at 2026-12-06.
   build-1. Tests that write raw registers into a space the code under
   test holds reach it with heads().id_of(name): a second open throws.
 
-## Where 0.5.0 stands
+## Live outside the packages
 
-0.4.2 is released and runs on all three production nodes (the address from
-Cloudflare's trace endpoint by address, no RSA in the path; Decisions 20
-and 21). The 0.4.x line takes fixes only until 0.5.0.
+manannan-dev.service on site A (since 2026-12-03, on the owner's go): a
+develop build beside production, from /opt/manannan-dev, config
+/etc/manannan-dev, state /var/lib/manannan-dev, custody passphrase in
+/etc/manannan-dev/custody.env, local admin password in
+/root/manannan-dev-admin, DNS on <site A's LAN addresses> port 53, admin API
+on 127.0.0.1:8444. Zone git.tomcully.com: SOA and NS dns1.tomcully.com, A
+set <site A's address>, <site B's address>, <site C's address> (TTL 60, fixed). Route 53 NS
+git.tomcully.com -> dns1.tomcully.com TTL 60 (change
+<a change id>). TSIG keys {a,b,c}.acme.git.tomcully.com,
+subtree _acme-challenge.git.tomcully.com, certbot files
+/root/git.tomcully.com-rfc2136.ini on each node. On the owner's go: move
+the zone and keys to the packaged service and remove manannan-dev. Left
+for later: the cluster settings for three sites (Decision 25), the
+upgrade and zone set-up as a runbook.
 
-0.5.0 is the design in TODO/2026-11-23-clustered-dns-spec.md (section 13
-the build order, section 15 the owner's answers). Steps, each with its
-notes:
+## 0.6.0
 
-1. On the stack: on develop (TODO/2026-11-30-on-the-stack.md).
-2. The DNS server: on develop but slots (TODO/2026-12-01-dns-server.md).
-3. DNSSEC: on develop but revocation and clock bounds, and the KSK roll
-   on demand, which comes with the API (TODO/2026-12-01-dnssec.md).
-4. Registrar plugins: waiting for Dagda's lease-bound secret (Decision 19).
-5. The optional features: on develop, complete
-   (TODO/2026-12-01-optional-features.md).
-6. The API and dashboard: in progress on feature/api
-   (TODO/2026-12-01-api.md).
-
-## What is left for 0.5.0, in order
-
-0.5.0 is the name work alone (Decision 36), on Dagda 0.6.1 and Dannan
-0.13. Tagged when the gate passes; no dates.
-
-0. Live since 2026-12-03 on the owner's go: manannan-dev.service on
-   site A, a develop build beside production 0.4.2 (untouched), from
-   /opt/manannan-dev, config /etc/manannan-dev, state
-   /var/lib/manannan-dev, custody passphrase in
-   /etc/manannan-dev/custody.env, local admin password in
-   /root/manannan-dev-admin, DNS on <site A's LAN addresses> port 53, admin
-   API on 127.0.0.1:8444. Zone git.tomcully.com: SOA and NS
-   dns1.tomcully.com, A set <site A's address>, <site B's address>, <site C's address> (TTL
-   60, fixed). Route 53 NS git.tomcully.com -> dns1.tomcully.com TTL 60
-   (change <a change id>). TSIG keys
-   {a,b,c}.acme.git.tomcully.com, subtree
-   _acme-challenge.git.tomcully.com, certbot files
-   /root/git.tomcully.com-rfc2136.ini on each node. At 0.5.0, on the
-   owner's go: move the zone and keys to the packaged service and remove
-   manannan-dev.
-1. The 0.5.0 gate: passed at 150995e.
-2. Tagged, built and staged; waits on the owner's upload and pushes.
-3. Left for later: the cluster settings for three sites (Decision 25), the
-   upgrade and zone set-up as a runbook.
-
-Next release (0.6.0): the authentication plugin and dashboard, the routes
+The post-quantum ports and the C++20 plugins (above), on Dannan 0.14 and
+Dagda 0.7.0. Also: the authentication plugin and dashboard, the routes
 step 4 and the KSK roll need, the rest of Dannan 0.13 (named_slots,
-true_time, watch_revocations, plugin_config, external_ip per family), the
-registrar plugins on Dagda's lease-bound secret (Dagda now ships it after
-0.6.0), and the pin that brings. With it, Dannan 0.14 (on Boost 1.92), together
-with Dagda 0.7.0: 0.14 fixes control starvation when data-lane reassembly
-fills the memory ledger, which Manannan's small values are unlikely to hit.
-0.5.0 pins Dagda 0.6.0 (= 0.6.0) on Dannan 0.13. Dagda 0.6.0 also skips a
-peer marked stalled for dead_after (30 s) in majority offers: Manannan sets
-no majority space, so only the key-signing coordinator's lease acquire can
-be refused for up to 30 s after a short cut (nothing lost; the next round
-retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
+true_time, watch_revocations, plugin_config, external_ip per family), and
+the registrar plugins on Dagda's lease-bound secret (Decision 19).
 
 ## Principles
 
@@ -343,7 +305,10 @@ retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
     new keys, DS digest type 4, the session-token hash, then DNSSEC
     Ed25519 and FROST as classical adapters behind the signature port.
     FROST is Manannan's own port. Validation stays verify-only. BLAKE2b
-    store keys are kept, through Dannan's adapter.
+    store keys are kept, through Dannan's adapter. HTTP goes through
+    Dannan's http::Requester port, not libcurl (Dannan's answer): one
+    TLS policy and one resolver for the whole process, and a fake in the
+    tests instead of the loopback curl paths.
 38. 2026-12-06: the plugins are rewritten in C++20 (the owner, via the
     coordinator: "Rewrite them in C++20"). Each is a class implementing a
     C++ interface, built in the root with its ports. The C ABI, dlopen,
@@ -356,19 +321,20 @@ retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
 
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
-2. Pushes: develop (6af781f), and main and the tag 0.5.0 once made.
-3. Dagda 0.6.0's debs signed and uploaded to apt (GitHub Actions run
-   47162990426 on tomdionysus/dagda, artifacts deb-x86-64 and deb-arm64).
+2. Pushes: develop (36714a8), main (947bab0) and the tag 0.5.0; the
+   0.5.0 debs signed and uploaded.
 
 ## The siblings, as they stand
 
-- Dannan 0.13.0 is tagged (main cfb3995, develop 3d75399; package
-  libdannan0.13; ABI kept across 0.13.x). Read "Adopting 0.13.0" in its
+- Dannan 0.13.0 is 0.5.0's pin (package libdannan0.13; ABI kept across
+  0.13.x). Dannan 0.14.0 moves to Boost 1.92; its feature/crypto-ports
+  (cca2988) holds the crypto port headers 0.6.0 builds on. Read "Adopting 0.13.0" in its
   CHANGELOG before using a new part: decoding is lenient by default.
   Settings::document() and Settings::node() and Setting::Kind::node take
   plugin_config over. libdannan-dev depends on libyaml-cpp-dev.
-- Dagda 0.6.0 is tagged and is 0.5.0's pin; its debs await the owner's
-  upload. Dagda 0.7.0 (feature/stalled-heal) moves to Dannan 0.14.
+- Dagda 0.6.1 is 0.5.0's pin (0.6.0 was never published). Dagda 0.7.0
+  is 0.6.1's code on Dannan 0.14, and Manannan 0.6.0's pin. Its storage layout
+  v20 (SHA-384) comes with a migration plan.
 - Dagda's lease-bound secret (Decision 19): designed on its develop as
   TODO/2026-12-01-lease-secret.md with Manannan's answers (any member may
   put, only the holder opens, Dagda rotates on a custodian's revocation;
