@@ -79,6 +79,12 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   refused branch in the root has no whole-daemon test yet; coverage is
   checked at the 0.6.0 matrix. Release build and suite 363/363 on
   build-4.
+- 31c81e9, FROST's randomness from the Entropy port: deal's
+  coefficients and proof nonce and commit's nonces come from the
+  Entropy passed in (frost_test counts a dealing's three draws), and
+  sodium_init is no longer cached in a function-local static. Release
+  build and suite 363/363 on build-3, which now holds Dannan
+  fa4c75f and Dagda 0.7.0 (bundled from here).
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
