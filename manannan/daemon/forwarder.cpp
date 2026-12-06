@@ -9,7 +9,6 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
-#include <openssl/rand.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -83,9 +82,9 @@ namespace {
 
 using State = Forwarder::State;
 
-std::uint16_t random_id() {
+std::uint16_t random_id(dannan::crypto::Entropy& entropy) {
   std::array<std::uint8_t, 2> octets{};
-  RAND_bytes(octets.data(), 2);
+  entropy.fill(octets);
   return static_cast<std::uint16_t>(octets[0] << 8 | octets[1]);
 }
 
@@ -346,7 +345,8 @@ bool internal_address(const std::string& text) {
   return (b[0] & 0xfe) == 0xfc || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80);
 }
 
-Forwarder::Forwarder(asio::io_context& io, ForwarderSettings settings) : _io(io), _state(std::make_shared<State>()) {
+Forwarder::Forwarder(asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy)
+    : _io(io), _entropy(entropy), _state(std::make_shared<State>()) {
   _state->settings = std::move(settings);
   for (const auto& text : _state->settings.servers) {
     const auto [host, port] = parse_listen(text);
@@ -377,7 +377,7 @@ void Forwarder::resolve(std::vector<std::uint8_t> query, bool tcp, std::function
 
   // Asked afresh, with an ID of its own and the client's question and DNSSEC wish.
   dns::Writer writer;
-  writer.header().id = random_id();
+  writer.header().id = random_id(_entropy);
   writer.header().rd = true;
   writer.header().cd = m.header.cd;
   writer.add_question(question);

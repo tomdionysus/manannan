@@ -6,8 +6,6 @@
 //
 #include "manannan/dns/recursor.h"
 
-#include <openssl/rand.h>
-
 #include <algorithm>
 #include <array>
 
@@ -44,9 +42,9 @@ namespace {
 
 std::string key_of(const Name& name, std::uint16_t type) { return name.lowered().to_text() + "/" + std::to_string(type); }
 
-std::uint16_t random_id() {
+std::uint16_t random_id(dannan::crypto::Entropy& entropy) {
   std::array<std::uint8_t, 2> octets{};
-  RAND_bytes(octets.data(), 2);
+  entropy.fill(octets);
   return static_cast<std::uint16_t>(octets[0] << 8 | octets[1]);
 }
 
@@ -117,8 +115,8 @@ std::vector<ServerAddress> Recursor::root_hints() {
           {198, 97, 190, 53}, {192, 36, 148, 17}, {192, 58, 128, 30}, {193, 0, 14, 129}, {199, 7, 83, 42},    {202, 12, 27, 33}};
 }
 
-Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, RecursorLimits limits)
-    : _roots(std::move(roots)), _exchange(std::move(exchange)), _crypto(crypto), _limits(limits), _anchors(root_trust_anchors()) {}
+Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy, RecursorLimits limits)
+    : _roots(std::move(roots)), _exchange(std::move(exchange)), _crypto(crypto), _entropy(entropy), _limits(limits), _anchors(root_trust_anchors()) {}
 
 void Recursor::trust(std::vector<std::vector<std::uint8_t>> anchors) { _anchors = std::move(anchors); }
 
@@ -218,7 +216,7 @@ Recursor::Result Recursor::resolve_name(Name name, std::uint16_t type, Budget& b
       for (const auto& server : servers) {
         if (++budget.queries > _limits.queries || std::chrono::steady_clock::now() > budget.deadline) return fail();
         Writer writer;
-        writer.header().id = random_id();
+        writer.header().id = random_id(_entropy);
         writer.add_question({name, type, rr_class::in});
         writer.add_edns(Edns{.udp_payload_size = 1232, .dnssec_ok = _limits.validate});
         const auto query = writer.finish();

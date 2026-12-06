@@ -401,7 +401,7 @@ class Serving {
     const auto log = _program.logger("manannan");
     // Without the store, or until it holds zones, every query is answered REFUSED.
     if (!_dns_settings.listen.empty()) {
-      _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings);
+      _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings, _entropy);
       // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
       _dns->on_update(
           [queue = _update_queue](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -414,9 +414,9 @@ class Serving {
     }
     // The resolver for internal clients: the cluster's zones as above, every other name forwarded.
     if (_resolver_settings) {
-      _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server);
+      _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server, _entropy);
       if (!_resolver_settings->forwarder.servers.empty()) {
-        _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder);
+        _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder, _entropy);
         _resolver->on_resolve([forwarder = _forwarder.get()](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
           forwarder->resolve(std::move(query), tcp, std::move(reply));
         });
@@ -426,7 +426,7 @@ class Serving {
             dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
             dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384, nsec3_sha1(),
                                 [this](const dns::Name& zone) { warn_nsec3("an NSEC3 denial from " + zone.to_text() + " checked"); }},
-            dns::RecursorLimits{.validate = _resolver_settings->validate});
+            _entropy, dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
         _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -616,7 +616,7 @@ class Serving {
           .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
-      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
+      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key.
       _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _hmac_sha256);
       _threshold->open();
@@ -1102,6 +1102,9 @@ class Serving {
 
   dannan::supervise::Program& _program;
   dagda::Node* _store;
+  // The system's random octets: signing's, the query and request IDs, the
+  // cookie secret. Declared first, so it outlives everything drawing on it.
+  dannan::crypto::openssl::SystemEntropy _entropy;
   // SHA-256 and HMAC-SHA256, which the protocols using them fix: SigV4's
   // (AWS, for Route 53 alone) and TSIG's (RFC 8945, the updates). Declared
   // before everything that holds them.
@@ -1112,7 +1115,6 @@ class Serving {
   std::optional<dannan::crypto::openssl::EvpHash> _sha1;
   // DNSSEC signing: this node's zone-signing keys, derived from custody's
   // seal root (Ed25519, RFC 8080), and SHA-256 above for the CDS digests.
-  dannan::crypto::openssl::SystemEntropy _entropy;
   dannan::crypto::openssl::EvpSigner _ed25519_signer{dannan::crypto::algorithm::ed25519, _entropy};
   // DNSSEC validation (the resolver): a verifier per algorithm the zones of
   // the internet sign with, RSA among them because they force it (Decision

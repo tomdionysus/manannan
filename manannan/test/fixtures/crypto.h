@@ -9,7 +9,10 @@
 // nothing there.
 #pragma once
 
+#include <cstdint>
 #include <functional>
+#include <mutex>
+#include <span>
 #include <utility>
 
 #include "dannan/crypto/algorithm.h"
@@ -17,6 +20,27 @@
 #include "manannan/dns/validator.h"
 
 namespace manannan::test {
+
+// An Entropy fake: each octet it gives is the next of a counter, so what a
+// test is given is known, and two-octet draws repeat only after 128 of
+// them. It counts the draws; it may be drawn on from any thread.
+class CountingEntropy final : public dannan::crypto::Entropy {
+ public:
+  void fill(std::span<std::uint8_t> out) override {
+    const std::lock_guard lock(_mutex);
+    ++_calls;
+    for (auto& octet : out) octet = _next++;
+  }
+  int calls() const {
+    const std::lock_guard lock(_mutex);
+    return _calls;
+  }
+
+ private:
+  mutable std::mutex _mutex;
+  std::uint8_t _next = 1;
+  int _calls = 0;
+};
 
 // SHA-256 and HMAC-SHA256.
 struct Sha256Ports {

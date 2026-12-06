@@ -94,6 +94,7 @@ TEST(Threshold, SizesTheKey) {
 
 TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
   std::vector<dagda::test::ClusterNode*> nodes;
   for (const char* name : {"a", "b", "c", "d"}) nodes.push_back(&cluster.add(name));
   cluster.start_all();
@@ -102,7 +103,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   std::vector<Member> members;
   for (std::size_t i = 0; i < 3; ++i) {
     const std::string id(32, static_cast<char>('a' + i));
-    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(i + 1)))});
+    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(i + 1)), entropy)});
     members.back().threshold->open();
   }
   // a coordinates, under the lease.
@@ -139,7 +140,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   // (The coordinator's writes carry its epoch; here a stale request is simply left.)
 
   // A fourth node joins: the key is re-shared to all four, its group key kept.
-  members.push_back({std::string(32, 'd'), std::make_unique<Threshold>(nodes[3]->api(), std::string(32, 'd'), box(4))});
+  members.push_back({std::string(32, 'd'), std::make_unique<Threshold>(nodes[3]->api(), std::string(32, 'd'), box(4), entropy)});
   members.back().threshold->open();
   wanted.holders.push_back(members.back().node);
   wanted.key_sets.clear();
@@ -184,6 +185,7 @@ void step_some(std::vector<Member>& members, const Threshold::Wanted& wanted, st
 
 TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
   dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
   std::vector<dagda::test::ClusterNode*> nodes;
   for (const char* name : {"a", "b", "c", "d"}) nodes.push_back(&cluster.add(name));
   cluster.start_all();
@@ -191,7 +193,7 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
   std::vector<Member> members;
   for (std::size_t i = 0; i < 4; ++i) {
     const std::string id(32, static_cast<char>('a' + i));
-    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(10 + i)))});
+    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(10 + i)), entropy)});
     members.back().threshold->open();
   }
   const auto lease = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
@@ -228,18 +230,19 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
 // space read past one page.
 TEST(Threshold, PassesOverWhatItCannotUse) {
   dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const std::string node(32, 'a');
 
   // Never opened: nothing can be read.
-  Threshold unopened(a.api(), node, box(1));
+  Threshold unopened(a.api(), node, box(1), entropy);
   EXPECT_THROW(unopened.sealers(), std::runtime_error);
   EXPECT_THROW(unopened.sealing_keys(), std::runtime_error);
   EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
 
-  Threshold threshold(a.api(), node, box(1));
+  Threshold threshold(a.api(), node, box(1), entropy);
   threshold.open();
   const manannan::frost::Scalar one{1};
   put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
@@ -284,13 +287,14 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
 // coordinator of one that waits or has lost a member.
 TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const std::string node(32, 'a');
   const std::string other(32, 'b');
   const std::string dealer(32, 'd');
-  Threshold threshold(a.api(), node, box(1));
+  Threshold threshold(a.api(), node, box(1), entropy);
   threshold.open();
   Threshold::Wanted wanted;
   wanted.holders = {node};

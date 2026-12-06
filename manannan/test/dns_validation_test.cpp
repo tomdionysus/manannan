@@ -73,6 +73,7 @@ std::shared_ptr<const Zone> zone(const std::string& origin, std::vector<Record> 
 
 struct Signed {
   const manannan::test::ValidatorAdapters adapters;
+  manannan::test::CountingEntropy entropy;
   const manannan::test::DnssecAdapters dnssec;
   Signer root{dnssec.ed25519_signer}, tld{dnssec.ed25519_signer}, leaf{dnssec.ed25519_signer}, named{dnssec.ed25519_signer}, other{dnssec.ed25519_signer};
   std::map<std::string, std::shared_ptr<Catalog>> servers;
@@ -144,7 +145,7 @@ struct Signed {
   }
 
   std::unique_ptr<Recursor> recursor(bool validate = true) {
-    auto out = std::make_unique<Recursor>(std::vector<ServerAddress>{root_server}, exchange(), adapters.ports(), RecursorLimits{.validate = validate});
+    auto out = std::make_unique<Recursor>(std::vector<ServerAddress>{root_server}, exchange(), adapters.ports(), entropy, RecursorLimits{.validate = validate});
     out->trust({ds_rdata(Name(), root.dnskey(), dnssec.sha256)});
     return out;
   }
@@ -245,7 +246,8 @@ TEST(DnsValidation, ProvesDenialsByNsec3Rfc5155Section8) {
 TEST(DnsValidation, TellsEachNsec3ProofAndTakesNoneWithSha1Refused) {
   Signed s;
   std::vector<std::string> told;
-  Recursor telling({root_server}, s.exchange(), s.adapters.ports([&](const Name& zone) { told.push_back(zone.to_text()); }), RecursorLimits{.validate = true});
+  Recursor telling({root_server}, s.exchange(), s.adapters.ports([&](const Name& zone) { told.push_back(zone.to_text()); }), s.entropy,
+                   RecursorLimits{.validate = true});
   telling.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
   const Message m = ask(telling, "nothing.example.test");
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
@@ -256,7 +258,7 @@ TEST(DnsValidation, TellsEachNsec3ProofAndTakesNoneWithSha1Refused) {
   EXPECT_TRUE(ask(telling, "nothing.test").header.ad);  // NSEC: nothing told
   EXPECT_TRUE(told.empty());
 
-  Recursor refusing({root_server}, s.exchange(), s.adapters.ports_without_nsec3(), RecursorLimits{.validate = true});
+  Recursor refusing({root_server}, s.exchange(), s.adapters.ports_without_nsec3(), s.entropy, RecursorLimits{.validate = true});
   refusing.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
   EXPECT_EQ(ask(refusing, "nothing.example.test").header.rcode, rcode::servfail);
   const Message nsec = ask(refusing, "nothing.test");
@@ -313,7 +315,7 @@ TEST(DnsValidation, AnswersBogusDataSERVFAILRfc4035Section5_5) {
   EXPECT_EQ(ask(*tampered, "www.example.test").header.rcode, rcode::servfail);
   // A trust anchor the root does not match: everything below it is bogus.
   Signed u;
-  Recursor wrong({root_server}, u.exchange(), u.adapters.ports(), RecursorLimits{.validate = true});
+  Recursor wrong({root_server}, u.exchange(), u.adapters.ports(), u.entropy, RecursorLimits{.validate = true});
   wrong.trust({ds_rdata(Name(), u.other.dnskey(), u.dnssec.sha256)});
   EXPECT_EQ(ask(wrong, "www.example.test").header.rcode, rcode::servfail);
 }

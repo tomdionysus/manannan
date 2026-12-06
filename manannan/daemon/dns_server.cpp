@@ -6,7 +6,6 @@
 //
 #include "manannan/daemon/dns_server.h"
 
-#include <openssl/rand.h>
 #include <sys/socket.h>
 
 #include <array>
@@ -549,13 +548,12 @@ Network parse_network(const std::string& text) {
   return network;
 }
 
-DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings) : _io(io), _shared(std::make_shared<Shared>()) {
+DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy) : _io(io), _shared(std::make_shared<Shared>()) {
   _shared->settings = std::move(settings);
   for (const auto& text : _shared->settings.internal_networks) _shared->internal_networks.push_back(parse_network(text));
-  if (RAND_bytes(_shared->secret.data(), static_cast<int>(_shared->secret.size())) != 1)
-    throw std::runtime_error("no random octets for the cookie secret");  // LCOV_EXCL_LINE
+  entropy.fill(_shared->secret);
   dns::CookieSecret key{};
-  if (RAND_bytes(key.data(), static_cast<int>(key.size())) != 1) throw std::runtime_error("no random octets for the rate limiter");  // LCOV_EXCL_LINE
+  entropy.fill(key);
   _shared->limiter = std::make_unique<dns::RateLimiter>(_shared->settings.rate, key);
 }
 
