@@ -170,6 +170,12 @@ later is sealed to by the others once it publishes its own sealing key
 removed from the cluster can still open a key sealed to it: to shut it
 out, make the key again under a new name and remove the old.
 
+Secrets are sealed with X25519 and ML-KEM-768 together, so that breaking
+either alone opens nothing. 0.5 sealed them with X25519 alone: a 0.6 node
+opens such a sealing under the relaxation `sealing.x25519` (see
+docs/configuration.md), logging a warning, and the keys are sealed again
+in the new form to every 0.6 node at its next zone load.
+
 ## DNSSEC
 
 A zone whose settings ask for DNSSEC is signed with Ed25519 by each node
@@ -190,7 +196,10 @@ Upgrading from 0.5 to 0.6, upgrade every node together. The key and every
 node's share carry over, but a 0.5 node and a 0.6 node take no part in each
 other's signing rounds or re-sharing: the signed DNSKEY sets already made
 are served throughout, and new ones are signed once the holders the
-coordinator chooses all run 0.6.
+coordinator chooses all run 0.6. Each node seals its own share again in
+the new form at its first step, under the same relaxation; with
+`sealing.x25519` refused, a share 0.5 sealed is not read, and the key
+must be made again.
 
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every

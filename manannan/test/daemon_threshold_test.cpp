@@ -11,7 +11,6 @@
 // than the coordinator lease's, and a re-sharing waits for t old holders.
 
 #include <gtest/gtest.h>
-#include <sodium.h>
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +20,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dagda/test/fixtures/cluster.h"
@@ -31,11 +31,10 @@
 #include "manannan/test/fixtures/crypto.h"
 
 namespace {
-using manannan::daemon::BoxKeys;
+using manannan::daemon::HybridSealer;
+using manannan::daemon::Sealer;
 using manannan::daemon::Threshold;
 using manannan::daemon::threshold_for;
-
-BoxKeys box(std::uint8_t fill) { return BoxKeys::from_seed(std::vector<std::uint8_t>(32, fill)); }
 
 std::string hex_of(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -58,10 +57,21 @@ bool says(const std::vector<std::string>& lines, const std::string& text) {
   return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; });
 }
 
+// A member and the sealer its Threshold holds, which outlives it.
 struct Member {
   std::string node;
+  std::unique_ptr<Sealer> sealer;
   std::unique_ptr<Threshold> threshold;
 };
+
+// Node `id` on `on`, its sealer's custody filled with `fill`, its space open.
+Member member(const manannan::test::SealingAdapters& adapters, dagda::test::ClusterNode& on, const std::string& id, std::uint8_t fill,
+              const manannan::frost::FrostEd25519& frost, dannan::crypto::Entropy& entropy) {
+  Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), nullptr};
+  m.threshold = std::make_unique<Threshold>(on.api(), id, *m.sealer, frost, entropy);
+  m.threshold->open();
+  return m;
+}
 
 // Steps every member, the first as coordinator under `epoch`, until `done` holds or the rounds run out.
 template <typename Done>
@@ -91,7 +101,6 @@ TEST(Threshold, SizesTheKey) {
   EXPECT_EQ(threshold_for(3), 3u);
   EXPECT_EQ(threshold_for(5), 3u);
   EXPECT_EQ(threshold_for(9), 3u);
-  EXPECT_THROW(BoxKeys::from_seed(std::vector<std::uint8_t>(31, 1)), std::invalid_argument);
 }
 
 TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
@@ -102,13 +111,11 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   for (const char* name : {"a", "b", "c", "d"}) nodes.push_back(&cluster.add(name));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
+  const manannan::test::SealingAdapters adapters;
 
   std::vector<Member> members;
-  for (std::size_t i = 0; i < 3; ++i) {
-    const std::string id(32, static_cast<char>('a' + i));
-    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(i + 1)), frost, entropy)});
-    members.back().threshold->open();
-  }
+  for (std::size_t i = 0; i < 3; ++i)
+    members.push_back(member(adapters, *nodes[i], std::string(32, static_cast<char>('a' + i)), static_cast<std::uint8_t>(i + 1), frost, entropy));
   // a coordinates, under the lease.
   const auto lease = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
   ASSERT_TRUE(lease.lease);
@@ -124,7 +131,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   // Each member's sealing key, as it published it, for the update keys.
   const auto sealing = members[0].threshold->sealing_keys();
   ASSERT_EQ(sealing.size(), 3u);
-  EXPECT_EQ(sealing.at(members[1].node), box(2).public_key);
+  EXPECT_EQ(sealing.at(members[1].node), members[1].sealer->public_key());
 
   // The DNSKEY set of a zone, signed by the key: two zone-signing keys and the group key.
   const std::string zone = "example.com.";
@@ -143,8 +150,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   // (The coordinator's writes carry its epoch; here a stale request is simply left.)
 
   // A fourth node joins: the key is re-shared to all four, its group key kept.
-  members.push_back({std::string(32, 'd'), std::make_unique<Threshold>(nodes[3]->api(), std::string(32, 'd'), box(4), frost, entropy)});
-  members.back().threshold->open();
+  members.push_back(member(adapters, *nodes[3], std::string(32, 'd'), 4, frost, entropy));
   wanted.holders.push_back(members.back().node);
   wanted.key_sets.clear();
   ASSERT_TRUE(run(members, wanted, epoch, [&] {
@@ -194,12 +200,10 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
   for (const char* name : {"a", "b", "c", "d"}) nodes.push_back(&cluster.add(name));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
+  const manannan::test::SealingAdapters adapters;
   std::vector<Member> members;
-  for (std::size_t i = 0; i < 4; ++i) {
-    const std::string id(32, static_cast<char>('a' + i));
-    members.push_back({id, std::make_unique<Threshold>(nodes[i]->api(), id, box(static_cast<std::uint8_t>(10 + i)), frost, entropy)});
-    members.back().threshold->open();
-  }
+  for (std::size_t i = 0; i < 4; ++i)
+    members.push_back(member(adapters, *nodes[i], std::string(32, static_cast<char>('a' + i)), static_cast<std::uint8_t>(10 + i), frost, entropy));
   const auto lease = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
   ASSERT_TRUE(lease.lease);
   Threshold::Wanted wanted;
@@ -240,14 +244,24 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const std::string node(32, 'a');
+  // This node's sealing: the hybrid, and 0.5's box opened when admitted.
+  const manannan::test::SealingAdapters adapters;
+  const auto hybrid = adapters.hybrid(1);
+  const auto box = manannan::test::SealingAdapters::box(1);
+  std::vector<std::string> admitted;
+  bool admit = true;
+  const manannan::daemon::Sealing sealing(hybrid, box, [&](std::string_view context) {
+    admitted.emplace_back(context);
+    return admit;
+  });
 
   // Never opened: nothing can be read.
-  Threshold unopened(a.api(), node, box(1), frost, entropy);
+  Threshold unopened(a.api(), node, sealing, frost, entropy);
   EXPECT_THROW(unopened.sealers(), std::runtime_error);
   EXPECT_THROW(unopened.sealing_keys(), std::runtime_error);
   EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
 
-  Threshold threshold(a.api(), node, box(1), frost, entropy);
+  Threshold threshold(a.api(), node, sealing, frost, entropy);
   threshold.open();
   const manannan::frost::Scalar one{1};
   put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
@@ -257,17 +271,32 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   EXPECT_FALSE(threshold.holds_share());
   put_raw(a, {{"held/" + node, "{generation: 1, sealed: 00zz}"}});
   EXPECT_FALSE(threshold.holds_share());
-  const auto seal = [&](const manannan::frost::Scalar& plain) {
-    std::vector<std::uint8_t> sealed(plain.size() + crypto_box_SEALBYTES);
-    EXPECT_EQ(crypto_box_seal(sealed.data(), plain.data(), plain.size(), box(1).public_key.data()), 0);
-    return hex_of(sealed);
-  };
+  // Sealed as 0.5 sealed it, in a box.
+  const auto boxed = [&](const manannan::frost::Scalar& plain) { return hex_of(*box.seal(box.public_key(), plain, "")); };
   manannan::frost::Scalar too_large{};
   too_large.fill(0xff);
-  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(too_large) + "}"}});
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + boxed(too_large) + "}"}});
   EXPECT_FALSE(threshold.holds_share());
-  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(one) + "}"}});
+  // Sealed to it in the current form, but to another place.
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + hex_of(*hybrid.seal(hybrid.public_key(), one, "held/" + std::string(32, 'b'))) + "}"}});
+  EXPECT_FALSE(threshold.holds_share());
+  // A share 0.5 sealed: refused, it is not read, and not sealed again.
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + boxed(one) + "}"}});
+  admit = false;
+  EXPECT_FALSE(threshold.holds_share());
+  EXPECT_FALSE(says(threshold.step({}), "sealed again"));
+  // Admitted, it is read under the relaxation, and the first step seals it again in the current form.
+  admit = true;
+  admitted.clear();
   EXPECT_TRUE(threshold.holds_share());
+  EXPECT_EQ(admitted, std::vector<std::string>{"held/" + node});
+  EXPECT_TRUE(says(threshold.step({}), "sealed again in the current one"));
+  EXPECT_FALSE(says(threshold.step({}), "sealed again"));
+  // Now the hybrid alone opens it: refused, the relaxation is not even asked.
+  admit = false;
+  admitted.clear();
+  EXPECT_TRUE(threshold.holds_share());
+  EXPECT_TRUE(admitted.empty());
 
   // A signature that cannot be read is no signature.
   put_raw(a, {{"rrsig/good.", "{dnskeys: [00ff], rrsig: abcd, expiration: 5}"}, {"rrsig/bad.", "plain"}});
@@ -279,13 +308,13 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   // Three hundred more sealers than fit a page; none of their keys is one.
   for (int batch = 0; batch < 3; ++batch) {
     std::map<std::string, std::string> fill;
-    for (int i = 0; i < 100; ++i) fill["box/n" + std::to_string(1000 + batch * 100 + i)] = "not hex";
+    for (int i = 0; i < 100; ++i) fill["kem/n" + std::to_string(1000 + batch * 100 + i)] = i % 2 == 0 ? "not hex" : "abc";
     put_raw(a, fill);
   }
   EXPECT_EQ(threshold.sealers().size(), 301u);
   const auto keys = threshold.sealing_keys();
   ASSERT_EQ(keys.size(), 1u);
-  EXPECT_EQ(keys.at(node), box(1).public_key);
+  EXPECT_EQ(keys.at(node), hybrid.public_key());
 }
 
 // What a member says of a ceremony it cannot take part in, and a
@@ -300,7 +329,9 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   const std::string node(32, 'a');
   const std::string other(32, 'b');
   const std::string dealer(32, 'd');
-  Threshold threshold(a.api(), node, box(1), frost, entropy);
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(1);
+  Threshold threshold(a.api(), node, sealer, frost, entropy);
   threshold.open();
   Threshold::Wanted wanted;
   wanted.holders = {node};
@@ -326,6 +357,13 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
               {"deal/8/" + dealer, "{published: 00, shares: {}}"}});
   lines = threshold.step(wanted);
   EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + dealer + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
+
+  // A member whose published key is hex but no key: nothing is dealt to anyone.
+  put_raw(a, {{"ceremony", "{id: 9, epoch: 0, t: 1, members: [" + node + ", " + other + "], dealers: [" + node + "], from: 0}"}, {"kem/" + other, "abcd"}});
+  lines = threshold.step(wanted);
+  EXPECT_TRUE(says(lines, "ceremony 9: this node cannot seal to the key " + other + " published, and dealt nothing"))
+      << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(says(lines, "ceremony 9: this node dealt"));
 }
 
 }  // namespace

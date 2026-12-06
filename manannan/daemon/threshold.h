@@ -9,15 +9,18 @@
 //
 // The ceremony runs through the register space manannan/keys, one step at a
 // time on every node, with no node waiting on another:
-// - box/<node>: each node's X25519 public key, derived from its custody,
-//   that shares are sealed to.
+// - kem/<node>: each node's sealing public key (sealing.h), derived from
+//   its custody, that shares are sealed to. 0.5's box/<node>, its X25519
+//   key, is left where it is and no longer read.
 // - ceremony: a key generation, or a re-sharing when the holders change,
 //   opened by the coordinator: its id, the coordinator's lease epoch, the
 //   members (the scheme's identifiers 1..n in node id order), t and the
 //   dealers.
 // - deal/<ceremony>/<node>: a dealer's published part, and what it sends
 //   each member, sealed to that member.
-// - held/<node>: a member's share, sealed to itself, and its public share.
+// - held/<node>: a member's share, sealed to itself, and its public share;
+//   one sealed in an older form is sealed again in the current one at the
+//   member's next step.
 // - ksk: the key once every member's share checks: its generation, group
 //   key, t, and each holder's public share.
 // - sign/<zone>: the coordinator's request to sign a DNSKEY set, with the
@@ -49,18 +52,11 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
+#include "manannan/daemon/sealing.h"
 #include "manannan/daemon/threshold_scheme.h"
 #include "manannan/dns/dnssec.h"
 
 namespace manannan::daemon {
-
-// A node's sealing key pair (crypto_box), from a 32-octet seed.
-struct BoxKeys {
-  std::array<std::uint8_t, 32> public_key{};
-  std::array<std::uint8_t, 32> secret_key{};
-
-  static BoxKeys from_seed(std::span<const std::uint8_t> seed);
-};
 
 // The key-signing key, as the store holds it once made.
 struct ThresholdKey {
@@ -93,9 +89,10 @@ class Threshold {
   static constexpr const char* lease_scope = "manannan/dnssec";
   static constexpr const char* lease_name = "coordinator";
 
-  // `scheme`: the threshold signature scheme the key is made and signed
-  // with. `entropy`: the root's, for each signing request's ID.
-  Threshold(dagda::Context& store, std::string node, BoxKeys box, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
+  // `sealer`: this node's, that seals the shares. `scheme`: the threshold
+  // signature scheme the key is made and signed with. `entropy`: the
+  // root's, for each signing request's ID. All three outlive this.
+  Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
             std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space and publishes this node's sealing key.
@@ -128,7 +125,7 @@ class Threshold {
   // The nodes that have published a sealing key.
   std::vector<std::string> sealers();
   // Their sealing public keys, by node id; one that cannot be read is left out.
-  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys();
+  std::map<std::string, Sealer::Octets> sealing_keys();
   // Every signed DNSKEY set, by zone.
   std::map<std::string, SignedKeySet> signed_sets();
   // Calls `moved` on `executor` each time the space's head moves here.
@@ -144,11 +141,13 @@ class Threshold {
   std::map<std::string, Stored> read_all();
   void write(std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
   std::optional<ThresholdScheme::Secret> my_share(const std::map<std::string, Stored>& all, std::uint64_t generation);
+  // Seals this node's held share again when it is in an older form; whether it did.
+  bool reseal_held(const std::map<std::string, Stored>& all);
   ThresholdKey decode_key(const std::string& value) const;
 
   dagda::Context& _store;
   std::string _node;
-  BoxKeys _box;
+  const Sealer& _sealer;
   const ThresholdScheme& _scheme;
   dannan::crypto::Entropy& _entropy;
   std::chrono::milliseconds _deadline;

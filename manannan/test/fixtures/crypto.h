@@ -14,9 +14,11 @@
 #include <mutex>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "manannan/daemon/sealing.h"
 #include "manannan/dns/validator.h"
 
 namespace manannan::test {
@@ -83,6 +85,24 @@ struct ValidatorAdapters {
   }
   // With NSEC3 refused (Decision 40).
   dns::ValidatorPorts ports_without_nsec3() const { return {rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, nullptr}; }
+};
+
+// Sealing's (Decision 44): X25519+ML-KEM-768 over the system's entropy,
+// HKDF-SHA-384 and AES-256-GCM, and sealers made from a fill octet as each
+// node's custody. Neither copied nor moved: the KEM holds the entropy.
+struct SealingAdapters {
+  dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::crypto::openssl::EvpKem kem{dannan::crypto::algorithm::x25519_ml_kem_768, entropy};
+  dannan::crypto::openssl::EvpHkdf hkdf_sha384{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpAead aead{dannan::crypto::algorithm::aes_256_gcm};
+
+  // The hybrid sealer of a node whose custody secret is 32 octets of `fill`.
+  daemon::HybridSealer hybrid(std::uint8_t fill) const {
+    const std::vector<std::uint8_t> custody(32, fill);
+    return daemon::HybridSealer(kem, hkdf_sha384, aead, dannan::identity::Secret(std::span<const std::uint8_t>(custody)));
+  }
+  // 0.5's box of a node whose seed is 32 octets of `fill`.
+  static daemon::SodiumBoxSealer box(std::uint8_t fill) { return daemon::SodiumBoxSealer(daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, fill))); }
 };
 
 }  // namespace manannan::test

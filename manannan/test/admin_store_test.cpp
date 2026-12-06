@@ -202,8 +202,11 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   std::vector<NodeInfo> roster;
   std::vector<std::string> warnings;
   auto node_side = sources(roster, warnings);
-  const std::array<std::uint8_t, 32> sealing{7};
-  node_side.sealing_keys = [&sealing] { return std::map<std::string, std::array<std::uint8_t, 32>>{{node_a, sealing}}; };
+  const std::vector<std::uint8_t> sealing{7};
+  node_side.sealing_keys = [&sealing] { return std::map<std::string, std::vector<std::uint8_t>>{{node_a, sealing}}; };
+  node_side.seal = [](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
+    return context + ":" + std::to_string(to.size()) + ":" + std::to_string(secret.size());
+  };
   const manannan::test::Sha256Ports crypto;
   manannan::test::CountingEntropy entropy;
 
@@ -211,6 +214,7 @@ TEST(AdminStore, UpdateKeysInTheStore) {
 
   EXPECT_EQ(backend.sealing_keys().at(node_a), sealing);
   const auto secret = backend.random_octets(32);
+  EXPECT_EQ(backend.seal(secret, sealing, "update-key/k/a"), "update-key/k/a:1:32");
   EXPECT_EQ(secret.size(), 32u);
   EXPECT_NE(secret, backend.random_octets(32));
   backend.put_update_key({"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}});

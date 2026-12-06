@@ -6,7 +6,6 @@
 //
 #include "manannan/daemon/updates.h"
 
-#include <sodium.h>
 #include <yaml-cpp/yaml.h>
 
 #include <stdexcept>
@@ -77,21 +76,30 @@ UpdateKey decode_update_key(const std::string& text) {
   }
 }
 
-std::string seal_secret(std::span<const std::uint8_t> secret, const std::array<std::uint8_t, 32>& node_public_key) {
-  if (sodium_init() < 0) throw std::runtime_error("libsodium could not start");  // LCOV_EXCL_LINE
-  std::vector<std::uint8_t> sealed(secret.size() + crypto_box_SEALBYTES);
-  crypto_box_seal(sealed.data(), secret.data(), secret.size(), node_public_key.data());
-  return to_hex(sealed);
+std::string update_key_context(const std::string& name, const std::string& node) { return "update-key/" + name + "/" + node; }
+
+std::optional<std::string> seal_secret(const Sealer& sealer, std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to,
+                                       const std::string& context) {
+  const auto sealed = sealer.seal(to, secret, context);
+  if (!sealed) return std::nullopt;
+  return to_hex(*sealed);
 }
 
-std::optional<std::vector<std::uint8_t>> open_secret(const std::string& sealed, const BoxKeys& box) {
-  if (sodium_init() < 0) throw std::runtime_error("libsodium could not start");  // LCOV_EXCL_LINE
+std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::string& sealed, const std::string& context) {
   const auto octets = from_hex(sealed);
-  if (!octets || octets->size() <= crypto_box_SEALBYTES) return std::nullopt;
-  std::vector<std::uint8_t> secret(octets->size() - crypto_box_SEALBYTES);
-  if (crypto_box_seal_open(secret.data(), octets->data(), octets->size(), box.public_key.data(), box.secret_key.data()) != 0) return std::nullopt;
-  return secret;
+  if (!octets) return std::nullopt;
+  return sealer.open(*octets, context);
 }
+
+namespace {
+
+// Whether `sealed` is in `sealer`'s current form.
+bool current(const Sealer& sealer, const std::string& sealed) {
+  const auto octets = from_hex(sealed);
+  return octets && sealer.current(*octets);
+}
+
+}  // namespace
 
 std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
   const std::size_t prefix = std::char_traits<char>::length(update_key_prefix);
@@ -105,13 +113,15 @@ std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
       // A key that cannot be read signs nothing.
     }
   }
-  // "tsig-seal/<key name>/<node id>": node ids hold no '/'.
+  // "tsig-seal/<key name>/<node id>": node ids hold no '/'. Each was written
+  // after its key (writing a key removes them), so it stands over the key's
+  // own sealing to that node.
   const std::size_t seal_prefix = std::char_traits<char>::length(update_seal_prefix);
   for (const auto& [register_key, sealed] : zones.values(update_seal_prefix)) {
     const auto slash = register_key.rfind('/');
     if (slash < seal_prefix) continue;  // LCOV_EXCL_LINE: the prefix ends in one
     const auto key = keys.find(register_key.substr(seal_prefix, slash - seal_prefix));
-    if (key != keys.end()) key->second.sealed.emplace(register_key.substr(slash + 1), sealed);
+    if (key != keys.end()) key->second.sealed[register_key.substr(slash + 1)] = sealed;
   }
   return keys;
 }
@@ -139,27 +149,29 @@ void remove_update_key(Zones& zones, const std::string& name) {
   zones.write_values(writes);
 }
 
-std::size_t reseal_update_keys(Zones& zones, const std::string& node, const BoxKeys& box, const std::map<std::string, std::array<std::uint8_t, 32>>& sealers) {
+std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers) {
   std::map<std::string, std::optional<std::string>> writes;
   for (const auto& [name, key] : read_update_keys(zones)) {
     const auto mine = key.sealed.find(node);
     if (mine == key.sealed.end()) continue;
-    std::optional<std::vector<std::uint8_t>> secret;
+    std::optional<Sealer::Secret> secret;
     for (const auto& [other, public_key] : sealers) {
-      if (key.sealed.count(other)) continue;
-      if (!secret) secret = open_secret(mine->second, box);
-      if (!secret) break;  // sealed to this node under another key: it cannot help
-      writes[update_seal_prefix + name + "/" + other] = seal_secret(*secret, public_key);
+      const auto held = key.sealed.find(other);
+      if (held != key.sealed.end() && current(sealer, held->second)) continue;
+      if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
+      if (!secret) break;  // sealed to this node under another key, or refused: it cannot help
+      if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(name, other)))
+        writes[update_seal_prefix + name + "/" + other] = std::move(*sealed);
     }
   }
   zones.write_values(writes);
   return writes.size();
 }
 
-Updates::Updates(Zones& zones, std::string node, BoxKeys box, const dannan::crypto::Mac& hmac_sha256)
-    : _zones(zones), _node(std::move(node)), _box(box), _hmac_sha256(hmac_sha256) {}
+Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dannan::crypto::Mac& hmac_sha256)
+    : _zones(zones), _node(std::move(node)), _sealer(sealer), _hmac_sha256(hmac_sha256) {}
 
-std::size_t Updates::reseal(const std::map<std::string, std::array<std::uint8_t, 32>>& sealers) { return reseal_update_keys(_zones, _node, _box, sealers); }
+std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers) { return reseal_update_keys(_zones, _node, _sealer, sealers); }
 
 std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message, std::uint64_t now) {
   dns::Message request;
@@ -177,9 +189,9 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     const auto sealed = key.sealed.find(_node);
     const auto name = dns::Name::from_text(key.name);
     if (sealed == key.sealed.end() || !name) continue;
-    auto secret = open_secret(sealed->second, _box);
+    const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
     if (!secret) continue;
-    keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::move(*secret)}};
+    keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end())}};
   }
   const auto check = dns::check_tsig(
       message,
