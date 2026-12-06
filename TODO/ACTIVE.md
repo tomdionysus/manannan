@@ -43,10 +43,15 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
         crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
         dnssec.sign (65a8884): see COMPLETED.md. Left: FROST behind
-        Manannan's own port. The TLS cases (aws.checkip, aws.route53,
+        Manannan's own port. Its randomness is on the Entropy port
+        (31c81e9, COMPLETED.md). Next, the port, per
+        TODO/2026-12-06-threshold-port.md (ThresholdScheme over opaque
+        octets, FrostEd25519 its adapter, the round registers renamed so
+        0.5.0 and 0.6.0 nodes ignore each other's rounds; FROST stays
+        under dnssec.sign). The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
-        no relaxation at fa4c75f. build-2 and build-4 hold fa4c75f; build-3
-        and build-1 need the bundle.
+        no relaxation at fa4c75f. build-2, build-4 and build-3 hold fa4c75f;
+        build-1 needs the bundle.
      5. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
      6. The IoC check test, and the docs.
