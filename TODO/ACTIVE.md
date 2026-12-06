@@ -21,9 +21,18 @@ State at 2026-12-06.
   new keys, DS digest type 4, the session-token hash, then DNSSEC Ed25519
   and FROST as classical adapters behind the signature port; RSA and
   ECDSA validation stay verify-only. The IoC breaches in those files go
-  with them, the rest after. Blocked: no code until Dannan's port design
-  (dannan::crypto, Dannan 0.15.0) arrives, and the owner has not yet
-  confirmed the work directly. IoC item H (the plugin descriptor) waits
+  with them, the rest after. Dannan's design arrived:
+  dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md (branch
+  feature/crypto-ports, 954cb47). It defines the ports, a Suite and
+  dannan/ports.h (one ports struct from the root). identity::* is
+  deprecated in 0.15 and removed in 0.16. Handshake v3 only, so a cluster
+  restarts together. Gaps sent to Dannan: Signer key import from a seed
+  (DNSSEC keys derived from custody); Verifier lacks RSASHA512, ECDSA
+  P-384 and Ed448 (the validator); an Argon2id port; FROST kept as
+  Manannan's libsodium adapter; the BLAKE2b store-key format; TLS groups
+  into the plugins (a plugin ABI bump); self-signed admin certificates.
+  Blocked: no code until Dannan 0.15.0 is tagged and the owner confirms
+  the work directly. IoC item H (the plugin descriptor) waits
   on the owner; leave it.
 - Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
