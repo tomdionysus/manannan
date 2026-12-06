@@ -21,17 +21,8 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      EvpVerifier, Argon2id; use the named algorithm constants, never the
      numbers). Done: SigV4 (42423bb), TSIG (c4e84f1), DNSSEC validation
      and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
-     relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2). Remaining, in order:
-     2. Randomness on the Entropy port: the forwarder, recursor and
-        threshold query ids, dns_server's cookie secret. In progress: the
-        production side is written and set aside in `git stash` ("C.2
-        entropy port, production side"): each of Recursor, Forwarder,
-        Threshold and DnsServer takes a dannan::crypto::Entropy& (no
-        default), and the root's one SystemEntropy, now Serving's first
-        member, is handed to all four. Left: the tests (dns_recursor,
-        dns_validation, daemon_dns_server, daemon_forwarder,
-        daemon_threshold) and fuzz/dns_recursor_fuzz.cpp, then the build
-        and suite on a claimed Pi.
+     relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2), randomness on the
+     Entropy port (639f065, 363/363 on build-2). Remaining, in order:
      3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the
         other libsodium sites (routes, sessions, store_backend,
         threshold, updates) and the IoC breaches in those files
