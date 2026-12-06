@@ -44,8 +44,22 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         build-1 has it, and Dagda 0.7.0, cloned from bundles in
         /root/mapi/pqdeps (configure with MANANNAN_DANNAN_REPOSITORY and
         MANANNAN_DAGDA_REPOSITORY pointing there).
-     5. Waits on Dannan. admin_certificate, once Dannan's Certificates adapter lands (only
-        the interface, dannan/crypto/certificates.h, is on the branch).
+     5. Next. admin_certificate onto Dannan's Certificates port.
+        - Dannan's adapter, crypto::openssl::X509Certificates, landed in
+          867d095 on feature/crypto-ports (tip 82cca47).
+        - It sits after Dannan's cluster key v2 (438e817).
+          load_cluster_key now takes a FileSystem, a Hash, a Kdf and
+          labels, and a store's v1 data has to be migrated.
+        - Dagda's side is on its feature/wrap2 branch (6d73852 and
+          04a817e). That branch is to become Dagda 0.9.0 on Dannan
+          0.15.0.
+        - So this step is a trial repin of this branch to Dannan 82cca47
+          and Dagda 04a817e: the same move step D makes, done earlier.
+          The step-4 Pi setup carries the bundles.
+        - Then admin_certificate.cpp goes onto X509Certificates and
+          EvpSigner (ES256 on P-256, the admin listener's), it leaves
+          the IoC check's adapter list, and OpenSSL::Crypto leaves
+          manannan_core.
      6. Done (81fa746 to 6e5f179, 374/374 on build-1):
         - The IoC check is manannan/test/ioc_check_test.cpp, described in
           docs/building.md.
