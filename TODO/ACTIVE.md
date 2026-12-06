@@ -40,7 +40,10 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         threshold, updates) and the IoC breaches in those files
         (recursor's clocks, node.cpp's system_clock uses, store_backend's
         sodium_init and randombytes).
-     4. The Decision 39 relaxations on Relaxation once it lands; FROST
+     4. Repin to fa4c75f, where Dannan's crypto::Relaxation
+        (relaxation.h: admit(), RelaxedVerifier; fakes in
+        test/fixtures/crypto_fakes.h) has landed; dnssec.nsec3 onto it, and
+        the Decision 39 relaxations; FROST
         behind Manannan's own port.
      5. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
