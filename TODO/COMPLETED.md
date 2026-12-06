@@ -36,6 +36,13 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   constructor; the tests on a counting fake (fixtures/crypto.h), one
   proving the recursor's query IDs come from it. Release build and suite
   363/363 on build-2.
+- 57198c1, the admin off libsodium: the CSRF and username compares on
+  identity::constant_time_equal, base64 on dannan::encoding::base64, the
+  TSIG secret wiped by identity::cleanse; Sessions and StoreBackend take
+  the root's Entropy and SHA-256 Hash (session keys unchanged); the write
+  batch digest is SHA-256, 64 hex digits, where it was BLAKE2b-128
+  (Decision 43); no sodium_init left. Release build and suite 363/363 on
+  build-4.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
