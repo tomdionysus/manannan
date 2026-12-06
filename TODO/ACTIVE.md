@@ -408,7 +408,7 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
     output. Reason: Dannan's EvpHash has no output length, and BLAKE2b-128
     is not truncated BLAKE2b-512, so keeping the values would have meant a
     hand-rolled primitive; a batch pending across the upgrade reads as
-    superseded and is submitted again.
+    superseded, and the administrator submits it again.
 
 ## Waiting on the owner
 
