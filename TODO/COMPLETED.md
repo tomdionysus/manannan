@@ -17,6 +17,18 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 ## 0.6.0 step C, in part, 2026-12-06 (feature/pq-crypto, not pushed)
 
+- 2d401df, sealing to peers (step C.3b, Decision 44): update keys'
+  secrets and threshold shares sealed by HybridSealer (EvpKem
+  x25519_ml_kem_768, EvpHkdf SHA-384, EvpAead AES-256-GCM; key pair from
+  the custody label manannan/sealing/1; the context, the ciphertext and
+  the recipient's key in the AAD) behind the Sealer port; 0.5's box kept
+  as SodiumBoxSealer, opened only under relaxation sealing.x25519 (refuse
+  setting relaxations.sealing.x25519.refuse); kem/<node> registers; held
+  shares resealed at a node's first step, update keys at its zone load;
+  the admin API seals through Backend::seal and answers 503
+  no_sealing_key when it can seal to no node. Release build and suite
+  370/370 on build-1 (Dannan fa4c75f and Dagda 0.7.0 from bundles
+  in /root/mapi/pqdeps).
 - 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
   EvpHmac SHA-256 in the root, for the Route 53 connection only; Dannan
   pinned at f90b703): release build and suite 358/358 on build-4.

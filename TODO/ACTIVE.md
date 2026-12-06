@@ -28,27 +28,11 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         (SystemClock, network_exchange's poll deadlines, the loggers'
         timestamps), for step 6's IoC check to allow. The fuzz target's
         change builds only at the 0.6.0 matrix.
-     3b. In progress. Sealing to peers (Decision 37's first item, Decision
-        44 for its details; design TODO/2026-12-06-sealing.md). Written,
-        not yet built: manannan/daemon/sealing.h/.cpp (Sealer,
-        HybridSealer on EvpKem x25519_ml_kem_768 + EvpHkdf sha384 +
-        EvpAead aes_256_gcm, the kept SodiumBoxSealer and BoxKeys, and
-        Sealing, which opens a box only when the relaxation admits it);
-        updates.h/.cpp and threshold.h/.cpp moved onto `const Sealer&`
-        (kem/<node> registers, contexts in the AAD, reseal_update_keys
-        reseals non-current sealings, Threshold::reseal_held). Left, in
-        order: threshold.cpp's dealing seal, take-share open and held
-        seal (deal_context/held_context are in place) and a call to
-        reseal_held in step(); sealing.cpp in the daemon's CMake sources;
-        admin (Backend::seal, sealing_keys as Octets, routes.cpp's
-        seal_secret call, StoreBackend/NodeSources, the memory backend);
-        node.cpp (the sealing.x25519 relaxation and its setting, _kem,
-        _aead, the sealers built in start() with custody, serve_zones,
-        serve_admin, load_zones' reseal); the tests (fixtures/crypto.h
-        SealingAdapters, sealing_test.cpp, the threshold, updates, admin
-        and admin_store tests); docs/configuration.md's relaxations and
-        a line in docs/running.md; clang-format; build and test on a Pi;
-        commit. Later, once every node is on 0.6: remove the box/
+     3b. Done (2d401df): sealing to peers on X25519+ML-KEM-768 behind
+        the Sealer port (Decision 37's first item, Decision 44; design
+        TODO/2026-12-06-sealing.md), 0.5's box kept under the relaxation
+        sealing.x25519. 370/370 on build-1. Later, once every
+        node is on 0.6: remove the box/
         registers and box sealings.
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
         crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
@@ -57,8 +41,10 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         365/365): see COMPLETED.md. The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
         no relaxation at fa4c75f. build-2, build-4 and build-3 hold fa4c75f;
-        build-1 needs the bundle.
-     5. admin_certificate, once Dannan's Certificates adapter lands (only
+        build-1 has it, and Dagda 0.7.0, cloned from bundles in
+        /root/mapi/pqdeps (configure with MANANNAN_DANNAN_REPOSITORY and
+        MANANNAN_DAGDA_REPOSITORY pointing there).
+     5. Next. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
      6. The IoC check test, and the docs.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
