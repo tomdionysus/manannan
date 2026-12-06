@@ -106,6 +106,8 @@ void add_settings(dannan::config::Reader& reader) {
   // Each relaxation of external security for compatibility (Decision 39) can be refused.
   add(reader, "relaxations.dnssec.nsec3.refuse", Kind::toggle,
       "refuse NSEC3's SHA-1: sign zones with NSEC and accept only NSEC denials (default false; Decision 40)");
+  add(reader, "relaxations.dnssec.sign.refuse", Kind::toggle,
+      "refuse classical DNSSEC signing: this node signs nothing and serves its zones unsigned (default false; Decision 39)");
   add(reader, "relaxations.dnssec.validate.refuse", Kind::toggle,
       "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
 }
@@ -115,6 +117,7 @@ void add_settings(dannan::config::Reader& reader) {
 struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_nsec3;
   dannan::crypto::Relaxation dnssec_validate;
+  dannan::crypto::Relaxation dnssec_sign;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
@@ -122,7 +125,10 @@ RelaxationSettings relaxation_settings(const dannan::config::Settings& settings)
            settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)},
           {"dnssec.validate",
            "a classical DNSSEC signature (RSA, ECDSA or EdDSA: DNSSEC has no post-quantum algorithm); set relaxations.dnssec.validate.refuse to refuse them",
-           settings.toggle("relaxations.dnssec.validate.refuse").value_or(false)}};
+           settings.toggle("relaxations.dnssec.validate.refuse").value_or(false)},
+          {"dnssec.sign",
+           "Ed25519 (algorithm 15), a classical signature: DNSSEC has no post-quantum algorithm; set relaxations.dnssec.sign.refuse to serve zones unsigned",
+           settings.toggle("relaxations.dnssec.sign.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -405,6 +411,7 @@ class Serving {
       : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
     _validate = std::move(relaxations.dnssec_validate);
+    _sign = std::move(relaxations.dnssec_sign);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -625,11 +632,14 @@ class Serving {
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
+    // It signs under the relaxation "dnssec.sign"; refused, there is none.
     if (_program.context().identity().has_custody()) {
-      _zone_signing = derived_key(zone_signing_label(_program.context().identity().counter(zone_signing_counter)));
-      roll_zone_signing();
-      _program.logger("manannan")
-          .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+      if (admit_relaxation(_sign, {}, "this node's Ed25519 zone-signing key")) {
+        _zone_signing = derived_key(zone_signing_label(_program.context().identity().counter(zone_signing_counter)));
+        roll_zone_signing();
+        _program.logger("manannan")
+            .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+      }
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _entropy);
@@ -850,16 +860,17 @@ class Serving {
   // key-signing key has signed (spec 6). No node holds that key.
   const dannan::crypto::Hash* nsec3_sha1() const { return _sha1 ? &*_sha1 : nullptr; }
 
-  // One use of the relaxation "dnssec.nsec3" (Decision 39): one WARN line
-  // naming it, what was accepted from whom, and how to refuse it; false
-  // when that line cannot be written.
-  bool admit_nsec3(std::string_view peer, std::string_view accepted) {
+  // One use of a relaxation (Decision 39): one WARN line naming it, what
+  // was accepted from whom, and how to refuse it; false when it is refused
+  // or that line cannot be written.
+  bool admit_relaxation(const dannan::crypto::Relaxation& relaxation, std::string_view peer, std::string_view accepted) {
     try {
-      return _nsec3.admit(_program.logger("manannan"), peer, accepted);
+      return relaxation.admit(_program.logger("manannan"), peer, accepted);
     } catch (const std::exception&) {  // LCOV_EXCL_LINE
       return false;                    // LCOV_EXCL_LINE
     }
   }
+  bool admit_nsec3(std::string_view peer, std::string_view accepted) { return admit_relaxation(_nsec3, peer, accepted); }
 
   SigningKeys signing_keys() {
     SigningKeys keys;
@@ -877,9 +888,10 @@ class Serving {
   // coordinator when it holds the lease, and as a member. The key's holders
   // are the active nodes that have published a sealing key; each signed
   // zone's DNSKEY set is every published zone-signing key and the key's own,
-  // signed for thirty days and asked again at half that.
+  // signed for thirty days and asked again at half that. A node refusing
+  // "dnssec.sign" holds no zone-signing key and takes no part.
   void step_threshold() {
-    if (!_threshold) return;
+    if (!_threshold || !_zone_signing) return;
     const auto log = _program.logger("manannan");
     Threshold::Wanted wanted;
     const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
@@ -973,6 +985,11 @@ class Serving {
         for (const auto& zone : snapshot.nsec3_zones)
           if (std::find(_nsec3_zones.begin(), _nsec3_zones.end(), zone) == _nsec3_zones.end()) admit_nsec3({}, "zone " + zone + " signed with NSEC3");
       _nsec3_zones = snapshot.nsec3_zones;
+      // And every zone signed, with Ed25519 (Decision 39).
+      for (const auto& zone : snapshot.signed_zones)
+        if (std::find(_signed_zones.begin(), _signed_zones.end(), zone) == _signed_zones.end())
+          admit_relaxation(_sign, {}, "zone " + zone + " signed with Ed25519");
+      _signed_zones = snapshot.signed_zones;
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);
@@ -1155,6 +1172,8 @@ class Serving {
   // Every one of them is classical: the relaxation "dnssec.validate", each
   // above under it, as the recursor holds them; they outlive it.
   dannan::crypto::Relaxation _validate;
+  // Its signing, the relaxation "dnssec.sign".
+  dannan::crypto::Relaxation _sign;
   std::vector<std::unique_ptr<dannan::crypto::RelaxedVerifier>> _relaxed_verifiers;
   DnsServerSettings _dns_settings;
   std::optional<ResolverSettings> _resolver_settings;
@@ -1177,6 +1196,7 @@ class Serving {
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
   std::vector<std::string> _nsec3_zones;                  // as the last load signed them, on the zone thread
+  std::vector<std::string> _signed_zones;                 // likewise
   std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;

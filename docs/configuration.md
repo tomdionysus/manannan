@@ -205,6 +205,7 @@ offers a setting to refuse it.
 | Setting | Default | |
 | --- | --- | --- |
 | `dnssec.nsec3.refuse` | false | Whether to refuse NSEC3, whose hash is SHA-1 (RFC 5155 defines no other) |
+| `dnssec.sign.refuse` | false | Whether this node refuses to sign its zones with Ed25519, a classical signature: DNSSEC has no post-quantum algorithm |
 | `dnssec.validate.refuse` | false | Whether the resolver refuses classical DNSSEC signatures (RSA, ECDSA, EdDSA), the only kind DNSSEC has |
 
 With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
@@ -214,6 +215,13 @@ Refused, every signed zone is served with NSEC whatever its own setting
 asks, and the resolver accepts no NSEC3 proof: a denial from a zone that
 proves it only by NSEC3 is answered SERVFAIL, while NSEC proofs are checked
 as before.
+
+With signing allowed, a warning is logged when the node takes up its
+zone-signing key and for each zone it comes to sign. Refused, the node
+derives no zone-signing key, takes no part in the threshold key-signing
+key, and serves every zone unsigned, saying so among the zone repairs.
+Set it alike on every node: a zone signed by some nodes and not others
+fails validation where a parent publishes its DS.
 
 When the resolver validates (`resolver.validate`), each signature it
 verifies is a use of `dnssec.validate` and logs one warning. Refused, no
