@@ -52,7 +52,7 @@ const RRset* Zone::Node::get(std::uint16_t type) const {
   return nullptr;
 }
 
-Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(origin) {
+Zone::Zone(const Name& origin, const std::vector<Record>& records, const dannan::crypto::Hash* nsec3_sha1) : _origin(origin), _sha1(nsec3_sha1) {
   for (const Record& record : records) {
     if (record.klass != rr_class::in) refuse(record.name, "class is not IN");
     if (!record.name.is_subdomain_of(origin)) refuse(record.name, "outside the zone " + origin.to_text());
@@ -86,7 +86,9 @@ Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(ori
 
   // DNSSEC: whether the zone is signed, and its denial chain in order.
   _signed = apex.get(rr_type::dnskey) != nullptr;
-  if (const RRset* param = apex.get(rr_type::nsec3param); param != nullptr && !param->rdatas.empty() && param->rdatas.front().size() >= 5) {
+  const RRset* param = apex.get(rr_type::nsec3param);
+  if (param != nullptr && _sha1 == nullptr) refuse(origin, "NSEC3 needs SHA-1, which is refused here (dnssec.nsec3)");
+  if (param != nullptr && !param->rdatas.empty() && param->rdatas.front().size() >= 5) {
     const auto& rdata = param->rdatas.front();
     const std::size_t salt_length = rdata[4];
     if (rdata.size() == 5 + salt_length)
@@ -103,7 +105,7 @@ Zone::Zone(const Name& origin, const std::vector<Record>& records) : _origin(ori
   std::sort(_nsec_chain.begin(), _nsec_chain.end(), [](const RRset* a, const RRset* b) { return canonical_less(a->owner, b->owner); });
 }
 
-std::string Zone::nsec3_label(const Name& name) const { return base32hex(nsec3_hash(name, _nsec3->salt, _nsec3->iterations)); }
+std::string Zone::nsec3_label(const Name& name) const { return base32hex(nsec3_hash(name, _nsec3->salt, _nsec3->iterations, *_sha1)); }
 
 const RRset* Zone::nsec3_matching(const Name& name) const {
   if (!_nsec3) return nullptr;

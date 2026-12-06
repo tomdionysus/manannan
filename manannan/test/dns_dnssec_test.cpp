@@ -134,7 +134,7 @@ TEST_F(DnsDnssec, Nsec3HashesRfc5155AppendixA) {
       {"xx.example", "t644ebqk9bibcna874givr6joj62mlhv"},  {"2t7b4g4vsa5smi47k61mv5bv1a22bojr.example", "kohar7mbb8dc2ce8a9qvl8hon4k53uhi"},
       {"A.EXAMPLE", "35mthgpgcu1qg68fab165klnsnk3dpvl"},  // hashed lowered
   };
-  for (const auto& [name, hash] : hashes) EXPECT_EQ(base32hex(nsec3_hash(dns_name(name), salt, 12)), hash) << name;
+  for (const auto& [name, hash] : hashes) EXPECT_EQ(base32hex(nsec3_hash(dns_name(name), salt, 12, dnssec.sha1)), hash) << name;
 }
 
 TEST_F(DnsDnssec, Base32HexRfc4648Section10) {
@@ -299,7 +299,7 @@ Signed sign(const manannan::test::DnssecAdapters& dnssec, Denial denial, bool si
   std::vector<Record> records = unsigned_zone(dnskey);
   records.insert(records.end(), extra.begin(), extra.end());
   Signed out;
-  out.all = sign_zone(dns_name("example.com"), records, key, key_tag(dnskey), ZoneSigning{{1438207200, 1440021600}, denial, sign_dnskey});
+  out.all = sign_zone(dns_name("example.com"), records, key, key_tag(dnskey), ZoneSigning{{1438207200, 1440021600}, denial, sign_dnskey, &dnssec.sha1});
   for (const Record& r : out.all) {
     if (r.type == rr_type::rrsig) {
       out.rrsigs.push_back(r);
@@ -317,7 +317,7 @@ Signed sign(const manannan::test::DnssecAdapters& dnssec, Denial denial, bool si
     }
   }
   // And the result loads as a zone.
-  const Zone zone(dns_name("example.com"), out.all);
+  const Zone zone(dns_name("example.com"), out.all, &dnssec.sha1);
   return out;
 }
 
@@ -388,7 +388,7 @@ TEST_F(DnsDnssec, Nsec3ChainRfc5155Section7_1) {
   std::map<std::string, std::string> expected;
   for (const char* name : {"example.com", "*.wild.example.com", "wild.example.com", "alias.example.com", "deep.a.b.example.com", "a.b.example.com",
                            "b.example.com", "insecure.example.com", "ns1.example.com", "secure.example.com", "www.example.com"}) {
-    expected[base32hex(nsec3_hash(dns_name(name), {}, 0)) + ".example.com."] = name;
+    expected[base32hex(nsec3_hash(dns_name(name), {}, 0, dnssec.sha1)) + ".example.com."] = name;
   }
   std::vector<std::string> owners;
   for (const auto& [k, rrset] : s.rrsets) {
@@ -436,13 +436,25 @@ TEST_F(DnsDnssec, KeySigningKeyRrsigsAreKept) {
 
 TEST_F(DnsDnssec, SigningRefusesAZoneWithoutItsSoa) {
   const Ed25519Key key = Ed25519Key::generate(dnssec.ed25519_signer);
-  EXPECT_THROW((void)sign_zone(dns_name("example.com"), {record("www.example.com", rr_type::a, 60, a_rdata(1))}, key, 1, ZoneSigning{}), std::invalid_argument);
+  EXPECT_THROW((void)sign_zone(dns_name("example.com"), {record("www.example.com", rr_type::a, 60, a_rdata(1))}, key, 1,
+                               ZoneSigning{{}, Denial::nsec3, false, &dnssec.sha1}),
+               std::invalid_argument);
   const std::string long_label(63, 'a');
   const Name long_origin = dns_name(long_label + "." + long_label + "." + long_label + "." + std::string(30, 'a'));
   EXPECT_THROW((void)sign_zone(long_origin,
                                {Record{long_origin, rr_type::soa, rr_class::in, 60, soa_rdata("ns.example", "admin.example", 60)},
                                 Record{long_origin, rr_type::ns, rr_class::in, 60, name_rdata("ns.example")}},
-                               key, 1, ZoneSigning{}),
+                               key, 1, ZoneSigning{{}, Denial::nsec3, false, &dnssec.sha1}),
                std::invalid_argument);
+}
+
+// Decision 40: NSEC3 without SHA-1, where the root refuses it, is refused
+// rather than signed with something else; NSEC needs none.
+TEST_F(DnsDnssec, SigningRefusesNsec3WithoutSha1) {
+  const Ed25519Key key = Ed25519Key::from_seed(dnssec.ed25519_signer, base64(rfc8080_keys[0].seed));
+  const std::vector<std::uint8_t> dnskey = dnskey_rdata(257, algorithm_ed25519, key.public_key());
+  EXPECT_THROW((void)sign_zone(dns_name("example.com"), unsigned_zone(dnskey), key, key_tag(dnskey), ZoneSigning{{1, 2}, Denial::nsec3, true}),
+               std::invalid_argument);
+  EXPECT_NO_THROW((void)sign_zone(dns_name("example.com"), unsigned_zone(dnskey), key, key_tag(dnskey), ZoneSigning{{1, 2}, Denial::nsec, true}));
 }
 }  // namespace

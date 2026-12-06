@@ -284,7 +284,7 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
       set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
       {"dnskey/" + std::string(32, 'b'), hex_of(manannan::daemon::zone_signing_dnskey(other)), stamp_at(3), std::string(32, 'b')},
   };
-  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, {1, 0xffffffffu}};
+  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
 
@@ -299,15 +299,28 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
   m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
+  EXPECT_EQ(snapshot.nsec3_zones, std::vector<std::string>{"example.com."});  // for the root's WARN (Decision 40)
+
+  // NSEC3 refused, its SHA-1 not given: NSEC, whatever the settings ask.
+  manannan::daemon::SigningKeys refusing = keys;
+  refusing.nsec3_sha1 = nullptr;
+  const Snapshot nsec_only = build_snapshot(registers, {}, refusing);
+  EXPECT_TRUE(nsec_only.repairs.empty()) << nsec_only.repairs.front();
+  EXPECT_TRUE(nsec_only.nsec3_zones.empty());
+  m = ask_signed(nsec_only, "nothing.example.com.", rr_type::a);
+  EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
+  EXPECT_FALSE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec3; }));
 
   // NSEC by choice.
   settings.nsec = true;
   registers[0] = zone_register("example.com.", settings, stamp_at(1));
-  m = ask_signed(build_snapshot(registers, {}, keys), "nothing.example.com.", rr_type::a);
+  snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.nsec3_zones.empty());
+  m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
 
   // Without a key-signing key on this node, served unsigned, and said.
-  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, &dnssec.sha256, {1, 0xffffffffu}});
+  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}});
   EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
   EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
   snapshot = build_snapshot(registers, {}, {});
@@ -331,7 +344,7 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
   const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
   const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, {1, 0xffffffffu}};
+  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
   keys.signed_sets["example.com."] = {dnskeys, rrsig};
 
   Snapshot snapshot = build_snapshot(registers, {}, keys);

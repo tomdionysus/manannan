@@ -51,7 +51,7 @@ const Catalog& catalog() {
     };
     for (std::uint8_t i = 0; i < 100; ++i) records.push_back(record("big.f.test", rr_type::a, {192, 0, 2, i}));
     Catalog built;
-    built.add(std::make_shared<const Zone>(name("f.test"), records));
+    built.add(std::make_shared<const Zone>(name("f.test"), records, nullptr));
     return built;
   }();
   return catalog;

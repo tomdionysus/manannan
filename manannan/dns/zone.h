@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/dns/message.h"
 #include "manannan/dns/name.h"
 
@@ -45,9 +46,14 @@ class Zone {
   // CNAME shares its owner with other data or sits at the apex (RFC 1034
   // 3.6.2, RFC 2181 10.1); every record's RDATA is well formed for the types
   // that hold names; no DNSKEY, CDNSKEY, RRSIG, DS or CDS names an RSA
-  // algorithm. The RRset's TTL is the lowest of its records' (RFC 2181
-  // 5.2), and a repeated record is kept once (RFC 2181 5).
-  Zone(const Name& origin, const std::vector<Record>& records);
+  // algorithm; an NSEC3PARAM at the apex comes with `nsec3_sha1`. The
+  // RRset's TTL is the lowest of its records' (RFC 2181 5.2), and a
+  // repeated record is kept once (RFC 2181 5).
+  //
+  // `nsec3_sha1`: SHA-1, to hash names for NSEC3 proofs (RFC 5155), held
+  // and outliving the zone; nullptr where the root refuses it
+  // ("dnssec.nsec3", Decision 40).
+  Zone(const Name& origin, const std::vector<Record>& records, const dannan::crypto::Hash* nsec3_sha1);
   Zone(const Zone&) = delete;
   Zone& operator=(const Zone&) = delete;
 
@@ -84,6 +90,7 @@ class Zone {
   std::unordered_map<std::string, Node> _nodes;  // by lowered wire name
   const RRset* _soa = nullptr;
   bool _signed = false;
+  const dannan::crypto::Hash* _sha1;
   std::optional<Nsec3Params> _nsec3;
   std::vector<std::pair<std::string, const RRset*>> _nsec3_chain;  // by owner label, in hash order
   std::vector<const RRset*> _nsec_chain;                           // in canonical order

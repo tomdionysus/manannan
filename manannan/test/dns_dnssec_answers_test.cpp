@@ -70,9 +70,9 @@ SignedZone signed_zone(Denial denial, const manannan::test::DnssecAdapters& dnss
       record("insecure.example.com", rr_type::ns, 3600, name_rdata("ns.insecure.example.com")),
       record("ns.insecure.example.com", rr_type::a, 3600, a_rdata(41)),
   };
-  const auto signed_records = sign_zone(dns_name("example.com"), records, key, key_tag(out.dnskey), ZoneSigning{{1, 0xffffffffu}, denial, true});
+  const auto signed_records = sign_zone(dns_name("example.com"), records, key, key_tag(out.dnskey), ZoneSigning{{1, 0xffffffffu}, denial, true, &dnssec.sha1});
   out.catalog = std::make_shared<Catalog>();
-  out.catalog->add(std::make_shared<const Zone>(dns_name("example.com"), signed_records));
+  out.catalog->add(std::make_shared<const Zone>(dns_name("example.com"), signed_records, &dnssec.sha1));
   return out;
 }
 
@@ -123,16 +123,16 @@ std::pair<std::string, std::string> nsec3_span(const Record& r) {
   return {owner.substr(0, owner.find('.')), base32hex(next)};
 }
 
-std::string hashed(const std::string& name) { return base32hex(nsec3_hash(dns_name(name), {}, 0)); }
+std::string hashed(const std::string& name, const dannan::crypto::Hash& sha1) { return base32hex(nsec3_hash(dns_name(name), {}, 0, sha1)); }
 
-bool nsec3_matches(const std::vector<Record>& authority, const std::string& name) {
+bool nsec3_matches(const std::vector<Record>& authority, const std::string& name, const dannan::crypto::Hash& sha1) {
   for (const auto* r : of_type(authority, rr_type::nsec3))
-    if (nsec3_span(*r).first == hashed(name)) return true;
+    if (nsec3_span(*r).first == hashed(name, sha1)) return true;
   return false;
 }
 
-bool nsec3_covers(const std::vector<Record>& authority, const std::string& name) {
-  const std::string hash = hashed(name);
+bool nsec3_covers(const std::vector<Record>& authority, const std::string& name, const dannan::crypto::Hash& sha1) {
+  const std::string hash = hashed(name, sha1);
   for (const auto* r : of_type(authority, rr_type::nsec3)) {
     const auto [owner, next] = nsec3_span(*r);
     if (owner < next ? (owner < hash && hash < next) : (hash > owner || hash < next)) return true;
@@ -168,7 +168,7 @@ TEST_F(DnsDnssecAnswers, ProvesNoDataRfc5155Section7_2_3) {
   const Message m = ask(*zone.catalog, "www.example.com", rr_type::txt);
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   EXPECT_TRUE(m.answers.empty());
-  EXPECT_TRUE(nsec3_matches(m.authorities, "www.example.com"));
+  EXPECT_TRUE(nsec3_matches(m.authorities, "www.example.com", dnssec.sha1));
   expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
 }
 
@@ -177,9 +177,9 @@ TEST_F(DnsDnssecAnswers, ProvesANameDoesNotExistRfc5155Section7_2_2) {
   // The closest encloser of x.y.www is www: it matches, y.www (the next closer) and *.www are covered.
   const Message m = ask(*zone.catalog, "x.y.www.example.com", rr_type::a);
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
-  EXPECT_TRUE(nsec3_matches(m.authorities, "www.example.com"));
-  EXPECT_TRUE(nsec3_covers(m.authorities, "y.www.example.com"));
-  EXPECT_TRUE(nsec3_covers(m.authorities, "*.www.example.com"));
+  EXPECT_TRUE(nsec3_matches(m.authorities, "www.example.com", dnssec.sha1));
+  EXPECT_TRUE(nsec3_covers(m.authorities, "y.www.example.com", dnssec.sha1));
+  EXPECT_TRUE(nsec3_covers(m.authorities, "*.www.example.com", dnssec.sha1));
   EXPECT_EQ(of_type(m.authorities, rr_type::soa).size(), 1u);
   expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
 }
@@ -192,14 +192,14 @@ TEST_F(DnsDnssecAnswers, ProvesAWildcardAnswerRfc5155Section7_2_6) {
   const auto sigs = of_type(m.answers, rr_type::rrsig);
   ASSERT_EQ(sigs.size(), 1u);
   EXPECT_EQ(parse_rrsig(sigs.front()->rdata)->labels, 3);
-  EXPECT_TRUE(nsec3_covers(m.authorities, "host.wild.example.com"));
+  EXPECT_TRUE(nsec3_covers(m.authorities, "host.wild.example.com", dnssec.sha1));
   expect_signed(m.authorities, zone.dnskey, dnssec.ed25519);
   // A wildcard without the type: the closest encloser, the next closer, and the wildcard's own NSEC3 (7.2.5).
   const Message nodata = ask(*zone.catalog, "host.wild.example.com", rr_type::txt);
   EXPECT_EQ(nodata.header.rcode, rcode::noerror);
-  EXPECT_TRUE(nsec3_matches(nodata.authorities, "wild.example.com"));
-  EXPECT_TRUE(nsec3_covers(nodata.authorities, "host.wild.example.com"));
-  EXPECT_TRUE(nsec3_matches(nodata.authorities, "*.wild.example.com"));
+  EXPECT_TRUE(nsec3_matches(nodata.authorities, "wild.example.com", dnssec.sha1));
+  EXPECT_TRUE(nsec3_covers(nodata.authorities, "host.wild.example.com", dnssec.sha1));
+  EXPECT_TRUE(nsec3_matches(nodata.authorities, "*.wild.example.com", dnssec.sha1));
 }
 
 TEST_F(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
@@ -214,7 +214,7 @@ TEST_F(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
   // An unsigned delegation: the NSEC3 of the cut, without DS in its bitmap (7.2.7).
   m = ask(*zone.catalog, "host.insecure.example.com", rr_type::a);
   EXPECT_TRUE(of_type(m.authorities, rr_type::ds).empty());
-  EXPECT_TRUE(nsec3_matches(m.authorities, "insecure.example.com"));
+  EXPECT_TRUE(nsec3_matches(m.authorities, "insecure.example.com", dnssec.sha1));
   // The DS itself is the parent's to answer, authoritatively (RFC 4035 3.1.4.1).
   m = ask(*zone.catalog, "secure.example.com", rr_type::ds);
   EXPECT_TRUE(m.header.aa);
@@ -223,7 +223,7 @@ TEST_F(DnsDnssecAnswers, RefersWithTheDsOrItsAbsenceRfc4035Section3_1_4) {
   m = ask(*zone.catalog, "insecure.example.com", rr_type::ds);
   EXPECT_TRUE(m.header.aa);
   EXPECT_TRUE(m.answers.empty());
-  EXPECT_TRUE(nsec3_matches(m.authorities, "insecure.example.com"));
+  EXPECT_TRUE(nsec3_matches(m.authorities, "insecure.example.com", dnssec.sha1));
 }
 
 TEST_F(DnsDnssecAnswers, ProvesDenialByNsecRfc4035Section3_1_3) {
@@ -258,7 +258,8 @@ TEST_F(DnsDnssecAnswers, LeavesAnUnsignedZoneAsItWas) {
   Catalog catalog;
   catalog.add(std::make_shared<const Zone>(dns_name("example.org"),
                                            std::vector<Record>{record("example.org", rr_type::soa, 600, soa_rdata("ns.example.org", "admin.example.org", 60)),
-                                                               record("example.org", rr_type::ns, 600, name_rdata("ns.example.org"))}));
+                                                               record("example.org", rr_type::ns, 600, name_rdata("ns.example.org"))},
+                                           nullptr));
   const Message m = ask(catalog, "nothing.example.org", rr_type::a);
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
   EXPECT_EQ(m.authorities.size(), 1u);

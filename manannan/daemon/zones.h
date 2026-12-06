@@ -73,6 +73,10 @@ struct SigningKeys {
   std::shared_ptr<const dns::Ed25519Key> key_signing;  // a whole key held here, or none
   // SHA-256, for the CDS records' digests (RFC 4509); set with zone_signing.
   const dannan::crypto::Hash* sha256 = nullptr;
+  // SHA-1, for NSEC3 (RFC 5155): the relaxation "dnssec.nsec3" (Decision
+  // 40). nullptr where it is refused: zones are signed with NSEC whatever
+  // their settings ask, and none is served with NSEC3.
+  const dannan::crypto::Hash* nsec3_sha1 = nullptr;
   dns::SignatureWindow window;
   // The DNSKEY sets the threshold key has signed, by zone origin: each set
   // and its RRSIG RDATA, served as they are.
@@ -163,6 +167,8 @@ struct Snapshot {
   std::shared_ptr<const dns::Catalog> internal;  // with them
   std::vector<std::string> origins;              // the zones served, in order
   std::vector<std::string> repairs;
+  // The zones signed with NSEC3, so with SHA-1: each a use of "dnssec.nsec3".
+  std::vector<std::string> nsec3_zones{};
   // Each zone that asks for DNSSEC, and every published zone-signing key:
   // the DNSKEY set the key-signing key is to sign.
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;

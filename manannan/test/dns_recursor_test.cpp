@@ -47,7 +47,7 @@ std::shared_ptr<const Zone> make_zone(const std::string& origin, std::vector<Rec
   // The root's own names: "ns." + "." is no name.
   const std::string under = origin == "." ? "root." : origin;
   records.push_back(record(origin, rr_type::soa, 3600, soa_rdata("ns." + under, "h." + under, 300)));
-  return std::make_shared<const Zone>(dns_name(origin), records);
+  return std::make_shared<const Zone>(dns_name(origin), records, nullptr);
 }
 
 // Addresses as map keys, as text: GCC 14 warns falsely on byte vectors compared.

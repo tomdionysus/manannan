@@ -27,7 +27,7 @@ using dannan::crypto::openssl::EvpVerifier;
 // The root's adapters, made once for every input.
 const EvpVerifier rsa_sha256{algorithm::rs256}, rsa_sha512{algorithm::rs512}, ecdsa_p256{algorithm::es256}, ecdsa_p384{algorithm::es384},
     ed25519{algorithm::ed25519}, ed448{algorithm::ed448};
-const EvpHash sha256{algorithm::sha256}, sha384{algorithm::sha384};
+const EvpHash sha256{algorithm::sha256}, sha384{algorithm::sha384}, sha1{algorithm::sha1};
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -43,7 +43,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         response[1] = query[1];
         return response;
       },
-      ValidatorPorts{rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384},
+      ValidatorPorts{rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, &sha1},
       RecursorLimits{.queries = 16, .time = std::chrono::milliseconds(1000)});
   Writer writer;
   writer.header().id = 1;

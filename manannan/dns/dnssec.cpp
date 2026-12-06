@@ -6,8 +6,6 @@
 //
 #include "manannan/dns/dnssec.h"
 
-#include <openssl/evp.h>
-
 #include <algorithm>
 #include <map>
 #include <set>
@@ -47,15 +45,6 @@ void lower_name_at(std::vector<std::uint8_t>& data, std::size_t pos) {
     for (std::size_t i = pos + 1; i < end && i < data.size(); ++i) data[i] = lower(data[i]);
     pos = end;
   }
-}
-
-// SHA-1, for NSEC3 alone, until Dannan's Hash offers it.
-std::array<std::uint8_t, 20> sha1(std::span<const std::uint8_t> data) {
-  std::array<std::uint8_t, 20> out{};
-  unsigned int length = 0;
-  if (EVP_Digest(data.data(), data.size(), out.data(), &length, EVP_sha1(), nullptr) != 1 || length != out.size())
-    throw std::runtime_error("digest failed");  // LCOV_EXCL_LINE
-  return out;
 }
 
 // The labels of a name, left to right, as (offset, length) in its wire form.
@@ -265,15 +254,16 @@ std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types) {
   return out;
 }  // LCOV_EXCL_LINE
 
-std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations) {
-  std::vector<std::uint8_t> data = name.lowered().wire();
-  data.insert(data.end(), salt.begin(), salt.end());
-  std::array<std::uint8_t, 20> hash = sha1(data);
-  for (std::uint16_t i = 0; i < iterations; ++i) {
-    data.assign(hash.begin(), hash.end());
+std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations, const dannan::crypto::Hash& sha1) {
+  std::array<std::uint8_t, 20> hash{};
+  const auto once = [&](std::vector<std::uint8_t> data) {
     data.insert(data.end(), salt.begin(), salt.end());
-    hash = sha1(data);
-  }
+    const auto digest = sha1.digest(data);
+    if (digest.size() != hash.size()) throw std::invalid_argument("NSEC3's hash is SHA-1, of 20 octets");
+    std::copy(digest.begin(), digest.end(), hash.begin());
+  };
+  once(name.lowered().wire());
+  for (std::uint16_t i = 0; i < iterations; ++i) once({hash.begin(), hash.end()});
   return hash;
 }
 
@@ -332,6 +322,7 @@ std::vector<Record> sign_zone(const Name& origin, const std::vector<Record>& rec
   const std::vector<std::uint8_t>& soa_rdata = soa.rdatas.front();
   const std::uint32_t negative_ttl = std::min(soa.ttl, get32(soa_rdata, soa_rdata.size() - 4));
   if (signing.denial == Denial::nsec3) {
+    if (signing.nsec3_sha1 == nullptr) throw std::invalid_argument(origin.to_text() + ": NSEC3 needs SHA-1, which is refused here (dnssec.nsec3)");
     apex->second.rrsets.try_emplace(rr_type::nsec3param, RRset{origin, rr_type::nsec3param, rr_class::in, soa.ttl, {{nsec3_sha1, 0, 0, 0, 0}}});
   }
 
@@ -411,7 +402,7 @@ std::vector<Record> sign_zone(const Name& origin, const std::vector<Record>& rec
     for (std::optional<Name> at = name; at && at->is_subdomain_of(origin); at = at->parent()) names.try_emplace(owner_key(*at), *at);
   }
   std::vector<std::pair<std::array<std::uint8_t, 20>, Name>> hashed;
-  for (const auto& [k, name] : names) hashed.emplace_back(nsec3_hash(name, {}, 0), name);
+  for (const auto& [k, name] : names) hashed.emplace_back(nsec3_hash(name, {}, 0, *signing.nsec3_sha1), name);
   std::sort(hashed.begin(), hashed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (std::size_t i = 0; i < hashed.size(); ++i) {
     const auto& [hash, name] = hashed[i];

@@ -102,6 +102,19 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
   add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
   add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
+  // Each relaxation of external security for compatibility (Decision 39) can be refused.
+  add(reader, "relaxations.dnssec.nsec3.refuse", Kind::toggle,
+      "refuse NSEC3's SHA-1: sign zones with NSEC and accept only NSEC denials (default false; Decision 40)");
+}
+
+// The relaxations refused (Decision 39). Until Dannan's crypto::Relaxation
+// lands, each is a flag here under its name.
+struct RelaxationSettings {
+  bool dnssec_nsec3_refused = false;
+};
+
+RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
+  return {settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -377,8 +390,12 @@ Config plugin_config(const dannan::config::Settings& settings) {
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin)
-      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {}
+  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin,
+          RelaxationSettings relaxations)
+      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {
+    // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
+    if (!relaxations.dnssec_nsec3_refused) _sha1.emplace(dannan::crypto::algorithm::sha1);
+  }
 
   void start() {
     const auto log = _program.logger("manannan");
@@ -405,9 +422,11 @@ class Serving {
         });
       } else {
         // Full recursion from the roots, on four threads of its own, at most 256 waiting.
-        _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
-                                                    dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384},
-                                                    dns::RecursorLimits{.validate = _resolver_settings->validate});
+        _recursor = std::make_unique<dns::Recursor>(
+            dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
+            dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384, nsec3_sha1(),
+                                [this](const dns::Name& zone) { warn_nsec3("an NSEC3 denial from " + zone.to_text() + " checked"); }},
+            dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
         _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -809,8 +828,19 @@ class Serving {
   // What this node signs with now: its zone-signing key (fourteen-day
   // signatures, renewed by each rebuild), and the DNSKEY sets the threshold
   // key-signing key has signed (spec 6). No node holds that key.
+  const dannan::crypto::Hash* nsec3_sha1() const { return _sha1 ? &*_sha1 : nullptr; }
+
+  // One use of the relaxation "dnssec.nsec3" (Decision 39): one WARN line
+  // naming it, what was accepted and how to refuse it.
+  void warn_nsec3(const std::string& use) {
+    _program.logger("manannan")
+        .warn("relaxed security (dnssec.nsec3): " + use +
+              ", whose hash is SHA-1 (RFC 5155 defines no other); set relaxations.dnssec.nsec3.refuse to use NSEC alone");
+  }
+
   SigningKeys signing_keys() {
     SigningKeys keys;
+    keys.nsec3_sha1 = nsec3_sha1();  // for serving too
     if (!_zone_signing) return keys;
     keys.zone_signing = _zone_signing;
     keys.sha256 = &_sha256;
@@ -916,6 +946,11 @@ class Serving {
       } catch (const std::exception& error) {                                             // LCOV_EXCL_LINE
         log.warn(std::string("cannot acknowledge the change batches: ") + error.what());  // LCOV_EXCL_LINE
       }
+      // The zones signed with NSEC3, each time they change: a use of SHA-1 apiece (Decision 40).
+      if (snapshot.nsec3_zones != _nsec3_zones)
+        for (const auto& zone : snapshot.nsec3_zones)
+          if (std::find(_nsec3_zones.begin(), _nsec3_zones.end(), zone) == _nsec3_zones.end()) warn_nsec3("zone " + zone + " signed with NSEC3");
+      _nsec3_zones = snapshot.nsec3_zones;
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
         for (const auto& repair : snapshot.repairs) log.warn("zone repair: " + repair);
@@ -1072,6 +1107,9 @@ class Serving {
   // before everything that holds them.
   dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
+  // SHA-1, for NSEC3 alone (RFC 5155): the relaxation "dnssec.nsec3"
+  // (Decision 40); none when it is refused.
+  std::optional<dannan::crypto::openssl::EvpHash> _sha1;
   // DNSSEC signing: this node's zone-signing keys, derived from custody's
   // seal root (Ed25519, RFC 8080), and SHA-256 above for the CDS digests.
   dannan::crypto::openssl::SystemEntropy _entropy;
@@ -1106,6 +1144,7 @@ class Serving {
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
+  std::vector<std::string> _nsec3_zones;                  // as the last load signed them, on the zone thread
   std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
@@ -1150,7 +1189,9 @@ int run_node(int argc, char** argv) {
   DnsServerSettings dns;
   std::optional<ResolverSettings> resolver;
   AdminSettings admin;
+  RelaxationSettings relaxations;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
+    relaxations = relaxation_settings(settings);
     dns = dns_settings(settings);
     resolver = resolver_settings(settings, dns);
     admin = admin_settings(settings);
@@ -1174,7 +1215,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin);
+    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin, relaxations);
     program.on_reload([&] {
       if (serving) serving->reload();
     });
