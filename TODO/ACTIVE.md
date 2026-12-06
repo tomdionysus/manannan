@@ -35,7 +35,11 @@ State at 2026-12-06.
   Dannan's branch (Decision 37); the plugins become C++20 classes in the
   same step (Decision 38). Work on feature/pq-crypto. Blocked on Dannan
   committing the port headers (asked), and on whether ports.h has an HTTP
-  client port; if not, Manannan makes one with a curl adapter. IoC item H (the plugin descriptor) waits
+  client port; if not, Manannan makes one with a curl adapter. The
+  coordinator agreed to dropping manannan-dev in 0.6.0. Coming: Dagda's
+  storage layout v20 (hashes move to SHA-384, with a migration; the
+  owner's ruling). Dagda will send its plan, and Manannan's stores
+  migrate with it. IoC item H (the plugin descriptor) waits
   on the owner; leave it.
 - Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
