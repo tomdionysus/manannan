@@ -46,9 +46,10 @@ struct ValidatorPorts {
   // "dnssec.nsec3" (Decision 40). nullptr when it is refused: NSEC alone is
   // accepted, and an NSEC3 proof is bogus.
   const dannan::crypto::Hash* nsec3_sha1;
-  // Called for each NSEC3 proof checked with it, naming the zone: the
-  // relaxation's WARN line. Empty: nothing is told.
-  std::function<void(const Name& zone)> nsec3_used{};
+  // Asked before each NSEC3 proof is checked with it, naming the zone: the
+  // relaxation's admit (its WARN line). False, the proof is bogus. Empty:
+  // admitted, and nothing is told.
+  std::function<bool(const Name& zone)> nsec3_admit{};
 };
 
 // The algorithms validated: RSA/SHA-256 (8), RSA/SHA-512 (10), ECDSA P-256

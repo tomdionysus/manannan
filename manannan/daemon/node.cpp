@@ -14,6 +14,7 @@
 #include <dannan/contract/time_source.h>
 #include <dannan/crypto/algorithm.h>
 #include <dannan/crypto/openssl/adapters.h>
+#include <dannan/crypto/relaxation.h>
 #include <dannan/dns/resolver.h>
 #include <dannan/http/server.h>
 #include <dannan/identity/cluster_key.h>
@@ -107,14 +108,15 @@ void add_settings(dannan::config::Reader& reader) {
       "refuse NSEC3's SHA-1: sign zones with NSEC and accept only NSEC denials (default false; Decision 40)");
 }
 
-// The relaxations refused (Decision 39). Until Dannan's crypto::Relaxation
-// lands, each is a flag here under its name.
+// The relaxations of external security (Decision 39), each accepted unless
+// its refuse setting says otherwise.
 struct RelaxationSettings {
-  bool dnssec_nsec3_refused = false;
+  dannan::crypto::Relaxation dnssec_nsec3;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
-  return {settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)};
+  return {{"dnssec.nsec3", "SHA-1, the only hash RFC 5155 defines; set relaxations.dnssec.nsec3.refuse to use NSEC alone",
+           settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -395,8 +397,9 @@ class Serving {
   Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin,
           RelaxationSettings relaxations)
       : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {
+    _nsec3 = std::move(relaxations.dnssec_nsec3);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
-    if (!relaxations.dnssec_nsec3_refused) _sha1.emplace(dannan::crypto::algorithm::sha1);
+    if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
 
   void start() {
@@ -427,7 +430,7 @@ class Serving {
         _recursor = std::make_unique<dns::Recursor>(
             dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
             dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384, nsec3_sha1(),
-                                [this](const dns::Name& zone) { warn_nsec3("an NSEC3 denial from " + zone.to_text() + " checked"); }},
+                                [this](const dns::Name& zone) { return admit_nsec3(zone.to_text(), "an NSEC3 denial"); }},
             _entropy, _time, _wall, dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
@@ -837,11 +840,14 @@ class Serving {
   const dannan::crypto::Hash* nsec3_sha1() const { return _sha1 ? &*_sha1 : nullptr; }
 
   // One use of the relaxation "dnssec.nsec3" (Decision 39): one WARN line
-  // naming it, what was accepted and how to refuse it.
-  void warn_nsec3(const std::string& use) {
-    _program.logger("manannan")
-        .warn("relaxed security (dnssec.nsec3): " + use +
-              ", whose hash is SHA-1 (RFC 5155 defines no other); set relaxations.dnssec.nsec3.refuse to use NSEC alone");
+  // naming it, what was accepted from whom, and how to refuse it; false
+  // when that line cannot be written.
+  bool admit_nsec3(std::string_view peer, std::string_view accepted) {
+    try {
+      return _nsec3.admit(_program.logger("manannan"), peer, accepted);
+    } catch (const std::exception&) {  // LCOV_EXCL_LINE
+      return false;                    // LCOV_EXCL_LINE
+    }
   }
 
   SigningKeys signing_keys() {
@@ -954,7 +960,7 @@ class Serving {
       // The zones signed with NSEC3, each time they change: a use of SHA-1 apiece (Decision 40).
       if (snapshot.nsec3_zones != _nsec3_zones)
         for (const auto& zone : snapshot.nsec3_zones)
-          if (std::find(_nsec3_zones.begin(), _nsec3_zones.end(), zone) == _nsec3_zones.end()) warn_nsec3("zone " + zone + " signed with NSEC3");
+          if (std::find(_nsec3_zones.begin(), _nsec3_zones.end(), zone) == _nsec3_zones.end()) admit_nsec3({}, "zone " + zone + " signed with NSEC3");
       _nsec3_zones = snapshot.nsec3_zones;
       // What the repair dropped, each time it changes.
       if (snapshot.repairs != _zone_repairs)
@@ -1119,6 +1125,8 @@ class Serving {
   dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
   // SHA-1, for NSEC3 alone (RFC 5155): the relaxation "dnssec.nsec3"
   // (Decision 40); none when it is refused.
+  // Its relaxation, "dnssec.nsec3": admitted (WARN) at each use, or refused.
+  dannan::crypto::Relaxation _nsec3;
   std::optional<dannan::crypto::openssl::EvpHash> _sha1;
   // DNSSEC signing: this node's zone-signing keys, derived from custody's
   // seal root (Ed25519, RFC 8080), and SHA-256 above for the CDS digests.

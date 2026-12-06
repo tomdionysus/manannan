@@ -244,13 +244,17 @@ TEST(DnsValidation, ProvesDenialsByNsec3Rfc5155Section8) {
   EXPECT_TRUE(m.header.ad);
 }
 
-// Decision 40: each NSEC3 proof checked is told to the root, which logs it;
-// with SHA-1 refused, an NSEC3 proof proves nothing and NSEC's still do.
-TEST(DnsValidation, TellsEachNsec3ProofAndTakesNoneWithSha1Refused) {
+// Decision 40: each NSEC3 proof is admitted by the root first, which logs
+// it; one it does not admit, or any with SHA-1 refused, proves nothing, and
+// NSEC's still do.
+TEST(DnsValidation, AdmitsEachNsec3ProofAndTakesNoneWithSha1Refused) {
   Signed s;
   std::vector<std::string> told;
-  Recursor telling({root_server}, s.exchange(), s.adapters.ports([&](const Name& zone) { told.push_back(zone.to_text()); }), s.entropy, s.clocks.time,
-                   s.clocks.wall, RecursorLimits{.validate = true});
+  Recursor telling({root_server}, s.exchange(), s.adapters.ports([&](const Name& zone) {
+    told.push_back(zone.to_text());
+    return true;
+  }),
+                   s.entropy, s.clocks.time, s.clocks.wall, RecursorLimits{.validate = true});
   telling.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
   const Message m = ask(telling, "nothing.example.test");
   EXPECT_EQ(m.header.rcode, rcode::nxdomain);
@@ -260,6 +264,13 @@ TEST(DnsValidation, TellsEachNsec3ProofAndTakesNoneWithSha1Refused) {
   told.clear();
   EXPECT_TRUE(ask(telling, "nothing.test").header.ad);  // NSEC: nothing told
   EXPECT_TRUE(told.empty());
+
+  // Not admitted (its WARN line could not be written): bogus, as refused.
+  Recursor unlogged({root_server}, s.exchange(), s.adapters.ports([](const Name&) { return false; }), s.entropy, s.clocks.time, s.clocks.wall,
+                    RecursorLimits{.validate = true});
+  unlogged.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
+  EXPECT_EQ(ask(unlogged, "nothing.example.test").header.rcode, rcode::servfail);
+  EXPECT_TRUE(ask(unlogged, "nothing.test").header.ad);
 
   Recursor refusing({root_server}, s.exchange(), s.adapters.ports_without_nsec3(), s.entropy, s.clocks.time, s.clocks.wall, RecursorLimits{.validate = true});
   refusing.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
