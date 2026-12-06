@@ -66,7 +66,9 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      f4d7b31): migrated in place (the owner's ruling), cut at Dannan
      0.15.0's restart-together. Manannan keeps no Dagda id in its data
      (its five register spaces open by name), so its part is a rebuild
-     against contract 8. It does keep Dannan node ids (dnskey/<node>,
+     against contract 9 (v20 moved from 8 to 9, Dagda 2026-12-06: 8 is
+     CONTROL's owed copies and copy count in Dagda 0.8.0, additions that
+     change nothing here). It does keep Dannan node ids (dnskey/<node>,
      the bound records' node, FROST holder lists). Dannan answered
      (2026-12-06): identity::to_string(node) does not change at 0.15.0
      (a NodeId is 16 random bytes, kept; nodes are re-keyed in place), so
