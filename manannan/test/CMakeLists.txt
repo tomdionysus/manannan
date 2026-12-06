@@ -43,6 +43,7 @@ add_executable(manannan_tests
   dns_zone_test.cpp
   frost_ed25519_test.cpp
   frost_test.cpp
+  ioc_check_test.cpp
   loggers_logger_test.cpp
   plugins_check_ip_test.cpp
   plugins_cloudflare_trace_test.cpp
@@ -57,6 +58,8 @@ target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"
   MANANNAN_TEST_OPENAPI="${PROJECT_SOURCE_DIR}/manannan/admin/openapi.json"
+  # The tree the IoC check reads (ioc_check_test.cpp).
+  MANANNAN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
   # Where Dagda's in-process cluster keeps its nodes' state.
   DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")
 add_dependencies(manannan_tests manannan)

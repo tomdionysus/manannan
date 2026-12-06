@@ -150,6 +150,25 @@ see [packaging.md](packaging.md).
 `.clang-format` is authoritative: run `clang-format -i` on the files you
 change. CI fails any source that clang-format would change.
 
+The code is written in inversion-of-control style. Every class takes what it
+depends on through its constructor, as a port (an abstract interface or a
+function). The composition root, `manannan/daemon/node.cpp`, constructs and
+wires the concrete objects by hand. The `IocCheck` tests
+(`manannan/test/ioc_check_test.cpp`) enforce this. They read every source
+under `manannan/` and `plugins/`, except the tests and fuzz targets, and fail
+on any of the following outside the root and the adapters it lists:
+
+- a clock, the environment or the host name
+- a thread or a child process
+- a file write, a POSIX file or socket call, or the terminal
+- the process's memory
+- randomness
+- an OpenSSL or libsodium header
+- a concrete adapter, named directly
+
+A new adapter goes on that list with a one-line reason; anything else takes
+the port.
+
 The project also builds on macOS (`brew install cmake pkgconf yaml-cpp
 googletest openssl boost libsodium`) for development; there is no service integration there.
 [PLUGINS.md](PLUGINS.md) describes the plugin contract.
