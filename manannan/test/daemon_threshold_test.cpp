@@ -26,6 +26,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/dns/dnssec.h"
+#include "manannan/test/fixtures/crypto.h"
 
 namespace {
 using manannan::daemon::BoxKeys;
@@ -75,10 +76,11 @@ bool run(std::vector<Member>& members, Threshold::Wanted wanted, std::uint64_t e
 }
 
 // Whether `signed_set`'s RRSIG is a valid signature of its DNSKEY set by `ksk`.
-bool verifies(const manannan::daemon::SignedKeySet& signed_set, const std::string& zone, const std::vector<std::uint8_t>& ksk) {
+bool verifies(const manannan::daemon::SignedKeySet& signed_set, const std::string& zone, const std::vector<std::uint8_t>& ksk,
+              const dannan::crypto::Verifier& ed25519) {
   const manannan::dns::RRset rrset{*manannan::dns::Name::from_text(zone), manannan::dns::rr_type::dnskey, manannan::dns::rr_class::in, 3600,
                                    signed_set.dnskeys};
-  return manannan::dns::verify_rrsig(rrset, signed_set.rrsig, ksk);
+  return manannan::dns::verify_rrsig(rrset, signed_set.rrsig, ksk, ed25519);
 }
 
 TEST(Threshold, SizesTheKey) {
@@ -122,15 +124,16 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
 
   // The DNSKEY set of a zone, signed by the key: two zone-signing keys and the group key.
   const std::string zone = "example.com.";
-  const auto zsk1 = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key());
-  const auto zsk2 = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key());
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zsk1 = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key());
+  const auto zsk2 = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key());
   wanted.key_sets[zone] = {zsk1, zsk2};
   wanted.window = {1000, 0x7fffffff};
   ASSERT_TRUE(run(members, wanted, epoch, [&] { return members[1].threshold->signed_set(zone).has_value(); })) << "the set was never signed";
   auto signed_set = *members[1].threshold->signed_set(zone);
   EXPECT_EQ(signed_set.dnskeys.size(), 3u);
   EXPECT_TRUE(std::find(signed_set.dnskeys.begin(), signed_set.dnskeys.end(), key.dnskey()) != signed_set.dnskeys.end());
-  EXPECT_TRUE(verifies(signed_set, zone, key.dnskey()));
+  EXPECT_TRUE(verifies(signed_set, zone, key.dnskey(), dnssec.ed25519));
 
   // A step under an older epoch than the lease's is not acted on by the members.
   // (The coordinator's writes carry its epoch; here a stale request is simply left.)
@@ -157,7 +160,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
     return now && now->dnskeys.size() == 2;
   })) << "the changed set was never signed";
   signed_set = *members[3].threshold->signed_set(zone);
-  EXPECT_TRUE(verifies(signed_set, zone, key.dnskey()));
+  EXPECT_TRUE(verifies(signed_set, zone, key.dnskey(), dnssec.ed25519));
 
   // With only two of the old holders here, re-sharing to fewer waits, and says so.
   Threshold::Wanted few;
@@ -198,7 +201,8 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
   ASSERT_TRUE(run(members, wanted, lease.lease->epoch, [&] { return members[0].threshold->key().has_value(); }));
 
   const std::string zone = "example.org.";
-  wanted.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key())};
+  const manannan::test::DnssecAdapters dnssec;
+  wanted.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
   wanted.window = {1000, 0x7fffffff};
   wanted.now = 2000;
   const std::uint64_t epoch = lease.lease->epoch;
@@ -216,7 +220,7 @@ TEST(Threshold, AsksAgainWhenAChosenHolderFallsSilent) {
     signed_now = members[0].threshold->signed_set(zone).has_value();
   }
   ASSERT_TRUE(signed_now) << "never signed without c";
-  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, members[0].threshold->key()->dnskey()));
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, members[0].threshold->key()->dnskey(), dnssec.ed25519));
 }
 
 // What the space holds that this node cannot use: a share that is not one,

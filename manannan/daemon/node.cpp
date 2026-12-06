@@ -406,6 +406,7 @@ class Serving {
       } else {
         // Full recursion from the roots, on four threads of its own, at most 256 waiting.
         _recursor = std::make_unique<dns::Recursor>(dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
+                                                    dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384},
                                                     dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
@@ -641,7 +642,7 @@ class Serving {
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
     sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, std::array<std::uint8_t, 32>>{}; };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
-    _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, std::move(sources));
+    _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, std::move(sources));
 
     const auto now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
     const auto run = [this](std::function<void()> job) {
@@ -794,7 +795,7 @@ class Serving {
   // An Ed25519 key from custody's seal root under `label`.
   std::shared_ptr<const dns::Ed25519Key> derived_key(const std::string& label) {
     const auto secret = _program.context().identity().derive_local(label);
-    return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(secret.reveal().first(32)));
+    return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(_ed25519_signer, secret.reveal().first(32)));
   }
 
   // A signature window from an hour before the hour to `days` after it, so
@@ -812,6 +813,7 @@ class Serving {
     SigningKeys keys;
     if (!_zone_signing) return keys;
     keys.zone_signing = _zone_signing;
+    keys.sha256 = &_sha256;
     keys.window = window_of(14);
     if (_threshold)
       for (auto& [zone, set] : _threshold->signed_sets()) keys.signed_sets[zone] = {set.dnskeys, set.rrsig};
@@ -1070,6 +1072,20 @@ class Serving {
   // before everything that holds them.
   dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
+  // DNSSEC signing: this node's zone-signing keys, derived from custody's
+  // seal root (Ed25519, RFC 8080), and SHA-256 above for the CDS digests.
+  dannan::crypto::openssl::SystemEntropy _entropy;
+  dannan::crypto::openssl::EvpSigner _ed25519_signer{dannan::crypto::algorithm::ed25519, _entropy};
+  // DNSSEC validation (the resolver): a verifier per algorithm the zones of
+  // the internet sign with, RSA among them because they force it (Decision
+  // 31), and SHA-384 for DS digest 4.
+  dannan::crypto::openssl::EvpHash _sha384{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpVerifier _rsa_sha256{dannan::crypto::algorithm::rs256};
+  dannan::crypto::openssl::EvpVerifier _rsa_sha512{dannan::crypto::algorithm::rs512};
+  dannan::crypto::openssl::EvpVerifier _ecdsa_p256{dannan::crypto::algorithm::es256};
+  dannan::crypto::openssl::EvpVerifier _ecdsa_p384{dannan::crypto::algorithm::es384};
+  dannan::crypto::openssl::EvpVerifier _ed25519{dannan::crypto::algorithm::ed25519};
+  dannan::crypto::openssl::EvpVerifier _ed448{dannan::crypto::algorithm::ed448};
   DnsServerSettings _dns_settings;
   std::optional<ResolverSettings> _resolver_settings;
   std::unique_ptr<DnsServer> _dns;

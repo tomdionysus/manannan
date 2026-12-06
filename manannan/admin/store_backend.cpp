@@ -150,13 +150,14 @@ Batch read_batch_record(const std::string& origin, const std::string& id, const 
 }
 
 DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
-                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set) {
+                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set,
+                         const dannan::crypto::Hash& sha256) {
   const auto owner = dns::Name::from_text(daemon::key_name(origin));
   DnssecState state{settings.dnssec, settings.nsec};
   if (key) {
     const auto dnskey = key->dnskey();
     state.keys.push_back({"KSK", dns::key_tag(dnskey), dnskey[3], "", dnskey_text(dnskey)});
-    state.ds.push_back(ds_text(dns::ds_rdata(*owner, dnskey)));
+    state.ds.push_back(ds_text(dns::ds_rdata(*owner, dnskey, sha256)));
     state.threshold = key->t;
     state.holders = key->holders;
   }
@@ -203,7 +204,8 @@ AuditEntry read_audit_entry(const std::string& id, const std::string& value) {
   }
 }
 
-StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, NodeSources sources) : _zones(zones), _log(log), _sources(std::move(sources)) {
+StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, NodeSources sources)
+    : _zones(zones), _log(log), _sha256(sha256), _sources(std::move(sources)) {
   if (sodium_init() < 0) throw std::runtime_error("libsodium cannot start");  // LCOV_EXCL_LINE
 }
 
@@ -290,7 +292,7 @@ ClusterStatus StoreBackend::status() {
 std::optional<DnssecState> StoreBackend::dnssec(const std::string& origin) {
   const auto zone = _zones.zone(origin);
   if (!zone) return std::nullopt;
-  return dnssec_state(origin, zone->settings, _zones.values("dnskey/"), _sources.key(), _sources.signed_set(daemon::key_name(origin)));
+  return dnssec_state(origin, zone->settings, _zones.values("dnskey/"), _sources.key(), _sources.signed_set(daemon::key_name(origin)), _sha256);
 }
 
 void StoreBackend::record(const AuditEntry& entry) noexcept {

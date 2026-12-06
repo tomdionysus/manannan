@@ -5,11 +5,13 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // Dannan's real crypto adapters, as the root builds them, for the tests whose
-// answers are known vectors (SigV4's): a fake would prove nothing there.
+// answers are known vectors (SigV4's, TSIG's, DNSSEC's): a fake would prove
+// nothing there.
 #pragma once
 
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "manannan/dns/validator.h"
 
 namespace manannan::test {
 
@@ -17,6 +19,30 @@ namespace manannan::test {
 struct Sha256Ports {
   dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac hmac_sha256{dannan::crypto::algorithm::sha256};
+};
+
+// DNSSEC signing's: an Ed25519 signer over the system's entropy, its
+// verifier, and SHA-256 for DS digests. Neither copied nor moved: the signer
+// holds the entropy.
+struct DnssecAdapters {
+  dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::crypto::openssl::EvpSigner ed25519_signer{dannan::crypto::algorithm::ed25519, entropy};
+  dannan::crypto::openssl::EvpVerifier ed25519{dannan::crypto::algorithm::ed25519};
+  dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
+};
+
+// The DNSSEC validator's adapters, and its ports over them.
+struct ValidatorAdapters {
+  dannan::crypto::openssl::EvpVerifier rsa_sha256{dannan::crypto::algorithm::rs256};
+  dannan::crypto::openssl::EvpVerifier rsa_sha512{dannan::crypto::algorithm::rs512};
+  dannan::crypto::openssl::EvpVerifier ecdsa_p256{dannan::crypto::algorithm::es256};
+  dannan::crypto::openssl::EvpVerifier ecdsa_p384{dannan::crypto::algorithm::es384};
+  dannan::crypto::openssl::EvpVerifier ed25519{dannan::crypto::algorithm::ed25519};
+  dannan::crypto::openssl::EvpVerifier ed448{dannan::crypto::algorithm::ed448};
+  dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHash sha384{dannan::crypto::algorithm::sha384};
+
+  dns::ValidatorPorts ports() const { return {rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384}; }
 };
 
 }  // namespace manannan::test

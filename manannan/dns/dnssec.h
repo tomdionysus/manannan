@@ -9,20 +9,22 @@
 // (RFC 4034 3), type bitmaps, NSEC3 hashing (RFC 5155 5), and the signing
 // of a whole zone with NSEC or NSEC3 denial (RFC 4035 2, RFC 5155 7.1).
 // Signing happens ahead of time, never on the query path.
+//
+// The cryptography is Dannan's ports, handed in by the root: an Ed25519
+// Signer and Verifier, and SHA-256 for DS digests. NSEC3's SHA-1 (RFC 5155
+// allows no other) is still OpenSSL's own until Dannan's Hash offers it.
 #pragma once
 #include <array>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/dns/message.h"
 #include "manannan/dns/name.h"
 #include "manannan/dns/zone.h"
-
-struct evp_pkey_st;
 
 namespace manannan::dns {
 
@@ -44,31 +46,32 @@ bool is_rsa_algorithm(std::uint8_t algorithm);
 // RFC 4034 Appendix B.
 std::uint16_t key_tag(std::span<const std::uint8_t> dnskey_rdata);
 std::vector<std::uint8_t> dnskey_rdata(std::uint16_t flags, std::uint8_t algorithm, std::span<const std::uint8_t> public_key);
-// RFC 4034 5.1.4 with SHA-256 (RFC 4509): the DS RDATA naming a DNSKEY.
-// Throws std::invalid_argument for a DNSKEY too short or of an RSA algorithm.
-std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8_t> dnskey_rdata);
+// RFC 4034 5.1.4 with SHA-256 (RFC 4509, `sha256`): the DS RDATA naming a
+// DNSKEY. Throws std::invalid_argument for a DNSKEY too short or of an RSA
+// algorithm.
+std::vector<std::uint8_t> ds_rdata(const Name& owner, std::span<const std::uint8_t> dnskey_rdata, const dannan::crypto::Hash& sha256);
 
-// An Ed25519 private key (RFC 8032), held by OpenSSL.
+// An Ed25519 private key (RFC 8032, 8080): PKCS#8 in secure memory, signing
+// through the Ed25519 Signer that made it, which outlives it. Movable, not
+// copied.
 class Ed25519Key {
  public:
-  static Ed25519Key generate();
-  // Throws std::invalid_argument unless the seed is 32 octets.
-  static Ed25519Key from_seed(std::span<const std::uint8_t> seed);
+  // A new key from `signer`'s entropy.
+  static Ed25519Key generate(const dannan::crypto::Signer& signer);
+  // The key of a 32-octet seed; std::invalid_argument for another size, or
+  // a signer that is not Ed25519's.
+  static Ed25519Key from_seed(const dannan::crypto::Signer& signer, std::span<const std::uint8_t> seed);
 
-  std::array<std::uint8_t, 32> public_key() const;
-  std::array<std::uint8_t, 32> seed() const;
+  const std::array<std::uint8_t, 32>& public_key() const { return _public; }
   std::array<std::uint8_t, 64> sign(std::span<const std::uint8_t> message) const;
 
  private:
-  struct Free {
-    void operator()(evp_pkey_st* key) const;
-  };
-  explicit Ed25519Key(evp_pkey_st* key) : _key(key) {}
+  Ed25519Key(const dannan::crypto::Signer& signer, dannan::crypto::Secret private_key);
 
-  std::unique_ptr<evp_pkey_st, Free> _key;
+  const dannan::crypto::Signer* _signer;
+  dannan::crypto::Secret _private;
+  std::array<std::uint8_t, 32> _public{};
 };
-
-bool ed25519_verify(std::span<const std::uint8_t> public_key, std::span<const std::uint8_t> message, std::span<const std::uint8_t> signature);
 
 // RFC 4034 3.1.
 struct Rrsig {
@@ -102,8 +105,8 @@ struct SignatureWindow {
 // The RRSIG RDATA for `rrset`, by `key`, whose DNSKEY has `tag`.
 std::vector<std::uint8_t> sign_rrset(const RRset& rrset, const Ed25519Key& key, std::uint16_t tag, const Name& signer, SignatureWindow window);
 // Whether `rrsig_rdata` is a valid Ed25519 signature over `rrset` by the
-// DNSKEY `dnskey`, ignoring the validity window.
-bool verify_rrsig(const RRset& rrset, std::span<const std::uint8_t> rrsig_rdata, std::span<const std::uint8_t> dnskey);
+// DNSKEY `dnskey`, by `ed25519`, ignoring the validity window.
+bool verify_rrsig(const RRset& rrset, std::span<const std::uint8_t> rrsig_rdata, std::span<const std::uint8_t> dnskey, const dannan::crypto::Verifier& ed25519);
 
 // RFC 4034 4.1.2: the type bitmap for a set of types.
 std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types);

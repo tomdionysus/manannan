@@ -117,8 +117,8 @@ std::vector<ServerAddress> Recursor::root_hints() {
           {198, 97, 190, 53}, {192, 36, 148, 17}, {192, 58, 128, 30}, {193, 0, 14, 129}, {199, 7, 83, 42},    {202, 12, 27, 33}};
 }
 
-Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, RecursorLimits limits)
-    : _roots(std::move(roots)), _exchange(std::move(exchange)), _limits(limits), _anchors(root_trust_anchors()) {}
+Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, RecursorLimits limits)
+    : _roots(std::move(roots)), _exchange(std::move(exchange)), _crypto(crypto), _limits(limits), _anchors(root_trust_anchors()) {}
 
 void Recursor::trust(std::vector<std::vector<std::uint8_t>> anchors) { _anchors = std::move(anchors); }
 
@@ -412,7 +412,7 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
     const auto& piece = from_parent.pieces.back();
     const Keys parent = keys_for(piece.zone, budget, depth + 1);
     if (parent.security != Security::secure) return done(parent);
-    if (!rrset_verifies(piece.records, piece.rrsigs, parent.dnskeys, piece.zone, now)) return done(keys);  // bogus
+    if (!rrset_verifies(piece.records, piece.rrsigs, parent.dnskeys, piece.zone, now, _crypto)) return done(keys);  // bogus
     for (const auto& r : piece.records) ds.push_back(r.rdata);
   }
   // A DS set of nothing this validator speaks: the zone is insecure (RFC 4035 5.2).
@@ -432,9 +432,9 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
   for (const auto& r : set.records) {
     all.push_back(r.rdata);
     for (const auto& d : usable)
-      if (ds_matches(zone, r.rdata, d)) entry.push_back(r.rdata);
+      if (ds_matches(zone, r.rdata, d, _crypto)) entry.push_back(r.rdata);
   }
-  if (entry.empty() || !rrset_verifies(set.records, set.rrsigs, entry, zone, now)) return done(keys);  // bogus
+  if (entry.empty() || !rrset_verifies(set.records, set.rrsigs, entry, zone, now, _crypto)) return done(keys);  // bogus
   keys.security = Security::secure;
   keys.dnskeys = std::move(all);
   return done(keys);
@@ -445,7 +445,7 @@ Recursor::Security Recursor::check_rrset(const std::vector<Record>& records, con
   // The signer is the zone that answered; its keys decide.
   const Keys keys = keys_for(zone, budget, depth);
   if (keys.security != Security::secure) return keys.security;
-  return rrset_verifies(records, rrsigs, keys.dnskeys, zone, unix_now()) ? Security::secure : Security::bogus;
+  return rrset_verifies(records, rrsigs, keys.dnskeys, zone, unix_now(), _crypto) ? Security::secure : Security::bogus;
 }
 
 Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, std::uint16_t rcode, const std::vector<Record>& denial, const Name& zone,
@@ -458,7 +458,7 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
   std::vector<Record> nsec3s;
   for (const auto& r : denial) {
     if (r.type != rr_type::nsec && r.type != rr_type::nsec3) continue;
-    if (!rrset_verifies({r}, sigs_for(denial, r.name, r.type), keys.dnskeys, zone, now)) continue;
+    if (!rrset_verifies({r}, sigs_for(denial, r.name, r.type), keys.dnskeys, zone, now, _crypto)) continue;
     (r.type == rr_type::nsec ? nsecs : nsec3s).push_back(r);
   }
   if (!nsecs.empty()) {
