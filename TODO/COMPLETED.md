@@ -3,6 +3,12 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The description, 2026-12-06 (feature/pq-crypto, not pushed)
+
+- c1c1c23, Manannan described as a distributed DNS backend (Decision 41):
+  file headers, debian/control, the man page, the unit, the system user
+  and the README. Text alone; no build.
+
 ## 0.6.0 step C, in part, 2026-12-06 (feature/pq-crypto, not pushed)
 
 - 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
