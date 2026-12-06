@@ -21,6 +21,7 @@ add_library(manannan_core STATIC
   daemon/dns_server.cpp
   daemon/duration.cpp
   daemon/forwarder.cpp
+  daemon/forwarder_network.cpp
   daemon/migrate.cpp
   daemon/rollover.cpp
   daemon/sealing.cpp
