@@ -50,11 +50,20 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         node_ioc_check_test.cpp (patterns with an example each, comments
         stripped, an adapter list checked to exist), over manannan/,
         plugins/ but not test/ or fuzz/; then the docs. Composition root:
-        daemon/node.cpp. The survey's hits to settle: clock.cpp
-        (SystemClock, an adapter), config.cpp (getenv), migrate.cpp (file
-        writes), forwarder.cpp (steady_clock::now), loggers/util.cpp
-        (system_clock::now), admin_certificate.cpp (ofstream, RAND_bytes:
-        goes with step 5), plugins/aws_route53/secret.cpp (mlock).
+        daemon/node.cpp. Edited, not yet built or committed: config
+        reads MANANNAN_* through Dannan's config::Environment port (the
+        root passes process_environment(); tests a FakeEnvironment in
+        fixtures/support.h, shared with the Route 53 test); migrate()
+        returns the two files' text and the root's replace_file writes
+        them at 0644 and 0600 (modes and the refusal now checked in
+        daemon_node_test). Left to settle, in order: forwarder.cpp's
+        network_exchange (sockets, steady_clock) into its own adapter
+        file, forwarder_network.cpp; loggers/util.cpp's get_zulu_time
+        (an adapter with the stdio sink, or a clock injected);
+        plugins/aws_route53/secret.cpp (mlock: an adapter, or Dannan's
+        secret type); admin_certificate.cpp listed until step 5. Then
+        manannan/test/ioc_check_test.cpp with MANANNAN_SOURCE_DIR,
+        clang-format, the release suite on a claimed Pi, one commit.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
