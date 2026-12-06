@@ -483,7 +483,7 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
     }
     return Security::bogus;
   }
-  // NSEC3 only with SHA-1, which the root may refuse (Decision 40); each proof hashed is told.
+  // NSEC3 only with SHA-1, which the root may refuse (Decision 40); each proof hashed is admitted first.
   if (nsec3s.empty() || _crypto.nsec3_sha1 == nullptr) return Security::bogus;
   // NSEC3 (RFC 5155 8): the hash parameters of the records themselves.
   const auto& first = nsec3s.front().rdata;
@@ -509,7 +509,7 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
     spans.push_back({text.substr(0, text.find('.')), base32hex(std::span(d).subspan(6 + salt_length, hash_length)),
                      std::span(d).subspan(6 + salt_length + hash_length), (d[1] & 0x01) != 0});
   }
-  if (_crypto.nsec3_used) _crypto.nsec3_used(zone);
+  if (_crypto.nsec3_admit && !_crypto.nsec3_admit(zone)) return Security::bogus;
   const auto hashed = [&](const Name& n) { return base32hex(nsec3_hash(n, salt, iterations, *_crypto.nsec3_sha1)); };
   const auto matches = [&](const Name& n) -> const Span* {
     const auto h = hashed(n);

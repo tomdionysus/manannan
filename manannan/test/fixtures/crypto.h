@@ -77,9 +77,9 @@ struct ValidatorAdapters {
   dannan::crypto::openssl::EvpHash sha384{dannan::crypto::algorithm::sha384};
   dannan::crypto::openssl::EvpHash sha1{dannan::crypto::algorithm::sha1};
 
-  // With NSEC3's SHA-1, each use told to `nsec3_used` when it is given.
-  dns::ValidatorPorts ports(std::function<void(const dns::Name&)> nsec3_used = {}) const {
-    return {rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, &sha1, std::move(nsec3_used)};
+  // With NSEC3's SHA-1, each use asked of `nsec3_admit` when it is given.
+  dns::ValidatorPorts ports(std::function<bool(const dns::Name&)> nsec3_admit = {}) const {
+    return {rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, &sha1, std::move(nsec3_admit)};
   }
   // With NSEC3 refused (Decision 40).
   dns::ValidatorPorts ports_without_nsec3() const { return {rsa_sha256, rsa_sha512, ecdsa_p256, ecdsa_p384, ed25519, ed448, sha256, sha384, nullptr}; }

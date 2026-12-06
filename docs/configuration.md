@@ -207,7 +207,8 @@ offers a setting to refuse it.
 | `dnssec.nsec3.refuse` | false | Whether to refuse NSEC3, whose hash is SHA-1 (RFC 5155 defines no other) |
 
 With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
-for each NSEC3 denial the resolver checks. Refused, every signed zone is
+for each NSEC3 denial the resolver checks, as `relaxation dnssec.nsec3 used:
+accepted ...`; a denial whose warning cannot be written is not accepted. Refused, every signed zone is
 served with NSEC whatever its own setting asks, and the resolver accepts no
 NSEC3 proof: a denial from a zone that proves it only by NSEC3 is answered
 SERVFAIL, while NSEC proofs are checked as before.
