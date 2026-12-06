@@ -40,9 +40,17 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      the function-static keys in the answers test and the RRSIG fuzz target
      are gone), and every other DNSSEC test. Both are in the tree,
      formatted; their gate is running on build-4, then one commit.
-     Blocked on Dannan: NSEC3's SHA-1 (RFC 5155 allows nothing else, for
-     serving and validating) has no Hash id; asked of Dannan for an
-     external-forced sha1 on EvpHash. Then recursor, upstream, forwarder, dns_server,
+     NSEC3's SHA-1: Dannan added algorithm::sha1 (0xF02F; HMAC-SHA1
+     0xF12F) on feature/crypto-ports at 0d02a8b (41/41 on build-3). The
+     maintainer's ruling: it is Manannan's own named relaxation,
+     "dnssec.nsec3" (Decision 40), WARN-logged, with a refuse setting (serve and accept NSEC
+     only); Dannan's table carries the row. Next after the DNSSEC commit:
+     repin to 0d02a8b, nsec3_hash on the root's EvpHash(sha1), the WARN
+     and the setting. Then randomness on the Entropy port (forwarder,
+     recursor and threshold query ids, dns_server's cookie secret) and
+     mount.cpp's sodium_memcmp to identity::constant_time_equal.
+     admin_certificate waits on Dannan's Certificates adapter (only the
+     interface, dannan/crypto/certificates.h, is on the branch). Then recursor, upstream, forwarder, dns_server,
      admin_certificate, the libsodium sites (admin mount, routes,
      sessions, store_backend, threshold, updates), the IoC breaches in
      those files with them, the
@@ -377,6 +385,12 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
     - TSIG and SigV4 are symmetric and need none.
     The design is in Dannan at 206db4c. Reason: compatibility never hides
     a weakening, and an operator can close it.
+40. 2026-12-06: NSEC3's SHA-1 goes through Dannan's Hash port
+    (algorithm::sha1, at 0d02a8b; HMAC-SHA1 too, never HKDF) as a
+    relaxation of Manannan's own, "dnssec.nsec3", under Decision 39:
+    WARN-logged, and refusing it means serving and accepting NSEC only
+    (the maintainer, via Dannan). Reason: RFC 5155 defines no other hash,
+    and the local EVP_sha1 call was hand-wired crypto outside the ports.
 
 ## Waiting on the owner
 
