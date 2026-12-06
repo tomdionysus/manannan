@@ -598,7 +598,7 @@ class Serving {
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
       // Signed dynamic updates, whose keys are sealed to the same sealing key.
-      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
+      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _hmac_sha256);
       _threshold->open();
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
@@ -1065,6 +1065,11 @@ class Serving {
 
   dannan::supervise::Program& _program;
   dagda::Node* _store;
+  // SHA-256 and HMAC-SHA256, which the protocols using them fix: SigV4's
+  // (AWS, for Route 53 alone) and TSIG's (RFC 8945, the updates). Declared
+  // before everything that holds them.
+  dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
   DnsServerSettings _dns_settings;
   std::optional<ResolverSettings> _resolver_settings;
   std::unique_ptr<DnsServer> _dns;
@@ -1102,9 +1107,6 @@ class Serving {
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::Environment& _environment = dannan::config::process_environment();
   dannan::contract::SystemWallClock _wall;
-  // SigV4's, which AWS fixes (an external system: only Route 53 is signed with these).
-  dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
-  dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
   std::unique_ptr<dannan::dns::Resolver> _http_names;
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;

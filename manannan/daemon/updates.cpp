@@ -156,7 +156,8 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const BoxK
   return writes.size();
 }
 
-Updates::Updates(Zones& zones, std::string node, BoxKeys box) : _zones(zones), _node(std::move(node)), _box(box) {}
+Updates::Updates(Zones& zones, std::string node, BoxKeys box, const dannan::crypto::Mac& hmac_sha256)
+    : _zones(zones), _node(std::move(node)), _box(box), _hmac_sha256(hmac_sha256) {}
 
 std::size_t Updates::reseal(const std::map<std::string, std::array<std::uint8_t, 32>>& sealers) { return reseal_update_keys(_zones, _node, _box, sealers); }
 
@@ -186,7 +187,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
         const auto found = keys.find(name.lowered().to_text());
         return found == keys.end() ? nullptr : &found->second.second;
       },
-      now);
+      now, _hmac_sha256);
   switch (check.outcome) {
     case dns::TsigCheck::Outcome::unsigned_message:
       return response(request, dns::rcode::refused);  // an update must be signed
@@ -197,15 +198,17 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
         // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
         std::vector<std::uint8_t> server_time;
         for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
-        return dns::append_tsig(response(request, dns::rcode::notauth), *check.key, check.record->time_signed, check.record->fudge, check.record->mac,
-                                dns::tsig_error::badtime, server_time);
+        return dns::append_tsig(response(request, dns::rcode::notauth), *check.key, _hmac_sha256, check.record->time_signed, check.record->fudge,
+                                check.record->mac, dns::tsig_error::badtime, server_time);
       }
       return dns::append_error_tsig(response(request, dns::rcode::notauth), *check.record, check.error);
     case dns::TsigCheck::Outcome::verified:
       break;
   }
   const auto& [key, tsig_key] = keys.at(check.key->name.lowered().to_text());
-  const auto sign = [&](std::uint16_t rcode) { return dns::append_tsig(response(request, rcode), tsig_key, now, check.record->fudge, check.record->mac); };
+  const auto sign = [&](std::uint16_t rcode) {
+    return dns::append_tsig(response(request, rcode), tsig_key, _hmac_sha256, now, check.record->fudge, check.record->mac);
+  };
   if (request.header.opcode != dns::opcode_update) return sign(dns::rcode::notimp);
   // The key's zone, and only it.
   const auto zone = dns::Name::from_text(key.zone);

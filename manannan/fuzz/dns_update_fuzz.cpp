@@ -12,12 +12,16 @@
 #include <cstdlib>
 #include <span>
 
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/update.h"
 
 namespace {
 using namespace manannan::dns;
 
+// This harness's root: the real HMAC-SHA256, built once and never changed.
+const dannan::crypto::openssl::EvpHmac hmac{dannan::crypto::algorithm::sha256};
 const Name origin = *Name::from_text("f.test");
 const Name subtree = *Name::from_text("hosts.f.test");
 const TsigKey key{*Name::from_text("k.f.test"), std::vector<std::uint8_t>(32, 1)};
@@ -26,7 +30,7 @@ const TsigKey key{*Name::from_text("k.f.test"), std::vector<std::uint8_t>(32, 1)
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   const std::span<const std::uint8_t> message(data, size);
-  (void)check_tsig(message, [](const Name& name) -> const TsigKey* { return name.lowered() == key.name ? &key : nullptr; }, 1700000000);
+  (void)check_tsig(message, [](const Name& name) -> const TsigKey* { return name.lowered() == key.name ? &key : nullptr; }, 1700000000, hmac);
   Message parsed;
   if (parse_message(message, parsed, ParseLimits{.max_records = 256}) != ParseError::none) return 0;
   RecordSets sets;

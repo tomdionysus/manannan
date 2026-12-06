@@ -6,18 +6,13 @@
 //
 #include "manannan/dns/tsig.h"
 
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-
 #include <algorithm>
 
+#include "dannan/identity/crypto.h"
 #include "manannan/dns/message.h"
 
 namespace manannan::dns {
 namespace {
-
-constexpr std::size_t sha256_octets = 32;
 
 std::uint16_t get16(std::span<const std::uint8_t> d, std::size_t at) { return static_cast<std::uint16_t>(d[at] << 8 | d[at + 1]); }
 
@@ -65,14 +60,6 @@ std::optional<std::vector<std::pair<std::size_t, std::uint16_t>>> records(std::s
   if (at != d.size()) return std::nullopt;
   return out;
 }
-
-std::vector<std::uint8_t> hmac(const std::vector<std::uint8_t>& key, const std::vector<std::uint8_t>& data) {
-  std::vector<std::uint8_t> out(EVP_MAX_MD_SIZE);
-  unsigned int length = 0;
-  HMAC(EVP_sha256(), key.data(), static_cast<int>(key.size()), data.data(), data.size(), out.data(), &length);
-  out.resize(length);
-  return out;
-}  // LCOV_EXCL_LINE
 
 // RFC 8945 4.3.3: the TSIG variables.
 void variables(std::vector<std::uint8_t>& out, const Name& key, const Name& algorithm, std::uint64_t time_signed, std::uint16_t fudge, std::uint16_t error,
@@ -162,7 +149,8 @@ const Name& hmac_sha256() {
   return name;
 }
 
-TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<const TsigKey*(const Name&)>& keys, std::uint64_t now) {
+TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<const TsigKey*(const Name&)>& keys, std::uint64_t now,
+                     const dannan::crypto::Mac& mac) {
   TsigCheck out;
   const auto walked = records(message);
   if (!walked) {
@@ -185,7 +173,7 @@ TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<
   }
   const TsigRecord& t = *out.record;
   // 5.2.2.1: longer than the hash, or shorter than half of it: FORMERR.
-  if (t.mac.size() > sha256_octets || t.mac.size() < sha256_octets / 2) {
+  if (t.mac.size() > mac.size() || t.mac.size() < mac.size() / 2) {
     out.outcome = TsigCheck::Outcome::malformed;
     return out;
   }
@@ -204,8 +192,9 @@ TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<
   data[0] = static_cast<std::uint8_t>(t.original_id >> 8);
   data[1] = static_cast<std::uint8_t>(t.original_id);
   variables(data, t.key, t.algorithm, t.time_signed, t.fudge, t.error, t.other);
-  const auto expected = hmac(out.key->secret, data);
-  if (CRYPTO_memcmp(expected.data(), t.mac.data(), t.mac.size()) != 0) {
+  // Compared over the octets received: a truncated MAC is its prefix (5.2.2.1).
+  const auto expected = mac.compute(out.key->secret, data);
+  if (!dannan::identity::constant_time_equal(std::span(expected).first(t.mac.size()), t.mac)) {
     out.outcome = TsigCheck::Outcome::refused;
     out.error = tsig_error::badsig;
     return out;
@@ -220,8 +209,9 @@ TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<
   return out;
 }
 
-std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, const TsigKey& key, std::uint64_t time_signed, std::uint16_t fudge,
-                                      std::span<const std::uint8_t> request_mac, std::uint16_t error, std::span<const std::uint8_t> other) {
+std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, const TsigKey& key, const dannan::crypto::Mac& mac, std::uint64_t time_signed,
+                                      std::uint16_t fudge, std::span<const std::uint8_t> request_mac, std::uint16_t error,
+                                      std::span<const std::uint8_t> other) {
   std::vector<std::uint8_t> data;
   if (!request_mac.empty()) {
     put16(data, static_cast<std::uint16_t>(request_mac.size()));
@@ -229,8 +219,7 @@ std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, con
   }
   data.insert(data.end(), message.begin(), message.end());
   variables(data, key.name, hmac_sha256(), time_signed, fudge, error, other);
-  const auto mac = hmac(key.secret, data);
-  return with_rr(message, tsig_rr(key.name, hmac_sha256(), time_signed, fudge, mac, get16(message, 0), error, other));
+  return with_rr(message, tsig_rr(key.name, hmac_sha256(), time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), error, other));
 }
 
 std::vector<std::uint8_t> append_error_tsig(std::span<const std::uint8_t> message, const TsigRecord& request, std::uint16_t error) {

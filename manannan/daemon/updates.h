@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/zones.h"
 
@@ -60,7 +61,8 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const BoxK
 
 class Updates {
  public:
-  Updates(Zones& zones, std::string node, BoxKeys box);
+  // `hmac_sha256` signs and checks the TSIGs.
+  Updates(Zones& zones, std::string node, BoxKeys box, const dannan::crypto::Mac& hmac_sha256);
 
   // The response to `message`, an update, at `now` (unix seconds): empty
   // when none should be sent. Waits on the store; never on an io thread.
@@ -72,6 +74,7 @@ class Updates {
   Zones& _zones;
   std::string _node;
   BoxKeys _box;
+  const dannan::crypto::Mac& _hmac_sha256;
 };
 
 }  // namespace manannan::daemon
