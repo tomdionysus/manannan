@@ -23,7 +23,15 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
      relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2). Remaining, in order:
      2. Randomness on the Entropy port: the forwarder, recursor and
-        threshold query ids, dns_server's cookie secret.
+        threshold query ids, dns_server's cookie secret. In progress: the
+        production side is written and set aside in `git stash` ("C.2
+        entropy port, production side"): each of Recursor, Forwarder,
+        Threshold and DnsServer takes a dannan::crypto::Entropy& (no
+        default), and the root's one SystemEntropy, now Serving's first
+        member, is handed to all four. Left: the tests (dns_recursor,
+        dns_validation, daemon_dns_server, daemon_forwarder,
+        daemon_threshold) and fuzz/dns_recursor_fuzz.cpp, then the build
+        and suite on a claimed Pi.
      3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the
         other libsodium sites (routes, sessions, store_backend,
         threshold, updates) and the IoC breaches in those files
@@ -371,6 +379,11 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
     WARN-logged, and refusing it means serving and accepting NSEC only
     (the maintainer, via Dannan). Reason: RFC 5155 defines no other hash,
     and the local EVP_sha1 call was hand-wired crypto outside the ports.
+41. 2026-12-06: Manannan is a distributed DNS backend, no longer a
+    plugin-based dynamic DNS updater (the owner). The headers, package,
+    man page, unit, system user and README say so (c1c1c23); keeping
+    outside records on the host's address is what each node also does.
+    Reason: the cluster serving the zones from its store is what it now is.
 
 ## Waiting on the owner
 
