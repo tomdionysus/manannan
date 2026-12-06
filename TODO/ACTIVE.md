@@ -44,9 +44,17 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         build-1 has it, and Dagda 0.7.0, cloned from bundles in
         /root/mapi/pqdeps (configure with MANANNAN_DANNAN_REPOSITORY and
         MANANNAN_DAGDA_REPOSITORY pointing there).
-     5. Next. admin_certificate, once Dannan's Certificates adapter lands (only
+     5. Waits on Dannan. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
-     6. The IoC check test, and the docs.
+     6. In progress. The IoC check test, after Lugh's
+        node_ioc_check_test.cpp (patterns with an example each, comments
+        stripped, an adapter list checked to exist), over manannan/,
+        plugins/ but not test/ or fuzz/; then the docs. Composition root:
+        daemon/node.cpp. The survey's hits to settle: clock.cpp
+        (SystemClock, an adapter), config.cpp (getenv), migrate.cpp (file
+        writes), forwarder.cpp (steady_clock::now), loggers/util.cpp
+        (system_clock::now), admin_certificate.cpp (ofstream, RAND_bytes:
+        goes with step 5), plugins/aws_route53/secret.cpp (mlock).
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
