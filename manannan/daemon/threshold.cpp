@@ -55,25 +55,21 @@ YAML::Node load(const std::string& value) {
   return node;
 }
 
-frost::Scalar scalar_of(const std::string& hex) { return frost::read_scalar(from_hex(hex)); }
-frost::Element element_of(const std::string& hex) { return frost::read_element(from_hex(hex)); }
+using Secret = ThresholdScheme::Secret;
+using Octets = ThresholdScheme::Octets;
 
-// A share sealed to a node's box key, and opened.
+// A secret sealed to a node's box key, and opened.
 std::vector<std::uint8_t> seal(std::span<const std::uint8_t> message, const std::array<std::uint8_t, 32>& to) {
   std::vector<std::uint8_t> out(message.size() + crypto_box_SEALBYTES);
   if (crypto_box_seal(out.data(), message.data(), message.size(), to.data()) != 0) throw std::runtime_error("cannot seal");  // LCOV_EXCL_LINE
   return out;
 }  // LCOV_EXCL_LINE: unwound only when sealing fails, which it cannot
 
-std::optional<frost::Scalar> unseal(std::span<const std::uint8_t> sealed, const BoxKeys& keys) {
-  if (sealed.size() != 32 + crypto_box_SEALBYTES) return std::nullopt;
-  std::array<std::uint8_t, 32> plain{};
+std::optional<Secret> unseal(std::span<const std::uint8_t> sealed, const BoxKeys& keys) {
+  if (sealed.size() <= crypto_box_SEALBYTES) return std::nullopt;
+  dannan::identity::SecureBytes plain(sealed.size() - crypto_box_SEALBYTES);
   if (crypto_box_seal_open(plain.data(), sealed.data(), sealed.size(), keys.public_key.data(), keys.secret_key.data()) != 0) return std::nullopt;
-  try {
-    return frost::read_scalar(plain);
-  } catch (const std::invalid_argument&) {
-    return std::nullopt;
-  }
+  return Secret(std::move(plain));
 }
 
 struct Ceremony {
@@ -114,17 +110,6 @@ std::string encode(const ThresholdKey& k) {
   n["holders"] = k.holders;
   for (const auto& [node, share] : k.public_shares) n["public"][node] = to_hex(share);
   return emit(n);
-}
-
-ThresholdKey decode_key(const std::string& value) {
-  const YAML::Node n = load(value);
-  ThresholdKey k;
-  k.generation = n["generation"].as<std::uint64_t>();
-  k.group_key = element_of(n["group_key"].as<std::string>());
-  k.t = n["t"].as<std::uint32_t>();
-  k.holders = n["holders"].as<std::vector<std::string>>();
-  for (const auto& entry : n["public"]) k.public_shares[entry.first.as<std::string>()] = element_of(entry.second.as<std::string>());
-  return k;
 }
 
 struct Request {
@@ -188,8 +173,8 @@ SignedKeySet decode_signed(const std::string& value) {
   return s;
 }
 
-// The FROST identifier of `node` among `nodes`: its place, from 1.
-std::optional<std::uint32_t> frost_id(const std::vector<std::string>& nodes, const std::string& node) {
+// The scheme's identifier of `node` among `nodes`: its place, from 1.
+std::optional<std::uint32_t> member_id(const std::vector<std::string>& nodes, const std::string& node) {
   const auto at = std::find(nodes.begin(), nodes.end(), node);
   if (at == nodes.end()) return std::nullopt;
   return static_cast<std::uint32_t>(at - nodes.begin() + 1);
@@ -198,20 +183,20 @@ std::optional<std::uint32_t> frost_id(const std::vector<std::string>& nodes, con
 std::string ceremony_context(std::uint64_t id) { return "manannan ceremony " + std::to_string(id); }
 
 // The RRSIG over a zone's DNSKEY set, without its signature, and what it signs.
-dns::Rrsig rrsig_fields(const dns::Name& origin, const Request& request, const std::vector<std::uint8_t>& ksk) {
+dns::Rrsig rrsig_fields(const dns::Name& origin, const Request& request, const ThresholdKey& key) {
   return dns::Rrsig{dns::rr_type::dnskey,
-                    dns::algorithm_ed25519,
+                    key.algorithm,
                     dns::rrsig_labels(origin),
                     request.ttl,
                     request.expiration,
                     request.inception,
-                    dns::key_tag(ksk),
+                    dns::key_tag(key.dnskey()),
                     origin,
                     {}};
 }
 
-std::vector<std::uint8_t> to_sign(const dns::Name& origin, const Request& request, const std::vector<std::uint8_t>& ksk) {
-  return dns::signed_data(rrsig_fields(origin, request, ksk), origin, dns::rr_class::in, request.dnskeys);
+std::vector<std::uint8_t> to_sign(const dns::Name& origin, const Request& request, const ThresholdKey& key) {
+  return dns::signed_data(rrsig_fields(origin, request, key), origin, dns::rr_class::in, request.dnskeys);
 }
 
 std::string random_id(dannan::crypto::Entropy& entropy) {
@@ -230,12 +215,25 @@ BoxKeys BoxKeys::from_seed(std::span<const std::uint8_t> seed) {
   return keys;
 }
 
-std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, dns::algorithm_ed25519, group_key); }
+std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, algorithm, group_key); }
 
 std::uint32_t threshold_for(std::size_t nodes) { return nodes < 3 ? static_cast<std::uint32_t>(nodes) : 3; }
 
-Threshold::Threshold(dagda::Context& store, std::string node, BoxKeys box, dannan::crypto::Entropy& entropy, std::chrono::milliseconds deadline)
-    : _store(store), _node(std::move(node)), _box(box), _entropy(entropy), _deadline(deadline) {}
+Threshold::Threshold(dagda::Context& store, std::string node, BoxKeys box, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
+                     std::chrono::milliseconds deadline)
+    : _store(store), _node(std::move(node)), _box(box), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
+
+ThresholdKey Threshold::decode_key(const std::string& value) const {
+  const YAML::Node n = load(value);
+  ThresholdKey k;
+  k.generation = n["generation"].as<std::uint64_t>();
+  k.group_key = from_hex(n["group_key"].as<std::string>());
+  k.t = n["t"].as<std::uint32_t>();
+  k.holders = n["holders"].as<std::vector<std::string>>();
+  for (const auto& entry : n["public"]) k.public_shares[entry.first.as<std::string>()] = from_hex(entry.second.as<std::string>());
+  k.algorithm = _scheme.dnskey_algorithm();
+  return k;
+}
 
 void Threshold::open() {
   const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), _deadline);
@@ -266,13 +264,16 @@ void Threshold::write(std::vector<dagda::heads::RegisterOp> ops, const std::stri
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
 }
 
-std::optional<frost::Scalar> Threshold::my_share(const std::map<std::string, Stored>& all, std::uint64_t generation) {
+std::optional<Secret> Threshold::my_share(const std::map<std::string, Stored>& all, std::uint64_t generation) {
   const auto held = all.find("held/" + _node);
   if (held == all.end()) return std::nullopt;
   try {
     const YAML::Node n = load(held->second.value);
     if (n["generation"].as<std::uint64_t>() != generation) return std::nullopt;
-    return unseal(from_hex(n["sealed"].as<std::string>()), _box);
+    auto share = unseal(from_hex(n["sealed"].as<std::string>()), _box);
+    // Opened, but to something that is not a share: none.
+    if (!share || !_scheme.public_share(*share)) return std::nullopt;
+    return share;
   } catch (const std::exception&) {
     return std::nullopt;
   }
@@ -406,40 +407,42 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       }
     } else if (ceremony) {
       // Closed once every dealing is there and every member's share checks.
-      std::vector<std::vector<frost::Element>> commitments;
+      std::vector<Octets> published;
       std::vector<std::string> missing;
       for (const auto& dealer : ceremony->dealers) {
-        const auto* d = value("dkg/" + std::to_string(ceremony->id) + "/" + dealer);
+        const auto* d = value("deal/" + std::to_string(ceremony->id) + "/" + dealer);
         if (d == nullptr) {
           missing.push_back("a dealing from " + dealer);
           continue;
         }
-        std::vector<frost::Element> c;
-        for (const auto& e : load(*d)["commitments"]) c.push_back(element_of(e.as<std::string>()));
-        commitments.push_back(std::move(c));
+        published.push_back(from_hex(load(*d)["published"].as<std::string>()));
       }
-      ThresholdKey made{ceremony->id, {}, ceremony->t, ceremony->members, {}};
+      ThresholdKey made{ceremony->id, {}, ceremony->t, ceremony->members, {}, _scheme.dnskey_algorithm()};
       for (const auto& member : ceremony->members) {
         const auto* h = value("held/" + member);
         if (h == nullptr || load(*h)["generation"].as<std::uint64_t>() != ceremony->id) {
           missing.push_back("the share of " + member);
           continue;
         }
-        made.public_shares[member] = element_of(load(*h)["public"].as<std::string>());
+        made.public_shares[member] = from_hex(load(*h)["public"].as<std::string>());
       }
       if (!missing.empty()) {
         std::string list;
         for (const auto& m : missing) list += (list.empty() ? "" : ", ") + m;
         lines.push_back("ceremony " + std::to_string(ceremony->id) + " waits for " + list);
       } else {
-        std::vector<frost::Element> constants;
-        for (const auto& c : commitments) constants.push_back(c.front());
-        made.group_key = frost::add_elements(constants);
-        bool sound = !key || ceremony->from_generation == 0 || made.group_key == key->group_key;
-        for (const auto& member : ceremony->members)
-          sound = sound && frost::public_share(*frost_id(ceremony->members, member), commitments) == made.public_shares[member];
+        std::vector<std::uint32_t> ids;
+        for (std::size_t i = 0; i < ceremony->members.size(); ++i) ids.push_back(static_cast<std::uint32_t>(i + 1));
+        const auto closed = _scheme.close(published, ids);
+        bool sound = closed.has_value();
+        if (closed) {
+          made.group_key = closed->group_key;
+          sound = !key || ceremony->from_generation == 0 || made.group_key == key->group_key;
+          for (const auto& member : ceremony->members)
+            sound = sound && closed->public_shares.at(*member_id(ceremony->members, member)) == made.public_shares[member];
+        }
         std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
-        for (const auto& dealer : ceremony->dealers) ops.push_back(dagda::heads::RegisterOp::remove("dkg/" + std::to_string(ceremony->id) + "/" + dealer));
+        for (const auto& dealer : ceremony->dealers) ops.push_back(dagda::heads::RegisterOp::remove("deal/" + std::to_string(ceremony->id) + "/" + dealer));
         if (sound) ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
         write(std::move(ops), "the ceremony's close");
         lines.push_back(sound ? "ceremony " + std::to_string(ceremony->id) + " closed: the key-signing key, generation " + std::to_string(made.generation) +
@@ -480,13 +483,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         }
         if (!request) continue;
         // Round one's commitments; the first t chosen.
-        std::vector<frost::Commitment> commitments;
+        // Round one's commitments, by identifier; the first t chosen.
+        std::map<std::uint32_t, Octets> commitments;
         for (const auto& holder : key->holders) {
-          const auto* c = value("commit/" + zone + "/" + holder);
+          const auto* c = value("round1/" + zone + "/" + holder);
           if (c == nullptr) continue;
           const YAML::Node n = load(*c);
           if (n["request"].as<std::string>() != request->id) continue;
-          commitments.push_back({*frost_id(key->holders, holder), element_of(n["hiding"].as<std::string>()), element_of(n["binding"].as<std::string>())});
+          commitments[*member_id(key->holders, holder)] = from_hex(n["commitment"].as<std::string>());
         }
         if (request->set.empty()) {
           if (commitments.size() < key->t) {
@@ -494,44 +498,44 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
                             " have answered");
             continue;
           }
-          std::sort(commitments.begin(), commitments.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
-          for (std::size_t i = 0; i < key->t; ++i) request->set.push_back(key->holders[commitments[i].id - 1]);
+          for (auto c = commitments.begin(); request->set.size() < key->t; ++c) request->set.push_back(key->holders[c->first - 1]);
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "the signers chosen");
           continue;
         }
-        // Round two: every chosen signer's share, checked, then the aggregate.
-        std::vector<frost::Commitment> chosen;
-        std::map<std::uint32_t, frost::Scalar> parts;
-        const auto message = to_sign(*origin, *request, key->dnskey());
+        // Round two: every chosen signer's part, checked, then the aggregate.
+        std::map<std::uint32_t, Octets> chosen;
+        std::map<std::uint32_t, Octets> parts;
+        const auto message = to_sign(*origin, *request, *key);
         bool complete = true;
         for (const auto& signer : request->set) {
-          const auto id = *frost_id(key->holders, signer);
-          const auto c = std::find_if(commitments.begin(), commitments.end(), [id](const auto& x) { return x.id == id; });
-          const auto* p = value("part/" + zone + "/" + signer);
+          const auto id = *member_id(key->holders, signer);
+          const auto c = commitments.find(id);
+          const auto* p = value("round2/" + zone + "/" + signer);
           if (c == commitments.end() || p == nullptr || load(*p)["request"].as<std::string>() != request->id) {
             complete = false;
             continue;
           }
-          chosen.push_back(*c);
-          parts[id] = scalar_of(load(*p)["share"].as<std::string>());
+          chosen[id] = c->second;
+          parts[id] = from_hex(load(*p)["part"].as<std::string>());
         }
         if (!complete) continue;
         bool sound = true;
         for (const auto& [id, part] : parts)
-          sound = sound && frost::verify_share(id, key->public_shares.at(key->holders[id - 1]), part, message, chosen, key->group_key);
+          sound = sound && _scheme.check_part(id, key->public_shares.at(key->holders[id - 1]), part, message, chosen, key->group_key);
         std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("sign/" + zone)};
         for (const auto& holder : key->holders) {
-          ops.push_back(dagda::heads::RegisterOp::remove("commit/" + zone + "/" + holder));
-          ops.push_back(dagda::heads::RegisterOp::remove("part/" + zone + "/" + holder));
+          ops.push_back(dagda::heads::RegisterOp::remove("round1/" + zone + "/" + holder));
+          ops.push_back(dagda::heads::RegisterOp::remove("round2/" + zone + "/" + holder));
         }
         if (sound) {
-          const auto signature = frost::aggregate(chosen, message, key->group_key, parts);
-          sound = frost::verify(key->group_key, message, signature);
-          dns::Rrsig rrsig = rrsig_fields(*origin, *request, key->dnskey());
-          rrsig.signature.assign(signature.begin(), signature.end());
-          if (sound)
+          const auto signature = _scheme.aggregate(message, chosen, parts, key->group_key);
+          sound = signature && _scheme.verify(key->group_key, message, *signature);
+          if (sound) {
+            dns::Rrsig rrsig = rrsig_fields(*origin, *request, *key);
+            rrsig.signature = *signature;
             ops.push_back(
                 dagda::heads::RegisterOp::put("rrsig/" + zone, bytes(encode(SignedKeySet{request->dnskeys, dns::rrsig_rdata(rrsig), request->expiration}))));
+          }
         }
         write(std::move(ops), "the signed DNSKEY set");
         lines.push_back(sound ? "the DNSKEY set of " + zone + " is signed by the key-signing key"
@@ -546,20 +550,20 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   if (ceremony && ceremony->epoch >= floor) {
     const std::string id = std::to_string(ceremony->id);
     const bool is_dealer = std::find(ceremony->dealers.begin(), ceremony->dealers.end(), _node) != ceremony->dealers.end();
-    if (is_dealer && value("dkg/" + id + "/" + _node) == nullptr) {
-      std::optional<frost::Scalar> constant;
-      std::uint32_t dealer_id = *frost_id(ceremony->dealers, _node);
+    if (is_dealer && value("deal/" + id + "/" + _node) == nullptr) {
+      std::optional<Secret> old;
+      std::vector<std::uint32_t> old_ids;
+      std::uint32_t dealer_id = *member_id(ceremony->dealers, _node);
       bool can_deal = true;
       if (ceremony->from_generation != 0) {
-        const auto old = my_share(all, ceremony->from_generation);
+        old = my_share(all, ceremony->from_generation);
         if (!key || !old) {
           can_deal = false;
           lines.push_back("ceremony " + id + ": this node cannot deal, holding no share of generation " + std::to_string(ceremony->from_generation));
         } else {
-          std::vector<std::uint32_t> old_ids;
-          for (const auto& d : ceremony->dealers) old_ids.push_back(*frost_id(key->holders, d));
-          dealer_id = *frost_id(key->holders, _node);
-          constant = frost::multiply(frost::interpolating_value(old_ids, dealer_id), *old);
+          // A re-sharing: t of the old holders deal what they hold, by their old identifiers.
+          for (const auto& d : ceremony->dealers) old_ids.push_back(*member_id(key->holders, d));
+          dealer_id = *member_id(key->holders, _node);
         }
       }
       std::vector<std::uint32_t> recipients;
@@ -567,54 +571,49 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       for (const auto& member : ceremony->members)
         if (!box_of(member)) can_deal = false;
       if (can_deal) {
-        const frost::Dealing dealing = frost::deal(dealer_id, ceremony->t, recipients, ceremony_context(ceremony->id), _entropy, constant);
+        const auto context = ceremony_context(ceremony->id);
+        const auto dealing =
+            old ? _scheme.reshare(dealer_id, old_ids, *old, ceremony->t, recipients, context) : _scheme.deal(dealer_id, ceremony->t, recipients, context);
         YAML::Node n;
-        n["dealer"] = dealing.dealer;
-        for (const auto& c : dealing.commitments) n["commitments"].push_back(to_hex(c));
-        n["r"] = to_hex(dealing.proof_r);
-        n["z"] = to_hex(dealing.proof_z);
-        for (const auto& [recipient, share] : dealing.shares) {
+        n["published"] = to_hex(dealing.published);
+        for (const auto& [recipient, secret] : dealing.secrets) {
           const auto& member = ceremony->members[recipient - 1];
-          n["shares"][member] = to_hex(seal(share, *box_of(member)));
+          n["shares"][member] = to_hex(seal(secret.reveal(), *box_of(member)));
         }
-        write({dagda::heads::RegisterOp::put("dkg/" + id + "/" + _node, bytes(emit(n)))}, "this node's dealing");
+        write({dagda::heads::RegisterOp::put("deal/" + id + "/" + _node, bytes(emit(n)))}, "this node's dealing");
         lines.push_back("ceremony " + id + ": this node dealt");
         all = read_all();
       }
     }
-    const auto my_id = frost_id(ceremony->members, _node);
+    const auto my_id = member_id(ceremony->members, _node);
     const auto* held = value("held/" + _node);
     const bool have = held != nullptr && load(*held)["generation"].as<std::uint64_t>() == ceremony->id;
     if (my_id && !have) {
-      std::vector<frost::Scalar> received;
+      std::vector<Secret> received;
       bool complete = true;
       bool sound = true;
       for (const auto& dealer : ceremony->dealers) {
-        const auto* d = value("dkg/" + id + "/" + dealer);
+        const auto* d = value("deal/" + id + "/" + dealer);
         if (d == nullptr) {
           complete = false;
           break;
         }
         const YAML::Node n = load(*d);
-        frost::Dealing dealing;
-        dealing.dealer = n["dealer"].as<std::uint32_t>();
-        for (const auto& c : n["commitments"]) dealing.commitments.push_back(element_of(c.as<std::string>()));
-        dealing.proof_r = element_of(n["r"].as<std::string>());
-        dealing.proof_z = scalar_of(n["z"].as<std::string>());
-        const auto share = n["shares"][_node] ? unseal(from_hex(n["shares"][_node].as<std::string>()), _box) : std::nullopt;
-        if (!share || !frost::check_proof(dealing, ceremony_context(ceremony->id)) || !frost::check_share(*my_id, *share, dealing.commitments)) {
+        auto secret = n["shares"][_node] ? unseal(from_hex(n["shares"][_node].as<std::string>()), _box) : std::nullopt;
+        if (!secret || !_scheme.check_dealing(*my_id, *secret, from_hex(n["published"].as<std::string>()), ceremony_context(ceremony->id))) {
           sound = false;
           lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold");
           continue;
         }
-        received.push_back(*share);
+        received.push_back(std::move(*secret));
       }
-      if (complete && sound) {
-        const frost::Scalar share = frost::add_scalars(received);
+      const auto share = complete && sound ? _scheme.combine(received) : std::nullopt;
+      const auto public_share = share ? _scheme.public_share(*share) : std::nullopt;
+      if (public_share) {
         YAML::Node n;
         n["generation"] = ceremony->id;
-        n["public"] = to_hex(frost::base_times(share));
-        n["sealed"] = to_hex(seal(share, _box.public_key));
+        n["public"] = to_hex(*public_share);
+        n["sealed"] = to_hex(seal(share->reveal(), _box.public_key));
         write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
         lines.push_back("ceremony " + id + ": this node holds its share");
       }
@@ -622,45 +621,44 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   }
 
   if (key) {
-    const auto my_id = frost_id(key->holders, _node);
+    const auto my_id = member_id(key->holders, _node);
     const auto share = my_id ? my_share(all, key->generation) : std::nullopt;
     for (const auto& [register_key, stored] : all) {
       if (!share || !register_key.starts_with("sign/")) continue;
       const std::string zone = register_key.substr(5);
       const Request request = decode_request(stored.value);
       if (request.epoch < floor || request.generation != key->generation) continue;
-      const auto* c = value("commit/" + zone + "/" + _node);
+      const auto* c = value("round1/" + zone + "/" + _node);
       // Committed to this request already, from this process: its nonces are here, or spent.
       const bool committed = c != nullptr && load(*c)["request"].as<std::string>() == request.id && _nonces.count(zone) && _nonces.at(zone).first == request.id;
       if (!committed) {
-        const frost::RoundOne round = frost::commit(*my_id, *share, _entropy);
-        _nonces[zone] = {request.id, round.nonces};
+        auto round = _scheme.commit(*my_id, *share);
+        _nonces[zone] = {request.id, std::move(round.nonces)};
         YAML::Node n;
         n["request"] = request.id;
-        n["hiding"] = to_hex(round.commitment.hiding);
-        n["binding"] = to_hex(round.commitment.binding);
-        write({dagda::heads::RegisterOp::put("commit/" + zone + "/" + _node, bytes(emit(n)))}, "this node's commitment");
+        n["commitment"] = to_hex(round.commitment);
+        write({dagda::heads::RegisterOp::put("round1/" + zone + "/" + _node, bytes(emit(n)))}, "this node's commitment");
         continue;
       }
       if (std::find(request.set.begin(), request.set.end(), _node) == request.set.end()) continue;
-      const auto* p = value("part/" + zone + "/" + _node);
+      const auto* p = value("round2/" + zone + "/" + _node);
       if (p != nullptr && load(*p)["request"].as<std::string>() == request.id) continue;
-      std::vector<frost::Commitment> chosen;
+      std::map<std::uint32_t, Octets> chosen;
       for (const auto& signer : request.set) {
-        const auto* sc = value("commit/" + zone + "/" + signer);
+        const auto* sc = value("round1/" + zone + "/" + signer);
         if (sc == nullptr) break;
-        const YAML::Node n = load(*sc);
-        chosen.push_back({*frost_id(key->holders, signer), element_of(n["hiding"].as<std::string>()), element_of(n["binding"].as<std::string>())});
+        chosen[*member_id(key->holders, signer)] = from_hex(load(*sc)["commitment"].as<std::string>());
       }
       const auto origin = dns::Name::from_text(zone);
       auto& nonces = _nonces.at(zone).second;
       if (chosen.size() != request.set.size() || !origin || !nonces) continue;
-      const auto part = frost::sign(*my_id, *share, *nonces, to_sign(*origin, request, key->dnskey()), chosen, key->group_key);
+      const auto part = _scheme.sign(*my_id, *share, *nonces, to_sign(*origin, request, *key), chosen, key->group_key);
       nonces.reset();  // a nonce signs once
+      if (!part) continue;
       YAML::Node n;
       n["request"] = request.id;
-      n["share"] = to_hex(part);
-      write({dagda::heads::RegisterOp::put("part/" + zone + "/" + _node, bytes(emit(n)))}, "this node's signature share");
+      n["part"] = to_hex(*part);
+      write({dagda::heads::RegisterOp::put("round2/" + zone + "/" + _node, bytes(emit(n)))}, "this node's signature share");
       lines.push_back("signed its part of the DNSKEY set of " + zone);
     }
   }

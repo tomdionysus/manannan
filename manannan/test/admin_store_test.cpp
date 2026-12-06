@@ -271,8 +271,7 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   EXPECT_EQ(asked, "example.com.");
 
   // With the threshold key: its DNSKEY first, the DS to give the parent, and its holders.
-  key = manannan::daemon::ThresholdKey{1, {}, 2, {node_a, std::string(32, 'b')}, {}};
-  key->group_key.fill(0x42);
+  key = manannan::daemon::ThresholdKey{1, std::vector<std::uint8_t>(32, 0x42), 2, {node_a, std::string(32, 'b')}, {}, 15};
   state = backend.dnssec("example.com");
   ASSERT_EQ(state->keys.size(), 2u);
   EXPECT_EQ(state->keys[0].role, "KSK");

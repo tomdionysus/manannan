@@ -186,6 +186,12 @@ public key kept, which needs the old threshold of its holders present.
 A node serves a signed zone only once its own key is in the DNSKEY set the
 threshold key has signed; until then it leaves that zone to the others.
 
+Upgrading from 0.5 to 0.6, upgrade every node together. The key and every
+node's share carry over, but a 0.5 node and a 0.6 node take no part in each
+other's signing rounds or re-sharing: the signed DNSKEY sets already made
+are served throughout, and new ones are signed once the holders the
+coordinator chooses all run 0.6.
+
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every
 second one over the limit sent truncated instead, so a real client retries

@@ -71,6 +71,7 @@
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/recursor.h"
 #include "manannan/exchange.h"
+#include "manannan/frost/frost_ed25519.h"
 #include "manannan/loggers/logger_dannan.h"
 #include "manannan/version.h"
 
@@ -642,7 +643,7 @@ class Serving {
       }
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
-      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _entropy);
+      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key.
       _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _hmac_sha256);
       _threshold->open();
@@ -1159,6 +1160,9 @@ class Serving {
   // DNSSEC signing: this node's zone-signing keys, derived from custody's
   // seal root (Ed25519, RFC 8080), and SHA-256 above for the CDS digests.
   dannan::crypto::openssl::EvpSigner _ed25519_signer{dannan::crypto::algorithm::ed25519, _entropy};
+  // The threshold key-signing key's scheme, FROST(Ed25519, SHA-512): used
+  // only where "dnssec.sign" is admitted. Declared before the Threshold.
+  frost::FrostEd25519 _frost{_entropy};
   // DNSSEC validation (the resolver): a verifier per algorithm the zones of
   // the internet sign with, RSA among them because they force it (Decision
   // 31), and SHA-384 for DS digest 4.
