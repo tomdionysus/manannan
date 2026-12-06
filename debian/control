@@ -6,7 +6,6 @@ Build-Depends:
  debhelper-compat (= 13),
  cmake,
  libyaml-cpp-dev,
- libcurl4-openssl-dev,
  libssl-dev,
  libgtest-dev <!nocheck>,
  libboost-dev,
@@ -42,20 +41,10 @@ Description: plugin-based dynamic DNS updater
  of one. The package seals the node's key custody as an encrypted systemd
  credential.
  .
- Included plugins: amazon_check_ip and cloudflare_trace (the public
+ Built-in plugins: amazon_check_ip and cloudflare_trace (the public
  address) and aws_route53 (A and AAAA records in AWS Route 53, across any
  number of hosted zones and AWS accounts).
  .
  The service is installed disabled and runs as the manannan system user:
  configure /etc/manannan/config.yaml and /etc/manannan/secrets.yaml, then
  enable manannan.service.
-
-Package: manannan-dev
-Architecture: all
-Section: libdevel
-Depends:
- ${misc:Depends},
- libyaml-cpp-dev,
-Description: plugin-based dynamic DNS updater (plugin headers)
- The headers for building Manannan source and registry plugins: the plugin
- interfaces, the descriptor a plugin exports, and the logger it is given.

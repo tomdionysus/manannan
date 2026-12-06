@@ -83,8 +83,8 @@ BoundRecord decode_record(const std::string& text);
 // style, so a record is one register however many nodes import it.
 std::string record_key(const std::string& plugin, const YAML::Node& record);
 
-// The keys a plugin's settings schema marks secret, dotted for a nested one.
-std::vector<std::string> secret_keys(const PluginDescriptor& descriptor);
+// The keys a kind's settings schema marks secret, dotted for a nested one.
+std::vector<std::string> secret_keys(SettingsSchema schema);
 // A plugin's block without its secret keys, at its top level and in each of
 // its records.
 YAML::Node without_secrets(const YAML::Node& block, const std::vector<std::string>& secrets);

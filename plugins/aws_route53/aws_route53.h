@@ -1,0 +1,87 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The aws_route53 registry: A and AAAA records in Route 53 hosted zones,
+// read and upserted over Route 53's API with SigV4. Route 53 serves only
+// RSA certificates, so the root reaches it through a client that allows RSA
+// for that connection alone (an external system that forces it).
+#pragma once
+
+#include <yaml-cpp/yaml.h>
+
+#include <boost/asio/any_io_executor.hpp>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "aws_sigv4.h"
+#include "dannan/config/config.h"
+#include "dannan/contract/time_source.h"
+#include "dannan/http/client.h"
+#include "dannan/http/requester.h"
+#include "manannan/loggers/logger.h"
+#include "manannan/plugin.h"
+
+namespace manannan::aws {
+
+struct Record {
+  std::string name;  // as reported to the service: lower case, no trailing dot
+  std::string fqdn;  // as sent to Route 53: lower case, with trailing dot
+  std::string zone;
+  unsigned ttl = 60;
+  Credentials credentials;
+  std::vector<AddressFamily> families;
+};
+
+struct Settings {
+  std::string scheme = "https";
+  std::string host = "route53.amazonaws.com";  // with its port, when it has one
+  std::string region = "us-east-1";
+  std::chrono::seconds timeout{10};
+  std::vector<Record> records;
+};
+
+// Its block, registry.aws_route53. A value of the form ${NAME} is read from
+// `environment`, which also gives AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+// and AWS_SESSION_TOKEN for whatever the block-wide credentials leave out.
+// Throws std::runtime_error for a setting that cannot be used.
+Settings read_settings(const YAML::Node& block, const dannan::config::Environment& environment);
+
+// Its settings, described.
+SettingsSchema schema();
+
+// The connection's client: Route 53 serves only RSA certificates, so RSA is
+// allowed for this connection alone (an external system that forces it); no
+// more than max_response_bytes of body.
+dannan::http::ClientOptions client_options(const Settings& settings);
+
+class AwsRoute53 final : public RegistryPlugin {
+ public:
+  // `http` reaches Route 53; every exchange runs on `executor`, and the calls
+  // wait for it from the service's thread. `wall` dates the signatures.
+  AwsRoute53(Settings settings, dannan::http::Requester& http, boost::asio::any_io_executor executor, const dannan::contract::WallClock& wall,
+             std::shared_ptr<loggers::Logger> logger);
+
+  std::vector<std::string> records() const override;
+  std::string get_value(const std::string& name) override;
+  void set_value(const std::string& name, const std::string& value) override;
+  std::vector<AddressFamily> families(const std::string& name) const override;
+  std::string get_address(const std::string& name, AddressFamily family) override;
+  void set_address(const std::string& name, AddressFamily family, const std::string& value) override;
+
+ private:
+  const Record& lookup(const std::string& name) const;
+  std::string request(const Record& record, dannan::http::Verb method, const std::string& path, const std::string& query, const std::string& payload);
+
+  Settings _settings;
+  dannan::http::Requester& _http;
+  boost::asio::any_io_executor _executor;
+  const dannan::contract::WallClock& _wall;
+  std::shared_ptr<loggers::Logger> _logger;
+};
+
+}  // namespace manannan::aws

@@ -90,10 +90,6 @@ configure_file(manannan/include/manannan/version.h.in ${PROJECT_BINARY_DIR}/gene
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 add_subdirectory(manannan core)
 
-# Plugins install here; the generated configuration and unit file refer to the
-# same install directories so they agree on every prefix and libdir layout.
-set(MANANNAN_PLUGIN_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/manannan/plugins)
-set(MANANNAN_PLUGIN_DIR ${CMAKE_INSTALL_FULL_LIBDIR}/manannan/plugins)
 configure_file(config/config.yaml.in config.yaml @ONLY)
 configure_file(man/manannan.8.in manannan.8 @ONLY)
 
@@ -104,8 +100,6 @@ endif()
 
 install(TARGETS manannan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/manannan.8 DESTINATION ${CMAKE_INSTALL_MANDIR}/man8)
-install(DIRECTORY manannan/include/manannan DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN "*.in" EXCLUDE)
-install(FILES ${PROJECT_BINARY_DIR}/generated/manannan/version.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/manannan)
 # The admin API's description, beside the dashboard (spec 11.2 and 11.3).
 install(FILES manannan/admin/openapi.json DESTINATION ${CMAKE_INSTALL_DATADIR}/manannan)
 # Never overwrite an existing configuration: it holds the site's records. The

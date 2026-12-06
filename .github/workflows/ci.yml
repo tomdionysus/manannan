@@ -5,7 +5,7 @@
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
 # tools/ci.sh's steps on Debian trixie: the header and format check; release
-# builds and the installed headers' consumer on x86-64 and arm64; clang with
+# builds and the installed tree's check on x86-64 and arm64; clang with
 # its thread-safety analysis; clang-tidy; ASan and UBSan on both, TSan; the
 # fuzz targets; coverage to Codecov; the Debian packages on both, linted; and
 # a build and test on macOS. Every network request the tests make goes to a
@@ -57,7 +57,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format clang-tidy libclang-rt-19-dev cmake ninja-build git ca-certificates \
-            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config
+            libgtest-dev libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev pkg-config
 
       - uses: actions/checkout@v7
         with:
@@ -147,7 +147,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config lcov \
+            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev pkg-config lcov \
             curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v7

@@ -5,7 +5,7 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# Builds the Debian packages (manannan, manannan-dev and debug symbols) on
+# Builds the Debian packages (manannan and its debug symbols) on
 # Debian trixie from a git checkout, natively for the machine's architecture.
 # The packages are written to build-deb/.
 #

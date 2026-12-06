@@ -19,8 +19,9 @@ scheduling or retry says which discipline it follows.
   Debian package version are one number.
 - The version commit adds the release to `CHANGELOG.md`, newest first: what
   changed for people running Manannan or writing plugins.
-- A change to the plugin interface (`manannan/include/manannan/plugin.h` and
-  the logger it hands plugins) bumps `plugin_abi_version`.
+- The plugins are built in (0.6.0): a change to the plugin interface
+  (`manannan/include/manannan/plugin.h`) changes every plugin with it, and
+  there is no ABI to bump.
 
 ## Commits
 
@@ -68,7 +69,8 @@ Run by hand before a release:
 
 ## Dependencies
 
-yaml-cpp (the configuration), libcurl (HTTPS), OpenSSL's libcrypto (SHA-256,
+yaml-cpp (the configuration), Dannan (HTTPS, through its HTTP client and
+the Requester port), OpenSSL's libcrypto (SHA-256,
 HMAC, cleansing), and GoogleTest for the tests; their licences are in
 `docs/licensing.md`. Prefer writing something by hand over adding a library,
 and say why when a dependency really is the right call.
@@ -76,16 +78,16 @@ and say why when a dependency really is the right call.
 ## Layout
 
 ```
-manannan/include/manannan/   the plugin interface: plugin.h, loggers/logger.h,
-                             version.h.in; all that manannan-dev installs
-manannan/daemon/             the daemon: configuration, plugin loader, clock,
+manannan/include/manannan/   the plugin interface: plugin.h, exchange.h,
+                             loggers/logger.h, version.h.in
+manannan/daemon/             the daemon: configuration, the composition root, clock,
                              service loop, migration, main (manannan::daemon)
 manannan/loggers/            the loggers (manannan::loggers)
 manannan/test/               GoogleTest, <subsystem>_<thing>_test.cpp, one
-                             binary; fixtures in fixtures/, test plugins in
-                             plugins/, the package consumer in package/
+                             binary; fixtures in fixtures/ (a fake Requester
+                             among them)
 manannan/fuzz/               a libFuzzer target per reader of outside bytes
-plugins/                     the bundled plugins, each its own module
+plugins/                     the built-in plugins, each a static library
 tools/                       ci.sh and build-deb.sh
 debian/, packaging/, man/,   packaging, the unit and sysusers file, the
 config/                      manual page and the configuration template

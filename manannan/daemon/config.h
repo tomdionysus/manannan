@@ -24,8 +24,7 @@
 namespace manannan::daemon {
 
 struct Config {
-  YAML::Node document;  // the merged settings, which each plugin reads its block from
-  std::vector<std::filesystem::path> plugin_directories;
+  YAML::Node document;  // the merged settings, which each kind reads its block from
   std::string source_plugin;
   std::vector<std::string> registry_plugins;
   std::chrono::milliseconds cadence;

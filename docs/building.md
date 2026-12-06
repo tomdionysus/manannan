@@ -9,27 +9,27 @@ other distributions and architectures, or to work on Manannan.
 - Linux with systemd. The package lists below cover Debian 12+, Ubuntu 24.04+,
   Raspberry Pi OS, Fedora, RHEL 9+ and its rebuilds, Arch and openSUSE
   Tumbleweed.
-- A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.6+, libcurl, OpenSSL
+- A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.6+, OpenSSL
   libcrypto, Boost (Asio, header-only) and libsodium; GoogleTest 1.12+ for
   the tests. Dannan and Dagda come from their packages (libdannan-dev,
   libdagda-dev) or from checkouts beside this one.
 
 ```sh
 # Debian, Ubuntu, Raspberry Pi OS
-sudo apt install build-essential cmake git pkg-config libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev libgtest-dev
+sudo apt install build-essential cmake git pkg-config libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev libgtest-dev
 
 # Fedora
-sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel libcurl-devel openssl-devel boost-devel libsodium-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel boost-devel libsodium-devel gtest-devel
 
 # Rocky Linux, AlmaLinux (yaml-cpp and libsodium come from EPEL)
 sudo dnf install epel-release && sudo crb enable
-sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel libcurl-devel openssl-devel boost-devel libsodium-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel boost-devel libsodium-devel gtest-devel
 
 # Arch Linux
-sudo pacman -S --needed base-devel cmake git pkgconf yaml-cpp curl openssl boost libsodium gtest
+sudo pacman -S --needed base-devel cmake git pkgconf yaml-cpp openssl boost libsodium gtest
 
 # openSUSE Tumbleweed
-sudo zypper install gcc-c++ make cmake git pkg-config yaml-cpp-devel libcurl-devel libopenssl-devel boost-devel libsodium-devel gtest
+sudo zypper install gcc-c++ make cmake git pkg-config yaml-cpp-devel libopenssl-devel boost-devel libsodium-devel gtest
 ```
 
 On RHEL itself, enable CodeReady Builder with `subscription-manager` and
@@ -59,12 +59,10 @@ paths, so they stay consistent under any prefix or libdir layout.
 | --- | --- |
 | Daemon | `/usr/local/bin/manannan` |
 | Manual page | `/usr/local/share/man/man8/manannan.8` |
-| Plugins | `/usr/local/lib/manannan/plugins` (`lib64` on RPM-based distributions) |
 | Configuration | `/usr/local/etc/manannan/config.yaml` |
 | Secrets (you create them) | `/usr/local/etc/manannan/secrets.yaml` |
 | systemd unit | `/usr/local/lib/systemd/system/manannan.service` |
 | System user | `/usr/local/lib/sysusers.d/manannan.conf` |
-| Plugin headers | `/usr/local/include/manannan` |
 
 Reinstalling never overwrites an existing `config.yaml`.
 
@@ -112,10 +110,9 @@ source install has to go first.
 
 2. Uninstall the source install as above, then install the package (see the
    [README](../README.md#install)).
-3. Copy the old configuration into `/etc/manannan/config.yaml`, changing
-   `plugin_directories` to the packaged path (the one in the packaged file,
-   such as `/usr/lib/aarch64-linux-gnu/manannan/plugins`). With the old path
-   Manannan finds no plugins and does not start.
+3. Copy the old configuration into `/etc/manannan/config.yaml`. Its
+   `plugin_directories`, from before 0.6.0, is accepted and unused: the
+   plugins are built in.
 4. Copy the secrets over the package's, keeping their owner and mode:
 
    ```sh

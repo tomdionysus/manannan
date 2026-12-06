@@ -7,9 +7,8 @@
 #include "trace_body.h"
 
 #include <arpa/inet.h>
-#include <openssl/evp.h>
-#include <openssl/objects.h>
 
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 
@@ -32,25 +31,6 @@ std::string parse_body(const std::string& body, Family family) {
   if (inet_pton(v6 ? AF_INET6 : AF_INET, address->c_str(), &parsed) != 1)
     throw std::runtime_error(std::string("trace answer's address is not ") + (v6 ? "IPv6" : "IPv4"));
   return *address;
-}
-
-std::optional<std::string> rsa_in_chain(const STACK_OF(X509) * chain) {
-  if (chain == nullptr || sk_X509_num(chain) == 0) return "no verified certificate chain";
-  // Only ECDSA and EdDSA are let through: RSA is named as such, anything else refused as unknown.
-  auto allowed = [](int nid) { return nid == EVP_PKEY_EC || nid == EVP_PKEY_ED25519 || nid == EVP_PKEY_ED448; };
-  auto is_rsa = [](int nid) { return nid == EVP_PKEY_RSA || nid == EVP_PKEY_RSA_PSS; };
-  for (int i = 0; i < sk_X509_num(chain); ++i) {
-    X509* certificate = sk_X509_value(chain, i);
-    const std::string which = "certificate " + std::to_string(i) + " in the chain";
-    const int key = EVP_PKEY_get_base_id(X509_get0_pubkey(certificate));
-    if (is_rsa(key)) return which + " has an RSA key";
-    if (!allowed(key)) return which + " has a key that is neither ECDSA nor EdDSA";
-    int digest = NID_undef;
-    int signer = NID_undef;
-    if (OBJ_find_sigid_algs(X509_get_signature_nid(certificate), &digest, &signer) != 1 || !allowed(signer))
-      return which + (is_rsa(signer) ? " is RSA-signed" : " is signed by neither ECDSA nor EdDSA");
-  }
-  return std::nullopt;
 }
 
 }  // namespace manannan::trace

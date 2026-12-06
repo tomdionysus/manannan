@@ -12,8 +12,6 @@ manannan:
   source: cloudflare_trace
   registries:
     - aws_route53
-  plugin_directories:
-    - /usr/lib/aarch64-linux-gnu/manannan/plugins
 
 log:
   level: info
@@ -38,8 +36,7 @@ The `manannan` block selects plugins, and each plugin reads its own block, at
 `source.<name>` or `registry.<name>`. A value written as `${NAME}` is taken
 from the environment.
 
-The packaged file already has the right `plugin_directories` for the machine;
-usually only `records` needs editing. It is a conffile, so upgrades keep your
+Usually only `records` needs editing in the packaged file. It is a conffile, so upgrades keep your
 changes. It holds no secrets and is readable by everyone.
 
 ## Secrets
@@ -117,7 +114,7 @@ Attach it to a dedicated IAM user and issue that user an access key.
 | `cadence` | required | Interval: integer plus `ms`, `s`, `m` or `h` |
 | `source` | required | Source plugin name |
 | `registries` | required | Registry plugin names |
-| `plugin_directories` | required | Directories scanned for `.so` plugins |
+| `plugin_directories` | | Read before 0.6.0, when plugins were loaded from it; accepted and unused |
 
 ### `log`
 

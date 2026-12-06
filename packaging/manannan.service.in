@@ -21,7 +21,7 @@ Restart=on-failure
 RestartSec=10s
 UMask=0077
 
-# The daemon reads its configuration and plugins, makes outbound HTTPS
+# The daemon reads its configuration, makes outbound HTTPS
 # requests, talks to its cluster's other nodes, answers DNS where configured,
 # and keeps its node state (its
 # identity, its key custody, its cluster key as a cluster of one, and the

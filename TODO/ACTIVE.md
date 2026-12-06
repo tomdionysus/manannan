@@ -29,12 +29,59 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      Cloudflare's trace. Remove libcurl, plugin.h's descriptor and ABI,
      PluginLoader, plugin_dir, manannan-dev (install rules,
      debian/control, docs/PLUGINS.md). Tests on a fake Requester. SigV4
-     stays on OpenSSL until C.
-  C. When the adapters land: each crypto site onto the ports in the
+     stays on OpenSSL until C. Done so far (uncommitted): plugin.h
+     without the C ABI (SettingsSchema = span<const SettingSchema>),
+     manannan/exchange.h (the blocking bridge), the three kinds as
+     classes (check_ip::AmazonCheckIp, trace::CloudflareTrace,
+     aws::AwsRoute53, each with read_settings and schema(), STATIC
+     libraries without curl), config.cpp without plugin_directories (the
+     key is still accepted, unused), node.cpp's root building the kinds
+     by name with a ClientRequester adapter over http::Client per
+     connection, upstream's secret_keys(SettingsSchema). Every configured
+     registry now goes into the store (the no-schema path is gone).
+     Also done: plugin_loader and its test and test plugin removed; the
+     ClientRequester adapter lives once in exchange.h (root and tests);
+     tests rewritten: node (loopback checkip and Route 53), check_ip
+     (FakeRequester), cloudflare_trace (real Client over loopback TLS,
+     RSA refused anywhere in the chain, accepted only with allow_rsa);
+     test CMake and support.h without curl or plugin dirs.
+     Also done: route53 tests on FakeRequester (fake Environment, fixed
+     WallClock); config tests without plugin_dir (an old config's key
+     still loads); the package consumer and manannan-dev removed (ci.sh's
+     package step checks the installed tree, with no headers); libcurl
+     out of debian/control, CI and CodeQL; config.yaml.in, the man page,
+     the unit's comment and every doc (PLUGINS.md rewritten for built-in
+     kinds); daemon_node_test's free_port picks a random port below the
+     ephemeral range that binds TCP and UDP (the port race in step A's
+     run, 371/372). Next: the release build and suite on build-2 (running),
+     then commits: the repin and plan notes, the free_port fix, step B.
+  C. Dannan's first OpenSSL adapters are on feature/crypto-ports at
+     158dd92 (dannan/crypto/openssl/adapters.h: SystemEntropy, EvpHash,
+     EvpHmac, EvpHkdf, EvpAead); KEM, signer, verifier and Argon2id
+     follow. Hash ids moved 0xFE2x to 0xF02x: use the named constants,
+     never the numbers. When the adapters land: each crypto site onto the ports in the
      accepted order, the IoC breaches in those files with them, FROST
      behind Manannan's own port, then the IoC check test and the docs.
-  D. Dagda's storage layout v20 (SHA-384, with a migration): migrate the
-     stores when Dagda sends its plan.
+  D. Dagda's storage layout v20 (dagda TODO/2026-12-06-layout-v20.md,
+     f4d7b31): migrated in place (the owner's ruling), cut at Dannan
+     0.15.0's restart-together. Manannan keeps no Dagda id in its data
+     (its five register spaces open by name), so its part is a rebuild
+     against contract 8. It does keep Dannan node ids (dnskey/<node>,
+     the bound records' node, FROST holder lists). Dannan answered
+     (2026-12-06): identity::to_string(node) does not change at 0.15.0
+     (a NodeId is 16 random bytes, kept; nodes are re-keyed in place), so
+     nothing is rewritten: the part is the rebuild alone.
+  The Suite's TLS is X25519MLKEM768 and ML-DSA-65 only, with no classical
+  fallback (the maintainer, via Dannan). Every external system forcing
+  classical crypto gets its own configuration in the root for that
+  connection alone. The list, in Dannan's design's table of external
+  systems: checkip and Route 53 (hybrid group offered first, RSA and
+  classical key exchange accepted there alone), Cloudflare's trace (ECDSA
+  chain, key exchange X25519MLKEM768 only, RSA refused), DNSSEC
+  validation (verify-only 8/10/13/14/15/16), DNSSEC signing (Ed25519 and
+  FROST, behind Manannan's port), the browser-facing admin listener (ECDSA
+  P-256 certificate, key exchange X25519MLKEM768 only), TSIG (HMAC), and
+  future IdP JWT verification (verify-only).
 - Waits on the owner: the pushes of develop, main and the 0.5.0 tag, and
   the upload; later, site A's manannan-dev.service to the package.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
@@ -316,6 +363,21 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
     package go. This is done in the same step as the crypto work, and the
     release is 0.6.0. Reason: the IoC rule forbids factories, and the
     plugins are rewritten for the crypto work anyway.
+39. 2026-12-06: every relaxation of external security logs WARN and can be
+    refused by configuration (the maintainer, via Dannan: "Each time
+    external security is relaxed for compatibility, it shall be logged
+    WARN, and there shall be config to reject it"). Each case in the list
+    under step D's note becomes a named crypto::Relaxation in the root
+    ("aws.checkip", "aws.route53", "cloudflare.trace", "admin.browser",
+    "dnssec.validate", "dnssec.sign", "idp.verify"). It is accepted by
+    default, with a refuse setting per name.
+    - TLS: Dannan checks after the handshake and logs or refuses itself.
+    - Classical verifiers: wrapped in crypto::RelaxedVerifier in the root.
+    - Ed25519 zone signing: Manannan's own signing adapter gives the same
+      WARN line and refuse setting.
+    - TSIG and SigV4 are symmetric and need none.
+    The design is in Dannan at 206db4c. Reason: compatibility never hides
+    a weakening, and an operator can close it.
 
 ## Waiting on the owner
 

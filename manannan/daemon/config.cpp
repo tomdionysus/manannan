@@ -155,8 +155,8 @@ Config load_config(const std::filesystem::path& path, const std::optional<std::f
   if (!service || !service.IsMap()) throw std::runtime_error("missing manannan configuration root");
   if (service["log_level"]) throw std::runtime_error("manannan.log_level is not a setting; set log.level");
   config.cadence = parse_duration(service["cadence"].as<std::string>());
-  for (const auto& directory : service["plugin_directories"]) config.plugin_directories.emplace_back(directory.as<std::string>());
-  if (config.plugin_directories.empty()) throw std::runtime_error("no plugin directories configured");
+  // manannan.plugin_directories, from before the kinds were built in (0.6.0), is left in place and
+  // unread, so an existing configuration still loads.
   const auto source = service["source"];
   if (!source || !source.IsScalar()) throw std::runtime_error("manannan.source must name a source plugin");
   config.source_plugin = source.as<std::string>();

@@ -14,15 +14,16 @@
 #   tools/ci.sh tidy       clang-tidy bugprone-use-after-move over every source
 #   tools/ci.sh asan       AddressSanitizer and UndefinedBehaviorSanitizer
 #   tools/ci.sh tsan       ThreadSanitizer
-#   tools/ci.sh package    install, then build and run a plugin-author's consumer
-#                          of the installed headers (manannan/test/package)
+#   tools/ci.sh package    a release build installed into a prefix, checked to
+#                          hold the daemon, its man page, API description and
+#                          configuration, and no headers
 #   tools/ci.sh coverage   a coverage build's tests; lcov report build-ci/coverage.info
 #   tools/ci.sh fuzz       each fuzz target for FUZZ_SECONDS (default 60), with
 #                          ASan and UBSan, under clang's libFuzzer
 #
 # Builds go under build-ci/ (CI_OUT to move it); CI_JOBS sets the parallel
 # jobs (default: every core). Needs g++ cmake libgtest-dev libyaml-cpp-dev
-# libcurl4-openssl-dev libssl-dev, ninja-build if present, and for its step
+# libssl-dev, ninja-build if present, and for its step
 # clang, clang-tidy, clang-format, libclang-rt-<version>-dev or lcov.
 
 PROJECT=manannan
@@ -99,16 +100,18 @@ case "$step" in
     TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 $suppressions" "$out/tsan/$tests"
     ;;
   package)
-    version=$(sed -n "s/^project(Manannan VERSION \([0-9.]*\).*/\1/p" "$top/CMakeLists.txt")
     rm -rf "$out/package"
     # shellcheck disable=SC2086
     cmake -S "$top" -B "$out/package/build" $generator -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix"
     cmake --build "$out/package/build" -j "$jobs"
     cmake --install "$out/package/build"
-    # shellcheck disable=SC2086
-    cmake -S "$top/$PROJECT/test/package" -B "$out/package/consumer" $generator -DCMAKE_PREFIX_PATH="$out/package/prefix"
-    cmake --build "$out/package/consumer"
-    "$out/package/consumer/consumer" "$version"
+    prefix="$out/package/prefix"
+    test -x "$prefix/bin/manannan"
+    test -f "$prefix/share/man/man8/manannan.8"
+    test -f "$prefix/share/manannan/openapi.json"
+    test -f "$prefix/etc/manannan/config.yaml"
+    # The kinds are built in (0.6.0): nothing installs plugin headers.
+    test ! -e "$prefix/include/manannan"
     ;;
   coverage)
     flags=--coverage
