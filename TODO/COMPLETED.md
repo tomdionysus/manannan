@@ -3,6 +3,21 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
+
+- 050dce1, the repin to Dagda 0.7.0 and Dannan cca2988 (Boost 1.92 from
+  /opt/dannan/boost-1.92.0, chosen by Dannan's package itself; a fresh
+  configure names no /usr/include/boost): release build and suite 372/372
+  on build-1.
+- 6cdad82, the plugins built in as C++20 classes (check_ip::AmazonCheckIp,
+  trace::CloudflareTrace, aws::AwsRoute53) on Dannan's http::Requester:
+  no libcurl, C ABI, PluginLoader, plugin_dir or manannan-dev; tests on a
+  fake Requester and loopback TLS (RSA refused anywhere in the trace
+  chain, accepted only with allow_rsa); every doc and the package step.
+  358/358 on build-2.
+- Checked for 0.5.0 (asked by Lir): its dbgsym and buildinfo name only
+  Debian's Boost 1.83, as Dannan 0.13 did: no rebuild.
+
 ## The name work for 0.5.0, 2026-12-03 (develop f529989 to the 0.5.0 tag)
 
 - f529989, feature/api squashed onto develop; 8618fab, TSIG update keys

@@ -8,64 +8,29 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   tomcully-apt/incoming/manannan/0.5.0/; develop, main and the tag wait on
   the owner's push and upload. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
-  plugins (Decision 38), released together as 0.6.0. Dannan's port
-  headers are on its feature/crypto-ports at cca2988 (headers only; the
-  OpenSSL adapters follow, and Dannan says when they are on develop).
+  plugins (Decision 38), released together as 0.6.0. Pinned to Dannan's
+  feature/crypto-ports at cca2988 (headers); its adapters are at f90b703.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
-  HTTP goes through Dannan's port, dannan/http/requester.h
-  (Requester::send(request, deadline, executor, done)), not curl;
-  http::Client is its real adapter (until Client derives from it, a thin
-  adapter in the root forwards to it), built on a dns::Resolver.
-- Next steps, in order:
-  A. Repin to Dagda 0.7.0 and Dannan cca2988 (Boost 1.92 from
-     /opt/dannan/boost-1.92.0, on every Pi); debian/control to match;
-     bundles to the Pis; release build and suite on a claimed Pi.
-  B. The plugins as C++20 classes built in node.cpp's root by kind from
-     the configuration: settings struct, http::Requester&, executor,
-     logger, environment (AWS credentials). A blocking bridge over the
-     Requester for the Service thread. Clients: one with
-     ClientTls.allow_rsa for Route 53 and checkip.amazonaws.com (both
-     serve only RSA: external, forced), the default no-RSA one for
-     Cloudflare's trace. Remove libcurl, plugin.h's descriptor and ABI,
-     PluginLoader, plugin_dir, manannan-dev (install rules,
-     debian/control, docs/PLUGINS.md). Tests on a fake Requester. SigV4
-     stays on OpenSSL until C. Done so far (uncommitted): plugin.h
-     without the C ABI (SettingsSchema = span<const SettingSchema>),
-     manannan/exchange.h (the blocking bridge), the three kinds as
-     classes (check_ip::AmazonCheckIp, trace::CloudflareTrace,
-     aws::AwsRoute53, each with read_settings and schema(), STATIC
-     libraries without curl), config.cpp without plugin_directories (the
-     key is still accepted, unused), node.cpp's root building the kinds
-     by name with a ClientRequester adapter over http::Client per
-     connection, upstream's secret_keys(SettingsSchema). Every configured
-     registry now goes into the store (the no-schema path is gone).
-     Also done: plugin_loader and its test and test plugin removed; the
-     ClientRequester adapter lives once in exchange.h (root and tests);
-     tests rewritten: node (loopback checkip and Route 53), check_ip
-     (FakeRequester), cloudflare_trace (real Client over loopback TLS,
-     RSA refused anywhere in the chain, accepted only with allow_rsa);
-     test CMake and support.h without curl or plugin dirs.
-     Also done: route53 tests on FakeRequester (fake Environment, fixed
-     WallClock); config tests without plugin_dir (an old config's key
-     still loads); the package consumer and manannan-dev removed (ci.sh's
-     package step checks the installed tree, with no headers); libcurl
-     out of debian/control, CI and CodeQL; config.yaml.in, the man page,
-     the unit's comment and every doc (PLUGINS.md rewritten for built-in
-     kinds); daemon_node_test's free_port picks a random port below the
-     ephemeral range that binds TCP and UDP (the port race in step A's
-     run, 371/372). Step B is done: 6cdad82, 358/358 on build-2; the repin
-     alone (050dce1) 372/372.
+  HTTP goes through Dannan's port, dannan/http/requester.h, with
+  http::Client wrapped by manannan::ClientRequester (exchange.h).
+- Steps A (repin, 050dce1) and B (the plugins built in, 6cdad82) are
+  done: COMPLETED.md. Next steps, in order:
+  C. Dannan's OpenSSL adapters are all on feature/crypto-ports at f90b703
+     (dannan/crypto/openssl/adapters.h): SystemEntropy, EvpHash, EvpHmac,
+     EvpHkdf, EvpAead, EvpKem, EvpSigner, EvpVerifier (RSA verify only),
+     Argon2id; Crypto.*:CryptoOpenssl.* 40/40 on build-1. The fakes and
+     crypto::Relaxation follow on the same branch. Hash ids are 0xF02x:
+     use the named constants, never the numbers. The work: repin to
+     f90b703; each crypto site onto the ports in the accepted order
+     (SigV4's hash and HMAC first, which need neither the fakes nor
+     Relaxation), the IoC breaches in those files with them, the
+     Decision 39 relaxations (WARN, and a setting to refuse each) on
+     Relaxation once it lands, FROST behind Manannan's own port, then
+     the IoC check test and the docs.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
-     the same library code, has them, staged 2026-12-06), so the pin moves
-     to 0.7.1 (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)),
-     with a bundle carrying the tag on the Pis.
-  C. Dannan's first OpenSSL adapters are on feature/crypto-ports at
-     158dd92 (dannan/crypto/openssl/adapters.h: SystemEntropy, EvpHash,
-     EvpHmac, EvpHkdf, EvpAead); KEM, signer, verifier and Argon2id
-     follow. Hash ids moved 0xFE2x to 0xF02x: use the named constants,
-     never the numbers. When the adapters land: each crypto site onto the ports in the
-     accepted order, the IoC breaches in those files with them, FROST
-     behind Manannan's own port, then the IoC check test and the docs.
+     the same library code, has them), so the pin moves to 0.7.1
+     (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
+     bundle carrying the tag on the Pis.
   D. Dagda's storage layout v20 (dagda TODO/2026-12-06-layout-v20.md,
      f4d7b31): migrated in place (the owner's ruling), cut at Dannan
      0.15.0's restart-together. Manannan keeps no Dagda id in its data
