@@ -66,6 +66,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   validator asks nsec3_admit before each NSEC3 proof, and a proof whose
   WARN cannot be written is bogus (tested). Release build and suite
   363/363 on build-4.
+- 50758f2, the relaxation dnssec.validate: the recursor's six classical
+  verifiers (RSA/SHA-256 and SHA-512, ECDSA P-256 and P-384, Ed25519,
+  Ed448) each in Dannan's RelaxedVerifier in the root, one WARN per
+  signature verified; relaxations.dnssec.validate.refuse refuses them
+  (docs/configuration.md). Release build and suite 363/363 on build-4.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
