@@ -93,7 +93,10 @@ case "$step" in
     flags="-fsanitize=thread -fno-omit-frame-pointer"
     configure tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
-    TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1" "$out/tsan/$tests"
+    # The stack's suppressions (Asio's), from the Dannan the build fetched.
+    suppressions="$out/tsan/_deps/dannan-src/dannan/test/tsan-suppressions.txt"
+    [ -f "$suppressions" ] && suppressions="suppressions=$suppressions" || suppressions=""
+    TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 $suppressions" "$out/tsan/$tests"
     ;;
   package)
     version=$(sed -n "s/^project(Manannan VERSION \([0-9.]*\).*/\1/p" "$top/CMakeLists.txt")

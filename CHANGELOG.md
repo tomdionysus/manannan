@@ -2,6 +2,78 @@
 
 Newest first.
 
+## Unreleased (0.5.0)
+
+- Plugin ABI 3, keeping ABI 2's interface (a plugin built for 2 builds
+  unchanged, but must be rebuilt): AAAA records beside A, a source's IPv6
+  address, the registrar and authentication plugin kinds, and a settings
+  schema per plugin.
+- Manannan is a node on Dannan, the group's network layer, with Dagda's
+  store beside it once the node has key custody. With no cluster named it is
+  a cluster of one on loopback and keeps its records as before; its state is
+  in `/var/lib/manannan`. Its log is Dannan's; `manannan --help` lists every
+  setting; a reload (SIGHUP) still retries every record at once.
+- With the store open, the registries live in it, shared by the cluster:
+  once, at its first start, each node (founding or joining) puts its own
+  there, each record bound to it, and each node keeps only the records
+  bound to it. Credentials stay in each node's `secrets.yaml`. Each node
+  records the addresses it observes.
+- The package makes the node's key custody on install or upgrade, sealed
+  with `systemd-creds` into an encrypted credential bound to the machine,
+  and the unit imports it; without it the node runs as before. The
+  package is built against the installed Dannan and Dagda, and ships
+  running.md and configuration.md.
+- A DNS server, off unless `dns.listen` names addresses: UDP and TCP on
+  each, DNS cookies (RFC 7873, server cookies as RFC 9018), response rate
+  limiting per client prefix (`dns.rate_limit`) with truncated answers to
+  some of what it drops, and TCP connections bounded and timed out. The unit
+  grants `CAP_NET_BIND_SERVICE` and no longer sets `PrivateUsers=`.
+- The zones live in the store, shared by the cluster, a record set at a
+  time, so edits to different record sets never conflict. Each node serves
+  them from its own copy at once after a restart, repairs what merged edits
+  left invalid in the same way as every other node, and derives the SOA
+  serial from the zone's latest change.
+- A and AAAA record sets can be bound to nodes, answering with the
+  addresses of those that are up, reachable from outside and recently
+  observed, or the last known when none is; and a record set can be
+  internal, answered only to `dns.internal_networks`.
+- DNSSEC answers for a signed zone when a query sets DO: each RRset with
+  its RRSIGs, DS at a cut answered by the parent, and authenticated denial
+  by NSEC3 or NSEC, wildcards included.
+- A zone can ask to be signed (Ed25519): each node signs it with its own
+  zone-signing key, derived from its key custody and never stored, and
+  publishes the key's public half for the zone's DNSKEY set.
+- The key-signing key is a threshold key (FROST, RFC 9591): the nodes make
+  it together, any 3 of 5 sign the DNSKEY set (all of them when there are
+  fewer than three), no node ever holds it, and it is re-shared when the
+  nodes change, its public key kept. A node serves a signed zone only once
+  its own key is in the DNSKEY set the threshold key signed.
+- Service record sets: an A, AAAA or SRV record set can answer with the
+  nodes whose roster advert marks them as offering a service, following
+  their health, each SRV member under its own host name.
+- A resolver for internal clients, off unless `resolver.listen` names
+  internal addresses (never a public one): the cluster's zones answered
+  from them, every other name forwarded to `resolver.forwarders` over the
+  client's transport, cached by TTL and bounded, SERVFAIL when none answers.
+  Without forwarders it recurses from the root servers itself: referrals,
+  CNAMEs and glueless name servers followed, answers and denials cached,
+  nothing believed outside the zone a server was asked about, and every
+  resolution bounded in queries, referrals, depth and time. Recursion
+  validates DNSSEC from the root's trust anchors (`resolver.validate`, on
+  by default): AD on what verifies, SERVFAIL on what does not, unsigned
+  zones answered plainly. RSA signatures are verified there, other
+  people's only; nothing of Manannan's own uses RSA.
+- Views: one name answering differently per network. A view names the
+  networks it answers; a record set in a view replaces the default one at
+  the same owner and type for clients there.
+- Signed dynamic update (RFC 2136 with TSIG, HMAC-SHA256): a key per zone
+  or subtree, its secret sealed to each node; what an update writes expires
+  after the key's lifetime unless renewed. Updates are taken off the query
+  path, queued and bounded.
+- `cloudflare_trace` reads the IPv6 address too with `ipv6: true`;
+  `aws_route53` keeps AAAA records with `families: [ipv4, ipv6]`, for the
+  plugin or per record.
+
 ## 0.4.2
 
 - `cloudflare_trace` reaches its default endpoint by address,

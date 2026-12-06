@@ -1,0 +1,740 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The daemon on the stack, run as a process: its version and refusals, a
+// registry with no records, JSON logs, the 0.4 migrate command, a cluster of
+// one that publishes the address against loopback services until its run
+// ends, with key custody, Dagda's store opened beside it, and the DNS
+// listeners only where dns.listen names them.
+
+#include <arpa/inet.h>
+#include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <boost/asio/connect.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl.hpp>
+#include <boost/asio/write.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http.hpp>
+#include <csignal>
+#include <filesystem>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fixtures/http_server.h"
+#include "fixtures/support.h"
+#include "manannan/version.h"
+
+extern char** environ;
+
+namespace {
+using manannan::test::check_ip_plugin_dir;
+using manannan::test::contains;
+using manannan::test::HttpRequest;
+using manannan::test::HttpResponse;
+using manannan::test::HttpServer;
+using manannan::test::route53_plugin_dir;
+using manannan::test::ScopedEnvironment;
+using manannan::test::test_plugin_dir;
+using manannan::test::work_directory;
+using manannan::test::write_file;
+
+// Called with the daemon's pid and everything it has written so far, after
+// each read of its output.
+using Watch = std::function<void(pid_t, const std::string&)>;
+
+// A watch that sends the daemon a signal once its output first shows the marker.
+Watch signal_on(std::string marker, int signal) {
+  return [marker = std::move(marker), signal, sent = false](pid_t child, const std::string& output) mutable {
+    if (!sent && contains(output, marker)) {
+      ::kill(child, signal);
+      sent = true;
+    }
+  };
+}
+
+// Runs the built daemon with the given arguments; returns its exit status and
+// everything it wrote to standard output and standard error.
+std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const Watch& watch = {}, const std::string& input = {}) {
+  int pipe_ends[2];
+  if (::pipe(pipe_ends) != 0) return {-1, {}};
+  // Standard input: `input`, then its end.
+  int input_ends[2];
+  if (::pipe(input_ends) != 0) return {-1, {}};
+  if (!input.empty() && ::write(input_ends[1], input.data(), input.size()) != static_cast<ssize_t>(input.size())) return {-1, {}};
+  ::close(input_ends[1]);
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_adddup2(&actions, input_ends[0], STDIN_FILENO);
+  posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDOUT_FILENO);
+  posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDERR_FILENO);
+  posix_spawn_file_actions_addclose(&actions, pipe_ends[0]);
+  std::vector<std::string> storage{MANANNAN_TEST_DAEMON};
+  storage.insert(storage.end(), arguments.begin(), arguments.end());
+  std::vector<char*> argv;
+  for (auto& argument : storage) argv.push_back(argument.data());
+  argv.push_back(nullptr);
+  pid_t child = 0;
+  const auto spawned = posix_spawn(&child, MANANNAN_TEST_DAEMON, &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  ::close(pipe_ends[1]);
+  ::close(input_ends[0]);
+  std::string output;
+  char buffer[1024];
+  for (ssize_t received; (received = ::read(pipe_ends[0], buffer, sizeof(buffer))) > 0;) {
+    output.append(buffer, static_cast<std::size_t>(received));
+    if (watch && spawned == 0) watch(child, output);
+  }
+  ::close(pipe_ends[0]);
+  if (spawned != 0) return {-1, output};
+  int status = 0;
+  ::waitpid(child, &status, 0);
+  return {WIFEXITED(status) ? WEXITSTATUS(status) : -1, output};
+}
+
+// A clean environment for the daemon's own settings.
+struct Quiet {
+  ScopedEnvironment level{"MANANNAN_LOG_LEVEL", std::nullopt};
+  ScopedEnvironment format{"MANANNAN_LOG_FORMAT", std::nullopt};
+  ScopedEnvironment config{"MANANNAN_CONFIG", std::nullopt};
+};
+
+std::filesystem::path configuration(const std::string& name, const std::string& body) { return write_file(work_directory(name) / "config.yaml", body); }
+
+const std::string no_records = "manannan:\n  cadence: 1s\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                               (test_plugin_dir / "good").string() + "]\nsource:\n  test_source: {value: x}\nregistry:\n  test_registry: {records: []}\n";
+
+TEST(Daemon, ReportsItsVersion) {
+  Quiet quiet;
+  const auto [status, output] = run_daemon({"--version"});
+  EXPECT_EQ(status, 0);
+  EXPECT_TRUE(contains(output, std::string("manannan ") + manannan::version + " (dannan ")) << output;
+}
+
+TEST(Daemon, RefusesWhatItCannotUse) {
+  Quiet quiet;
+  auto [status, output] = run_daemon({"stray"});
+  EXPECT_EQ(status, 2);
+  EXPECT_TRUE(contains(output, "unknown command stray")) << output;
+  std::tie(status, output) = run_daemon({"--no-such-setting", "1"});
+  EXPECT_EQ(status, 2) << output;
+  std::tie(status, output) = run_daemon({"--config", (work_directory("daemon-absent") / "absent.yaml").string()});
+  EXPECT_EQ(status, 2) << output;
+}
+
+TEST(Daemon, RefusesARegistryWithNoRecords) {
+  Quiet quiet;
+  const auto config = configuration("daemon-no-records", no_records);
+  const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()});
+  EXPECT_EQ(status, 1);
+  EXPECT_TRUE(contains(output, "registry test_registry has no records configured")) << output;
+  // No custody given: the node runs without its store, and says how to make one.
+  EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
+}
+
+TEST(Daemon, LogsAsJsonWhenAsked) {
+  Quiet quiet;
+  ScopedEnvironment format("MANANNAN_LOG_FORMAT", "json");
+  const auto config = configuration("daemon-json", no_records);
+  const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()});
+  EXPECT_EQ(status, 1);
+  EXPECT_TRUE(contains(output, "\"no key custody: the store is not opened")) << output;
+  EXPECT_TRUE(contains(output, "{\"")) << output;
+}
+
+TEST(Daemon, MigratesA03Installation) {
+  Quiet quiet;
+  const auto directory = work_directory("daemon-migrate");
+  write_file(directory / "manannan.yaml", "manannan:\n  cadence: 5m\n  log_level: debug\n");
+  write_file(directory / "environment", "AWS_SECRET_ACCESS_KEY=s\n");
+  const std::vector<std::string> paths{(directory / "manannan.yaml").string(), (directory / "environment").string(), (directory / "config.yaml").string(),
+                                       (directory / "secrets.yaml").string()};
+  auto [status, output] = run_daemon({"migrate", paths[0], paths[1], paths[2], paths[3]});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "migrated"));
+  EXPECT_TRUE(std::filesystem::exists(paths[3]));
+  write_file(directory / "environment", "OTHER=1\n");
+  std::tie(status, output) = run_daemon({"migrate", paths[0], paths[1], paths[2], paths[3]});
+  EXPECT_EQ(status, 1) << output;
+  std::tie(status, output) = run_daemon({"migrate", paths[0]});
+  EXPECT_EQ(status, 2);
+  EXPECT_TRUE(contains(output, "usage: manannan migrate")) << output;
+}
+
+TEST(Daemon, PublishesTheAddressAsAClusterOfOne) {
+  Quiet quiet;
+  std::mutex mutex;
+  std::string registered;
+  HttpServer check_ip([](const HttpRequest&) { return HttpResponse{200, "203.0.113.7\n"}; });
+  HttpServer route53([&](const HttpRequest& request) {
+    std::lock_guard lock(mutex);
+    if (request.method == "POST") {
+      const auto start = request.body.find("<Value>") + 7;
+      registered = request.body.substr(start, request.body.find("</Value>") - start);
+      return HttpResponse{200, "<ChangeResourceRecordSetsResponse/>"};
+    }
+    return HttpResponse{200, registered.empty() ? std::string("<ListResourceRecordSetsResponse/>")
+                                                : "<ResourceRecordSet><Name>home.example.com.</Name><Type>A</Type>"
+                                                  "<ResourceRecords><ResourceRecord><Value>" +
+                                                      registered + "</Value></ResourceRecord></ResourceRecords></ResourceRecordSet>"};
+  });
+  // The keys come from secrets.yaml beside the configuration; the cadence from a flag.
+  const auto config = configuration(
+      "daemon-publish", "manannan:\n  cadence: 5m\n  source: amazon_check_ip\n  registries: [aws_route53]\n  plugin_directories: [" +
+                            check_ip_plugin_dir.string() + ", " + route53_plugin_dir.string() +
+                            "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+                            "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
+  const auto secrets =
+      write_file(config.parent_path() / "secrets.yaml", "registry:\n  aws_route53:\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n");
+  std::filesystem::permissions(secrets, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const auto state = config.parent_path() / "state";
+  const auto [status, output] =
+      run_daemon({"--config", config.string(), "--cluster-state", state.string(), "--manannan-cadence", "50ms", "--node-seconds", "2"});
+
+  EXPECT_EQ(status, 0) << output;
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(registered, "203.0.113.7");
+  }
+  EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
+  EXPECT_TRUE(contains(output, std::string("Manannan ") + manannan::version + " started")) << output;
+  EXPECT_TRUE(contains(output, "set aws_route53:home.example.com to 203.0.113.7")) << output;
+  EXPECT_TRUE(contains(output, "shutting down")) << output;
+  // One write, then reads only: the record is already current.
+  int posts = 0;
+  for (const auto& request : route53.requests()) posts += request.method == "POST";
+  EXPECT_EQ(posts, 1);
+  // A cluster of one: its own key, made at the first start and readable by its owner alone.
+  const auto key = state / "cluster.key";
+  ASSERT_TRUE(std::filesystem::exists(key));
+  EXPECT_EQ(std::filesystem::status(key).permissions() & (std::filesystem::perms::group_all | std::filesystem::perms::others_all),
+            std::filesystem::perms::none);
+}
+
+TEST(Daemon, RetriesEveryRecordOnReload) {
+  Quiet quiet;
+  const auto config = configuration("daemon-reload", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                                         (test_plugin_dir / "good").string() +
+                                                         "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const auto state = (config.parent_path() / "state").string();
+  // SIGHUP once the first cycle has set the record: the next cycle runs at once, not an hour later.
+  const auto [status, output] =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"}, signal_on("set test_registry:a to 192.0.2.1", SIGHUP));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
+}
+
+TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  std::mutex mutex;
+  std::string registered;
+  std::string authorization;
+  HttpServer check_ip([](const HttpRequest&) { return HttpResponse{200, "203.0.113.9\n"}; });
+  HttpServer route53([&](const HttpRequest& request) {
+    std::lock_guard lock(mutex);
+    if (request.method == "POST") {
+      const auto start = request.body.find("<Value>") + 7;
+      registered = request.body.substr(start, request.body.find("</Value>") - start);
+      return HttpResponse{200, "<ChangeResourceRecordSetsResponse/>"};
+    }
+    return HttpResponse{200, "<ListResourceRecordSetsResponse/>"};
+  });
+  const auto config = configuration(
+      "daemon-found", "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\n  plugin_directories: [" +
+                          check_ip_plugin_dir.string() + ", " + route53_plugin_dir.string() +
+                          "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+                          "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
+  const auto secrets =
+      write_file(config.parent_path() / "secrets.yaml", "registry:\n  aws_route53:\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n");
+  std::filesystem::permissions(secrets, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+
+  // The first run puts the registry in the store and keeps its records from there.
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "put 1 records of aws_route53 in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "registry aws_route53 is kept in the store: its block in the configuration only lends its secrets")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets changed: loading them again")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(registered, "203.0.113.9");
+  }
+  // The credentials stayed in the node's files, and still sign its requests.
+  for (const auto& request : route53.requests()) EXPECT_TRUE(contains(request.header("authorization"), "Credential=AKID/")) << request.header("authorization");
+
+  // The next run finds the store's targets at once.
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "records of aws_route53 in the store")) << output;
+  EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
+  EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
+}
+
+// A port free on loopback now, for a node to listen on.
+int free_port() {
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (listener < 0) throw std::runtime_error("socket failed");
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+  socklen_t size = sizeof(address);
+  ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size);
+  ::close(listener);
+  return ntohs(address.sin_port);
+}
+
+TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  std::mutex mutex;
+  std::vector<std::string> posted;
+  HttpServer check_ip([](const HttpRequest&) { return HttpResponse{200, "203.0.113.11\n"}; });
+  HttpServer route53([&](const HttpRequest& request) {
+    std::lock_guard lock(mutex);
+    if (request.method == "POST") {
+      const auto start = request.body.find("<Name>") + 6;
+      posted.push_back(request.body.substr(start, request.body.find("</Name>") - start));
+      return HttpResponse{200, "<ChangeResourceRecordSetsResponse/>"};
+    }
+    return HttpResponse{200, "<ListResourceRecordSetsResponse/>"};
+  });
+  const auto directory = work_directory("daemon-cluster");
+  const auto key = write_file(directory / "cluster.key", std::string(64, 'c') + "\n");
+  std::filesystem::permissions(key, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const auto port_a = free_port();
+  const auto port_b = free_port();
+  // a founds the cluster with its record; b joins later, configured with the same record.
+  const auto node_config = [&](const std::string& name, int port, const std::string& bootstrap, const std::string& registries) {
+    std::filesystem::create_directories(directory / name);
+    return write_file(
+        directory / name / "config.yaml",
+        "cluster:\n  key: " + key.string() + "\n  listen: {address: 127.0.0.1, port: " + std::to_string(port) + ", advertise: 127.0.0.1}\n" + bootstrap +
+            "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: " + registries + "\n  plugin_directories: [" + check_ip_plugin_dir.string() +
+            ", " + route53_plugin_dir.string() + "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
+            "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+            "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n");
+  };
+  const auto config_a = node_config("a", port_a, "", "[aws_route53]");
+  const auto config_b = node_config("b", port_b, "  bootstrap: [127.0.0.1:" + std::to_string(port_a) + "]\n", "[aws_route53]");
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  const auto arguments = [&](const std::filesystem::path& config, std::vector<std::string> extra) {
+    std::vector<std::string> words{"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()};
+    words.insert(words.end(), extra.begin(), extra.end());
+    words.insert(words.end(), custody.begin(), custody.end());
+    return words;
+  };
+  for (const auto& config : {config_a, config_b}) {
+    const auto [status, output] = run_daemon(arguments(config, {"--init-custody"}));
+    ASSERT_EQ(status, 0) << output;
+  }
+
+  std::promise<void> founded;
+  auto a = std::async(std::launch::async, [&, told = false]() mutable {
+    return run_daemon(arguments(config_a, {"--node-seconds", "12"}), [&](pid_t, const std::string& output) {
+      if (!told && contains(output, "put 1 records of aws_route53 in the store")) {
+        told = true;
+        founded.set_value();
+      }
+    });
+  });
+  ASSERT_EQ(founded.get_future().wait_for(std::chrono::seconds(60)), std::future_status::ready) << "a never founded the cluster";
+  const auto [status_b, output_b] = run_daemon(arguments(config_b, {"--node-seconds", "8"}));
+  const auto [status_a, output_a] = a.get();
+  EXPECT_EQ(status_a, 0) << output_a;
+  EXPECT_EQ(status_b, 0) << output_b;
+  // The record is one register, bound to one of the two: b found it a's, or, had b imported it
+  // before it heard of a's, the later of the two writes. Either way exactly one node lets it go.
+  const std::string let_go = "no record of aws_route53 is bound to this node";
+  EXPECT_NE(contains(output_a, let_go), contains(output_b, let_go)) << output_a << output_b;
+  if (contains(output_b, let_go)) {
+    EXPECT_TRUE(contains(output_b, "of aws_route53 is bound to node ")) << output_b;
+  }
+  std::lock_guard lock(mutex);
+  ASSERT_FALSE(posted.empty());
+  for (const auto& name : posted) EXPECT_EQ(name, "a.example.com.");
+}
+
+TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
+  Quiet quiet;
+  const auto config =
+      configuration("daemon-credential", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                             (test_plugin_dir / "good").string() +
+                                             "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const auto state = (config.parent_path() / "state").string();
+  // As the postinst does: custody made for the credential, its root printed once for systemd-creds.
+  auto [status, output] =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--init-custody", "--cluster-custody-credential", "manannan-custody"});
+  ASSERT_EQ(status, 0) << output;
+  std::string root;
+  for (std::size_t start = 0, end; start < output.size(); start = end + 1) {
+    end = output.find('\n', start);
+    if (end == std::string::npos) end = output.size();
+    const auto line = output.substr(start, end - start);
+    if (line.size() == 64 && line.find_first_not_of("0123456789abcdef") == std::string::npos) root = line;
+  }
+  ASSERT_FALSE(root.empty()) << output;
+  // As the unit's ImportCredential= does: the root, decrypted, in $CREDENTIALS_DIRECTORY.
+  const auto credentials = config.parent_path() / "credentials";
+  std::filesystem::create_directories(credentials);
+  write_file(credentials / "manannan-custody", root + "\n");
+  {
+    ScopedEnvironment directory("CREDENTIALS_DIRECTORY", credentials.string());
+    std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});
+    EXPECT_EQ(status, 0) << output;
+    EXPECT_TRUE(contains(output, "the store is open")) << output;
+  }
+  // Without it the node runs as before, its store closed.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
+  // A credential with no custody behind it is not used: a fresh state runs without the store.
+  ScopedEnvironment directory("CREDENTIALS_DIRECTORY", credentials.string());
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state + "-fresh", "--node-seconds", "2"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
+}
+
+TEST(Daemon, OpensTheStoreWithKeyCustody) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const auto config = configuration("daemon-store", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                                        (test_plugin_dir / "good").string() +
+                                                        "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the store is open")) << output;
+  EXPECT_TRUE(contains(output, "set test_registry:a to 192.0.2.1")) << output;
+  EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "store"));
+}
+
+const std::string serving_config = "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
+                                   (test_plugin_dir / "good").string() +
+                                   "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n";
+
+// The RCODE of the answer to `query` (ID 0x1234) over UDP, or -1 for none.
+int ask_udp(int port, const std::vector<std::uint8_t>& query);
+
+// The RCODE of the answer to a query for www.example.com over UDP, or -1 for none.
+int ask_udp(int port) {
+  // ID 0x1234, no flags, one question: www.example.com A IN.
+  return ask_udp(port, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'w', 'w', 'w', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1});
+}
+
+int ask_udp(int port, const std::vector<std::uint8_t>& query) {
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return -1;
+  timeval timeout{1, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(static_cast<std::uint16_t>(port));
+  to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  std::uint8_t reply[512];
+  int rcode = -1;
+  if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size())) {
+    const auto size = ::recv(fd, reply, sizeof reply, 0);
+    if (size >= 12 && reply[0] == 0x12 && reply[1] == 0x34) rcode = reply[3] & 0x0f;
+  }
+  ::close(fd);
+  return rcode;
+}
+
+TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
+  Quiet quiet;
+  const auto config = configuration("daemon-dns", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  // No dns.listen: no listener (Decision 28).
+  auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "answering DNS")) << output;
+
+  // With it: answered, REFUSED until zones are served.
+  const int port = free_port();
+  int rcode = -1;
+  const auto listen = "127.0.0.1:" + std::to_string(port);
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", listen},
+                                        [&, asked = false](pid_t, const std::string& so_far) mutable {
+                                          if (!asked && contains(so_far, "answering DNS over TCP")) {
+                                            asked = true;
+                                            rcode = ask_udp(port);
+                                          }
+                                        });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "answering DNS over UDP on 127.0.0.1 port " + std::to_string(port))) << output;
+  EXPECT_EQ(rcode, 5);
+
+  // An address it cannot read is a setting refused; one it cannot bind ends the start.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-listen", "localhost:53"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--dns-internal-networks", "10.0.0.0"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.internal_networks")) << output;
+  // A resolver is never offered on a public address, and needs somewhere to forward.
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "192.0.2.1:53", "--resolver-forwarders", "127.0.0.1:53"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-forwarders", "127.0.0.1:53"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--resolver-listen", "127.0.0.1:" + std::to_string(free_port()),
+                                         "--resolver-forwarders", "nowhere"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.forwarders")) << output;
+  // With forwarders, a query is forwarded (to a loopback port nothing answers on: SERVFAIL, or no answer in time).
+  const int forwarding_port = free_port();
+  int forwarded = -2;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--resolver-listen",
+                                         "127.0.0.1:" + std::to_string(forwarding_port), "--resolver-forwarders", "127.0.0.1:" + std::to_string(free_port())},
+                                        [&, asked = false](pid_t, const std::string& so_far) mutable {
+                                          if (!asked && contains(so_far, "resolving for internal clients over TCP")) {
+                                            asked = true;
+                                            forwarded = ask_udp(forwarding_port);
+                                          }
+                                        });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_NE(forwarded, -2) << output;
+  EXPECT_NE(forwarded, 0) << output;
+  // Without forwarders, a resolver that recurses from the roots.
+  const int resolver_port = free_port();
+  std::tie(status, output) = run_daemon(
+      {"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen", "127.0.0.1:" + std::to_string(resolver_port)});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "resolving for internal clients over UDP on 127.0.0.1")) << output;
+  // Validation off, and a toggle that is no toggle.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
+                                         "127.0.0.1:" + std::to_string(free_port()), "--resolver-validate=false"});
+  EXPECT_EQ(status, 0) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
+                                         "127.0.0.1:" + std::to_string(free_port()), "--resolver-validate=sometimes"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "resolver.validate")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen", "192.0.2.1:53"});
+  EXPECT_NE(status, 0) << output;
+  EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;
+}
+
+TEST(Daemon, ServesTheZonesInItsStore) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const auto config = configuration("daemon-zones", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+  const int port = free_port();
+  int rcode = -1;
+  int update = -1;
+  std::vector<std::string> run{
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", "127.0.0.1:" + std::to_string(port)};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+    if (!asked && contains(so_far, "serving 0 zones")) {
+      asked = true;
+      rcode = ask_udp(port);
+      // An UPDATE (opcode 5) for example.com, a zone it does not serve, through the update queue.
+      update = ask_udp(port, {0x12, 0x34, 0x28, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1});
+    }
+  });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the store is open")) << output;
+  // Its zone-signing key, derived from its custody, is published for the zones' DNSKEY sets.
+  EXPECT_TRUE(contains(output, "this node's zone-signing key is published, key tag ")) << output;
+  // A cluster of one makes its threshold key-signing key alone: one of one.
+  EXPECT_TRUE(contains(output, "key-signing key: ceremony 1 opened: 1 of 1, a new key")) << output;
+  // The store holds no zone yet: every query REFUSED, and an update answered NOTAUTH or REFUSED.
+  EXPECT_EQ(rcode, 5) << output;
+  EXPECT_TRUE(update == 5 || update == 9) << update << "\n" << output;
+}
+
+// One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
+// and body, or the failure.
+std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {}) {
+  namespace asio = boost::asio;
+  try {
+    asio::io_context io;
+    asio::ssl::context context(asio::ssl::context::tls_client);
+    context.set_verify_mode(asio::ssl::verify_none);
+    asio::ssl::stream<asio::ip::tcp::socket> stream(io, context);
+    stream.next_layer().connect({asio::ip::make_address("127.0.0.1"), static_cast<std::uint16_t>(port)});
+    stream.handshake(asio::ssl::stream_base::client);
+    std::string request = method + " " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
+    if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+    if (!cookie.empty()) request += "Cookie: " + cookie + "\r\n";
+    request += "\r\n" + body;
+    asio::write(stream, asio::buffer(request));
+    boost::beast::flat_buffer buffer;
+    boost::beast::http::response<boost::beast::http::string_body> answer;
+    boost::beast::http::read(stream, buffer, answer);
+    std::string out = std::to_string(answer.result_int()) + " " + answer.body();
+    if (const auto set = answer.find(boost::beast::http::field::set_cookie); set != answer.end()) out += "\nSet-Cookie: " + std::string(set->value());
+    return out;
+  } catch (const std::exception& error) {
+    return std::string("failed: ") + error.what();
+  }
+}
+
+TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const auto config = configuration("daemon-admin", serving_config);
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+
+  // The local administrator's password, left for the node; a short one, or no name, refused.
+  std::tie(status, output) = run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state}, {}, "short\n");
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "at least 12 characters")) << output;
+  std::tie(status, output) = run_daemon({"admin-password", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
+  EXPECT_EQ(status, 2) << output;
+  std::tie(status, output) = run_daemon({"admin-password", "two words", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
+  EXPECT_EQ(status, 1) << output;
+  std::tie(status, output) = run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
+  ASSERT_EQ(status, 0) << output;
+  EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
+
+  // HTTPS with a certificate the node made: nobody without a session; the local administrator signs in.
+  const int port = free_port();
+  std::string nobody, signed_in, status_read, nodes_read;
+  std::vector<std::string> run{
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--admin-listen", "127.0.0.1:" + std::to_string(port)};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+    if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
+      asked = true;
+      nobody = ask_https(port, "/api/v1/zones");
+      signed_in = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      const auto at = signed_in.find("Set-Cookie: ");
+      if (at != std::string::npos) {
+        const auto value = signed_in.substr(at + 12);
+        const auto cookie = value.substr(0, value.find(';'));
+        status_read = ask_https(port, "/api/v1/status", "GET", {}, cookie);
+        nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, cookie);
+      }
+    }
+  });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "made the admin API's self-signed certificate, SHA-256 fingerprint ")) << output;
+  EXPECT_TRUE(contains(output, "serving the admin API over HTTPS on 127.0.0.1 port " + std::to_string(port))) << output;
+  EXPECT_TRUE(contains(output, "the local administrator is now admin, for every node")) << output;
+  EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
+  EXPECT_TRUE(contains(nobody, "401 ")) << nobody;
+  EXPECT_TRUE(contains(nobody, "unauthenticated")) << nobody;
+  EXPECT_TRUE(contains(signed_in, "201 ")) << signed_in;
+  EXPECT_TRUE(contains(signed_in, "\"subject\":\"local:admin\"")) << signed_in;
+  // Signed in, the cluster as this node sees it: its status, and itself among the nodes.
+  EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
+  EXPECT_TRUE(contains(status_read, std::string("\"version\":\"") + manannan::version)) << status_read;
+  EXPECT_TRUE(contains(nodes_read, "200 ")) << nodes_read;
+  EXPECT_TRUE(contains(nodes_read, "\"active\":true")) << nodes_read;
+  // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS
+  // too, the API shares the DNS server's zones (a space is opened once per node).
+  run.push_back("--admin-local=false");
+  run.push_back("--dns-listen");
+  run.push_back("127.0.0.1:" + std::to_string(free_port()));
+  std::string off;
+  // A record it cannot read is left for the operator; a reload looks again.
+  write_file(std::filesystem::path(state) / "admin-password", "not a record");
+  std::tie(status, output) = run_daemon(run, [&, asked = false, reloaded = false](pid_t child, const std::string& so_far) mutable {
+    if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
+      asked = true;
+      off = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      ::kill(child, SIGHUP);
+    }
+    if (!reloaded && contains(so_far, "reload: retrying every record now")) reloaded = true;
+  });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
+  EXPECT_TRUE(contains(output, "the local administrator's sign-in is off")) << output;
+  EXPECT_TRUE(contains(off, "local_sign_in_off")) << off;
+  EXPECT_TRUE(contains(output, "admin-password: set it again with manannan admin-password")) << output;
+  EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
+  std::filesystem::remove(std::filesystem::path(state) / "admin-password");
+  // A state directory it cannot write to.
+  std::tie(status, output) =
+      run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state + "/missing/deeper"}, {}, "correct horse battery\n");
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "cannot write ")) << output;
+
+  // A port another holds ends the start.
+  {
+    const int held = ::socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(held, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(::bind(held, reinterpret_cast<sockaddr*>(&address), sizeof address), 0);
+    ASSERT_EQ(::listen(held, 1), 0);
+    socklen_t size = sizeof address;
+    ASSERT_EQ(::getsockname(held, reinterpret_cast<sockaddr*>(&address), &size), 0);
+    std::vector<std::string> taken{
+        "--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--admin-listen", "127.0.0.1:" + std::to_string(ntohs(address.sin_port))};
+    taken.insert(taken.end(), custody.begin(), custody.end());
+    std::tie(status, output) = run_daemon(taken);
+    ::close(held);
+    EXPECT_NE(status, 0) << output;
+    EXPECT_TRUE(contains(output, "cannot listen for the admin API on 127.0.0.1:")) << output;
+  }
+
+  // Never on a public address unless opened; a certificate needs its key.
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "192.0.2.1:8443"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.listen")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "127.0.0.1"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.listen")) << output;
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--admin-listen", "127.0.0.1:8443", "--admin-certificate", "/nonexistent.crt"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.key")) << output;
+  // Opened, it may (this run has no custody, so it goes no further than the settings).
+  std::tie(status, output) =
+      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--admin-listen", "192.0.2.1:8443", "--admin-public=true"});
+  EXPECT_EQ(status, 0) << output;
+  // Without custody there is no store, so nothing to serve.
+  std::tie(status, output) = run_daemon(
+      {"--config", config.string(), "--cluster-state", state + "-bare", "--node-seconds", "1", "--admin-listen", "127.0.0.1:" + std::to_string(free_port())});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the admin API is not served: it needs the store")) << output;
+}
+}  // namespace

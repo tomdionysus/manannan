@@ -1,0 +1,334 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The zones the cluster serves, in Dagda (spec 9.1 and 9.2).
+//
+// manannan/zones is a register space. "zone/<origin>" holds a zone's
+// settings: its SOA's fields but the serial, and its apex NS names; and
+// "rrset/<origin>/<owner>/<TYPE>" holds one record set: its TTL and its
+// records' RDATA in presentation form. Names are lowercase and absolute.
+// The record set is the unit of change: the later write of a key wins, by
+// HLC stamp, so two administrators editing different record sets never
+// conflict. Every write of a record set writes its zone's register again,
+// so the zone's newest stamp moves with each change, removals included.
+//
+// Two valid edits can merge into an invalid zone, so the catalog is built
+// with a fixed, deterministic repair that every node applies alike, and
+// what it dropped is reported:
+// - a record set that cannot be read, or that a zone could not hold on its
+//   own, is dropped;
+// - the apex SOA and NS come only from the zone's register, so they can
+//   never be removed: a record set for either at the apex is dropped;
+// - a CNAME loses to other data at its name unless it is the later change,
+//   when the other data loses to it.
+// The SOA serial is the zone's newest stamp in Unix seconds: it never goes
+// backwards, and it is never edited by hand (spec 5.4).
+//
+// A node serves from its own replica: reading never waits for the cluster,
+// so a restarted node serves its saved zones at once (spec 5.4).
+#pragma once
+#include <dagda/context.h>
+
+#include <boost/asio/any_io_executor.hpp>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "manannan/dns/dnssec.h"
+#include "manannan/dns/update.h"
+#include "manannan/dns/zone.h"
+
+namespace manannan::daemon {
+
+// A zone's settings: the SOA's fields but its serial, and the apex NS names.
+struct ZoneSettings {
+  std::string primary;  // the SOA's MNAME
+  std::string contact;  // the SOA's RNAME, as a name (hostmaster.example.com.)
+  std::uint32_t refresh = 3600;
+  std::uint32_t retry = 600;
+  std::uint32_t expire = 1209600;
+  std::uint32_t minimum = 300;  // the negative TTL (RFC 2308 4)
+  std::uint32_t ttl = 3600;     // the SOA's and the apex NS's
+  std::vector<std::string> ns;
+  bool dnssec = false;  // signed, where this node holds the keys
+  bool nsec = false;    // denial by NSEC rather than NSEC3
+
+  bool operator==(const ZoneSettings&) const = default;
+};
+
+// What this node signs with (spec section 6): its own zone-signing key, and
+// the zone's key-signing key where this node can sign with it. The DNSKEY
+// set is every node's published zone-signing key and the key-signing key's.
+struct SigningKeys {
+  std::shared_ptr<const dns::Ed25519Key> zone_signing;
+  std::shared_ptr<const dns::Ed25519Key> key_signing;  // a whole key held here, or none
+  dns::SignatureWindow window;
+  // The DNSKEY sets the threshold key has signed, by zone origin: each set
+  // and its RRSIG RDATA, served as they are.
+  std::map<std::string, std::pair<std::vector<std::vector<std::uint8_t>>, std::vector<std::uint8_t>>> signed_sets{};
+};
+
+// The DNSKEY RDATA a node's zone-signing key publishes, and the
+// key-signing key's.
+std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key);
+std::vector<std::uint8_t> key_signing_dnskey(const dns::Ed25519Key& key);
+
+// One record set: its owner, type and TTL, and each record's RDATA in
+// presentation form ("192.0.2.1", "10 mail.example.com.").
+//
+// An A or AAAA record set may instead be bound to nodes (spec 8.2): it holds
+// no records, and answers with the addresses its nodes last observed. An
+// internal record set is answered only to the networks the node names
+// internal, and is absent to everyone else (spec 8.4).
+// A service record set's members (spec 8.4): the nodes whose roster record
+// carries `advert`, following their health advert unless told not to.
+struct ServiceBinding {
+  std::string advert;
+  bool follow_health = true;
+  std::uint16_t port = 0;  // SRV's port; 0: the advert's value, a decimal port
+  std::uint16_t priority = 0;
+  std::uint16_t weight = 0;
+
+  bool operator==(const ServiceBinding&) const = default;
+};
+
+struct RecordSet {
+  std::string owner;
+  std::string type;  // "A", "MX", "TYPE65280"
+  std::uint32_t ttl = 300;
+  std::vector<std::string> records;
+  std::vector<std::string> nodes{};  // node ids, 32 lowercase hex digits
+  bool internal = false;
+  // An A, AAAA or SRV record set of the nodes offering a service. SRV names
+  // each member by its own host name, <first 12 hex digits of its id>.<owner>,
+  // whose A and AAAA the zone carries beside it.
+  std::optional<ServiceBinding> service{};
+  // The view it answers in (spec 8.4), "view/<name>" in the space; none: the
+  // default, which a view's own set at the same owner and type replaces.
+  std::string view{};
+
+  bool operator==(const RecordSet&) const = default;
+};
+
+// What the build knows of a node, for the record sets bound to it.
+struct NodeView {
+  std::string ipv4;
+  std::string ipv6;
+  std::int64_t observed_ns = 0;  // when it observed them, wall nanoseconds
+  bool active = false;           // heard of lately, as Dannan's roster says
+  bool public_path = false;      // reachable from outside, as Dannan's reachability says
+  // Its roster adverts, as text, and its health as Dannan's health advert
+  // says: 0 ready, 1 degraded, 2 draining, 3 not ready.
+  std::map<std::string, std::string> adverts{};
+  std::uint8_t health = 0;
+};
+
+// The nodes, by id, and the moment the build is made for.
+struct Bindings {
+  std::map<std::string, NodeView> nodes;
+  std::int64_t now_ns = 0;
+  // An address observed longer ago than this is stale.
+  std::chrono::nanoseconds stale_after = std::chrono::minutes(30);
+};
+
+// The register values, and back; decode throws std::runtime_error for a
+// value that is not one.
+std::string encode_zone(const ZoneSettings& zone);
+ZoneSettings decode_zone(const std::string& text);
+std::string encode_record_set(const RecordSet& set);
+RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& text);
+
+// A register as read from the space.
+struct StoredRegister {
+  std::string key;
+  std::string value;
+  std::uint64_t stamp = 0;  // the HLC stamp of its write
+  std::string node;         // the writer, to order equal stamps
+};
+
+// The catalogs of every zone, and what the repair dropped, each as one line.
+struct Snapshot {
+  std::shared_ptr<const dns::Catalog> catalog;   // without the internal record sets
+  std::shared_ptr<const dns::Catalog> internal;  // with them
+  std::vector<std::string> origins;              // the zones served, in order
+  std::vector<std::string> repairs;
+  // Each zone that asks for DNSSEC, and every published zone-signing key:
+  // the DNSKEY set the key-signing key is to sign.
+  std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;
+  // Each view's catalogs, and the networks it answers.
+  struct View {
+    std::shared_ptr<const dns::Catalog> catalog;
+    std::shared_ptr<const dns::Catalog> internal;
+    std::vector<std::string> networks;
+  };
+  std::map<std::string, View> views;
+  // The keys of the change batches' records and acknowledgements the build
+  // read (batch_key), so a node acknowledges only what it serves.
+  std::vector<std::string> batches{};
+};
+
+// Builds the catalogs from the space's registers, in any order: the same
+// registers and bindings give the same catalogs and the same repairs on
+// every node. A bound record set answers with the addresses of its nodes
+// that are active, reachable from outside and observed within the
+// staleness bound; when none is, with every address its nodes last
+// observed (law 4: the last known values rather than an empty answer). A
+// binding to a node with no address of the family is dropped, and a record
+// set left with none is dropped.
+//
+// A zone whose settings ask for DNSSEC is signed with `keys` when both are
+// there: its DNSKEY set (every "dnskey/<node>" register's key and the
+// key-signing key's) signed by the key-signing key, everything else by this
+// node's zone-signing key. Without them it is served unsigned, and the
+// repair says why.
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {});
+
+// A record set as a removal names it: its owner, type and view.
+struct SetKey {
+  std::string owner;
+  std::string type;
+  std::string view{};
+
+  bool operator==(const SetKey&) const = default;
+};
+
+// A zone as the API reads it (spec 11.2): its settings and record sets, each
+// with the HLC stamp of its register, from which the ETags come. Every change
+// to the zone writes its register again, so the zone's stamp moves with each.
+struct ZoneState {
+  struct Stored {
+    RecordSet set;
+    std::uint64_t stamp = 0;
+  };
+  ZoneSettings settings;
+  std::uint64_t stamp = 0;
+  std::vector<Stored> sets;  // in key order; one that cannot be read is left out
+};
+
+// The register a record set is stored as in `origin`: its key and value.
+// Throws std::invalid_argument for a set the zone cannot hold on its own.
+StoredRegister stored_record_set(const std::string& origin, const RecordSet& set);
+
+// What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
+// with `puts` written and `removes` removed, later than every register, that
+// it does not need now. An empty answer: the batch keeps the zone whole.
+std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
+                                       const std::vector<SetKey>& removes);
+
+// A change batch's record (spec 11.1) is the register "batch/<origin>/<id>",
+// written in the batch's own commit and kept for `batch_retention`; what it
+// holds is the API's (admin/store_backend.h). Each node that serves the zones
+// advertises `serves_advert` in its roster record, and acknowledges each
+// batch record its served snapshot was built from as
+// "batch/<origin>/<id>/ack/<node>": a batch is in sync when every live
+// serving node has acknowledged it (spec 11.1).
+constexpr const char* serves_advert = "manannan/serves";
+constexpr std::chrono::hours batch_retention{24 * 30};
+std::string batch_key(const std::string& origin, const std::string& id);
+// What a batch commits beside its changes: its id (32 lowercase hex digits)
+// and its record.
+struct BatchRecord {
+  std::string id;
+  std::string value;
+};
+// The acknowledgements `node` owes: each batch record among `keys` (a
+// snapshot's batches) that `node` has not acknowledged there, as its
+// acknowledgement's key.
+std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& keys, const std::string& node);
+
+// The space, through Dagda's registers. Every call waits on the store and
+// must not run on an io thread; each throws std::runtime_error with the
+// store's reason when it cannot be done, and std::invalid_argument for a
+// name, type or zone it cannot use.
+class Zones {
+ public:
+  static constexpr const char* space = "manannan/zones";
+
+  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  ~Zones();
+  Zones(const Zones&) = delete;
+  Zones& operator=(const Zones&) = delete;
+
+  // Opens or joins the space and reads this node's own head; it does not
+  // wait for the cluster.
+  void open();
+  // Brings this node's replica to the cluster's newest head when that takes
+  // no more than a few seconds; otherwise leaves it as it is.
+  void converge();
+  // The catalogs from this node's replica, converged first.
+  Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
+  // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
+  // the next pre-published, and one retiring) for every zone's DNSKEY set,
+  // replacing those it published before.
+  void publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys);
+  // A zone's record sets that hold records of their own (not those bound
+  // to nodes or a service), as an update reads them.
+  dns::RecordSets record_sets(const std::string& origin);
+  // An update's changes written: each record set put to expire at
+  // `expires_ns` (wall nanoseconds), or removed.
+  void apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
+  // Every register under `prefix`, key to value; and one written.
+  std::map<std::string, std::string> values(const std::string& prefix);
+  void put_value(const std::string& key, const std::string& value);
+  // Registers written and removed (a value of none) in one commit.
+  void write_values(const std::map<std::string, std::optional<std::string>>& writes);
+  // A node's rollover state as it last saved it, and saving it.
+  std::optional<std::string> rollover(const std::string& node);
+  void save_rollover(const std::string& node, const std::string& state);
+  // Writes a zone's settings, creating it when it is new.
+  void put_zone(const std::string& origin, const ZoneSettings& zone);
+  // Removes a zone and every record set and change batch it holds.
+  void remove_zone(const std::string& origin);
+  // Writes a record set of an existing zone, replacing one of its owner and type.
+  void put_record_set(const std::string& origin, const RecordSet& set);
+  void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
+  // Every zone's origin, in key order.
+  std::vector<std::string> origins();
+  // A zone as this node's replica holds it; none when there is no such zone.
+  std::optional<ZoneState> zone(const std::string& origin);
+  // A change batch written whole, in one commit with the zone's register and
+  // the batch's record when there is one (expiring `batch_retention` after
+  // `now_ns`), or refused whole: std::invalid_argument when a set cannot be
+  // stored or the zone would need a repair it does not need now
+  // (batch_repairs).
+  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
+                   const std::optional<BatchRecord>& record = std::nullopt, std::int64_t now_ns = 0);
+  // A batch's record and its acknowledgements, by key; empty when there is no
+  // such batch (or it has expired).
+  std::map<std::string, std::string> batch(const std::string& origin, const std::string& id);
+  // Writes `node`'s acknowledgements of the batches among `keys` (a served
+  // snapshot's batches), in one commit, expiring with the batches; returns
+  // how many. Writes nothing when none is owed.
+  std::size_t acknowledge(const std::string& node, const std::vector<std::string>& keys, std::int64_t now_ns);
+  // Calls `moved` on `executor` each time the space's head moves here. One
+  // watch at a time; unwatch() withdraws it, and the destructor too.
+  void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
+  void unwatch();
+
+ private:
+  std::vector<StoredRegister> list(const std::string& prefix);
+  // The register of the zone keyed `zone`, if there is one.
+  std::optional<StoredRegister> zone_register(const std::string& zone);
+  // Commits `ops` with the zone's register written again, so its stamp moves.
+  void commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
+
+  dagda::Context& _store;
+  std::chrono::milliseconds _deadline;
+  dagda::heads::SpaceId _space{};
+  std::optional<std::uint64_t> _watch;
+};
+
+// A name as the space keys it: lowercase, absolute. Throws
+// std::invalid_argument for text that is not a name.
+std::string key_name(const std::string& text);
+
+}  // namespace manannan::daemon

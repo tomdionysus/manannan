@@ -9,25 +9,27 @@ other distributions and architectures, or to work on Manannan.
 - Linux with systemd. The package lists below cover Debian 12+, Ubuntu 24.04+,
   Raspberry Pi OS, Fedora, RHEL 9+ and its rebuilds, Arch and openSUSE
   Tumbleweed.
-- A C++20 compiler, CMake 3.24+, yaml-cpp 0.6+, libcurl and OpenSSL libcrypto;
-  GoogleTest 1.12+ for the tests.
+- A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.6+, libcurl, OpenSSL
+  libcrypto, Boost (Asio, header-only) and libsodium; GoogleTest 1.12+ for
+  the tests. Dannan and Dagda come from their packages (libdannan-dev,
+  libdagda-dev) or from checkouts beside this one.
 
 ```sh
 # Debian, Ubuntu, Raspberry Pi OS
-sudo apt install build-essential cmake git libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libgtest-dev
+sudo apt install build-essential cmake git pkg-config libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev libgtest-dev
 
 # Fedora
-sudo dnf install gcc-c++ make cmake git yaml-cpp-devel libcurl-devel openssl-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel libcurl-devel openssl-devel boost-devel libsodium-devel gtest-devel
 
-# Rocky Linux, AlmaLinux (yaml-cpp comes from EPEL)
+# Rocky Linux, AlmaLinux (yaml-cpp and libsodium come from EPEL)
 sudo dnf install epel-release && sudo crb enable
-sudo dnf install gcc-c++ make cmake git yaml-cpp-devel libcurl-devel openssl-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel libcurl-devel openssl-devel boost-devel libsodium-devel gtest-devel
 
 # Arch Linux
-sudo pacman -S --needed base-devel cmake git yaml-cpp curl openssl gtest
+sudo pacman -S --needed base-devel cmake git pkgconf yaml-cpp curl openssl boost libsodium gtest
 
 # openSUSE Tumbleweed
-sudo zypper install gcc-c++ make cmake git yaml-cpp-devel libcurl-devel libopenssl-devel gtest
+sudo zypper install gcc-c++ make cmake git pkg-config yaml-cpp-devel libcurl-devel libopenssl-devel boost-devel libsodium-devel gtest
 ```
 
 On RHEL itself, enable CodeReady Builder with `subscription-manager` and
@@ -151,6 +153,6 @@ see [packaging.md](packaging.md).
 `.clang-format` is authoritative: run `clang-format -i` on the files you
 change. CI fails any source that clang-format would change.
 
-The project also builds on macOS (`brew install cmake yaml-cpp googletest
-openssl`) for development; there is no service integration there.
+The project also builds on macOS (`brew install cmake pkgconf yaml-cpp
+googletest openssl boost libsodium`) for development; there is no service integration there.
 [PLUGINS.md](PLUGINS.md) describes the plugin contract.

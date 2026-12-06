@@ -2,29 +2,106 @@
 
 ## Resume here
 
-The alignment to the group standards (Decisions 9 to 15,
-TODO/2026-11-23-alignment.md) is done on `develop`, which carries the 0.4.0
-version commit; every local release gate has passed once (COMPLETED.md).
-What remains of the release waits on the owner's word to push (below):
-nothing is pushed, history was rewritten locally, and main and every tag
-need a force-push. After it: hosted CI green on develop, then merge develop
-to main, tag 0.4.0 on main, build the packages from the tag on a claimed
-trixie arm64 Pi, and stage them in the apt tree's incoming/ (Decision 8);
-the owner uploads; nodes upgrade on the owner's go, checking the migration
-at debug on each. No build-cluster cores are held. Builds run through
-build/pi-test.sh and build/pi-ci.sh (untracked helpers: they rsync the tree
-to /root/manannan-work on a claimed Pi). 0.3.0 is what the apt repository
-and both nodes run.
+State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
+/clear is asked for).
+
+- develop is 150995e, six commits ahead of origin, none pushed: f529989
+  (feature/api squashed), 8618fab (feature/update-keys squashed),
+  acd0c4c, 6af781f (release 0.5.0 pins), 8757c5a (coverage tests and
+  exclusions), 150995e (use-after-move fix in the update queue). Pins:
+  Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
+- The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
+- Dagda 0.6.0 will not be published (two bugs fixed since); 0.5.0 is
+  pinned to Dagda 0.6.1 (in apt), release build and suite 372/372 on it.
+  The gate's other results stand (the change is only the pin).
+- Next, in order: build the debs from a fresh clone of the 0.5.0 tag on a
+  trixie arm64 Pi (tools/build-deb.sh, lintian clean); check the built
+  deb's Depends names libdagda0.6.1 (from ${shlibs:Depends}); stage them
+  in tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
+  (uds:/tmp/cc-socks/61681.sock) where and which architectures.
+- The IoC audit (the owner's new rule in ~/.claude/CLAUDE.md, via the
+  coordinator): report the breaches to the coordinator; fixes come after
+  the mission.
+- Waits on the owner: the pushes of develop, main and the tag.
+- Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
+  bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
+  steps in order (nice 19, CI_JOBS=4) into gate-<step>.log and
+  gate.summary. Fuzz needs CC=clang; TSan CC=clang-19 CXX=clang++-19 on
+  build-1. Tests that write raw registers into a space the code under
+  test holds reach it with heads().id_of(name): a second open throws.
+
+## Where 0.5.0 stands
+
+0.4.2 is released and runs on all three production nodes (the address from
+Cloudflare's trace endpoint by address, no RSA in the path; Decisions 20
+and 21). The 0.4.x line takes fixes only until 0.5.0.
+
+0.5.0 is the design in TODO/2026-11-23-clustered-dns-spec.md (section 13
+the build order, section 15 the owner's answers). Steps, each with its
+notes:
+
+1. On the stack: on develop (TODO/2026-11-30-on-the-stack.md).
+2. The DNS server: on develop but slots (TODO/2026-12-01-dns-server.md).
+3. DNSSEC: on develop but revocation and clock bounds, and the KSK roll
+   on demand, which comes with the API (TODO/2026-12-01-dnssec.md).
+4. Registrar plugins: waiting for Dagda's lease-bound secret (Decision 19).
+5. The optional features: on develop, complete
+   (TODO/2026-12-01-optional-features.md).
+6. The API and dashboard: in progress on feature/api
+   (TODO/2026-12-01-api.md).
+
+## What is left for 0.5.0, in order
+
+0.5.0 is the name work alone (Decision 36), on Dagda 0.6.1 and Dannan
+0.13. Tagged when the gate passes; no dates.
+
+0. Live since 2026-12-03 on the owner's go: manannan-dev.service on
+   site A, a develop build beside production 0.4.2 (untouched), from
+   /opt/manannan-dev, config /etc/manannan-dev, state
+   /var/lib/manannan-dev, custody passphrase in
+   /etc/manannan-dev/custody.env, local admin password in
+   /root/manannan-dev-admin, DNS on <site A's LAN addresses> port 53, admin
+   API on 127.0.0.1:8444. Zone git.tomcully.com: SOA and NS
+   dns1.tomcully.com, A set <site A's address>, <site B's address>, <site C's address> (TTL
+   60, fixed). Route 53 NS git.tomcully.com -> dns1.tomcully.com TTL 60
+   (change <a change id>). TSIG keys
+   {a,b,c}.acme.git.tomcully.com, subtree
+   _acme-challenge.git.tomcully.com, certbot files
+   /root/git.tomcully.com-rfc2136.ini on each node. At 0.5.0, on the
+   owner's go: move the zone and keys to the packaged service and remove
+   manannan-dev.
+1. The 0.5.0 gate: passed at 150995e.
+2. On Dagda 0.6.1 (372/372). Merge, tag, build, stage, tell the
+   coordinator.
+3. Left for later: the cluster settings for three sites (Decision 25), the
+   upgrade and zone set-up as a runbook.
+
+Next release (0.6.0): the authentication plugin and dashboard, the routes
+step 4 and the KSK roll need, the rest of Dannan 0.13 (named_slots,
+true_time, watch_revocations, plugin_config, external_ip per family), the
+registrar plugins on Dagda's lease-bound secret (Dagda now ships it after
+0.6.0), and the pin that brings. With it, Dannan 0.14 (on Boost 1.92), together
+with Dagda 0.7.0: 0.14 fixes control starvation when data-lane reassembly
+fills the memory ledger, which Manannan's small values are unlikely to hit.
+0.5.0 pins Dagda 0.6.0 (= 0.6.0) on Dannan 0.13. Dagda 0.6.0 also skips a
+peer marked stalled for dead_after (30 s) in majority offers: Manannan sets
+no majority space, so only the key-signing coordinator's lease acquire can
+be refused for up to 30 s after a short cut (nothing lost; the next round
+retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
 
 ## Principles
 
-- A small, dependable daemon: one source plugin, one registry plugin, each
-  record reconciled on its own. Nothing is added that a node does not need.
-- No network in tests: checkip and Route 53 are a loopback server; SigV4 is
-  checked against independently computed vectors with the time injected.
-- Every reader of outside bytes is an untrusted-input parser with a fuzz
-  target. Every retry has backoff, a budget and a visible parked state
-  (self-healing disciplines, cited from the group's principles and laws).
+- Every 0.4 function keeps working through every change: discovery of the
+  public address, records kept upstream, the plugin interface, the retry
+  discipline, secrets never logged (the spec's R1 to R7).
+- No special nodes. One node is a cluster of one; any node can do any job.
+- Answering never waits: queries are served from an in-memory snapshot,
+  never from the store or the signer.
+- No network in tests: outside services are loopback servers, time is
+  injected and stepped, signatures are checked against independent vectors.
+- Every reader of outside bytes is bounded and has a fuzz target. Every
+  retry has back-off, a budget, a visible parked state and an operator
+  action (the self-healing disciplines).
 - A published version is never rebuilt; the next change is a new version.
 
 ## Build cluster (the owner's standing rules, via the coordinating session)
@@ -35,19 +112,38 @@ and both nodes run.
   release before a package build. Claim only the cores `-j` uses, nice 19,
   one step at a time, release the moment a step ends. When none are free,
   `claim-board wait` in the background naming several machines, never poll.
+- Gates (the owner's rule of 2026-12-01, in CLAUDE-STYLE-2026.md): the full
+  local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only
+  for a minor release, x.y.0, and once; a finding it makes is fixed and
+  checked with the one configuration that found it, never by rerunning the
+  matrix. A patch release or a branch gets a release build and the test
+  suite on the cluster, and its sanitizers on hosted CI, read when the run
+  ends and never watched. Sanitizers otherwise run locally only to hunt a
+  bug that cannot be pinned another way.
+- Pins: move to a new Dannan or Dagda only at a minor release, or for a fix
+  it carries; a dependency's patch release never sets off a re-gate here.
+- Long jobs run in the background with one wake-up when they end: no
+  tailing logs, no polling, no watching CI. `tools/ci.sh` takes its
+  parallelism from CI_JOBS (set it to the cores claimed). The claim is
+  released the moment its step ends, and never held while thinking.
 - ASan and UBSan run on any Pi. TSan works on one Pi only (clang 19,
-  Makefiles; which one is in CLAUDE.local.md). Sanitizers run at a feature or
-  milestone end, before a merge to develop, or to chase a bug.
+  Makefiles; which one is in CLAUDE.local.md).
 - Test once: a test that fails at random is a finding, never a rerun.
 - A missing -dev package is installed on a Pi with one claimed core, nice 19,
   and a board note naming the package and the machine. A note goes on the
   board before anything disruptive.
 - A Pi that drops out is normal: release, rerun once elsewhere.
+- No preferred nodes (2026-11-23): take whichever Pi has the cores free
+  now, rsync the tree there and build from scratch. Never queue for a Pi
+  because it holds a warm tree. Install a missing tool or -dev package
+  yourself (one core, nice 19, a board note). Wait only when no machine has
+  the cores, naming every machine. The one exception is a job that must run
+  on one machine (TSan on the clang 19 Pi); the claim's job text says so.
 
 ## Decisions
 
-1. 2026-11-12: packages only for Debian trixie arm64; other platforms build
-   from source.
+1. 2026-11-12: packages only for Debian trixie arm64. From 0.5.0 arm64 and
+   x86-64 (Decision 17).
 2. 2026-11-01: the configuration is YAML through yaml-cpp; secrets never in
    the main configuration file. (The environment file is superseded by
    Decision 12.)
@@ -81,26 +177,179 @@ and both nodes run.
 14. 2026-11-23: the full group CI set and project files (CONTRIBUTING,
     CODE_OF_CONDUCT, CHANGELOG, docs/licensing.md, header block everywhere,
     CMake 3.24, MANANNAN_BUILD_FUZZING).
-15. 2026-11-23: the alignment, fuzz targets and back-off are 0.4.0; AAAA is
-    0.5.0.
+15. 2026-11-23: the alignment, fuzz targets and back-off are 0.4.0. (AAAA,
+    once planned alone for 0.5.0, is part of the 0.5.0 design.)
+16. 2026-11-23: no GitHub Support request about the pull-request refs that
+    still hold pre-rewrite commits ("Do NOT do 3"). Not to be raised again.
+17. 2026-11-23: 0.5.0 is the design in TODO/2026-11-23-clustered-dns-spec.md.
+    Its section 15 lists the owner's answers, each a decision of this plan.
+    Among them: Manannan owns its DNS server, Dannan depends on Manannan in
+    nothing and no project relies on it for resolution; configuration and
+    zones live in Dagda (superseding Decision 12's files for 0.5.0); one
+    release, no stepped versions; the two production nodes join one cluster.
+18. 2026-11-23: never use the browser or any tool acting with the owner's
+    signed-in accounts unless he asks for browser use in that message (his
+    global rule). Authenticated CLIs stay within the named repository and
+    task.
+19. (Lifted on 2026-12-03, Decision 36.) 2026-11-24: the registrar credential stays as the spec has it, opened
+    only by the holder of the domain's writer lease. 0.5.0's registrar
+    plugins and the release wait for Dagda's key wrapping (after Dagda
+    0.5.0), with no interim per-node registrar credential.
+20. 2026-11-30: no RSA in anything Manannan runs or serves (the owner's
+    global rule, after a possible break of RSA-2048). Manannan's DNSSEC
+    refuses RSA keys and signatures in any zone. Accepted because outside
+    systems force them: the registry API's RSA certificates (writes are
+    SigV4-authenticated); the cross-signature that ACM adds to ECDSA
+    chains; RSA-1024 DKIM from the mail provider (a 2048-bit key is not
+    accepted); the distribution archives' own keys.
+21. 2026-11-30: 0.4.1 is a security release. A source plugin for an
+    address service served with an all-ECDSA chain, its TLS limited to
+    ECDSA and Ed25519 signatures, becomes the packaged default, because the
+    present source serves only RSA and a forged answer would be published.
+    amazon_check_ip stays, documented as RSA-bound. The nodes switch on the
+    owner's go.
+22. 2026-11-30: Manannan (0.5.0's authoritative DNS) is to replace the
+    hosted registry for the owner's zones, later.
+23. 2026-11-30: the registry key's scope (wider than its records) is left
+    as it is, by the owner's ruling.
+24. 2026-12-01: key custody on upgrade to 0.5.0 comes from the package's
+    postinst: `manannan --init-custody` piped into `systemd-creds encrypt`
+    (host-bound), loaded by the unit with LoadCredentialEncrypted. No
+    operator step, nothing in clear on disk.
+25. 2026-12-01: the three production nodes become one cluster at 0.5.0, as
+    the spec's rollout says: one founds from its 0.4 files, the other two
+    join with `manannan migrate --into-cluster`. They sit at three sites,
+    so the release needs them reachable to each other (cluster listen and
+    bootstrap settings), planned before the upgrade.
+26. 2026-12-01: a node's 0.4 registries move into the store by an import
+    made once per node, automatically, founding or joining: its records
+    bound to itself, a record already bound to another node reported and
+    left out, the import marked in the store. config.yaml is never
+    rewritten (the daemon cannot write /etc/manannan) and there is no
+    `migrate --into-cluster` command; after the import the configuration's
+    registries only lend their secrets, which the log says. This replaces
+    the spec's section 12 wording.
+27. 2026-12-01: zones enter the store only through the API (step 6). Step
+    2 serves zones its tests write; no zone-file import or command before
+    the API.
+28. 2026-12-01: DNS serving is off until configured: a node listens only
+    on the addresses in dns.listen, empty by default, so an upgrade changes
+    nothing on the network (in place of spec 5.1's every public node).
+29. 2026-12-01: FROST's Edwards25519 group operations come from libsodium
+    (libsodium-dev), not hand-written code: a dependency taken on purpose,
+    recorded in the README and docs/licensing.md.
+
+30. 2026-12-01: rollover cadence: each node's zone-signing key every 90
+    days by pre-publication; the threshold key-signing key on demand only
+    (or on suspected compromise), by double signature, its DS through
+    CDS and CDNSKEY. A lost node is handled by re-sharing, not a KSK roll.
+31. 2026-12-01: the internal resolver verifies RSA signatures of other
+    people's zones (the root signs with RSA, so no alternative), in that one
+    validator only, documented there; Manannan never makes, serves or
+    accepts RSA in its own zones (Decision 20 stands).
+32. 2026-12-02: the admin listener is off until admin.listen names
+    addresses, each internal unless admin.public is true. Always HTTPS:
+    the operator's admin.certificate and admin.key, or else a self-signed
+    ECDSA P-256 certificate the node makes in its state directory at first
+    start, its SHA-256 fingerprint logged for pinning.
+33. 2026-12-02: dashboard sessions live in the store (a register space,
+    holding only a hash of each token), so a session works on any node and
+    survives restarts.
+34. 2026-12-02: the break-glass administrator's password hash (Argon2id,
+    Dannan's helper) lives in the store, one password for every node, set
+    by a `manannan` command.
+
+35. 2026-12-03: git.tomcully.com (Ilmarinen, one git node per site) is a
+    zone delegated to Manannan. In Route 53's tomcully.com, dns1 to dns3
+    each carry one site's address, kept by that node through the 0.4
+    updater, and git.tomcully.com is an NS set naming them (TTL 60).
+    Manannan 0.5.0 is authoritative for the zone: git.tomcully.com is an A
+    set node-bound to the three nodes (a down or stale node leaves it), no
+    AAAA (the sites have no public IPv6). A dead Ilmarinen behind a live
+    HAProxy is covered by each site's HAProxy falling back to the other
+    sites' Ilmarinen (:8443); when spec section 10's health checks land, the
+    set probes Ilmarinen's GET /health (200 {"health":"ready"}) through
+    HAProxy by SNI git.tomcully.com. Certificates are ECDSA, by certbot dns-rfc2136 with a TSIG
+    key limited to _acme-challenge.git.tomcully.com, issued on each
+    Ilmarinen node, preferred chain ISRG Root X2. Each site forwards port 53
+    (UDP and TCP) to its node. Waits for 0.5.0 and the cluster; whether
+    anything runs before then is the owner's call.
+    Port 53 as tested 2026-12-03: site A forwarded, to <a private address> (one of
+    the node's four addresses; dns.listen must name it, a wildcard UDP bind
+    answers from .5 and the router drops it); site C's router cannot
+    forward 53 (it is in the A set, never an NS); site B not yet. The
+    owner: delegating to site A alone is fine, site B added when it
+    serves. Site A is public by its forwarding, and Dannan needs only one
+    reachable node. Site C forwards other ports (only 53 is
+    impossible), so it is public to Dannan and stays in the node-bound set;
+    it leaves dns.listen empty. The zone's apex NS must name dns1 (and dns2
+    later) explicitly, not the slot-bound default, which could pick
+    site C. No registrar change: the delegation is inside Route 53's
+    tomcully.com (dns1 in the parent zone is its own glue). The owner: the
+    hosted zone ID and the node key allowed to write it; then dns1 in
+    site A's 0.4 config on his go; at go-live, NS git.tomcully.com ->
+    dns1.tomcully.com. (TTL 60). Proposed to Ilmarinen: TSIG key per
+    Ilmarinen node (ilmarinen-acme-<site>), only
+    _acme-challenge.git.tomcully.com, lifetime 3600; certbot dns-rfc2136 to
+    <site A's address>:53. Coordination (2026-12-03): Dagda sends the commit of
+    the lease-bound secret on a branch; registrar plugins built against it
+    before its tag; aim for a tag one day after Dagda's 0.6.0
+    (2026-12-11). Dagda: the secret's interface (header only) on a branch
+    by 2026-12-05, its implementation on the same branch by 2026-12-10,
+    each commit sent here. Agreed with Ilmarinen: site A's certbot sends
+    to <a private address>; certbot is proved first on a throwaway delegated
+    acme-test.tomcully.com (NS dns1, the owner adds it) against LE
+    staging, removed after; Ilmarinen's deploy hook installs the pair and
+    checks the chain for RSA. 2026-12-03: dns1.tomcully.com is in
+    site A's 0.4 config (set to <site A's address> at 14:48:33Z). The owner's
+    go: delegate acme-test.tomcully.com with the node key and serve it from
+    a develop build that leaves the production Manannan on site A
+    untouched (else a board note and an armed revert); remove it after
+    go-live. git.tomcully.com's NS is written only on his explicit go,
+    after 0.5.0 serves it and it is checked from outside; the "ready" goes
+    to the coordinator. Robustness item: answer a wildcard UDP
+    bind from the arrival address (IP_PKTINFO).
+36. 2026-12-03: Decision 19 is lifted (the maintainer, via the
+    coordinator): 0.5.0 no longer waits for Dagda's lease-bound secret. It
+    is the name work alone (zone serving, TSIG update keys through the
+    admin API, the nsupdate and certbot check, the cross-site settings),
+    on Dagda 0.6.0 (it was tagged first). The authentication plugin, the dashboard,
+    the Dannan 0.13 pieces and the registrar plugins move to the next
+    release.
 
 ## Waiting on the owner
 
-1. Push, with force for the rewritten history: `git push --force origin main
-   0.2.0 0.3.0 v0.2.0 v0.3.0` (main and the four tags), `git push origin
-   develop`, and delete the stale remote branch
-   dependabot/github_actions/actions/checkout-7. The workflows changed, and the
-   gh token has no workflow scope, so this goes over ssh. Recommendation: push.
-2. GitHub keeps refs/pull/1-4/head with the old commits, and the record
-   names in them; only GitHub support can remove those. Recommendation: ask
-   them, since the names are already public DNS names.
-3. After the release is staged: the apt upload, then each node's upgrade.
+1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
+   have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
+2. Pushes: develop (6af781f), and main and the tag 0.5.0 once made.
+3. Dagda 0.6.0's debs signed and uploaded to apt (GitHub Actions run
+   47162990426 on tomdionysus/dagda, artifacts deb-x86-64 and deb-arm64).
 
-## The work, in order
+## The siblings, as they stand
 
-1. Finish 0.4.0 after the push (Resume here). The alignment steps are all
-   done; TODO/2026-11-23-alignment.md is their record.
+- Dannan 0.13.0 is tagged (main cfb3995, develop 3d75399; package
+  libdannan0.13; ABI kept across 0.13.x). Read "Adopting 0.13.0" in its
+  CHANGELOG before using a new part: decoding is lenient by default.
+  Settings::document() and Settings::node() and Setting::Kind::node take
+  plugin_config over. libdannan-dev depends on libyaml-cpp-dev.
+- Dagda 0.6.0 is tagged and is 0.5.0's pin; its debs await the owner's
+  upload. Dagda 0.7.0 (feature/stalled-heal) moves to Dannan 0.14.
+- Dagda's lease-bound secret (Decision 19): designed on its develop as
+  TODO/2026-12-01-lease-secret.md with Manannan's answers (any member may
+  put, only the holder opens, Dagda rotates on a custodian's revocation;
+  AES-GCM, X25519 wrap to the holder, Shamir k-of-n custodians). Built
+  after Dagda's caught-up signal.
+- Lugh 0.6.0: app roles are in the ID token and userinfo, not in access
+  tokens, so roles map at sign-in, and an API call with only an access
+  token reads the user's groups. lugh_client 0.6.0 builds on Dannan
+  0.11.x (check it against 0.13.0 before taking it). No group-change push:
+  a role change lands at the next sign-in or groups read.
+- FROST is Manannan's (libsodium's group operations, Decision 29); it
+  moves to Dannan only if a second project needs it.
+- Rule from the coordinator (2026-12-01): sanitizers and fuzz only once
+  per release, rerun only to fix what that run found or to hunt a bug; no
+  test repeated more than ten times, so flakes are made deterministic by
+  reading the code.
 
-Then for 0.5.0: AAAA records (an IPv6 source and a record-type setting; a
-plugin interface change bumps `plugin_abi_version`). Waits on the owner
-choosing the IPv6 source.
+TODO/2026-11-23-alignment.md is the record of the 0.4.0 alignment, all
+done. TODO/COMPLETED.md is the record of everything landed.

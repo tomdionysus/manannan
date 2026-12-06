@@ -9,6 +9,12 @@ Build-Depends:
  libcurl4-openssl-dev,
  libssl-dev,
  libgtest-dev <!nocheck>,
+ libboost-dev,
+ libsodium-dev,
+ pkg-config,
+ libdannan-dev (>= 0.13.0),
+ libdannan-dev (<< 0.14~),
+ libdagda-dev (= 0.6.1),
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/manannan
 Vcs-Git: https://github.com/tomdionysus/manannan.git
@@ -22,17 +28,23 @@ Depends:
  ${misc:Depends},
  systemd | systemd-standalone-sysusers | systemd-sysusers,
 Recommends:
- systemd,
+ systemd (>= 254),
 Description: plugin-based dynamic DNS updater
- Manannan runs as a system service and, on a fixed cadence, reads a value
- from a source plugin (typically the host's public IP address) and
- reconciles it with every record held by one or more registry plugins
- (typically DNS providers). Each record is checked and updated
+ Manannan runs as a system service and, on a fixed cadence, reads the
+ host's public addresses from a source plugin and reconciles them with
+ every record held by one or more registry plugins (typically DNS
+ providers), A and AAAA alike. Each record is checked and updated
  independently.
  .
- Included plugins: amazon_check_ip (the public IPv4 address from
- checkip.amazonaws.com) and aws_route53 (A records in AWS Route 53, across
- any number of hosted zones and AWS accounts).
+ Each Manannan is a node of a cluster on Dannan, with Dagda's store beside
+ it: the registries live in the store, shared by the cluster, and each node
+ keeps the records bound to it. With no cluster named, a node is a cluster
+ of one. The package seals the node's key custody as an encrypted systemd
+ credential.
+ .
+ Included plugins: amazon_check_ip and cloudflare_trace (the public
+ address) and aws_route53 (A and AAAA records in AWS Route 53, across any
+ number of hosted zones and AWS accounts).
  .
  The service is installed disabled and runs as the manannan system user:
  configure /etc/manannan/config.yaml and /etc/manannan/secrets.yaml, then

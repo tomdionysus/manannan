@@ -130,7 +130,7 @@ std::string xml_escape(const std::string& value) {
     }
   }
   return result;
-}
+}  // LCOV_EXCL_LINE
 
 struct Record {
   std::string name;  // as reported to the service: lower case, no trailing dot
@@ -138,7 +138,26 @@ struct Record {
   std::string zone;
   unsigned ttl;
   Credentials credentials;
+  std::vector<manannan::AddressFamily> families;
 };
+
+// "ipv4" and "ipv6", in a list: which record types a record keeps (A, AAAA).
+std::vector<manannan::AddressFamily> read_families(const YAML::Node& node, const std::vector<manannan::AddressFamily>& fallback, const std::string& where) {
+  const auto list = node["families"];
+  if (!list) return fallback;
+  if (!list.IsSequence() || list.size() == 0) throw std::runtime_error(where + ": 'families' must list ipv4, ipv6 or both");
+  std::vector<manannan::AddressFamily> families;
+  for (const auto& item : list) {
+    const auto name = item.as<std::string>("");
+    const auto family = name == "ipv4" ? manannan::AddressFamily::ipv4 : name == "ipv6" ? manannan::AddressFamily::ipv6 : manannan::AddressFamily{};
+    if (family == manannan::AddressFamily{}) throw std::runtime_error(where + ": unknown family '" + name + "' (ipv4 or ipv6)");
+    if (std::find(families.begin(), families.end(), family) != families.end()) throw std::runtime_error(where + ": family '" + name + "' listed twice");
+    families.push_back(family);
+  }
+  return families;
+}
+
+const char* record_type(manannan::AddressFamily family) { return family == manannan::AddressFamily::ipv6 ? "AAAA" : "A"; }
 
 class AwsRoute53 final : public manannan::RegistryPlugin {
  public:
@@ -146,7 +165,7 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
     const std::string where = "registry.aws_route53";
     if (!config.IsMap()) throw std::runtime_error(where + " must be a mapping");
     if (config["hosted_zone_id"] || config["record_name"]) throw std::runtime_error(where + ": set hosted_zone_id and name on each entry in 'records'");
-    check_keys(config, where, {"endpoint", "signing_region", "timeout_seconds", "ttl", "credentials", "records"});
+    check_keys(config, where, {"endpoint", "signing_region", "timeout_seconds", "ttl", "credentials", "families", "records"});
 
     // The endpoint is a host name, optionally with a port and an http:// or
     // https:// scheme (https when none is given).
@@ -166,6 +185,7 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
     if (_region.empty() || _timeout <= 0) throw std::runtime_error(where + ": signing_region must be set and timeout_seconds must be positive");
     const auto default_ttl = read_ttl(config, 60, where);
     const auto base_credentials = read_credentials(config["credentials"], where, true);
+    const auto default_families = read_families(config, {manannan::AddressFamily::ipv4}, where);
 
     const auto records = config["records"];
     if (!records || !records.IsSequence() || records.size() == 0) throw std::runtime_error(where + ": 'records' must list at least one record");
@@ -173,7 +193,7 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
       const auto entry = records[index];
       const auto entry_where = where + ".records[" + std::to_string(index) + "]";
       if (!entry.IsMap()) throw std::runtime_error(entry_where + " must be a mapping");
-      check_keys(entry, entry_where, {"name", "hosted_zone_id", "ttl", "credentials"});
+      check_keys(entry, entry_where, {"name", "hosted_zone_id", "ttl", "credentials", "families"});
 
       Record record;
       record.name = lowercase(scalar(entry, "name", entry_where, true));
@@ -184,6 +204,7 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
       if (record.zone.starts_with("/hostedzone/")) record.zone.erase(0, 12);
       if (record.zone.empty()) throw std::runtime_error(entry_where + ": 'hosted_zone_id' is empty");
       record.ttl = read_ttl(entry, default_ttl, entry_where);
+      record.families = read_families(entry, default_families, entry_where);
       if (entry["credentials"]) {
         record.credentials = read_credentials(entry["credentials"], entry_where, false);
         if (!complete(record.credentials)) throw std::runtime_error(entry_where + ": credentials need access_key_id and secret_access_key");
@@ -210,28 +231,36 @@ class AwsRoute53 final : public manannan::RegistryPlugin {
     std::vector<std::string> names;
     for (const auto& record : _records) names.push_back(record.name);
     return names;
-  }
+  }  // LCOV_EXCL_LINE
 
-  std::string get_value(const std::string& name) override {
+  std::string get_value(const std::string& name) override { return get_address(name, manannan::AddressFamily::ipv4); }
+
+  void set_value(const std::string& name, const std::string& value) override { set_address(name, manannan::AddressFamily::ipv4, value); }
+
+  std::vector<manannan::AddressFamily> families(const std::string& name) const override { return lookup(name).families; }
+
+  std::string get_address(const std::string& name, manannan::AddressFamily family) override {
     const auto& record = lookup(name);
-    _logger->debug("reading A record " + record.fqdn + " in zone " + record.zone);
-    const auto query = "maxitems=1&name=" + manannan::aws::url_encode(record.fqdn) + "&type=A";
+    const std::string type = record_type(family);
+    _logger->debug("reading " + type + " record " + record.fqdn + " in zone " + record.zone);
+    const auto query = "maxitems=1&name=" + manannan::aws::url_encode(record.fqdn) + "&type=" + type;
     const auto response = request(record, "GET", rrset_path(record), query, "");
-    if (const auto value = manannan::aws::find_a_record(response, record.fqdn)) {
-      _logger->debug(record.name + " is registered as " + *value);
+    if (const auto value = manannan::aws::find_record(response, record.fqdn, type)) {
+      _logger->debug(record.name + " " + type + " is registered as " + *value);
       return *value;
     }
-    _logger->debug(record.name + " has no A record");
+    _logger->debug(record.name + " has no " + type + " record");
     return {};
   }
 
-  void set_value(const std::string& name, const std::string& value) override {
+  void set_address(const std::string& name, manannan::AddressFamily family, const std::string& value) override {
     const auto& record = lookup(name);
-    _logger->debug("setting A record " + record.fqdn + " to " + value);
+    const std::string type = record_type(family);
+    _logger->debug("setting " + type + " record " + record.fqdn + " to " + value);
     const auto payload = std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>") +
                          "<ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\">"
                          "<ChangeBatch><Changes><Change><Action>UPSERT</Action><ResourceRecordSet><Name>" +
-                         xml_escape(record.fqdn) + "</Name><Type>A</Type><TTL>" + std::to_string(record.ttl) +
+                         xml_escape(record.fqdn) + "</Name><Type>" + type + "</Type><TTL>" + std::to_string(record.ttl) +
                          "</TTL><ResourceRecords><ResourceRecord><Value>" + xml_escape(value) +
                          "</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch>"
                          "</ChangeResourceRecordSetsRequest>";
@@ -306,8 +335,18 @@ manannan::Plugin* create(const YAML::Node& config, std::shared_ptr<manannan::log
   return new AwsRoute53(config, std::move(logger));
 }
 void destroy(manannan::Plugin* plugin) { delete plugin; }
+const manannan::SettingSchema settings[] = {
+    {"records", manannan::SettingKind::list, "records kept: name, hosted_zone_id, and optionally ttl, families and credentials", true, nullptr},
+    {"ttl", manannan::SettingKind::number, "default TTL in seconds", false, "60"},
+    {"families", manannan::SettingKind::list, "record types kept by default: ipv4 (A), ipv6 (AAAA) or both", false, "[ipv4]"},
+    {"credentials", manannan::SettingKind::secret, "access_key_id, secret_access_key and session_token; the AWS_* environment otherwise", false, nullptr},
+    {"timeout_seconds", manannan::SettingKind::number, "seconds to wait for Route 53", false, "10"},
+    {"endpoint", manannan::SettingKind::text, "host name, optionally with a port and scheme", false, "route53.amazonaws.com"},
+    {"signing_region", manannan::SettingKind::text, "SigV4 signing region", false, "us-east-1"},
+};
 const manannan::PluginDescriptor descriptor{
-    manannan::plugin_abi_version, manannan::PluginType::registry, "aws_route53", "registry.aws_route53", create, destroy};
+    manannan::plugin_abi_version,          manannan::PluginType::registry, "aws_route53", "registry.aws_route53", create, destroy, settings,
+    sizeof(settings) / sizeof(settings[0])};
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) const manannan::PluginDescriptor* manannan_plugin_descriptor() { return &descriptor; }
