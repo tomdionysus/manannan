@@ -28,12 +28,16 @@ Depends:
  systemd | systemd-standalone-sysusers | systemd-sysusers,
 Recommends:
  systemd (>= 254),
-Description: plugin-based dynamic DNS updater
- Manannan runs as a system service and, on a fixed cadence, reads the
- host's public addresses from a source plugin and reconciles them with
- every record held by one or more registry plugins (typically DNS
- providers), A and AAAA alike. Each record is checked and updated
- independently.
+Description: distributed DNS backend
+ Manannan is a distributed DNS backend, run as a system service. Its nodes
+ form a cluster that keeps the zones in a shared, replicated store and
+ answers for them: authoritatively, signed with DNSSEC, taking dynamic
+ updates, and as an internal resolver where asked.
+ .
+ On a fixed cadence each node also reads the host's public addresses from
+ a source plugin and reconciles them with every record held by one or more
+ registry plugins (typically DNS providers), A and AAAA alike. Each record
+ is checked and updated independently.
  .
  Each Manannan is a node of a cluster on Dannan, with Dagda's store beside
  it: the registries live in the store, shared by the cluster, and each node
