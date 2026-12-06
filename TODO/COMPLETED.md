@@ -3,6 +3,12 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6.0 step C, in part, 2026-12-06 (feature/pq-crypto, not pushed)
+
+- 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
+  EvpHmac SHA-256 in the root, for the Route 53 connection only; Dannan
+  pinned at f90b703): release build and suite 358/358 on build-4.
+
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
 - 050dce1, the repin to Dagda 0.7.0 and Dannan cca2988 (Boost 1.92 from
