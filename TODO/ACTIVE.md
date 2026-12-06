@@ -31,8 +31,11 @@ State at 2026-12-06.
   P-384 and Ed448 (the validator); an Argon2id port; FROST kept as
   Manannan's libsodium adapter; the BLAKE2b store-key format; TLS groups
   into the plugins (a plugin ABI bump); self-signed admin certificates.
-  Blocked: no code until Dannan 0.15.0 is tagged and the owner confirms
-  the work directly. IoC item H (the plugin descriptor) waits
+  Dannan answered all eight (8e2cece). The owner said to start now on
+  Dannan's branch (Decision 37); the plugins become C++20 classes in the
+  same step (Decision 38). Work on feature/pq-crypto. Blocked on Dannan
+  committing the port headers (asked), and on whether ports.h has an HTTP
+  client port; if not, Manannan makes one with a curl adapter. IoC item H (the plugin descriptor) waits
   on the owner; leave it.
 - Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
@@ -327,6 +330,23 @@ retries). Fixed in Dagda 0.7.0 (feature/stalled-heal).
     on Dagda 0.6.0 (it was tagged first). The authentication plugin, the dashboard,
     the Dannan 0.13 pieces and the registrar plugins move to the next
     release.
+37. 2026-12-06: post-quantum cryptography (the owner's P0, confirmed by
+    the owner directly). All cryptography moves behind Dannan 0.15.0's
+    dannan::crypto ports (design: dannan TODO/2026-12-06-crypto-ports.md,
+    8e2cece), with adapters chosen in the root. The work starts now,
+    against Dannan's feature/crypto-ports and not waiting for its tag.
+    Order: sealing to peers (X25519+ML-KEM-768), TSIG HMAC-SHA-512 for
+    new keys, DS digest type 4, the session-token hash, then DNSSEC
+    Ed25519 and FROST as classical adapters behind the signature port.
+    FROST is Manannan's own port. Validation stays verify-only. BLAKE2b
+    store keys are kept, through Dannan's adapter.
+38. 2026-12-06: the plugins are rewritten in C++20 (the owner, via the
+    coordinator: "Rewrite them in C++20"). Each is a class implementing a
+    C++ interface, built in the root with its ports. The C ABI, dlopen,
+    PluginLoader, plugin_abi_version, plugin_dir and the manannan-dev
+    package go. This is done in the same step as the crypto work, and the
+    release is 0.6.0. Reason: the IoC rule forbids factories, and the
+    plugins are rewritten for the crypto work anyway.
 
 ## Waiting on the owner
 
