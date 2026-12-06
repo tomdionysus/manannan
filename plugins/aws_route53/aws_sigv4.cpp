@@ -6,49 +6,39 @@
 //
 #include "aws_sigv4.h"
 
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-#include <openssl/sha.h>
-
 #include <cctype>
+#include <cstdint>
 #include <ctime>
 #include <iomanip>
+#include <span>
 #include <sstream>
-#include <vector>
+#include <string_view>
+
+#include "dannan/identity/crypto.h"
+#include "dannan/identity/secure_memory.h"
 
 namespace manannan::aws {
 namespace {
-std::string hex(const unsigned char* data, std::size_t size) {
+using Key = dannan::identity::Secret;  // key material in secure memory (aws::Secret holds text)
+
+std::span<const std::uint8_t> bytes_of(std::string_view value) { return {reinterpret_cast<const std::uint8_t*>(value.data()), value.size()}; }
+
+std::string hex(std::span<const std::uint8_t> data) {
   std::ostringstream out;
   out << std::hex << std::setfill('0');
-  for (std::size_t i = 0; i < size; ++i) out << std::setw(2) << static_cast<unsigned>(data[i]);
+  for (const auto byte : data) out << std::setw(2) << static_cast<unsigned>(byte);
   return out.str();
 }
 
-std::string sha256(const std::string& value) {
-  unsigned char digest[SHA256_DIGEST_LENGTH];
-  SHA256(reinterpret_cast<const unsigned char*>(value.data()), value.size(), digest);
-  return hex(digest, sizeof(digest));
-}
+std::string sha256(const dannan::crypto::Hash& hash, const std::string& value) { return hex(hash.digest(bytes_of(value))); }
 
-// A buffer of key material, cleansed when it goes.
-struct KeyBuffer {
-  std::vector<unsigned char> bytes;
-  KeyBuffer() = default;
-  KeyBuffer(const KeyBuffer&) = delete;
-  KeyBuffer& operator=(const KeyBuffer&) = delete;
-  ~KeyBuffer() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
-};
-
-// Replaces key with HMAC-SHA256(key, value).
-void hmac_in_place(KeyBuffer& key, const std::string& value) {
-  unsigned char digest[EVP_MAX_MD_SIZE];
-  unsigned int size = 0;
-  HMAC(EVP_sha256(), key.bytes.data(), static_cast<int>(key.bytes.size()), reinterpret_cast<const unsigned char*>(value.data()), value.size(), digest, &size);
-  OPENSSL_cleanse(key.bytes.data(), key.bytes.size());
-  key.bytes.assign(digest, digest + size);
-  OPENSSL_cleanse(digest, sizeof(digest));
+// HMAC-SHA256(key, value), in secure memory: each step's result is the next
+// step's key. The port's plain result is wiped once copied.
+Key hmac(const dannan::crypto::Mac& mac, const Key& key, std::string_view value) {
+  auto tag = mac.compute(key.reveal(), bytes_of(value));
+  Key next{std::span<const std::uint8_t>(tag)};
+  dannan::identity::cleanse(tag);
+  return next;
 }
 
 std::string format_utc(std::chrono::system_clock::time_point time, const char* format) {
@@ -74,10 +64,11 @@ std::string url_encode(const std::string& value) {
 }
 
 SignedRequest sign_v4(const std::string& method, const std::string& host, const std::string& path, const std::string& query, const std::string& payload,
-                      const Credentials& credentials, const std::string& region, const std::string& service, std::chrono::system_clock::time_point now) {
+                      const Credentials& credentials, const std::string& region, const std::string& service, std::chrono::system_clock::time_point now,
+                      const Signing& signing) {
   const auto date_time = format_utc(now, "%Y%m%dT%H%M%SZ");
   const auto date = format_utc(now, "%Y%m%d");
-  const auto payload_hash = sha256(payload);
+  const auto payload_hash = sha256(signing.sha256, payload);
   std::string headers = "host:" + host + "\nx-amz-content-sha256:" + payload_hash + "\nx-amz-date:" + date_time + "\n";
   std::string signed_headers = "host;x-amz-content-sha256;x-amz-date";
   if (!credentials.session_token.empty()) {
@@ -86,20 +77,20 @@ SignedRequest sign_v4(const std::string& method, const std::string& host, const 
   }
   const auto canonical = method + "\n" + path + "\n" + query + "\n" + headers + "\n" + signed_headers + "\n" + payload_hash;
   const auto scope = date + "/" + region + "/" + service + "/aws4_request";
-  const auto string_to_sign = "AWS4-HMAC-SHA256\n" + date_time + "\n" + scope + "\n" + sha256(canonical);
-  KeyBuffer key;
+  const auto string_to_sign = "AWS4-HMAC-SHA256\n" + date_time + "\n" + scope + "\n" + sha256(signing.sha256, canonical);
   const std::string_view prefix = "AWS4";
-  const auto secret = credentials.secret_access_key.reveal();
-  key.bytes.reserve(prefix.size() + secret.size());
-  key.bytes.insert(key.bytes.end(), prefix.begin(), prefix.end());
-  key.bytes.insert(key.bytes.end(), secret.begin(), secret.end());
-  hmac_in_place(key, date);
-  hmac_in_place(key, region);
-  hmac_in_place(key, service);
-  hmac_in_place(key, "aws4_request");
-  hmac_in_place(key, string_to_sign);  // the signature
-  return {"AWS4-HMAC-SHA256 Credential=" + credentials.access_key_id + "/" + scope + ", SignedHeaders=" + signed_headers +
-              ", Signature=" + hex(key.bytes.data(), key.bytes.size()),
-          date_time, payload_hash};
+  const auto prefix_bytes = bytes_of(prefix);
+  const auto secret = bytes_of(credentials.secret_access_key.reveal());
+  dannan::identity::SecureBuffer first;
+  first.reserve(prefix.size() + secret.size());
+  first.insert(first.end(), prefix_bytes.begin(), prefix_bytes.end());
+  first.insert(first.end(), secret.begin(), secret.end());
+  auto key = Key(std::move(first));
+  for (const std::string_view part : {std::string_view(date), std::string_view(region), std::string_view(service), std::string_view("aws4_request")})
+    key = hmac(signing.hmac_sha256, key, part);
+  const auto signature = hmac(signing.hmac_sha256, key, string_to_sign);
+  return {
+      "AWS4-HMAC-SHA256 Credential=" + credentials.access_key_id + "/" + scope + ", SignedHeaders=" + signed_headers + ", Signature=" + hex(signature.reveal()),
+      date_time, payload_hash};
 }
 }  // namespace manannan::aws

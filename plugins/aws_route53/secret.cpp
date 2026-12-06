@@ -6,20 +6,22 @@
 //
 #include "secret.h"
 
-#include <openssl/crypto.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <system_error>
 #include <utility>
+
+#include "dannan/identity/crypto.h"
 
 namespace manannan::aws {
 
 Secret::Secret(std::string&& value) {
   assign(value);
-  OPENSSL_cleanse(value.data(), value.size());
+  dannan::identity::cleanse({reinterpret_cast<std::uint8_t*>(value.data()), value.size()});
   value.clear();
 }
 Secret::Secret(const Secret& other) { assign(other.reveal()); }
@@ -67,7 +69,7 @@ void Secret::assign(std::string_view value) {
 
 void Secret::release() noexcept {
   if (!_data) return;
-  OPENSSL_cleanse(_data, _mapped);
+  dannan::identity::cleanse({reinterpret_cast<std::uint8_t*>(_data), _mapped});
   munlock(_data, _mapped);
   munmap(_data, _mapped);
   _data = nullptr;

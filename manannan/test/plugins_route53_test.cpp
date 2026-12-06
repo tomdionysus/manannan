@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "aws_route53.h"
+#include "fixtures/crypto.h"
 #include "fixtures/requester.h"
 #include "fixtures/support.h"
 #include "manannan/version.h"
@@ -63,7 +64,7 @@ class Route53 : public ::testing::Test {
   }
 
   std::unique_ptr<AwsRoute53> create(const std::string& settings) {
-    return std::make_unique<AwsRoute53>(settings_of(settings), http, answers.executor(), wall, logger);
+    return std::make_unique<AwsRoute53>(settings_of(settings), http, answers.executor(), wall, manannan::aws::Signing{ports.sha256, ports.hmac_sha256}, logger);
   }
 
   std::vector<std::string> records(const std::string& settings) { return create(settings)->records(); }
@@ -77,6 +78,7 @@ class Route53 : public ::testing::Test {
     return {};
   }
 
+  manannan::test::Sha256Ports ports;
   std::shared_ptr<RecordingLogger> logger = std::make_shared<RecordingLogger>();
   FakeEnvironment environment;
   FixedWall wall;

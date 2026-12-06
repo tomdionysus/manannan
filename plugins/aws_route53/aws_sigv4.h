@@ -8,6 +8,7 @@
 #include <chrono>
 #include <string>
 
+#include "dannan/crypto/ports.h"
 #include "secret.h"
 
 // AWS Signature Version 4 for a single request, signing the host, the payload
@@ -23,8 +24,15 @@ struct SignedRequest {
   std::string amz_date;
   std::string content_sha256;
 };
+// What SigV4 is computed with: SHA-256 and HMAC-SHA256, which AWS's protocol
+// fixes. The root gives the ports; nothing here names an algorithm.
+struct Signing {
+  const dannan::crypto::Hash& sha256;
+  const dannan::crypto::Mac& hmac_sha256;
+};
 SignedRequest sign_v4(const std::string& method, const std::string& host, const std::string& path, const std::string& query, const std::string& payload,
-                      const Credentials& credentials, const std::string& region, const std::string& service, std::chrono::system_clock::time_point now);
+                      const Credentials& credentials, const std::string& region, const std::string& service, std::chrono::system_clock::time_point now,
+                      const Signing& signing);
 // Percent-encodes everything outside RFC 3986's unreserved characters.
 std::string url_encode(const std::string& value);
 }  // namespace manannan::aws

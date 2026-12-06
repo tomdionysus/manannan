@@ -4,12 +4,13 @@
 
 State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
 
-- 0.5.0 is tagged (947bab0 on main) and staged in
-  tomcully-apt/incoming/manannan/0.5.0/; develop, main and the tag wait on
-  the owner's push and upload. COMPLETED.md has the counts.
+- 0.5.0 is tagged (947bab0 on main) and published (seen in the
+  repository's Packages from site A, InRelease 2026-12-06
+  15:43Z), as are Dagda 0.7.1 and Dannan 0.14.0. The nodes stay on 0.4.2
+  until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
-  plugins (Decision 38), released together as 0.6.0. Pinned to Dannan's
-  feature/crypto-ports at cca2988 (headers); its adapters are at f90b703.
+  plugins (Decision 38), released together as 0.6.0. Pinned (uncommitted,
+  with the SigV4 work) to Dannan's feature/crypto-ports at f90b703.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -20,10 +21,28 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      EvpHkdf, EvpAead, EvpKem, EvpSigner, EvpVerifier (RSA verify only),
      Argon2id; Crypto.*:CryptoOpenssl.* 40/40 on build-1. The fakes and
      crypto::Relaxation follow on the same branch. Hash ids are 0xF02x:
-     use the named constants, never the numbers. The work: repin to
-     f90b703; each crypto site onto the ports in the accepted order
-     (SigV4's hash and HMAC first, which need neither the fakes nor
-     Relaxation), the IoC breaches in those files with them, the
+     use the named constants, never the numbers. In progress: SigV4 on
+     the Hash and Mac ports (aws::Signing, wired in node.cpp's root;
+     tests use the real adapters through test/fixtures/crypto.h, since
+     the vectors are known answers), its release gate on build-4. TSIG is
+     done in the tree, not yet built (dns/tsig.cpp on the Mac port, a
+     truncated MAC compared over its prefix with
+     identity::constant_time_equal; Updates receives the root's
+     EvpHmac); its gate and commit follow SigV4's, as a commit of its own.
+     The validator is done in the tree, not yet built: dns::ValidatorPorts
+     (six EvpVerifiers, SHA-256 and SHA-384 EvpHash) from the root through
+     the Recursor; DNSKEY keys laid out as SPKI DER by dnskey_spki, tested
+     octet for octet against OpenSSL's i2d_PUBKEY; ECDSA stays raw r||s.
+     Its tests and fuzz targets are being moved to the ports
+     (fixtures/crypto.h ValidatorAdapters); gate and commit of its own,
+     after TSIG's. Next: dnssec (ds_rdata on the Hash, Ed25519Key on
+     EvpSigner derive, ed25519_verify on the Verifier).
+     Blocked on Dannan: NSEC3's SHA-1 (RFC 5155 allows nothing else, for
+     serving and validating) has no Hash id; asked of Dannan for an
+     external-forced sha1 on EvpHash. Then recursor, upstream, forwarder, dns_server,
+     admin_certificate, the libsodium sites (admin mount, routes,
+     sessions, store_backend, threshold, updates), the IoC breaches in
+     those files with them, the
      Decision 39 relaxations (WARN, and a setting to refuse each) on
      Relaxation once it lands, FROST behind Manannan's own port, then
      the IoC check test and the docs.
@@ -56,7 +75,7 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
 - Waits on the owner: the pushes of develop, main and the 0.5.0 tag, and
   the upload; later, site A's manannan-dev.service to the package.
 - Site B as the second name server (agreed with Lir, 2026-12-06), in
-  order, nothing on the node before the owner's go: 0.5.0 published; his
+  order, nothing on the node before the owner's go: 0.5.0 published (done); his
   go to upgrade; dns.listen <site B's LAN address>:53 (Ilmarinen's figure, confirmed
   on the node at that go; one address, not 0.0.0.0); its firewall for UDP
   and TCP 53; the apex NS naming dns2; only then the router's forward.
