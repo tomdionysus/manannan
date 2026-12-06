@@ -41,8 +41,11 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         Kem::derive from the custody seed ("manannan/sealing/0") and an
         AEAD (EvpAead) keyed by HKDF of the shared secret. The stored
         format changes: sealed values carry a version, and the old ones
-        are resealed (TSIG keys, by any node that can open them) or
-        reshared (FROST) at upgrade. Design before code.
+        are resealed at upgrade. Design: TODO/2026-12-06-sealing.md
+        (a Sealer of Manannan's own, the hybrid adapter and the kept
+        sodium box behind it, the box as the relaxation "sealing.x25519";
+        each node reseals its own held share, so no reshare). It needs
+        Dannan's Relaxation, so it follows step 4's repin.
      4. Repin to fa4c75f, where Dannan's crypto::Relaxation
         (relaxation.h: admit(), RelaxedVerifier; fakes in
         test/fixtures/crypto_fakes.h) has landed; dnssec.nsec3 onto it, and
@@ -396,7 +399,10 @@ the registrar plugins on Dagda's lease-bound secret (Decision 19).
 1. Deleting the two old RSA certificates in ACM, once the new ECDSA ones
    have served for a day (step 6 of build/rsa-audit-2026-11-30.md).
 2. Pushes: develop (36714a8), main (947bab0) and the tag 0.5.0; the
-   0.5.0 debs signed and uploaded.
+   0.5.0 debs signed and uploaded. Every push, once Tom gives it, also
+   goes to git.tomcully.com (all branches and tags; the maintainer's
+   order via Lir, 2026-12-06; the remote and authentication come from
+   Ilmarinen).
 
 ## The siblings, as they stand
 
