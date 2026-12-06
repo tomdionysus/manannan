@@ -12,6 +12,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   EvpHmac SHA-256 handed to Updates; a truncated MAC compared over its
   prefix in constant time): release build and suite 359/359 on
   build-4.
+- 773f0e3, DNSSEC validated and signed through Dannan's ports (the
+  validator's EvpVerifiers and SHA-256/384 through the Recursor, DNSKEYs as
+  SPKI; the Ed25519 key as PKCS#8 behind the root's EvpSigner; ds_rdata on
+  the root's SHA-256): release build and suite 360/360 on build-4.
+  The fuzz targets build at the 0.6.0 matrix.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 

@@ -24,29 +24,18 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      use the named constants, never the numbers. Done: SigV4 on the Hash
      and Mac ports (42423bb; release build and 358/358 tests on build-4).
      TSIG on the Mac port is done (c4e84f1, 359/359 on build-4).
-     The validator is done in the tree with its tests and fuzz target, not
-     yet built: dns::ValidatorPorts (six EvpVerifiers, SHA-256 and SHA-384
-     EvpHash) from the root through the Recursor; DNSKEY keys laid out as
-     SPKI DER by dnskey_spki, tested octet for octet against OpenSSL's
-     i2d_PUBKEY; ECDSA stays raw r||s. It goes in one commit with dnssec
-     (their tests share the DNSSEC fixture). dnssec: dnssec.h and .cpp are moved (ds_rdata on
-     a Hash; Ed25519Key over the root's Ed25519 Signer, a PKCS#8 Secret,
-     from_seed through derive, seed() dropped; verify_rrsig on a Verifier
-     through dnskey_spki; ed25519_verify gone). Moved with it: node.cpp
-     (SystemEntropy and an ed25519 EvpSigner in the root, SigningKeys
-     carries the root's SHA-256), zones' add_child_ds, store_backend (the
-     root's Hash), and the tests daemon_threshold, daemon_zones,
-     admin_store and dns_dnssec_answers (fixtures/crypto.h DnssecAdapters;
-     the function-static keys in the answers test and the RRSIG fuzz target
-     are gone), and every other DNSSEC test. Both are in the tree,
-     formatted; their gate is running on build-4, then one commit.
+     DNSSEC validation and signing on the ports are done (773f0e3,
+     360/360 on build-4).
      NSEC3's SHA-1: Dannan added algorithm::sha1 (0xF02F; HMAC-SHA1
      0xF12F) on feature/crypto-ports at 0d02a8b (41/41 on build-3). The
      maintainer's ruling: it is Manannan's own named relaxation,
      "dnssec.nsec3" (Decision 40), WARN-logged, with a refuse setting (serve and accept NSEC
-     only); Dannan's table carries the row. Next after the DNSSEC commit:
+     only); Dannan's table carries the row. Next:
      repin to 0d02a8b, nsec3_hash on the root's EvpHash(sha1), the WARN
-     and the setting. Then randomness on the Entropy port (forwarder,
+     and the setting (in Manannan's own config until Dannan's
+     crypto::Relaxation lands, its next commit, so the move is a type
+     swap; refused, the root builds no SHA-1 Hash and NSEC alone is served
+     and accepted). Then randomness on the Entropy port (forwarder,
      recursor and threshold query ids, dns_server's cookie secret) and
      mount.cpp's sodium_memcmp to identity::constant_time_equal.
      admin_certificate waits on Dannan's Certificates adapter (only the
