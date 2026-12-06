@@ -28,20 +28,28 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         (SystemClock, network_exchange's poll deadlines, the loggers'
         timestamps), for step 6's IoC check to allow. The fuzz target's
         change builds only at the 0.6.0 matrix.
-     3b. In progress. Sealing to peers (Decision 37's first item): updates.cpp's
-        seal_secret and open_secret (TSIG secrets) and threshold.cpp's
-        seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium
-        X25519 sealed boxes. They move to EvpKem(x25519_ml_kem_768) with
-        Kem::derive from the custody seed ("manannan/sealing/1"; the kept
-        box stays on "/0") and an AEAD (EvpAead) keyed by HKDF of the
-        shared secret, the context ("update-key/<name>/<node>",
-        "held/<node>", "deal/<id>/<member>") in the AAD. The stored
-        format changes: sealed values carry a version, and the old ones
-        are resealed at upgrade. Design: TODO/2026-12-06-sealing.md
-        (a Sealer of Manannan's own, the hybrid adapter and the kept
-        sodium box behind it, the box as the relaxation "sealing.x25519";
-        each node reseals its own held share, so no reshare). It needs
-        Dannan's Relaxation, so it follows step 4's repin.
+     3b. In progress. Sealing to peers (Decision 37's first item, Decision
+        44 for its details; design TODO/2026-12-06-sealing.md). Written,
+        not yet built: manannan/daemon/sealing.h/.cpp (Sealer,
+        HybridSealer on EvpKem x25519_ml_kem_768 + EvpHkdf sha384 +
+        EvpAead aes_256_gcm, the kept SodiumBoxSealer and BoxKeys, and
+        Sealing, which opens a box only when the relaxation admits it);
+        updates.h/.cpp and threshold.h/.cpp moved onto `const Sealer&`
+        (kem/<node> registers, contexts in the AAD, reseal_update_keys
+        reseals non-current sealings, Threshold::reseal_held). Left, in
+        order: threshold.cpp's dealing seal, take-share open and held
+        seal (deal_context/held_context are in place) and a call to
+        reseal_held in step(); sealing.cpp in the daemon's CMake sources;
+        admin (Backend::seal, sealing_keys as Octets, routes.cpp's
+        seal_secret call, StoreBackend/NodeSources, the memory backend);
+        node.cpp (the sealing.x25519 relaxation and its setting, _kem,
+        _aead, the sealers built in start() with custody, serve_zones,
+        serve_admin, load_zones' reseal); the tests (fixtures/crypto.h
+        SealingAdapters, sealing_test.cpp, the threshold, updates, admin
+        and admin_store tests); docs/configuration.md's relaxations and
+        a line in docs/running.md; clang-format; build and test on a Pi;
+        commit. Later, once every node is on 0.6: remove the box/
+        registers and box sealings.
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
         crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
         dnssec.sign (65a8884), FROST's randomness on Entropy (31c81e9)
@@ -446,6 +454,22 @@ before 0.6.0 ships. Aonbharr has been told where each sits.
     is not truncated BLAKE2b-512, so keeping the values would have meant a
     hand-rolled primitive; a batch pending across the upgrade reads as
     superseded, and the administrator submits it again.
+
+44. 2026-12-06: sealing's details (step C.3b). The hybrid key pair's
+    seed is HKDF-SHA-384 of the custody secret "manannan/sealing/1", info
+    "manannan sealing seed 1"; each AEAD key is HKDF-SHA-384 of the KEM's
+    shared secret, info "manannan sealing 1"; the nonce is zero (each key
+    seals once). The AAD is a two-octet length, the context, the KEM
+    ciphertext and the recipient's public key, binding place and recipient
+    without HKDF's info-length limits. The wire form is 01, the KEM
+    ciphertext, the AEAD output. A value not in that form opens with the
+    kept box, and the relaxation sealing.x25519 is asked only once it has
+    opened (as RelaxedVerifier does). tsig-seal/ sealings stand over the
+    key's own (putting a key clears them), and a node whose sealing is not
+    current is resealed to. Each node reseals its own held share, checked
+    with public_share; no reshare. A dealing that cannot seal to a member
+    is not written. Reason: the design's choices, fixed where it left
+    them open; post-quantum is never weakened for compatibility.
 
 ## Waiting on the owner
 
