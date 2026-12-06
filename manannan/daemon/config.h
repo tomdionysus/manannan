@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "dannan/config/config.h"
 #include "manannan/loggers/logger.h"
 #include "manannan/loggers/logger_stdio.h"
 namespace manannan::daemon {
@@ -36,8 +37,10 @@ struct Config {
 using Flags = std::vector<std::pair<std::string, std::string>>;
 
 // Reads the configuration and, when given, the secrets file, which must be
-// readable by its owner only; then applies the environment and the flags.
-Config load_config(const std::filesystem::path& config, const std::optional<std::filesystem::path>& secrets, const Flags& flags = {});
+// readable by its owner only; then applies `environment`'s variables and the
+// flags.
+Config load_config(const std::filesystem::path& config, const std::optional<std::filesystem::path>& secrets, const dannan::config::Environment& environment,
+                   const Flags& flags = {});
 
 loggers::LogLevel parse_log_level(std::string value);
 loggers::LogFormat parse_log_format(std::string value);

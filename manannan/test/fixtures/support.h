@@ -6,18 +6,21 @@
 //
 #pragma once
 // Shared test support: a logger that records what it is given, environment
-// variables set for one scope, files written inside the build tree, and the
+// variables set for one scope, a fake environment, files written inside the
+// build tree, and the
 // directories the build placed the plugins in.
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "dannan/config/config.h"
 #include "manannan/loggers/logger.h"
 
 namespace manannan::test {
@@ -86,6 +89,17 @@ class ScopedEnvironment {
  private:
   std::string _name;
   std::optional<std::string> _previous;
+};
+
+// The variables a test sets, and no others: the Environment port's fake.
+class FakeEnvironment final : public dannan::config::Environment {
+ public:
+  std::optional<std::string> get(const std::string& name) const override {
+    const auto found = variables.find(name);
+    if (found == variables.end()) return std::nullopt;
+    return found->second;
+  }
+  std::map<std::string, std::string> variables;
 };
 
 // A fresh directory for one test, inside the build tree.
