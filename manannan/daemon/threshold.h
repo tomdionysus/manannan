@@ -13,16 +13,23 @@
 //   that shares are sealed to.
 // - ceremony: a key generation, or a re-sharing when the holders change,
 //   opened by the coordinator: its id, the coordinator's lease epoch, the
-//   members (FROST identifiers 1..n in node id order), t and the dealers.
-// - dkg/<ceremony>/<node>: a dealer's commitments and proof, and each
-//   member's share sealed to that member.
+//   members (the scheme's identifiers 1..n in node id order), t and the
+//   dealers.
+// - deal/<ceremony>/<node>: a dealer's published part, and what it sends
+//   each member, sealed to that member.
 // - held/<node>: a member's share, sealed to itself, and its public share.
 // - ksk: the key once every member's share checks: its generation, group
 //   key, t, and each holder's public share.
 // - sign/<zone>: the coordinator's request to sign a DNSKEY set, with the
-//   RRSIG's fields; commit/<zone>/<node> and part/<zone>/<node>: round one
-//   and two of the holders the coordinator chose; rrsig/<zone>: the DNSKEY
-//   set and its aggregate RRSIG, which every node serves.
+//   RRSIG's fields; round1/<zone>/<node> and round2/<zone>/<node>: the
+//   commitments and signature parts of the holders the coordinator chose;
+//   rrsig/<zone>: the DNSKEY set and its aggregate RRSIG, which every node
+//   serves.
+//
+// The scheme is the ThresholdScheme port (threshold_scheme.h): every value
+// of its is opaque octets here. The round registers were commit/, part/
+// and dkg/ in 0.5.0, in FROST's own fields; the new names keep a 0.5.0 node
+// and this one from reading each other's rounds.
 //
 // The coordinator is whichever node holds the Dagda lease "coordinator" in
 // scope "manannan/dnssec"; everything it writes carries its epoch, and a
@@ -42,8 +49,8 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
+#include "manannan/daemon/threshold_scheme.h"
 #include "manannan/dns/dnssec.h"
-#include "manannan/frost/frost.h"
 
 namespace manannan::daemon {
 
@@ -58,10 +65,12 @@ struct BoxKeys {
 // The key-signing key, as the store holds it once made.
 struct ThresholdKey {
   std::uint64_t generation = 0;
-  frost::Element group_key{};
+  std::vector<std::uint8_t> group_key;
   std::uint32_t t = 0;
-  std::vector<std::string> holders;                     // node ids; FROST identifier = index + 1
-  std::map<std::string, frost::Element> public_shares;  // by node id
+  std::vector<std::string> holders;                                // node ids; the scheme's identifier = index + 1
+  std::map<std::string, std::vector<std::uint8_t>> public_shares;  // by node id
+  // The scheme's DNSKEY algorithm: not stored, filled in from the scheme.
+  std::uint8_t algorithm = 0;
 
   // The DNSKEY RDATA of the group key (SEP).
   std::vector<std::uint8_t> dnskey() const;
@@ -84,8 +93,9 @@ class Threshold {
   static constexpr const char* lease_scope = "manannan/dnssec";
   static constexpr const char* lease_name = "coordinator";
 
-  // `entropy`: the root's, for each signing request's ID.
-  Threshold(dagda::Context& store, std::string node, BoxKeys box, dannan::crypto::Entropy& entropy,
+  // `scheme`: the threshold signature scheme the key is made and signed
+  // with. `entropy`: the root's, for each signing request's ID.
+  Threshold(dagda::Context& store, std::string node, BoxKeys box, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
             std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space and publishes this node's sealing key.
@@ -133,17 +143,19 @@ class Threshold {
   };
   std::map<std::string, Stored> read_all();
   void write(std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
-  std::optional<frost::Scalar> my_share(const std::map<std::string, Stored>& all, std::uint64_t generation);
+  std::optional<ThresholdScheme::Secret> my_share(const std::map<std::string, Stored>& all, std::uint64_t generation);
+  ThresholdKey decode_key(const std::string& value) const;
 
   dagda::Context& _store;
   std::string _node;
   BoxKeys _box;
+  const ThresholdScheme& _scheme;
   dannan::crypto::Entropy& _entropy;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _space{};
   // Round one's nonces, by zone and request id: in memory only, and none
   // once they have signed.
-  std::map<std::string, std::pair<std::string, std::optional<frost::Nonces>>> _nonces;
+  std::map<std::string, std::pair<std::string, std::optional<ThresholdScheme::Secret>>> _nonces;
   std::optional<std::uint64_t> _watch;
 };
 

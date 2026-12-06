@@ -40,6 +40,7 @@ add_executable(manannan_tests
   dns_writer_test.cpp
   dns_zone_file_test.cpp
   dns_zone_test.cpp
+  frost_ed25519_test.cpp
   frost_test.cpp
   loggers_logger_test.cpp
   plugins_check_ip_test.cpp

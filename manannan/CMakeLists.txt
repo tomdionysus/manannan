@@ -62,7 +62,7 @@ target_link_libraries(manannan_dns PUBLIC dannan::dannan PRIVATE OpenSSL::Crypto
 # FROST, the threshold key-signing key, on libsodium's Edwards25519 group (Decision 29).
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
-add_library(manannan_frost STATIC frost/frost.cpp)
+add_library(manannan_frost STATIC frost/frost.cpp frost/frost_ed25519.cpp)
 target_include_directories(manannan_frost PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(manannan_frost PUBLIC PkgConfig::SODIUM dannan::dannan PRIVATE manannan_warnings)
 
