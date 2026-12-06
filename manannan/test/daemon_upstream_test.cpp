@@ -20,6 +20,7 @@
 
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/daemon/upstream.h"
+#include "manannan/test/fixtures/crypto.h"
 
 namespace {
 using manannan::daemon::decode_addresses;
@@ -72,12 +73,13 @@ TEST(Upstream, KeysARecordByItsContent) {
   EXPECT_EQ(text(back.record["zone"]), "Z");
   for (const char* value : {"[unclosed", "- a list", "{node: n}", "{node: [1], record: r}"}) EXPECT_THROW(decode_record(value), std::runtime_error) << value;
   // The same content in another style or order is the same key; other content or another plugin is not.
-  const auto key = manannan::daemon::record_key("aws_route53", yaml("{name: a, zone: Z}"));
+  const manannan::test::Sha256Ports ports;
+  const auto key = manannan::daemon::record_key(ports.sha256, "aws_route53", yaml("{name: a, zone: Z}"));
   EXPECT_EQ(key.rfind("record/aws_route53/", 0), 0u);
   EXPECT_EQ(key.size(), std::string("record/aws_route53/").size() + 64);
-  EXPECT_EQ(manannan::daemon::record_key("aws_route53", yaml("zone: Z\nname: a\n")), key);
-  EXPECT_NE(manannan::daemon::record_key("aws_route53", yaml("{name: b, zone: Z}")), key);
-  EXPECT_NE(manannan::daemon::record_key("other", yaml("{name: a, zone: Z}")), key);
+  EXPECT_EQ(manannan::daemon::record_key(ports.sha256, "aws_route53", yaml("zone: Z\nname: a\n")), key);
+  EXPECT_NE(manannan::daemon::record_key(ports.sha256, "aws_route53", yaml("{name: b, zone: Z}")), key);
+  EXPECT_NE(manannan::daemon::record_key(ports.sha256, "other", yaml("{name: a, zone: Z}")), key);
 }
 
 TEST(Upstream, EncodesANodesAddressesAndBack) {
@@ -179,8 +181,9 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  Upstream on_a(a.api());
-  Upstream on_b(b.api());
+  const manannan::test::Sha256Ports ports;
+  Upstream on_a(a.api(), ports.sha256);
+  Upstream on_b(b.api(), ports.sha256);
   on_a.open();
   on_b.open();
   EXPECT_TRUE(on_a.targets().empty());
@@ -226,8 +229,9 @@ TEST(Upstream, ImportsEachNodesRecordsOnce) {
   auto& b = cluster.add("b");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Upstream on_a(a.api());
-  Upstream on_b(b.api());
+  const manannan::test::Sha256Ports ports;
+  Upstream on_a(a.api(), ports.sha256);
+  Upstream on_b(b.api(), ports.sha256);
   on_a.open();
   on_b.open();
 
@@ -269,7 +273,8 @@ TEST(Upstream, SaysWhatItCannotDo) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   // Nothing is open yet: every call is refused with the store's reason.
-  Upstream upstream(a.api());
+  const manannan::test::Sha256Ports ports;
+  Upstream upstream(a.api(), ports.sha256);
   boost::asio::io_context io;
   EXPECT_THROW(upstream.targets(), std::runtime_error);
   EXPECT_THROW(upstream.put(Target{"x", yaml("{}"), {}, {}}), std::runtime_error);
@@ -288,7 +293,8 @@ TEST(Upstream, ReadsEveryNodesAddressesPastOneThatCannotBeRead) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Upstream upstream(a.api());
+  const manannan::test::Sha256Ports ports;
+  Upstream upstream(a.api(), ports.sha256);
   upstream.open();
 
   // Upstream holds the space open on this node: the writes go to it by its id.

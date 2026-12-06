@@ -38,8 +38,8 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
                                                  MANANNAN_DEFAULT_SECRETS="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/secrets.yaml"
                                                  MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
 # The daemon is a Dannan node with Dagda's store beside it (dagda::dagda brings dannan::dannan).
-# OpenSSL for the digest that keys each upstream record in the store, and the admin listener's
-# self-signed certificate.
+# OpenSSL for the admin listener's self-signed certificate alone, until Dannan's Certificates
+# adapter takes it (every other digest goes through Dannan's crypto ports).
 find_package(OpenSSL REQUIRED)
 target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda PRIVATE OpenSSL::Crypto manannan_warnings)
 

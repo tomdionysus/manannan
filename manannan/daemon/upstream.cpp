@@ -6,9 +6,8 @@
 //
 #include "manannan/daemon/upstream.h"
 
-#include <openssl/sha.h>
-
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -190,10 +189,9 @@ BoundRecord decode_record(const std::string& text) {
   return {document["node"].as<std::string>(), YAML::Clone(document["record"])};
 }
 
-std::string record_key(const std::string& plugin, const YAML::Node& record) {
+std::string record_key(const dannan::crypto::Hash& sha256, const std::string& plugin, const YAML::Node& record) {
   const auto shape = canonical(record);
-  unsigned char digest[SHA256_DIGEST_LENGTH];
-  SHA256(reinterpret_cast<const unsigned char*>(shape.data()), shape.size(), digest);
+  const auto digest = sha256.digest({reinterpret_cast<const std::uint8_t*>(shape.data()), shape.size()});
   static constexpr char hex[] = "0123456789abcdef";
   std::string key = std::string(record_prefix) + plugin + "/";
   for (const auto byte : digest) {
@@ -232,7 +230,8 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
   return document;
 }
 
-Upstream::Upstream(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
+Upstream::Upstream(dagda::Context& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
+    : _store(store), _sha256(sha256), _deadline(deadline) {}
 
 Upstream::~Upstream() {
   unwatch();
@@ -292,7 +291,7 @@ void Upstream::put(const Target& target) {
   ops.push_back(dagda::heads::RegisterOp::put(target_prefix + target.plugin, bytes(encode_target({target.plugin, target.settings, {}, target.secrets}))));
   std::set<std::string> kept;
   for (const auto& record : target.records) {
-    const auto key = record_key(target.plugin, record.record);
+    const auto key = record_key(_sha256, target.plugin, record.record);
     kept.insert(key);
     ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_record(record))));
   }
@@ -348,7 +347,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
       }
       Imported result{mine.plugin, 0, {}};
       for (const auto& record : mine.records) {
-        const auto record_at = record_key(mine.plugin, record.record);
+        const auto record_at = record_key(_sha256, mine.plugin, record.record);
         const auto held = read(record_at);
         if (!held.value) {
           ops.push_back(dagda::heads::RegisterOp::put(record_at, bytes(encode_record({node, record.record})), {}, {}, dagda::heads::RegisterExpect::absent()));
