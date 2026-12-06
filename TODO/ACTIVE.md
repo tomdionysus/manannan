@@ -126,6 +126,35 @@ step 4 and the KSK roll need, the rest of Dannan 0.13 (named_slots,
 true_time, watch_revocations, plugin_config, external_ip per family), and
 the registrar plugins on Dagda's lease-bound secret (Decision 19).
 
+## Aonbharr's requests (after P0 and Ilmarinen's mission, the owner's ranking)
+
+From Aonbharr's TODO/2026-12-06-requests.md, "Manannan". None starts
+before 0.6.0 ships.
+
+- M3, ACME DNS-01 for many tenant names: mostly in place. A key made
+  for one zone with subtree `_acme-challenge.<name>` (POST
+  /api/v1/zones/<zone>/keys) can change nothing outside that subtree,
+  and certbot's dns-rfc2136 already uses it; records there are kept at
+  TTL 0 (Decision 42, on develop, released in the next version). Left:
+  a key option limiting it to TXT at exactly that name (not below it);
+  keys sealed per node scale with the tenants, which step C.3b's sealing
+  must hold (one sealed value per key per node); the version-checked
+  RRset write, before two nodes take challenges for one name. Done when a
+  certificate is issued for a new name with such a key, which needs a
+  publicly delegated test zone and the owner's go. First after 0.6.0.
+- M1, routing policies (spec section 10): a policy field on RecordSet
+  (simple, multivalue, weighted, failover), health checks as objects of
+  their own (HTTP, HTTPS, TCP; interval, threshold, expected result)
+  probed by several nodes with a quorum, results in Dagda; an unhealthy
+  set answers all values (law 4); policy sets signed at answer time and
+  cached. Aonbharr's readiness is one such check. Done when a node
+  failing readiness leaves the answers within the record's TTL, and
+  weighted answers fall within a stated tolerance. Its design is settled
+  first, as its own document, after 0.6.0; the service record sets of
+  0.5.0 serve Aonbharr's first sites meanwhile.
+- M2, steering by location or latency with EDNS Client Subnet: a plan
+  item after M1, for Aonbharr's phase 6.
+
 ## Principles
 
 - Every 0.4 function keeps working through every change: discovery of the
