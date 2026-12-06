@@ -24,6 +24,8 @@
 #include <string_view>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
+
 namespace manannan::frost {
 
 // A scalar mod L, 32 octets little-endian; an element, a compressed point.
@@ -68,7 +70,7 @@ struct RoundOne {
   Nonces nonces;
   Commitment commitment;
 };
-RoundOne commit(std::uint32_t id, const Scalar& secret);
+RoundOne commit(std::uint32_t id, const Scalar& secret, dannan::crypto::Entropy& entropy);
 // The same, with the randomness given, for the RFC's vectors.
 RoundOne commit(std::uint32_t id, const Scalar& secret, std::span<const std::uint8_t, 32> hiding_random, std::span<const std::uint8_t, 32> binding_random);
 
@@ -109,10 +111,10 @@ struct Dealing {
 };
 
 // A dealing to `recipients` with threshold `t`: a fresh constant, or
-// `constant` to re-share. `context` binds the proof to one ceremony.
-// Throws std::invalid_argument for t of 0, more than the recipients, or an
-// identifier of 0.
-Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context,
+// `constant` to re-share; its coefficients and proof nonce from `entropy`.
+// `context` binds the proof to one ceremony. Throws std::invalid_argument
+// for t of 0, more than the recipients, or an identifier of 0.
+Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context, dannan::crypto::Entropy& entropy,
              const std::optional<Scalar>& constant = std::nullopt);
 // Whether the dealing's proof holds for its first commitment.
 bool check_proof(const Dealing& dealing, std::string_view context);

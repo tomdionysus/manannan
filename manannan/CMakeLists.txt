@@ -64,7 +64,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 add_library(manannan_frost STATIC frost/frost.cpp)
 target_include_directories(manannan_frost PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(manannan_frost PUBLIC PkgConfig::SODIUM PRIVATE manannan_warnings)
+target_link_libraries(manannan_frost PUBLIC PkgConfig::SODIUM dannan::dannan PRIVATE manannan_warnings)
 
 # The admin API's resources, roles and routes, as pure functions over a backend (spec 11.2),
 # mounted on Dannan's HTTP server.

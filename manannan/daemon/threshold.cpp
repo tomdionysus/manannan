@@ -567,7 +567,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       for (const auto& member : ceremony->members)
         if (!box_of(member)) can_deal = false;
       if (can_deal) {
-        const frost::Dealing dealing = frost::deal(dealer_id, ceremony->t, recipients, ceremony_context(ceremony->id), constant);
+        const frost::Dealing dealing = frost::deal(dealer_id, ceremony->t, recipients, ceremony_context(ceremony->id), _entropy, constant);
         YAML::Node n;
         n["dealer"] = dealing.dealer;
         for (const auto& c : dealing.commitments) n["commitments"].push_back(to_hex(c));
@@ -633,7 +633,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       // Committed to this request already, from this process: its nonces are here, or spent.
       const bool committed = c != nullptr && load(*c)["request"].as<std::string>() == request.id && _nonces.count(zone) && _nonces.at(zone).first == request.id;
       if (!committed) {
-        const frost::RoundOne round = frost::commit(*my_id, *share);
+        const frost::RoundOne round = frost::commit(*my_id, *share, _entropy);
         _nonces[zone] = {request.id, round.nonces};
         YAML::Node n;
         n["request"] = request.id;

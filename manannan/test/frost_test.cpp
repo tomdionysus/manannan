@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "fixtures/crypto.h"
 #include "fixtures/dns_bytes.h"
 
 namespace {
@@ -133,8 +134,9 @@ TEST(Frost, ChecksWhatItReads) {
 
 // Runs key generation among `ids` with threshold `t`; returns each one's share and the group key.
 std::pair<std::map<std::uint32_t, Scalar>, Element> generate(const std::vector<std::uint32_t>& ids, std::uint32_t t, const char* context) {
+  dannan::crypto::openssl::SystemEntropy entropy;
   std::vector<Dealing> dealings;
-  for (const auto dealer : ids) dealings.push_back(deal(dealer, t, ids, context));
+  for (const auto dealer : ids) dealings.push_back(deal(dealer, t, ids, context, entropy));
   std::vector<std::vector<Element>> commitments;
   std::vector<Element> constants;
   for (const auto& d : dealings) {
@@ -156,10 +158,11 @@ std::pair<std::map<std::uint32_t, Scalar>, Element> generate(const std::vector<s
 }
 
 Signature threshold_sign(const std::map<std::uint32_t, Scalar>& shares, const std::vector<std::uint32_t>& signers, const Element& group_key) {
+  dannan::crypto::openssl::SystemEntropy entropy;
   std::vector<RoundOne> rounds;
   std::vector<Commitment> commitments;
   for (const auto id : signers) {
-    rounds.push_back(commit(id, shares.at(id)));
+    rounds.push_back(commit(id, shares.at(id), entropy));
     commitments.push_back(rounds.back().commitment);
   }
   std::map<std::uint32_t, Scalar> sig_shares;
@@ -182,7 +185,9 @@ TEST(Frost, GeneratesAKeyAnyThreeOfFiveCanSignWith) {
 
 TEST(Frost, RefusesAProofOrShareThatDoesNotHold) {
   const std::vector<std::uint32_t> ids{1, 2, 3};
-  Dealing dealing = deal(1, 2, ids, "ceremony one");
+  manannan::test::CountingEntropy entropy;
+  Dealing dealing = deal(1, 2, ids, "ceremony one", entropy);
+  EXPECT_EQ(entropy.calls(), 3);  // two coefficients and the proof's nonce, from the port
   EXPECT_TRUE(check_proof(dealing, "ceremony one"));
   // Bound to its ceremony and its dealer.
   EXPECT_FALSE(check_proof(dealing, "ceremony two"));
@@ -202,14 +207,15 @@ TEST(Frost, RefusesAProofOrShareThatDoesNotHold) {
   EXPECT_FALSE(check_share(2, dealing.shares.at(1), dealing.commitments));
   EXPECT_FALSE(check_share(1, Scalar{}, dealing.commitments));
   EXPECT_FALSE(check_share(1, dealing.shares.at(1), {}));
-  EXPECT_THROW(deal(1, 0, ids, "c"), std::invalid_argument);
-  EXPECT_THROW(deal(1, 4, ids, "c"), std::invalid_argument);
-  EXPECT_THROW(deal(0, 2, ids, "c"), std::invalid_argument);
+  EXPECT_THROW(deal(1, 0, ids, "c", entropy), std::invalid_argument);
+  EXPECT_THROW(deal(1, 4, ids, "c", entropy), std::invalid_argument);
+  EXPECT_THROW(deal(0, 2, ids, "c", entropy), std::invalid_argument);
   EXPECT_THROW(add_elements(std::vector<Element>{}), std::invalid_argument);
 }
 
 TEST(Frost, ResharesAmongNewNodesKeepingTheGroupKey) {
   // Three nodes hold a 2 of 3 key; nodes 1 and 3 re-share it to nodes 2, 4, 5 and 6 at 3 of 4.
+  dannan::crypto::openssl::SystemEntropy entropy;
   const auto [old_shares, group_key] = generate({1, 2, 3}, 2, "first");
   const std::vector<std::uint32_t> dealers{1, 3};
   const std::vector<std::uint32_t> next{2, 4, 5, 6};
@@ -217,7 +223,7 @@ TEST(Frost, ResharesAmongNewNodesKeepingTheGroupKey) {
   std::vector<Element> constants;
   for (const auto dealer : dealers) {
     const Scalar constant = multiply(interpolating_value(dealers, dealer), old_shares.at(dealer));
-    dealings.push_back(deal(dealer, 3, next, "reshare", constant));
+    dealings.push_back(deal(dealer, 3, next, "reshare", entropy, constant));
     EXPECT_TRUE(check_proof(dealings.back(), "reshare"));
     // Each dealer's constant is its old public share times its coefficient.
     EXPECT_EQ(dealings.back().commitments.front(), base_times(constant));
