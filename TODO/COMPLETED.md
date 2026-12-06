@@ -27,6 +27,9 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   since 6af781f).
 - Dagda 0.6.0 withdrawn by the maintainer; repinned to Dagda 0.6.1:
   release build and suite 372/372 on build-2.
+- Tag 0.5.0 on main (947bab0). Debs built on build-4 from a fresh
+  clone of the tag (372/372, lintian clean) and staged in
+  incoming/manannan/0.5.0/.
 
 ## Step 6 of 0.5.0, the admin API so far, 2026-12-02 (feature/api 40f0ea3 to 54868b6)
 
