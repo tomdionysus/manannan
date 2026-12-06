@@ -55,7 +55,17 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
           0.15.0.
         - So this step is a trial repin of this branch to Dannan 82cca47
           and Dagda 04a817e: the same move step D makes, done earlier.
-          The step-4 Pi setup carries the bundles.
+          The step-4 Pi setup carries the bundles (build-1's
+          /root/mapi/pqdeps, branches pin-82cca47 and pin-04a817e; build
+          tree /root/mapi/pq-build/trial).
+        - In progress, uncommitted: CMakeLists.txt's pins, and node.cpp's
+          root. cluster_of_one returns the key file; the root loads it as
+          v2 (SHA-384, HKDF-SHA384) for Dannan and as v1 for Dagda's
+          storage key (storage_key_label_v1, the bridge until layout v20
+          re-keys the store), and builds Dagda's WrapSuite
+          (X25519MLKEM768, HKDF-SHA384, AES-256-GCM, Ed25519 verifier,
+          SHA-384) at the root's scope. Next: the trial build and suite,
+          commit the repin, then admin_certificate.
         - Then admin_certificate.cpp goes onto X509Certificates and
           EvpSigner (ES256 on P-256, the admin listener's), it leaves
           the IoC check's adapter list, and OpenSSL::Crypto leaves
@@ -67,13 +77,10 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         - admin_certificate.cpp stays on its adapter list until step 5.
           Step 5 then drops it from the list and drops OpenSSL::Crypto
           from manannan_core.
-     Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
-     the same library code, has them), so the pin moves to 0.7.1
-     (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
-     bundle carrying the tag on the Pis. Dannan 0.14.1 is tagged (a
-     patch, ABI kept: an exchange released after its answer no longer
-     touches the next request); develop and 0.5.x pin 0.14.0, this
-     branch fa4c75f: weigh the repin then.
+     Before 0.6.0's package build: the pins move to the tags, Dannan
+     0.15.0 and Dagda 0.9.0 (feature/wrap2's release), in
+     MANANNAN_*_REF, MANANNAN_*_VERSION and debian/control's
+     libdagda-dev (=), with bundles carrying the tags on the Pis.
   D. Dagda's storage layout v20 (dagda TODO/2026-12-06-layout-v20.md,
      f4d7b31): migrated in place (the owner's ruling), cut at Dannan
      0.15.0's restart-together. Manannan keeps no Dagda id in its data
@@ -488,6 +495,17 @@ before 0.6.0 ships. Aonbharr has been told where each sits.
     - Reason: each port stays with its one real adapter (no new
       interfaces for the domain), and secrets are handled in one place,
       Dannan's.
+46. 2026-12-06: the cluster key at the trial repin (step C.5).
+    - Dannan takes the cluster key file loaded as v2 (SHA-384,
+      HKDF-SHA384); the root loads it, not node_config.
+    - Dagda's storage key is still derived from the file loaded as v1
+      (HKDF-SHA256, storage_key_label_v1), as Dagda's own wiring does,
+      until layout v20 re-keys the store at step D.
+    - It is not a relaxation and gets no WARN: a 256-bit key from
+      HKDF-SHA256 keeps 128 bits against Grover, and the store's wrap
+      itself is wrap/2 (X25519MLKEM768, HKDF-SHA384, AES-256-GCM).
+    - Reason: wrap2 refuses wrap/1 data, so existing stores must open
+      under the key they were sealed with until Dagda moves them.
 
 ## Waiting on the owner
 
