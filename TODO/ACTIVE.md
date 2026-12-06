@@ -61,13 +61,17 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         Dannan's identity::Secret (no mmap or mlock left; locking now
         best effort). loggers/util.cpp counts as the stdio sink's
         adapter (get_zulu_time is its timestamp); admin_certificate.cpp
-        is listed until step 5. The survey found one more: upstream.cpp
-        keys records with OpenSSL's SHA256() directly; it goes onto the
-        Hash port (the root's EvpHash) before the check. Adapters: node.cpp,
-        clock.*, forwarder_network.cpp, sealing.*, frost/*, exchange.h,
-        logger_stdio.*, util.cpp, admin_certificate.cpp. Then
-        manannan/test/ioc_check_test.cpp with MANANNAN_SOURCE_DIR,
-        clang-format, the release suite on a claimed Pi, commits.
+        is listed until step 5; upstream.cpp's record keys now take the
+        SHA-256 Hash port (the root's EvpHash) instead of OpenSSL's
+        SHA256(). manannan/test/ioc_check_test.cpp is written (Lugh's
+        patterns less "unchecked lock", plus POSIX socket calls, crypto
+        library includes and Manannan's concrete adapters; at least 80
+        sources; MANANNAN_SOURCE_DIR in test/CMakeLists.txt). Adapters:
+        node.cpp, clock.*, forwarder_network.cpp, sealing.*, frost.cpp,
+        frost_ed25519.*, exchange.h, logger_dannan.h, logger_stdio.*,
+        util.cpp, admin_certificate.cpp. Next: clang-format, the release
+        suite on a claimed Pi, one commit per concern, then
+        docs/building.md and COMPLETED.md.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
