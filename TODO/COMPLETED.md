@@ -17,6 +17,25 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 ## 0.6.0 step C, in part, 2026-12-06 (feature/pq-crypto, not pushed)
 
+- 81fa746 to 6e5f179, the IoC check (step C.6):
+  - 81fa746: MANANNAN_* settings are read through Dannan's
+    config::Environment port.
+  - d743531: migrate() returns the two files' text. The root's
+    replace_file writes them at 0644 and 0600.
+  - 0c880c4: network_exchange moved into its own adapter file,
+    daemon/forwarder_network.cpp.
+  - 6ef9d61: aws::Secret is held in Dannan's identity::Secret.
+  - 686432c: upstream record keys go through the SHA-256 Hash port.
+  - 6e5f179: manannan/test/ioc_check_test.cpp, after Lugh's, with four
+    tests.
+  - Allowed: the composition root, node.cpp, and the listed adapters:
+    clock.*, forwarder_network.cpp, sealing.*, frost.cpp,
+    frost_ed25519.*, exchange.h, logger_dannan.h, logger_stdio.*,
+    util.cpp, and admin_certificate.cpp (only until step C.5).
+  - Release build and suite: 374/374 on build-1, with no
+    warnings.
+  - Only the final tree was built; the intermediate commits were not
+    built one by one.
 - 2d401df, sealing to peers (step C.3b, Decision 44): update keys'
   secrets and threshold shares sealed by HybridSealer (EvpKem
   x25519_ml_kem_768, EvpHkdf SHA-384, EvpAead AES-256-GCM; key pair from
