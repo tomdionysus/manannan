@@ -11,6 +11,8 @@
 #include <dagda/node.h>
 #include <dannan/config/config.h>
 #include <dannan/context.h>
+#include <dannan/contract/time_source.h>
+#include <dannan/dns/resolver.h>
 #include <dannan/http/server.h>
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
@@ -46,6 +48,9 @@
 #include <thread>
 #include <vector>
 
+#include "amazon_check_ip.h"
+#include "aws_route53.h"
+#include "cloudflare_trace.h"
 #include "manannan/admin/mount.h"
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_certificate.h"
@@ -55,7 +60,6 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/migrate.h"
-#include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/rollover.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
@@ -63,6 +67,7 @@
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/recursor.h"
+#include "manannan/exchange.h"
 #include "manannan/loggers/logger_dannan.h"
 #include "manannan/version.h"
 
@@ -76,13 +81,14 @@ void add(dannan::config::Reader& reader, const std::string& key, Kind kind, cons
 }
 
 // Manannan's own settings, beside Dannan's (cluster.*, log.*, node.*). The
-// plugins' blocks (source.<name>, registry.<name>) are read from the files
+// kinds' blocks (source.<kind>, registry.<kind>) are read from the files
 // as 0.4 read them, until they move into the store.
 void add_settings(dannan::config::Reader& reader) {
   add(reader, "manannan.cadence", Kind::value, "an interval: a number with ms, s, m or h");
-  add(reader, "manannan.source", Kind::value, "the source plugin's name");
-  add(reader, "manannan.registries", Kind::list, "registry plugin names");
-  add(reader, "manannan.plugin_directories", Kind::list, "directories holding .so plugins");
+  add(reader, "manannan.source", Kind::value, "the source: amazon_check_ip or cloudflare_trace");
+  add(reader, "manannan.registries", Kind::list, "the registries: aws_route53");
+  // Read before 0.6.0 built the kinds in; taken so that an older configuration loads, and unused.
+  add(reader, "manannan.plugin_directories", Kind::list, "unused since 0.6.0");
   add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
@@ -339,7 +345,13 @@ int admin_password_command(const dannan::config::Settings& settings) {
   return 0;
 }
 
-// The plugins' configuration: config.yaml with secrets.yaml merged over it,
+// The settings a registry kind describes, for the dashboard and for its secrets.
+SettingsSchema registry_schema(const std::string& kind) {
+  if (kind == "aws_route53") return aws::schema();
+  throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
+}
+
+// The kinds' configuration: config.yaml with secrets.yaml merged over it,
 // the environment's overrides applied, and the command line's for Manannan's
 // own scalar settings (Dannan's reader has refused any other flag).
 Config plugin_config(const dannan::config::Settings& settings) {
@@ -353,8 +365,6 @@ Config plugin_config(const dannan::config::Settings& settings) {
   if (!settings.secrets_path.empty()) secrets = settings.secrets_path;
   auto config = load_config(settings.path, secrets, flags);
   if (const auto registries = settings.list("manannan.registries"); !registries.empty()) config.registry_plugins = registries;
-  if (const auto directories = settings.list("manannan.plugin_directories"); !directories.empty())
-    config.plugin_directories.assign(directories.begin(), directories.end());
   return config;
 }
 
@@ -426,11 +436,7 @@ class Serving {
     }
     _config = plugin_config(_program.settings());
     _logger = std::make_shared<loggers::LoggerDannan>(log);
-    _loader = std::make_unique<PluginLoader>(_logger);
-    _loader->scan(_config.plugin_directories);
-    // The loader has checked each descriptor's kind: dynamic_cast is not used,
-    // since RTTI is not reliably shared with RTLD_LOCAL plugins.
-    _source.emplace(_loader->create(PluginType::source, _config.source_plugin, _config.document));
+    _source = make_source(_config.source_plugin, _config.document);
     // Followed before the first load, so no change between the two is missed.
     // The notice holds the Wake, not this, since it may run after a stop.
     if (_upstream) {
@@ -924,25 +930,66 @@ class Serving {
     }
   }
 
+  // The names HTTP exchanges look their hosts up through: resolv.conf's servers.
+  dannan::dns::Resolver& http_names() {
+    if (!_http_names) _http_names = std::make_unique<dannan::dns::Resolver>(_program.io().get_executor(), dannan::dns::ResolverOptions{});
+    return *_http_names;
+  }
+
+  // The kind's block at `route` (source.<kind>, registry.<kind>); throws when there is none.
+  static YAML::Node block_at(const YAML::Node& document, const std::string& route) {
+    auto block = resolve_yaml_root(document, route);
+    if (!block) throw std::runtime_error(route + " is missing from the configuration");
+    return block;
+  }
+
+  // The source the configuration names, with its own client: each external
+  // system's TLS is set for that connection alone.
+  std::unique_ptr<SourcePlugin> make_source(const std::string& kind, const YAML::Node& document) {
+    const auto executor = _program.io().get_executor();
+    const auto block = block_at(document, "source." + kind);
+    if (kind == "cloudflare_trace") {
+      auto settings = trace::read_settings(block);
+      _source_http = std::make_unique<ClientRequester>(executor, http_names(), trace::client_options(settings));
+      return std::make_unique<trace::CloudflareTrace>(std::move(settings), *_source_http, executor, _logger);
+    }
+    if (kind == "amazon_check_ip") {
+      auto settings = check_ip::read_settings(block);
+      _source_http = std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings));
+      return std::make_unique<check_ip::AmazonCheckIp>(std::move(settings), *_source_http, executor, _logger);
+    }
+    throw std::runtime_error("unknown source: " + kind + " (amazon_check_ip or cloudflare_trace)");
+  }
+
+  // A registry of `kind`, from its block in `document`.
+  std::unique_ptr<RegistryPlugin> make_registry(const std::string& kind, const YAML::Node& document) {
+    const auto executor = _program.io().get_executor();
+    if (kind == "aws_route53") {
+      auto settings = aws::read_settings(block_at(document, "registry.aws_route53"), _environment);
+      if (!_route53_http) _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings));
+      return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, _logger);
+    }
+    throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
+  }
+
   // Builds the service loop. Without the store, from the configuration's
   // registries, as 0.4 did. With it, from the records the store binds to
-  // this node, and from the configuration only the registries whose plugin
-  // describes no settings, which never go into the store.
+  // this node: the configuration's registries went into the store at the
+  // import.
   void build() {
     const auto log = _program.logger("manannan");
     std::vector<Registry> registries;
     const auto add = [&](const std::string& name, const YAML::Node& document) {
-      _registries.push_back(_loader->create(PluginType::registry, name, document));
-      auto* registry = static_cast<RegistryPlugin*>(&_registries.back().instance());
-      for (const auto& record : registry->records()) log.info("managing " + name + ":" + record);
-      registries.push_back({name, registry});
-      return registry;
+      auto& registry = *_registries.emplace_back(make_registry(name, document));
+      for (const auto& record : registry.records()) log.info("managing " + name + ":" + record);
+      registries.push_back({name, &registry});
+      return &registry;
     };
     // Without the store a node must keep some registry of its own; a node
     // joining a cluster's store may keep only what the store binds to it.
     if (!_upstream && _config.registry_plugins.empty()) throw std::runtime_error("manannan.registries must list at least one registry plugin");
     for (const auto& name : _config.registry_plugins) {
-      if (_upstream && shared(name)) continue;
+      if (_upstream) continue;
       if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
     }
     if (_upstream) {
@@ -957,7 +1004,7 @@ class Serving {
         add(target.plugin, document_for(target, _node_id, _config.document));
       }
     }
-    _service = std::make_unique<Service>(static_cast<SourcePlugin&>(_source->instance()), std::move(registries), _config.cadence, _clock, _logger);
+    _service = std::make_unique<Service>(*_source, std::move(registries), _config.cadence, _clock, _logger);
     // A loop that stops cycling reads as not ready once three cadences pass.
     auto& readiness = _program.context().readiness();
     const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
@@ -970,31 +1017,17 @@ class Serving {
       });
   }
 
-  // Whether a configured registry's plugin describes its settings, and so
-  // belongs in the store; asked of the plugin once.
-  bool shared(const std::string& name) {
-    const auto known = _shared.find(name);
-    if (known != _shared.end()) return known->second;
-    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
-    return _shared[name] = plugin.descriptor().setting_count > 0;
-  }
-
   // Once per node, founding the cluster's targets or joining them: the
   // configuration's registries go into the store, each record bound to this
-  // node. Their secrets, as each plugin's settings schema marks them, stay
-  // in the node's files; a plugin with no schema stays in the configuration,
-  // since nothing says which of its settings are secret. After the import
-  // the configuration's blocks of the others only lend their secrets.
+  // node. Their secrets, as each kind's settings schema marks them, stay in
+  // the node's files. After the import the configuration's blocks only lend
+  // their secrets.
   void import_once() {
     const auto log = _program.logger("manannan");
     std::vector<Target> own;
     for (const auto& name : _config.registry_plugins) {
-      if (shared(name)) {
-        log.info("registry " + name + " is kept in the store: its block in the configuration only lends its secrets");
-        own.push_back(found_target(name, _config.document["registry"][name], secret_keys(name), _node_id));
-      } else {
-        log.warn("registry " + name + " describes no settings, so it is not put in the store: it stays in this node's configuration");
-      }
+      log.info("registry " + name + " is kept in the store: its block in the configuration only lends its secrets");
+      own.push_back(found_target(name, _config.document["registry"][name], secret_keys(registry_schema(name)), _node_id));
     }
     if (_upstream->imported(_node_id)) return;
     for (const auto& result : _upstream->import(_node_id, own)) {
@@ -1002,12 +1035,6 @@ class Serving {
       for (const auto& [record, holder] : result.clashes)
         log.warn("record " + record + " of " + result.plugin + " is bound to node " + holder + " already, so it is not imported");
     }
-  }
-
-  // The keys a configured registry's plugin marks secret.
-  std::vector<std::string> secret_keys(const std::string& name) {
-    const auto plugin = _loader->create(PluginType::registry, name, _config.document);
-    return daemon::secret_keys(plugin.descriptor());
   }
 
   // On the loop's thread: runs the service until a stop, and builds it again
@@ -1070,10 +1097,14 @@ class Serving {
   std::string _node_id;
   Config _config;
   std::shared_ptr<loggers::Logger> _logger;
-  std::unique_ptr<PluginLoader> _loader;
-  std::optional<LoadedPlugin> _source;
-  std::vector<LoadedPlugin> _registries;
-  std::map<std::string, bool> _shared;
+  // The ports the kinds are built on, declared before the kinds, which hold them.
+  const dannan::config::Environment& _environment = dannan::config::process_environment();
+  dannan::contract::SystemWallClock _wall;
+  std::unique_ptr<dannan::dns::Resolver> _http_names;
+  std::unique_ptr<ClientRequester> _source_http;
+  std::unique_ptr<ClientRequester> _route53_http;
+  std::unique_ptr<SourcePlugin> _source;
+  std::vector<std::unique_ptr<RegistryPlugin>> _registries;
   SystemClock _clock;
   std::shared_ptr<Wake> _wake = std::make_shared<Wake>();
   std::unique_ptr<Service> _service;

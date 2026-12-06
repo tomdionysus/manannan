@@ -7,50 +7,66 @@
 // The aws_route53 registry. Configuration: records across zones with
 // normalised names, the credential cascade (base block, AWS_* environment,
 // complete per-record blocks, ${NAME} expansion) and every refusal. Requests,
-// against a local endpoint: the signed GET that finds the record's A value
-// among other sets, the UPSERT that sets it, and error statuses.
+// on a fake Requester and a fixed wall clock: the signed GET that finds the
+// record's A value among other sets, the UPSERT that sets it, error statuses,
+// a failed exchange and an answer past its cap.
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "fixtures/http_server.h"
+#include "aws_route53.h"
+#include "fixtures/requester.h"
 #include "fixtures/support.h"
-#include "manannan/daemon/plugin_loader.h"
 #include "manannan/version.h"
 #include "route53_response.h"
 
 namespace {
-using manannan::PluginType;
-using manannan::RegistryPlugin;
-using manannan::daemon::LoadedPlugin;
-using manannan::daemon::PluginLoader;
+using manannan::aws::AwsRoute53;
+using manannan::test::AnswerThread;
 using manannan::test::contains;
-using manannan::test::HttpRequest;
-using manannan::test::HttpResponse;
-using manannan::test::HttpServer;
+using manannan::test::FakeRequester;
+using manannan::test::HttpAnswer;
 using manannan::test::RecordingLogger;
-using manannan::test::route53_plugin_dir;
-using manannan::test::ScopedEnvironment;
+using manannan::test::respond;
 
 const std::string base_credentials = "    credentials: {access_key_id: AKIDBASE, secret_access_key: base}\n";
 
+// The variables a test sets, and no others.
+class FakeEnvironment final : public dannan::config::Environment {
+ public:
+  std::optional<std::string> get(const std::string& name) const override {
+    const auto found = variables.find(name);
+    if (found == variables.end()) return std::nullopt;
+    return found->second;
+  }
+  std::map<std::string, std::string> variables;
+};
+
+// 2015-08-30T12:36:00Z, always.
+class FixedWall final : public dannan::contract::WallClock {
+ public:
+  uint64_t unix_ms() const noexcept override { return 1440938160000; }
+};
+
+std::string header(dannan::http::ClientRequest request, const char* name) { return std::string(request.headers[name]); }
+
 class Route53 : public ::testing::Test {
  protected:
-  Route53() { loader.scan({route53_plugin_dir}); }
-
-  LoadedPlugin create(const std::string& settings) {
-    return loader.create(PluginType::registry, "aws_route53", YAML::Load("registry:\n  aws_route53:\n" + settings));
+  manannan::aws::Settings settings_of(const std::string& settings) {
+    return manannan::aws::read_settings(YAML::Load("registry:\n  aws_route53:\n" + settings)["registry"]["aws_route53"], environment);
   }
 
-  std::vector<std::string> records(const std::string& settings) {
-    auto loaded = create(settings);
-    return static_cast<RegistryPlugin&>(loaded.instance()).records();
+  std::unique_ptr<AwsRoute53> create(const std::string& settings) {
+    return std::make_unique<AwsRoute53>(settings_of(settings), http, answers.executor(), wall, logger);
   }
+
+  std::vector<std::string> records(const std::string& settings) { return create(settings)->records(); }
 
   std::string error(const std::string& settings) {
     try {
@@ -62,10 +78,13 @@ class Route53 : public ::testing::Test {
   }
 
   std::shared_ptr<RecordingLogger> logger = std::make_shared<RecordingLogger>();
-  PluginLoader loader{logger};
-  ScopedEnvironment key{"AWS_ACCESS_KEY_ID", std::nullopt};
-  ScopedEnvironment secret{"AWS_SECRET_ACCESS_KEY", std::nullopt};
-  ScopedEnvironment token{"AWS_SESSION_TOKEN", std::nullopt};
+  FakeEnvironment environment;
+  FixedWall wall;
+  AnswerThread answers;
+  std::optional<HttpAnswer> answer;  // none: status and list_body
+  int status = 200;
+  std::string list_body;
+  FakeRequester http{[this](const auto&) { return answer ? *answer : respond(static_cast<unsigned>(status), list_body); }};
 };
 
 TEST_F(Route53, ManagesRecordsAcrossZonesWithNormalisedNames) {
@@ -73,7 +92,7 @@ TEST_F(Route53, ManagesRecordsAcrossZonesWithNormalisedNames) {
                                        "      - {name: Host.Example.Net., hosted_zone_id: /hostedzone/Z111}\n"
                                        "      - {name: node.example.org, hosted_zone_id: Z222, ttl: 300}\n"),
             (std::vector<std::string>{"host.example.net", "node.example.org"}));
-  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "record host.example.net in zone Z111 with TTL 60 using the base credentials"));
+  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "record host.example.net in zone Z111 with TTL 60"));
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "record node.example.org in zone Z222 with TTL 300"));
 }
 
@@ -84,15 +103,13 @@ TEST_F(Route53, ARecordWithItsOwnCredentialsNeedsNoBase) {
                     "        credentials: {access_key_id: AKIDOWN, secret_access_key: own}\n")
                 .size(),
             1u);
-  EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "using its own credentials"));
 }
 
 TEST_F(Route53, BaseCredentialsFallBackToTheEnvironment) {
   const std::string settings = "    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n";
   const auto refused = error(settings);
   EXPECT_TRUE(contains(refused, "a.example.com") && contains(refused, "no credentials")) << refused;
-  ScopedEnvironment environment_key("AWS_ACCESS_KEY_ID", "AKIDENV");
-  ScopedEnvironment environment_secret("AWS_SECRET_ACCESS_KEY", "env");
+  environment.variables = {{"AWS_ACCESS_KEY_ID", "AKIDENV"}, {"AWS_SECRET_ACCESS_KEY", "env"}};
   EXPECT_EQ(records(settings).size(), 1u);
   EXPECT_EQ(records("    credentials: {session_token: only}\n" + settings).size(), 1u);
 }
@@ -111,11 +128,9 @@ TEST_F(Route53, ExpandsEnvironmentReferences) {
       "      - name: a.example.com\n"
       "        hosted_zone_id: Z1\n"
       "        credentials: {access_key_id: '${MANANNAN_TEST_KEY}', secret_access_key: '${MANANNAN_TEST_SECRET}'}\n";
-  ScopedEnvironment variable_key("MANANNAN_TEST_KEY", "AKIDVAR");
-  {
-    ScopedEnvironment variable_secret("MANANNAN_TEST_SECRET", "var");
-    EXPECT_EQ(records(settings).size(), 1u);
-  }
+  environment.variables = {{"MANANNAN_TEST_KEY", "AKIDVAR"}, {"MANANNAN_TEST_SECRET", "var"}};
+  EXPECT_EQ(records(settings).size(), 1u);
+  environment.variables.erase("MANANNAN_TEST_SECRET");
   EXPECT_TRUE(contains(error(settings), "credentials need"));
   // Only the whole value is a reference.
   EXPECT_EQ(records("    records:\n"
@@ -158,26 +173,17 @@ TEST_F(Route53, RefusesConfigurationMistakes) {
   EXPECT_TRUE(contains(error("    credentials: {key: x}\n" + one), "credentials: unknown setting 'key'"));
 }
 
-// A local Route 53: answers ListResourceRecordSets with the given body and
-// records every request.
 class Route53Requests : public Route53 {
  protected:
-  std::string settings(const std::string& extra, const std::string& credentials) const {
-    return "    endpoint: " + server.url() + "\n" + credentials + extra +
-           "    records:\n"
-           "      - {name: a.example.com, hosted_zone_id: /hostedzone/Z1, ttl: 300}\n"
-           "      - {name: '*.example.com', hosted_zone_id: Z1}\n";
+  AwsRoute53& registry(const std::string& extra = "", const std::string& credentials = base_credentials) {
+    made = create("    endpoint: https://route53.test\n" + credentials + extra +
+                  "    records:\n"
+                  "      - {name: a.example.com, hosted_zone_id: /hostedzone/Z1, ttl: 300}\n"
+                  "      - {name: '*.example.com', hosted_zone_id: Z1}\n");
+    return *made;
   }
 
-  RegistryPlugin& registry(const std::string& extra = "", const std::string& credentials = base_credentials) {
-    loaded.emplace(create(settings(extra, credentials)));
-    return static_cast<RegistryPlugin&>(loaded->instance());
-  }
-
-  int status = 200;
-  std::string list_body;
-  HttpServer server{[this](const HttpRequest&) { return HttpResponse{status, list_body}; }};
-  std::optional<LoadedPlugin> loaded;
+  std::unique_ptr<AwsRoute53> made;
 };
 
 std::string record_set(const std::string& name, const std::string& type, const std::string& value) {
@@ -191,23 +197,22 @@ TEST_F(Route53Requests, ReadsTheARecordAmongOtherSets) {
               "</ResourceRecordSets></ListResourceRecordSetsResponse>";
   EXPECT_EQ(registry().get_value("a.example.com"), "192.0.2.1&lt;");
 
-  const auto requests = server.requests();
+  const auto requests = http.requests();
   ASSERT_EQ(requests.size(), 1u);
-  EXPECT_EQ(requests[0].method, "GET");
-  EXPECT_EQ(requests[0].path(), "/2013-04-01/hostedzone/Z1/rrset");
-  EXPECT_EQ(requests[0].query(), "maxitems=1&name=a.example.com.&type=A");
-  EXPECT_EQ(requests[0].header("host"), server.authority());
-  EXPECT_TRUE(contains(requests[0].header("authorization"), "AWS4-HMAC-SHA256 Credential=AKIDBASE/"));
-  EXPECT_TRUE(contains(requests[0].header("authorization"), "/us-east-1/route53/aws4_request"));
-  EXPECT_EQ(requests[0].header("x-amz-content-sha256"), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-  EXPECT_EQ(requests[0].header("x-amz-security-token"), "");
-  EXPECT_EQ(requests[0].header("user-agent"), std::string("Manannan/") + manannan::version);
+  EXPECT_EQ(requests[0].method, dannan::http::Verb::get);
+  EXPECT_EQ(requests[0].url, "https://route53.test/2013-04-01/hostedzone/Z1/rrset?maxitems=1&name=a.example.com.&type=A");
+  EXPECT_EQ(header(requests[0], "x-amz-date"), "20150830T123600Z");  // the wall clock's
+  EXPECT_TRUE(contains(header(requests[0], "Authorization"), "AWS4-HMAC-SHA256 Credential=AKIDBASE/20150830/us-east-1/route53/aws4_request"));
+  EXPECT_EQ(header(requests[0], "x-amz-content-sha256"), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  EXPECT_EQ(header(requests[0], "x-amz-security-token"), "");
+  EXPECT_EQ(header(requests[0], "User-Agent"), std::string("Manannan/") + manannan::version);
+  EXPECT_EQ(http.deadlines()[0], std::chrono::seconds(10));
 }
 
 TEST_F(Route53Requests, DecodesEscapedNames) {
   list_body = record_set("\\052.example.com.", "A", "192.0.2.5");
   EXPECT_EQ(registry().get_value("*.example.com"), "192.0.2.5");
-  EXPECT_EQ(server.requests()[0].query(), "maxitems=1&name=%2A.example.com.&type=A");
+  EXPECT_TRUE(http.requests()[0].url.ends_with("?maxitems=1&name=%2A.example.com.&type=A"));
 }
 
 TEST_F(Route53Requests, AnAbsentRecordIsEmpty) {
@@ -220,13 +225,14 @@ TEST_F(Route53Requests, AnAbsentRecordIsEmpty) {
 }
 
 TEST_F(Route53Requests, UpsertsTheRecordWithItsTtl) {
-  registry("    signing_region: eu-west-1\n").set_value("a.example.com", "<&>\"'");
-  const auto requests = server.requests();
+  registry("    signing_region: eu-west-1\n    timeout_seconds: 3\n").set_value("a.example.com", "<&>\"'");
+  const auto requests = http.requests();
   ASSERT_EQ(requests.size(), 1u);
-  EXPECT_EQ(requests[0].method, "POST");
-  EXPECT_EQ(requests[0].path(), "/2013-04-01/hostedzone/Z1/rrset/");
-  EXPECT_EQ(requests[0].header("content-type"), "application/xml");
-  EXPECT_TRUE(contains(requests[0].header("authorization"), "/eu-west-1/route53/aws4_request"));
+  EXPECT_EQ(requests[0].method, dannan::http::Verb::post);
+  EXPECT_EQ(requests[0].url, "https://route53.test/2013-04-01/hostedzone/Z1/rrset/");
+  EXPECT_EQ(header(requests[0], "Content-Type"), "application/xml");
+  EXPECT_TRUE(contains(header(requests[0], "Authorization"), "/eu-west-1/route53/aws4_request"));
+  EXPECT_EQ(http.deadlines()[0], std::chrono::seconds(3));
   EXPECT_EQ(requests[0].body,
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
             "<ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\">"
@@ -240,10 +246,10 @@ TEST_F(Route53Requests, UpsertsTheRecordWithItsTtl) {
 TEST_F(Route53Requests, SendsTheSessionToken) {
   list_body = record_set("a.example.com.", "A", "192.0.2.1");
   EXPECT_EQ(registry("", "    credentials: {access_key_id: AKIDTMP, secret_access_key: tmp, session_token: TOKEN}\n").get_value("a.example.com"), "192.0.2.1");
-  const auto request = server.requests().at(0);
-  EXPECT_EQ(request.header("x-amz-security-token"), "TOKEN");
-  EXPECT_TRUE(contains(request.header("authorization"), "Credential=AKIDTMP/"));
-  EXPECT_TRUE(contains(request.header("authorization"), "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token,"));
+  const auto request = http.requests().at(0);
+  EXPECT_EQ(header(request, "x-amz-security-token"), "TOKEN");
+  EXPECT_TRUE(contains(header(request, "Authorization"), "Credential=AKIDTMP/"));
+  EXPECT_TRUE(contains(header(request, "Authorization"), "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token,"));
 }
 
 TEST_F(Route53Requests, NeverLogsTheSecrets) {
@@ -251,7 +257,7 @@ TEST_F(Route53Requests, NeverLogsTheSecrets) {
   auto& plugin = registry("", "    credentials: {access_key_id: AKIDTMP, secret_access_key: S3CR3T-KEY, session_token: S3CR3T-TOKEN}\n");
   EXPECT_EQ(plugin.get_value("a.example.com"), "192.0.2.1");
   plugin.set_value("a.example.com", "192.0.2.2");
-  ASSERT_EQ(server.requests().size(), 2u);
+  ASSERT_EQ(http.requests().size(), 2u);
   for (const auto level : {manannan::loggers::DEBUG, manannan::loggers::INFO, manannan::loggers::WARN, manannan::loggers::ERROR})
     for (const auto& line : logger->at(level)) EXPECT_FALSE(contains(line, "S3CR3T")) << line;
   EXPECT_FALSE(logger->at(manannan::loggers::DEBUG).empty());
@@ -271,14 +277,31 @@ TEST_F(Route53Requests, ReportsErrorStatusesWithTheirBody) {
   EXPECT_THROW(plugin.set_value("a.example.com", "192.0.2.1"), std::runtime_error);
 }
 
-TEST_F(Route53Requests, StopsReadingAResponsePastItsCap) {
+TEST_F(Route53Requests, RefusesAnAnswerPastItsCap) {
   list_body = std::string(manannan::aws::max_response_bytes + 1, ' ');
   try {
     (void)registry().get_value("a.example.com");
     FAIL();
   } catch (const std::runtime_error& failure) {
-    EXPECT_TRUE(contains(failure.what(), "Route 53 request failed: ")) << failure.what();
+    EXPECT_EQ(std::string(failure.what()), "Route 53 answer longer than " + std::to_string(manannan::aws::max_response_bytes) + " bytes");
   }
+}
+
+TEST_F(Route53Requests, ReportsAFailedExchange) {
+  answer = HttpAnswer::failure(dannan::contract::Fault::unavailable, "nothing answered");
+  try {
+    (void)registry().get_value("a.example.com");
+    FAIL();
+  } catch (const std::runtime_error& failure) {
+    EXPECT_STREQ(failure.what(), "Route 53 request failed: nothing answered");
+  }
+}
+
+TEST_F(Route53Requests, AllowsRsaForThisConnectionAlone) {
+  // Route 53 serves only RSA certificates: an external system that forces it.
+  const auto options = manannan::aws::client_options(manannan::aws::Settings{});
+  EXPECT_TRUE(options.tls.allow_rsa);
+  EXPECT_EQ(options.answer_limit, manannan::aws::max_response_bytes);
 }
 
 TEST(Route53Response, DecodesOnlyValidOctalEscapes) {
@@ -312,20 +335,7 @@ TEST_F(Route53Requests, RefusesUnknownRecords) {
   auto& plugin = registry();
   EXPECT_THROW((void)plugin.get_value("b.example.com"), std::runtime_error);
   EXPECT_THROW(plugin.set_value("b.example.com", "192.0.2.1"), std::runtime_error);
-  EXPECT_TRUE(server.requests().empty());
-}
-
-TEST_F(Route53, ReportsAnUnreachableEndpoint) {
-  const auto port = manannan::test::closed_port();
-  auto loaded = create("    endpoint: http://127.0.0.1:" + std::to_string(port) + "/\n" + base_credentials +
-                       "    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n");
-  auto& plugin = static_cast<RegistryPlugin&>(loaded.instance());
-  try {
-    (void)plugin.get_value("a.example.com");
-    FAIL();
-  } catch (const std::runtime_error& failure) {
-    EXPECT_TRUE(contains(failure.what(), "Route 53 request failed: ")) << failure.what();
-  }
+  EXPECT_TRUE(http.requests().empty());
 }
 
 TEST_F(Route53, AcceptsAnHttpsEndpointWithAPort) {
@@ -349,10 +359,10 @@ TEST_F(Route53Requests, ReadsAndUpsertsAaaaRecords) {
   EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv6), "2001:db8::1");
   EXPECT_EQ(plugin.get_address("a.example.com", manannan::AddressFamily::ipv4), "192.0.2.1");  // A is still readable
   plugin.set_address("a.example.com", manannan::AddressFamily::ipv6, "2001:db8::2");
-  const auto requests = server.requests();
+  const auto requests = http.requests();
   ASSERT_EQ(requests.size(), 3u);
-  EXPECT_EQ(requests[0].query(), "maxitems=1&name=a.example.com.&type=AAAA");
-  EXPECT_EQ(requests[1].query(), "maxitems=1&name=a.example.com.&type=A");
+  EXPECT_TRUE(requests[0].url.ends_with("?maxitems=1&name=a.example.com.&type=AAAA"));
+  EXPECT_TRUE(requests[1].url.ends_with("?maxitems=1&name=a.example.com.&type=A"));
   EXPECT_TRUE(contains(requests[2].body, "<Type>AAAA</Type><TTL>300</TTL><ResourceRecords><ResourceRecord><Value>2001:db8::2</Value>"));
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "a.example.com AAAA is registered as 2001:db8::1"));
   list_body = record_set("a.example.com.", "A", "192.0.2.1");

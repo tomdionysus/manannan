@@ -35,7 +35,7 @@ using manannan::test::ScopedEnvironment;
 using manannan::test::work_directory;
 using manannan::test::write_file;
 
-const std::string header = "manannan:\n  cadence: 5m\n  source: test_source\n  plugin_directories: [/a, /b]\n";
+const std::string header = "manannan:\n  cadence: 5m\n  source: test_source\n";
 const std::string valid = header + "  registries: [first, second]\n";
 
 // Every test starts from an environment without the log overrides.
@@ -80,8 +80,13 @@ TEST_F(Config, LoadsEverySetting) {
   EXPECT_EQ(config.log_format, LogFormat::json);
   EXPECT_EQ(config.source_plugin, "test_source");
   EXPECT_EQ(config.registry_plugins, (std::vector<std::string>{"first", "second"}));
-  EXPECT_EQ(config.plugin_directories, (std::vector<std::filesystem::path>{"/a", "/b"}));
   EXPECT_TRUE(config.document["manannan"]);
+}
+
+TEST_F(Config, StillLoadsTheOldPluginDirectories) {
+  // Read before 0.6.0 built the kinds in: an older configuration still loads, the key unread.
+  const auto config = load_config(file("config.yaml", header + "  plugin_directories: [/a, /b]\n  registries: [first]\n"), std::nullopt);
+  EXPECT_EQ(config.registry_plugins, (std::vector<std::string>{"first"}));
 }
 
 TEST_F(Config, LogsAtInfoAsTextByDefault) {
@@ -95,8 +100,7 @@ TEST_F(Config, RefusesMissingOrMalformedSettings) {
   EXPECT_TRUE(contains(error_loading("other: 1\n"), "manannan configuration root"));
   EXPECT_TRUE(contains(error_loading("manannan: 5\n"), "manannan configuration root"));
   EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5x\n"), "unit"));
-  EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5m\n  plugin_directories: []\n"), "plugin directories"));
-  EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5m\n  plugin_directories: [.]\n  source: [a]\n"), "manannan.source"));
+  EXPECT_TRUE(contains(error_loading("manannan:\n  cadence: 5m\n  source: [a]\n"), "manannan.source"));
   EXPECT_TRUE(contains(error_loading(header + "  registry: first\n"), "manannan.registries"));
   EXPECT_TRUE(contains(error_loading(header + "  registries: first\n"), "manannan.registries must be a list"));
   EXPECT_TRUE(contains(error_loading(header + "  registries: [first, first]\n"), "listed twice: first"));

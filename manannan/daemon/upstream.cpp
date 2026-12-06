@@ -131,10 +131,10 @@ NodeAddresses decode_addresses(const std::string& text) {
   return {document["ipv4"].as<std::string>(""), document["ipv6"].as<std::string>(""), document["observed_ns"].as<std::int64_t>(0)};
 }
 
-std::vector<std::string> secret_keys(const PluginDescriptor& descriptor) {
+std::vector<std::string> secret_keys(SettingsSchema schema) {
   std::vector<std::string> keys;
-  for (std::size_t index = 0; index < descriptor.setting_count; ++index)
-    if (descriptor.settings[index].kind == SettingKind::secret) keys.emplace_back(descriptor.settings[index].key);
+  for (const auto& setting : schema)
+    if (setting.kind == SettingKind::secret) keys.emplace_back(setting.key);
   return keys;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 

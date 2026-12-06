@@ -8,7 +8,6 @@ It links these libraries, none of which is copied into the tree:
 | Library | Used for | Licence |
 | --- | --- | --- |
 | yaml-cpp | reading the configuration | MIT |
-| libcurl | HTTPS to the check IP service and Route 53 | curl (MIT-style) |
 | OpenSSL 3 (libcrypto) | SHA-256 and HMAC for SigV4, Ed25519 for DNSSEC, cleansing secrets | Apache-2.0 |
 | libsodium | the Edwards25519 group operations of the threshold DNSSEC key (FROST) | ISC |
 | Boost (Asio, header-only) | the DNS listeners' networking | BSL-1.0 |

@@ -1,9 +1,11 @@
 # Packaging
 
-Manannan is packaged for Debian trixie as `manannan` (the daemon, the bundled
-plugins, the configuration, the systemd unit, the system user and the manual
-page),
-`manannan-dev` (the plugin headers) and `manannan-dbgsym`. The packages are
+Manannan is packaged for Debian trixie as `manannan` (the daemon with its
+built-in plugins, the configuration, the systemd unit, the system user and
+the manual page) and `manannan-dbgsym`. Before 0.6.0 there was also
+`manannan-dev`, the headers for outside plugins; the plugins are now built
+in, nothing uses it, and `apt remove manannan-dev` takes an old one away. The
+packages are
 built with debhelper from `debian/`, driving the CMake build; the CMake install
 rules decide where every file goes.
 

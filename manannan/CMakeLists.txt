@@ -4,8 +4,7 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# The plugin interface: what a plugin compiles against, and what manannan-dev
-# installs.
+# The interfaces the sources, registries, registrars and authentication implement.
 add_library(manannan_api INTERFACE)
 target_include_directories(manannan_api INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -23,7 +22,6 @@ add_library(manannan_core STATIC
   daemon/duration.cpp
   daemon/forwarder.cpp
   daemon/migrate.cpp
-  daemon/plugin_loader.cpp
   daemon/rollover.cpp
   daemon/service.cpp
   daemon/threshold.cpp
@@ -41,7 +39,7 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
 # OpenSSL for the digest that keys each upstream record in the store, and the admin listener's
 # self-signed certificate.
 find_package(OpenSSL REQUIRED)
-target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda ${CMAKE_DL_LIBS} PRIVATE OpenSSL::Crypto manannan_warnings)
+target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda PRIVATE OpenSSL::Crypto manannan_warnings)
 
 # The DNS server's core: the wire format, zones, the query engine, cookies and rate limiting.
 add_library(manannan_dns STATIC
@@ -86,7 +84,9 @@ target_link_libraries(manannan_admin PUBLIC manannan_core PRIVATE manannan_warni
 add_library(manannan_node STATIC daemon/node.cpp)
 target_compile_definitions(manannan_node PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/config.yaml"
                                                  MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
-target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core PRIVATE manannan_warnings)
+# The kinds it builds by name from the configuration (plugins/).
+target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core manannan_source_amazon_check_ip manannan_source_cloudflare_trace
+                                           manannan_registry_aws_route53 PRIVATE manannan_warnings)
 
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_node manannan_warnings)

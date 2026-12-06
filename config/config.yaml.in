@@ -13,8 +13,6 @@ manannan:
   source: cloudflare_trace
   registries:
     - aws_route53
-  plugin_directories:
-    - @MANANNAN_PLUGIN_DIR@
 
 log:
   level: info

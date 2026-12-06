@@ -76,9 +76,9 @@ block sets
 .B source
 (one source plugin),
 .B registries
-(a list of registry plugins) and
+(a list of registry plugins); the plugins are built in, and
 .B plugin_directories
-(directories scanned for plugins). The
+from before 0.6.0 is accepted and unused. The
 .B log
 block sets
 .B level
@@ -93,9 +93,11 @@ A value written as
 is read from the environment variable
 .IR NAME .
 .PP
-The bundled plugins are
+The built-in plugins are the sources
 .B amazon_check_ip
 and
+.BR cloudflare_trace ,
+and the registry
 .BR aws_route53 .
 Their settings are described in docs/configuration.md at
 https://github.com/tomdionysus/manannan.
@@ -123,9 +125,6 @@ The configuration. It holds no secrets.
 .TP
 .I @CMAKE_INSTALL_FULL_SYSCONFDIR@/manannan/secrets.yaml
 Keys, readable by the service's user only.
-.TP
-.I @MANANNAN_PLUGIN_DIR@
-The bundled plugins.
 .SH EXIT STATUS
 0 after a clean shutdown or a migration, 1 when the configuration, a plugin or
 a migration is refused, 2 on a usage error.

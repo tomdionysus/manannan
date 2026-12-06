@@ -31,6 +31,7 @@
 #include <future>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -43,14 +44,11 @@
 extern char** environ;
 
 namespace {
-using manannan::test::check_ip_plugin_dir;
 using manannan::test::contains;
 using manannan::test::HttpRequest;
 using manannan::test::HttpResponse;
 using manannan::test::HttpServer;
-using manannan::test::route53_plugin_dir;
 using manannan::test::ScopedEnvironment;
-using manannan::test::test_plugin_dir;
 using manannan::test::work_directory;
 using manannan::test::write_file;
 
@@ -116,8 +114,20 @@ struct Quiet {
 
 std::filesystem::path configuration(const std::string& name, const std::string& body) { return write_file(work_directory(name) / "config.yaml", body); }
 
-const std::string no_records = "manannan:\n  cadence: 1s\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
-                               (test_plugin_dir / "good").string() + "]\nsource:\n  test_source: {value: x}\nregistry:\n  test_registry: {records: []}\n";
+// Loopback stand-ins for checkip and Route 53: the address 192.0.2.1, and a zone that takes every change.
+struct Services {
+  HttpServer check_ip{[](const HttpRequest&) { return HttpResponse{200, "192.0.2.1\n"}; }};
+  HttpServer route53{[](const HttpRequest& request) {
+    return HttpResponse{200, request.method == "POST" ? "<ChangeResourceRecordSetsResponse/>" : "<ListResourceRecordSetsResponse/>"};
+  }};
+
+  // A configuration publishing to them, `records` as aws_route53's list, every hour.
+  std::string config(const std::string& records = "[{name: a.example.com, hosted_zone_id: Z1}]") const {
+    return "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
+           "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+           "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records: " + records + "\n";
+  }
+};
 
 TEST(Daemon, ReportsItsVersion) {
   Quiet quiet;
@@ -139,10 +149,11 @@ TEST(Daemon, RefusesWhatItCannotUse) {
 
 TEST(Daemon, RefusesARegistryWithNoRecords) {
   Quiet quiet;
-  const auto config = configuration("daemon-no-records", no_records);
+  const Services services;
+  const auto config = configuration("daemon-no-records", services.config("[]"));
   const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()});
   EXPECT_EQ(status, 1);
-  EXPECT_TRUE(contains(output, "registry test_registry has no records configured")) << output;
+  EXPECT_TRUE(contains(output, "'records' must list at least one record")) << output;
   // No custody given: the node runs without its store, and says how to make one.
   EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
 }
@@ -150,7 +161,8 @@ TEST(Daemon, RefusesARegistryWithNoRecords) {
 TEST(Daemon, LogsAsJsonWhenAsked) {
   Quiet quiet;
   ScopedEnvironment format("MANANNAN_LOG_FORMAT", "json");
-  const auto config = configuration("daemon-json", no_records);
+  const Services services;
+  const auto config = configuration("daemon-json", services.config("[]"));
   const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()});
   EXPECT_EQ(status, 1);
   EXPECT_TRUE(contains(output, "\"no key custody: the store is not opened")) << output;
@@ -195,10 +207,9 @@ TEST(Daemon, PublishesTheAddressAsAClusterOfOne) {
   });
   // The keys come from secrets.yaml beside the configuration; the cadence from a flag.
   const auto config = configuration(
-      "daemon-publish", "manannan:\n  cadence: 5m\n  source: amazon_check_ip\n  registries: [aws_route53]\n  plugin_directories: [" +
-                            check_ip_plugin_dir.string() + ", " + route53_plugin_dir.string() +
-                            "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
-                            "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
+      "daemon-publish",
+      "manannan:\n  cadence: 5m\n  source: amazon_check_ip\n  registries: [aws_route53]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
+          "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() + "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
   const auto secrets =
       write_file(config.parent_path() / "secrets.yaml", "registry:\n  aws_route53:\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n");
   std::filesystem::permissions(secrets, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
@@ -228,13 +239,12 @@ TEST(Daemon, PublishesTheAddressAsAClusterOfOne) {
 
 TEST(Daemon, RetriesEveryRecordOnReload) {
   Quiet quiet;
-  const auto config = configuration("daemon-reload", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
-                                                         (test_plugin_dir / "good").string() +
-                                                         "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const Services services;
+  const auto config = configuration("daemon-reload", services.config());
   const auto state = (config.parent_path() / "state").string();
   // SIGHUP once the first cycle has set the record: the next cycle runs at once, not an hour later.
-  const auto [status, output] =
-      run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"}, signal_on("set test_registry:a to 192.0.2.1", SIGHUP));
+  const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"},
+                                           signal_on("set aws_route53:a.example.com to 192.0.2.1", SIGHUP));
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
 }
@@ -256,10 +266,9 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
     return HttpResponse{200, "<ListResourceRecordSetsResponse/>"};
   });
   const auto config = configuration(
-      "daemon-found", "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\n  plugin_directories: [" +
-                          check_ip_plugin_dir.string() + ", " + route53_plugin_dir.string() +
-                          "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
-                          "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
+      "daemon-found",
+      "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
+          "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() + "\n    records:\n      - {name: home.example.com, hosted_zone_id: Z1}\n");
   const auto secrets =
       write_file(config.parent_path() / "secrets.yaml", "registry:\n  aws_route53:\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n");
   std::filesystem::permissions(secrets, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
@@ -294,18 +303,28 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
 }
 
-// A port free on loopback now, for a node to listen on.
+// A port free on loopback now, for TCP and UDP both, for a node to listen on. Taken below the
+// kernel's ephemeral range (32768 and up on Linux), so that no outgoing socket of the node itself
+// is handed it between here and its listening.
 int free_port() {
-  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (listener < 0) throw std::runtime_error("socket failed");
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-  socklen_t size = sizeof(address);
-  ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size);
-  ::close(listener);
-  return ntohs(address.sin_port);
+  const auto bindable = [](int type, int port) {
+    const int probe = ::socket(AF_INET, type, 0);
+    if (probe < 0) throw std::runtime_error("socket failed");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    const bool bound = ::bind(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+    ::close(probe);
+    return bound;
+  };
+  std::random_device seed;
+  std::uniform_int_distribution<int> ports(20000, 32767);
+  for (int attempt = 0; attempt < 1000; ++attempt) {
+    const int port = ports(seed);
+    if (bindable(SOCK_STREAM, port) && bindable(SOCK_DGRAM, port)) return port;
+  }
+  throw std::runtime_error("no free port below the ephemeral range");  // LCOV_EXCL_LINE
 }
 
 TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
@@ -334,9 +353,8 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
     return write_file(
         directory / name / "config.yaml",
         "cluster:\n  key: " + key.string() + "\n  listen: {address: 127.0.0.1, port: " + std::to_string(port) + ", advertise: 127.0.0.1}\n" + bootstrap +
-            "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: " + registries + "\n  plugin_directories: [" + check_ip_plugin_dir.string() +
-            ", " + route53_plugin_dir.string() + "]\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() +
-            "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
+            "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: " + registries +
+            "\nsource:\n  amazon_check_ip:\n    endpoint: " + check_ip.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + route53.url() +
             "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records:\n      - {name: a.example.com, hosted_zone_id: Z1}\n");
   };
   const auto config_a = node_config("a", port_a, "", "[aws_route53]");
@@ -381,10 +399,8 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
 
 TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
   Quiet quiet;
-  const auto config =
-      configuration("daemon-credential", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
-                                             (test_plugin_dir / "good").string() +
-                                             "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const Services services;
+  const auto config = configuration("daemon-credential", services.config());
   const auto state = (config.parent_path() / "state").string();
   // As the postinst does: custody made for the credential, its root printed once for systemd-creds.
   auto [status, output] =
@@ -422,9 +438,8 @@ TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
 TEST(Daemon, OpensTheStoreWithKeyCustody) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
-  const auto config = configuration("daemon-store", "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
-                                                        (test_plugin_dir / "good").string() +
-                                                        "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n");
+  const Services services;
+  const auto config = configuration("daemon-store", services.config());
   const auto state = (config.parent_path() / "state").string();
   const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
   std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
@@ -436,13 +451,9 @@ TEST(Daemon, OpensTheStoreWithKeyCustody) {
   std::tie(status, output) = run_daemon(run);
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "the store is open")) << output;
-  EXPECT_TRUE(contains(output, "set test_registry:a to 192.0.2.1")) << output;
+  EXPECT_TRUE(contains(output, "set aws_route53:a.example.com to 192.0.2.1")) << output;
   EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "store"));
 }
-
-const std::string serving_config = "manannan:\n  cadence: 1h\n  source: test_source\n  registries: [test_registry]\n  plugin_directories: [" +
-                                   (test_plugin_dir / "good").string() +
-                                   "]\nsource:\n  test_source: {value: 192.0.2.1}\nregistry:\n  test_registry: {records: [a]}\n";
 
 // The RCODE of the answer to `query` (ID 0x1234) over UDP, or -1 for none.
 int ask_udp(int port, const std::vector<std::uint8_t>& query);
@@ -474,7 +485,8 @@ int ask_udp(int port, const std::vector<std::uint8_t>& query) {
 
 TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   Quiet quiet;
-  const auto config = configuration("daemon-dns", serving_config);
+  const Services services;
+  const auto config = configuration("daemon-dns", services.config());
   const auto state = (config.parent_path() / "state").string();
   // No dns.listen: no listener (Decision 28).
   auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1"});
@@ -551,7 +563,8 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
 TEST(Daemon, ServesTheZonesInItsStore) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
-  const auto config = configuration("daemon-zones", serving_config);
+  const Services services;
+  const auto config = configuration("daemon-zones", services.config());
   const auto state = (config.parent_path() / "state").string();
   const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
   std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
@@ -613,7 +626,8 @@ std::string ask_https(int port, const std::string& target, const std::string& me
 TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
-  const auto config = configuration("daemon-admin", serving_config);
+  const Services services;
+  const auto config = configuration("daemon-admin", services.config());
   const auto state = (config.parent_path() / "state").string();
   const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
   std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
