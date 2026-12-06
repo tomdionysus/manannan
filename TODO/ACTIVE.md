@@ -10,7 +10,7 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
   plugins (Decision 38), released together as 0.6.0, pinned to Dannan's
-  feature/crypto-ports at f90b703.
+  feature/crypto-ports at 0d02a8b.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -20,19 +20,8 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      SystemEntropy, EvpHash, EvpHmac, EvpHkdf, EvpAead, EvpKem, EvpSigner,
      EvpVerifier, Argon2id; use the named algorithm constants, never the
      numbers). Done: SigV4 (42423bb), TSIG (c4e84f1), DNSSEC validation
-     and signing (773f0e3, 360/360 on build-4). Remaining, in order:
-     1. Repin to 0d02a8b (Dannan's algorithm::sha1 and HMAC-SHA1, 41/41
-        on build-3); nsec3_hash on the root's EvpHash(sha1) under
-        "dnssec.nsec3" (Decision 40): WARN per zone signed with NSEC3 and
-        per NSEC3 proof validated; refused, the root builds no SHA-1 Hash
-        and NSEC alone is served and accepted. The setting lives in
-        Manannan's own config until Dannan's crypto::Relaxation lands
-        (its next commit, with RelaxedVerifier and the fakes), so the
-        move is a type swap. In progress, uncommitted: the source (dns/,
-        daemon/zones, node.cpp's relaxations.dnssec.nsec3.refuse), the pin
-        and the fixtures are done; left are the remaining test and fuzz
-        sites, the new tests, docs/configuration.md, the build on a claimed
-        Pi, and the commit.
+     and signing (773f0e3, 360/360 on build-4), NSEC3 on SHA-1 as the
+     relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2). Remaining, in order:
      2. Randomness on the Entropy port: the forwarder, recursor and
         threshold query ids, dns_server's cookie secret.
      3. mount.cpp's sodium_memcmp to identity::constant_time_equal; the

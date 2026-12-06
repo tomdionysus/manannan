@@ -17,6 +17,13 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   SPKI; the Ed25519 key as PKCS#8 behind the root's EvpSigner; ds_rdata on
   the root's SHA-256): release build and suite 360/360 on build-4.
   The fuzz targets build at the 0.6.0 matrix.
+- 13fbe59, NSEC3 hashed through Dannan's SHA-1 as the relaxation
+  dnssec.nsec3 (Decision 40; Dannan pinned at 0d02a8b): the root's
+  EvpHash(sha1) unless relaxations.dnssec.nsec3.refuse, with a WARN for each
+  zone signed with NSEC3 and each NSEC3 denial checked; refused, NSEC
+  alone is signed and accepted. Release build and suite 362/362 on
+  build-2 (its trees given Dagda 0.7.0 and Dannan 0d02a8b by
+  bundle).
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
