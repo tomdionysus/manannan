@@ -24,10 +24,12 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      relaxation dnssec.nsec3 (13fbe59, 362/362 on build-2), randomness on the
      Entropy port (639f065, 363/363 on build-2). Remaining, in order:
      3. The admin's libsodium sites are done (57198c1, 363/363 on build-4:
-        COMPLETED.md). Left in step 3: the IoC breaches (the recursor's
-        clocks; node.cpp's system_clock for the admin's now_ns and the
-        update thread's now) and sessions' sign-in onto the PasswordHash
-        port (Argon2id) in place of identity::verify_password.
+        COMPLETED.md). The clock breaches are done (7b7b0db: COMPLETED.md);
+        the clock reads left are adapters (SystemClock, network_exchange's
+        poll deadlines, the loggers' timestamps), for step 6's IoC check to
+        allow. Left in step 3: sessions' sign-in onto the PasswordHash
+        port (Argon2id) in place of identity::verify_password. The fuzz
+        target's change builds only at the 0.6.0 matrix.
      3b. Sealing to peers (Decision 37's first item): updates.cpp's
         seal_secret and open_secret (TSIG secrets) and threshold.cpp's
         seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium

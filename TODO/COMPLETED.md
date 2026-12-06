@@ -49,6 +49,12 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   batch digest is SHA-256, 64 hex digits, where it was BLAKE2b-128
   (Decision 43); no sodium_init left. Release build and suite 363/363 on
   build-4.
+- 7b7b0db, time from Dannan's ports: the recursor and DNS server take a
+  contract::TimeSource and WallClock, the forwarder a TimeSource, from the
+  root, which dates its own work (updates, admin, bindings, signatures,
+  acknowledgements) from its one SystemWallClock; the recursor's and
+  forwarder's expiry tests step a fake time (fixtures/clocks.h) instead of
+  sleeping. Release build and suite 363/363 on build-2.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
