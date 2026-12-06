@@ -52,6 +52,8 @@ struct SessionOptions {
   // The local administrator's record, and whether its sign-in is on (off
   // once an authentication plugin is configured, unless the operator says).
   KeyValue* local = nullptr;
+  // Its password's check (Argon2id).
+  const dannan::crypto::PasswordHash* passwords = nullptr;
   std::function<bool()> local_enabled;
   std::function<bool(std::function<void()>)> run;
   std::function<std::int64_t()> now_ns;

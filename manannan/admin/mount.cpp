@@ -176,7 +176,7 @@ void mount_sessions(http::Router& router, SessionOptions options) {
               const auto username = reader.string("username");
               const auto password = reader.string("password");
               reader.done();
-              const auto identity = sign_in_locally(*o.local, username, password);
+              const auto identity = sign_in_locally(*o.local, *o.passwords, username, password);
               if (!identity) {
                 shared->attempts.failed(client, now);
                 if (o.warn) o.warn("a local sign-in as " + username + " from " + client + " failed");

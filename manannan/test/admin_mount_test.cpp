@@ -133,6 +133,7 @@ struct WithSessions {
   std::int64_t now = 1'000'000'000'000;
   manannan::test::CountingEntropy entropy;
   manannan::test::Sha256Ports crypto;
+  manannan::test::PasswordPorts passwords;
   Sessions sessions{store.key_value(), [this] { return now; }, entropy, crypto.sha256};
   std::atomic<bool> local_on{true};
   std::atomic<bool> full{false};
@@ -143,7 +144,7 @@ struct WithSessions {
   std::unique_ptr<http::Server> server;
 
   WithSessions() {
-    store.local_administrator("admin", "correct horse battery");
+    store.local_administrator("admin", "correct horse battery", passwords.argon2id);
     const auto run = [this](std::function<void()> job) {
       if (full) return false;
       asio::post(workers, std::move(job));
@@ -161,6 +162,7 @@ struct WithSessions {
     SessionOptions session_options;
     session_options.sessions = &sessions;
     session_options.local = &local;
+    session_options.passwords = &passwords.argon2id;
     session_options.local_enabled = [this] { return local_on.load(); };
     session_options.run = run;
     session_options.now_ns = [this] { return now; };

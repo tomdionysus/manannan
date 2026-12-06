@@ -7,7 +7,6 @@
 #include "manannan/admin/sessions.h"
 
 #include <dannan/identity/crypto.h>
-#include <dannan/identity/password.h>
 
 #include <array>
 #include <boost/json/serialize.hpp>
@@ -36,6 +35,10 @@ std::string hex(const unsigned char* octets, std::size_t size) {
   }
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+// A well-formed PHC string at local_administrator_cost that no password
+// matches: verified in place of a record that is not there.
+const std::string decoy = "$argon2id$v=19$m=65536,t=3,p=4$" + std::string(22, 'A') + "$" + std::string(43, 'A');
 
 std::string random_hex(dannan::crypto::Entropy& entropy) {
   std::array<unsigned char, 32> octets{};
@@ -147,9 +150,10 @@ std::string encode_local_administrator(const std::string& username, const std::s
   return boost::json::serialize(json::object{{"username", username}, {"password", phc}});
 }
 
-std::optional<Identity> sign_in_locally(KeyValue& store, const std::string& username, const std::string& password) {
+std::optional<Identity> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
+                                        const std::string& password) {
   std::string held_name;
-  std::optional<dannan::identity::PasswordHash> held;
+  std::string held = decoy;
   if (const auto value = store.get(local_administrator_key)) {
     const auto parsed = json::parse(*value);
     if (parsed && parsed->is_object()) {
@@ -158,12 +162,12 @@ std::optional<Identity> sign_in_locally(KeyValue& store, const std::string& user
       const auto* phc = object.if_contains("password");
       if (name && name->is_string() && phc && phc->is_string()) {
         held_name = std::string(name->as_string());
-        held = dannan::identity::from_phc(std::string_view(phc->as_string()));
+        held = std::string(phc->as_string());
       }
     }
   }
   // The name is compared after the work, in constant time, so neither tells.
-  const bool matched = held ? dannan::identity::verify_password(octets(password), *held) : (dannan::identity::verify_decoy(octets(password)), false);
+  const bool matched = passwords.verify(dannan::crypto::Secret(octets(password)), held) && held != decoy;
   const bool same_name = same_octets(held_name, username);
   if (!matched || !same_name) return std::nullopt;
   return Identity{"local:" + username, username, {{Role::administrator}}};

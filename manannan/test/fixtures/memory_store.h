@@ -7,7 +7,7 @@
 // The admin space's registers in memory, for the sessions' tests: what is
 // put, with its expiry, and a switch that makes every call fail.
 #pragma once
-#include <dannan/identity/password.h>
+#include <dannan/crypto/ports.h>
 
 #include <cstdint>
 #include <map>
@@ -46,11 +46,11 @@ struct MemoryStore {
             }};
   }
 
-  // The local administrator `username` with `password`, hashed at the least cost (tests only).
-  void local_administrator(const std::string& username, const std::string& password) {
-    const auto hash = dannan::identity::make_password({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()}, {64, 1, 1});
+  // The local administrator `username` with `password`, hashed through `passwords` at the least cost (tests only).
+  void local_administrator(const std::string& username, const std::string& password, const dannan::crypto::PasswordHash& passwords) {
+    const auto phc = passwords.hash(dannan::crypto::Secret({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()}), {64, 1, 1});
     std::lock_guard lock(mutex);
-    held[admin::local_administrator_key] = {admin::encode_local_administrator(username, dannan::identity::to_phc(hash)), 0};
+    held[admin::local_administrator_key] = {admin::encode_local_administrator(username, phc), 0};
   }
 };
 
