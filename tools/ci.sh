@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Manannan - plugin-based dynamic DNS updater
+# Manannan - distributed DNS backend
 #
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
@@ -28,7 +28,7 @@
 
 PROJECT=manannan
 OPTION_PREFIX=MANANNAN
-HEADER_LINE='// Manannan - plugin-based dynamic DNS updater'
+HEADER_LINE='// Manannan - distributed DNS backend'
 
 set -eu
 

@@ -1,6 +1,6 @@
 .TH MANANNAN 8 "" "Manannan @PROJECT_VERSION@" "System Administration"
 .SH NAME
-manannan \- plugin-based dynamic DNS updater
+manannan \- distributed DNS backend
 .SH SYNOPSIS
 .B manannan
 .RB [ \-\-config
@@ -16,7 +16,11 @@ manannan \- plugin-based dynamic DNS updater
 .B manannan \-\-version
 .SH DESCRIPTION
 .B manannan
-reads a value from a source plugin, typically the host's public IP address,
+is a distributed DNS backend. Its nodes form a cluster that keeps the zones
+in a shared, replicated store and answers for them: authoritatively, signed
+with DNSSEC, taking dynamic updates, and as an internal resolver where asked.
+.PP
+It also reads a value from a source plugin, typically the host's public IP address,
 and reconciles it with every record held by one or more registry plugins,
 typically DNS providers. It repeats on the cadence the configuration sets
 until it receives SIGINT or SIGTERM; SIGHUP retries at once every record

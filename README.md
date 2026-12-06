@@ -6,9 +6,14 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/tag/tomdionysus/manannan?sort=semver&filter=!v*&label=release)](https://github.com/tomdionysus/manannan/tags)
 
-Manannan keeps DNS records pointed at your public IP address. It runs as a
-service, checks the address every few minutes and updates any record that is
-out of date. It ships with support for AWS Route 53, across any number of
+Manannan is a distributed DNS backend. Its nodes form a cluster that keeps
+your zones in a shared, replicated store and answers for them: authoritatively,
+signed with DNSSEC, taking dynamic updates, and as an internal resolver where
+asked. A single node is a cluster of one.
+
+Each node also keeps DNS records at outside providers pointed at its public IP
+address: it checks the address every few minutes and updates any record that
+is out of date. It ships with support for AWS Route 53, across any number of
 hosted zones and AWS accounts, and takes other providers as plugins.
 
 ## Install
