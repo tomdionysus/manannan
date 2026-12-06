@@ -104,7 +104,7 @@ adapter chosen in the root; nothing in threshold.cpp changes.
 
 1. Done (31c81e9): FROST's randomness from the Entropy port; no
    function-static sodium_init.
-2. The port and the adapter; threshold.cpp onto it, the round registers
-   renamed. daemon_threshold_test passes unchanged apart from the
-   register names; frost_test stays as the adapter's vectors.
-3. Docs: docs/running.md's description of the threshold registers.
+2. Done (b93e3da): the port and the adapter; threshold.cpp onto it, the
+   round registers renamed; frost_ed25519_test beside frost_test.
+3. Done (b93e3da): docs/running.md says to upgrade every node together
+   (it names no registers).
