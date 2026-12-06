@@ -23,22 +23,23 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      crypto::Relaxation follow on the same branch. Hash ids are 0xF02x:
      use the named constants, never the numbers. Done: SigV4 on the Hash
      and Mac ports (42423bb; release build and 358/358 tests on build-4).
-     TSIG is done in the tree, not yet built (dns/tsig.cpp on the Mac
-     port, a truncated MAC compared over its prefix with
-     identity::constant_time_equal; Updates receives the root's EvpHmac):
-     next, its gate (sync to a claimed Pi) and a commit of its own.
+     TSIG on the Mac port is done (c4e84f1, 359/359 on build-4).
      The validator is done in the tree with its tests and fuzz target, not
      yet built: dns::ValidatorPorts (six EvpVerifiers, SHA-256 and SHA-384
      EvpHash) from the root through the Recursor; DNSKEY keys laid out as
      SPKI DER by dnskey_spki, tested octet for octet against OpenSSL's
-     i2d_PUBKEY; ECDSA stays raw r||s. Gate and commit of its own, after
-     TSIG's. In progress: dnssec. dnssec.h and .cpp are moved (ds_rdata on
+     i2d_PUBKEY; ECDSA stays raw r||s. It goes in one commit with dnssec
+     (their tests share the DNSSEC fixture). dnssec: dnssec.h and .cpp are moved (ds_rdata on
      a Hash; Ed25519Key over the root's Ed25519 Signer, a PKCS#8 Secret,
      from_seed through derive, seed() dropped; verify_rrsig on a Verifier
-     through dnskey_spki; ed25519_verify gone). Its callers are not yet:
-     node.cpp derived_key (needs SystemEntropy and an ed25519 EvpSigner in
-     the root), zones, store_backend's ds_rdata, the tests (a DNSSEC
-     adapter struct in fixtures/crypto.h) and fuzz/dnssec_rrsig_fuzz.
+     through dnskey_spki; ed25519_verify gone). Moved with it: node.cpp
+     (SystemEntropy and an ed25519 EvpSigner in the root, SigningKeys
+     carries the root's SHA-256), zones' add_child_ds, store_backend (the
+     root's Hash), and the tests daemon_threshold, daemon_zones,
+     admin_store and dns_dnssec_answers (fixtures/crypto.h DnssecAdapters;
+     the function-static keys in the answers test and the RRSIG fuzz target
+     are gone), and every other DNSSEC test. Both are in the tree,
+     formatted; their gate is running on build-4, then one commit.
      Blocked on Dannan: NSEC3's SHA-1 (RFC 5155 allows nothing else, for
      serving and validating) has no Hash id; asked of Dannan for an
      external-forced sha1 on EvpHash. Then recursor, upstream, forwarder, dns_server,
