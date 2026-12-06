@@ -71,6 +71,14 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   Ed448) each in Dannan's RelaxedVerifier in the root, one WARN per
   signature verified; relaxations.dnssec.validate.refuse refuses them
   (docs/configuration.md). Release build and suite 363/363 on build-4.
+- 65a8884, the relaxation dnssec.sign: the zone-signing key is taken up
+  only when it admits it (WARN), and each zone newly signed logs another
+  (the snapshot's signed_zones, tested in daemon_zones_test). Refused,
+  no zone-signing key, no part in the threshold ceremony, zones served
+  unsigned (docs/configuration.md: set it alike on every node). The
+  refused branch in the root has no whole-daemon test yet; coverage is
+  checked at the 0.6.0 matrix. Release build and suite 363/363 on
+  build-4.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
