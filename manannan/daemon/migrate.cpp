@@ -40,21 +40,6 @@ std::map<std::string, std::string> read_environment(const std::filesystem::path&
   return variables;
 }
 
-void write(const std::filesystem::path& path, const std::string& text, std::filesystem::perms mode) {
-  const auto staged = std::filesystem::path(path.string() + ".migrating");
-  {
-    std::ofstream create(staged, std::ios::trunc);
-    if (!create) throw std::runtime_error("cannot write " + staged.string());
-  }
-  // Restricted before the contents go in, so the secrets are never readable by others.
-  std::filesystem::permissions(staged, mode, std::filesystem::perm_options::replace);
-  std::ofstream file(staged, std::ios::trunc);
-  file << text;
-  file.close();
-  if (!file) throw std::runtime_error("cannot write " + staged.string());  // LCOV_EXCL_LINE
-  std::filesystem::rename(staged, path);
-}
-
 std::string emit(const YAML::Node& node) {
   YAML::Emitter out;
   out << node;
@@ -62,8 +47,7 @@ std::string emit(const YAML::Node& node) {
 }
 }  // namespace
 
-void migrate(const std::filesystem::path& old_config, const std::filesystem::path& environment, const std::filesystem::path& config,
-             const std::filesystem::path& secrets) {
+Migration migrate(const std::filesystem::path& old_config, const std::filesystem::path& environment) {
   YAML::Node document = YAML::Clone(YAML::LoadFile(old_config.string()));
   if (!document.IsMap() || !document["manannan"].IsMap()) throw std::runtime_error(old_config.string() + " is not a Manannan configuration");
   auto variables = read_environment(environment);
@@ -102,11 +86,8 @@ void migrate(const std::filesystem::path& old_config, const std::filesystem::pat
   }
   if (credentials.size() > 0) secret_document["registry"]["aws_route53"]["credentials"] = credentials;
 
-  using std::filesystem::perms;
-  write(config, emit(document), perms::owner_read | perms::owner_write | perms::group_read | perms::others_read);
-  write(secrets,
-        "# Manannan's secrets, merged over config.yaml. Readable by its owner only.\n" + (secret_document.size() > 0 ? emit(secret_document) : std::string()),
-        perms::owner_read | perms::owner_write);
+  return {emit(document), "# Manannan's secrets, merged over config.yaml. Readable by its owner only.\n" +
+                              (secret_document.size() > 0 ? emit(secret_document) : std::string())};
 }
 
 }  // namespace manannan::daemon

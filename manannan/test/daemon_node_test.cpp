@@ -179,10 +179,20 @@ TEST(Daemon, MigratesA03Installation) {
   auto [status, output] = run_daemon({"migrate", paths[0], paths[1], paths[2], paths[3]});
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "migrated"));
-  EXPECT_TRUE(std::filesystem::exists(paths[3]));
+  using std::filesystem::perms;
+  EXPECT_EQ(std::filesystem::status(paths[2]).permissions() & perms::all, perms::owner_read | perms::owner_write | perms::group_read | perms::others_read);
+  EXPECT_EQ(std::filesystem::status(paths[3]).permissions() & perms::all, perms::owner_read | perms::owner_write);
+  EXPECT_FALSE(std::filesystem::exists(paths[3] + ".migrating"));
+  // Somewhere it cannot write.
+  std::tie(status, output) = run_daemon({"migrate", paths[0], paths[1], (directory / "absent" / "config.yaml").string(), paths[3]});
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "cannot write")) << output;
+  // Refused, nothing is replaced.
+  const auto before = std::filesystem::last_write_time(paths[2]);
   write_file(directory / "environment", "OTHER=1\n");
   std::tie(status, output) = run_daemon({"migrate", paths[0], paths[1], paths[2], paths[3]});
   EXPECT_EQ(status, 1) << output;
+  EXPECT_EQ(std::filesystem::last_write_time(paths[2]), before);
   std::tie(status, output) = run_daemon({"migrate", paths[0]});
   EXPECT_EQ(status, 2);
   EXPECT_TRUE(contains(output, "usage: manannan migrate")) << output;

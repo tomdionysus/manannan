@@ -294,6 +294,22 @@ void packaged_custody(dannan::NodeConfig& node) {
   node.custody = dannan::identity::KeySource::systemd_credential(packaged_credential);
 }
 
+// Replaces `path` whole with `text`, through a file beside it given `mode`
+// before the text goes in, so a secret is never readable by others.
+void replace_file(const std::filesystem::path& path, const std::string& text, std::filesystem::perms mode) {
+  const auto staged = std::filesystem::path(path.string() + ".migrating");
+  {
+    std::ofstream create(staged, std::ios::trunc);
+    if (!create) throw std::runtime_error("cannot write " + staged.string());
+  }
+  std::filesystem::permissions(staged, mode, std::filesystem::perm_options::replace);
+  std::ofstream file(staged, std::ios::trunc);
+  file << text;
+  file.close();
+  if (!file) throw std::runtime_error("cannot write " + staged.string());  // LCOV_EXCL_LINE
+  std::filesystem::rename(staged, path);
+}
+
 // The 0.4 command, kept: manannan migrate <manannan.yaml> <environment> <config.yaml> <secrets.yaml>.
 int migrate_command(const dannan::config::Settings& settings) {
   const auto& words = settings.positional;
@@ -301,7 +317,10 @@ int migrate_command(const dannan::config::Settings& settings) {
     std::cerr << "usage: manannan migrate <manannan.yaml> <environment> <config.yaml> <secrets.yaml>\n";
     return 2;
   }
-  migrate(words[1], words[2], words[3], words[4]);
+  const auto migration = migrate(words[1], words[2]);
+  using std::filesystem::perms;
+  replace_file(words[3], migration.config, perms::owner_read | perms::owner_write | perms::group_read | perms::others_read);
+  replace_file(words[4], migration.secrets, perms::owner_read | perms::owner_write);
   std::cout << "migrated " << words[1] << " and " << words[2] << " to " << words[3] << " and " << words[4] << "\n";
   return 0;
 }
