@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "dannan/crypto/ports.h"
 #include "manannan/plugin.h"
 
 namespace manannan::daemon {
@@ -79,9 +80,9 @@ NodeAddresses decode_addresses(const std::string& text);
 std::string encode_record(const BoundRecord& record);
 BoundRecord decode_record(const std::string& text);
 // The key of a plugin's record in the upstream space: "record/<plugin>/"
-// and the SHA-256 of its content, alike for alike content whatever its
-// style, so a record is one register however many nodes import it.
-std::string record_key(const std::string& plugin, const YAML::Node& record);
+// and the SHA-256 of its content (`sha256`), alike for alike content whatever
+// its style, so a record is one register however many nodes import it.
+std::string record_key(const dannan::crypto::Hash& sha256, const std::string& plugin, const YAML::Node& record);
 
 // The keys a kind's settings schema marks secret, dotted for a nested one.
 std::vector<std::string> secret_keys(SettingsSchema schema);
@@ -110,7 +111,8 @@ class Upstream {
   static constexpr const char* upstream_space = "manannan/upstream";
   static constexpr const char* nodes_space = "manannan/nodes";
 
-  explicit Upstream(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  // `sha256` keys the records (record_key) and must outlive this.
+  Upstream(dagda::Context& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
   ~Upstream();
   Upstream(const Upstream&) = delete;
   Upstream& operator=(const Upstream&) = delete;
@@ -152,6 +154,7 @@ class Upstream {
   std::vector<std::pair<std::string, std::string>> list(const std::string& prefix);
 
   dagda::Context& _store;
+  const dannan::crypto::Hash& _sha256;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _upstream{};
   dagda::heads::SpaceId _nodes{};

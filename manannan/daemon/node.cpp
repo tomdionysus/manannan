@@ -496,7 +496,7 @@ class Serving {
     }
     if (_store) {
       _store->open_store();
-      _upstream = std::make_unique<Upstream>(_store->context());
+      _upstream = std::make_unique<Upstream>(_store->context(), _sha256);
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
