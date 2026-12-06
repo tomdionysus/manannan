@@ -85,21 +85,23 @@ TEST(AdminSessions, AreFoundByTheirTokenUntilIdleOrOld) {
 TEST(AdminSessions, TheLocalAdministratorSignsInByNameAndPassword) {
   MemoryStore store;
   auto key_value = store.key_value();
+  manannan::test::PasswordPorts ports;
+  const auto& passwords = ports.argon2id;
   // None set: nobody, at the same cost.
-  EXPECT_FALSE(sign_in_locally(key_value, "admin", "correct horse battery"));
-  store.local_administrator("admin", "correct horse battery");
-  const auto signed_in = sign_in_locally(key_value, "admin", "correct horse battery");
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "admin", "correct horse battery"));
+  store.local_administrator("admin", "correct horse battery", passwords);
+  const auto signed_in = sign_in_locally(key_value, passwords, "admin", "correct horse battery");
   ASSERT_TRUE(signed_in);
   EXPECT_EQ(signed_in->subject, "local:admin");
   EXPECT_EQ(signed_in->grants, (std::vector<Grant>{{Role::administrator}}));
-  EXPECT_FALSE(sign_in_locally(key_value, "admin", "wrong horse battery"));
-  EXPECT_FALSE(sign_in_locally(key_value, "root", "correct horse battery"));
-  EXPECT_FALSE(sign_in_locally(key_value, "admi", "correct horse battery"));
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "admin", "wrong horse battery"));
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "root", "correct horse battery"));
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "admi", "correct horse battery"));
   // A record that cannot be read signs no one in.
   store.held[local_administrator_key].first = R"({"username":"admin","password":"not a phc"})";
-  EXPECT_FALSE(sign_in_locally(key_value, "admin", "correct horse battery"));
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "admin", "correct horse battery"));
   store.held[local_administrator_key].first = "[]";
-  EXPECT_FALSE(sign_in_locally(key_value, "admin", "correct horse battery"));
+  EXPECT_FALSE(sign_in_locally(key_value, passwords, "admin", "correct horse battery"));
 
   for (const auto* bad : {"", "two words", "tab\tname"}) EXPECT_THROW(encode_local_administrator(bad, "$argon2id$x"), std::invalid_argument) << bad;
   EXPECT_THROW(encode_local_administrator(std::string(65, 'a'), "$argon2id$x"), std::invalid_argument);

@@ -332,8 +332,10 @@ int admin_password_command(const dannan::config::Settings& settings) {
   }
   std::string record;
   try {
-    const auto hash = dannan::identity::make_password({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()});
-    record = admin::encode_local_administrator(words[1], dannan::identity::to_phc(hash));
+    dannan::crypto::openssl::SystemEntropy entropy;
+    const dannan::crypto::openssl::Argon2id argon2id(entropy);
+    const dannan::crypto::Secret secret({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()});
+    record = admin::encode_local_administrator(words[1], argon2id.hash(secret, admin::local_administrator_cost));
   } catch (const std::invalid_argument& error) {
     std::cerr << error.what() << "\n";
     return 1;
@@ -682,6 +684,7 @@ class Serving {
     admin::SessionOptions session_options;
     session_options.sessions = _sessions.get();
     session_options.local = _admin_store.get();
+    session_options.passwords = &_argon2id;
     session_options.local_enabled = [local = _admin_settings.local] { return local; };
     session_options.run = run;
     session_options.now_ns = now_ns;
@@ -1107,6 +1110,8 @@ class Serving {
   // The system's random octets: signing's, the query and request IDs, the
   // cookie secret. Declared first, so it outlives everything drawing on it.
   dannan::crypto::openssl::SystemEntropy _entropy;
+  // The local administrator's password check (Argon2id, RFC 9106).
+  dannan::crypto::openssl::Argon2id _argon2id{_entropy};
   // SHA-256 and HMAC-SHA256, which the protocols using them fix: SigV4's
   // (AWS, for Route 53 alone) and TSIG's (RFC 8945, the updates). Declared
   // before everything that holds them.

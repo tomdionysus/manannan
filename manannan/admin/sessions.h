@@ -74,15 +74,21 @@ class Sessions {
   const dannan::crypto::Hash& _sha256;
 };
 
+// What the local administrator's password is hashed at: Argon2id, 64 MiB,
+// three passes, four lanes (the records made before the port carry these).
+inline constexpr dannan::crypto::PasswordCost local_administrator_cost{64 * 1024, 3, 4};
+
 // The local administrator's record: {"username", "password": an Argon2id PHC
 // string}. Throws std::invalid_argument for a username that is empty, past
 // 64 bytes or not printable ASCII without spaces.
 std::string encode_local_administrator(const std::string& username, const std::string& phc);
 
 // "local:<username>", administrator over every zone, when the store's local
-// administrator has `username` and `password`. When there is none, or the
-// name differs, the same work is spent, so timing tells nothing. Waits on
-// Argon2id: a worker's call.
-std::optional<Identity> sign_in_locally(KeyValue& store, const std::string& username, const std::string& password);
+// administrator has `username` and `password`, checked through `passwords`
+// (Argon2id). When there is none, or the name differs, the same work is
+// spent (on a decoy at local_administrator_cost), so timing tells nothing.
+// Waits on Argon2id: a worker's call.
+std::optional<Identity> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
+                                        const std::string& password);
 
 }  // namespace manannan::admin

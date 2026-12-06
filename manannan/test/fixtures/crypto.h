@@ -48,6 +48,12 @@ struct Sha256Ports {
   dannan::crypto::openssl::EvpHmac hmac_sha256{dannan::crypto::algorithm::sha256};
 };
 
+// Argon2id over the system's entropy, for the local administrator's password.
+struct PasswordPorts {
+  dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::crypto::openssl::Argon2id argon2id{entropy};
+};
+
 // DNSSEC signing's: an Ed25519 signer over the system's entropy, its
 // verifier, SHA-256 for DS digests and SHA-1 for NSEC3. Neither copied nor
 // moved: the signer holds the entropy.
