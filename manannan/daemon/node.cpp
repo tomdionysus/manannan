@@ -12,6 +12,8 @@
 #include <dannan/config/config.h>
 #include <dannan/context.h>
 #include <dannan/contract/time_source.h>
+#include <dannan/crypto/algorithm.h>
+#include <dannan/crypto/openssl/adapters.h>
 #include <dannan/dns/resolver.h>
 #include <dannan/http/server.h>
 #include <dannan/identity/cluster_key.h>
@@ -967,7 +969,7 @@ class Serving {
     if (kind == "aws_route53") {
       auto settings = aws::read_settings(block_at(document, "registry.aws_route53"), _environment);
       if (!_route53_http) _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings));
-      return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, _logger);
+      return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, aws::Signing{_sha256, _hmac_sha256}, _logger);
     }
     throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
   }
@@ -1100,6 +1102,9 @@ class Serving {
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::Environment& _environment = dannan::config::process_environment();
   dannan::contract::SystemWallClock _wall;
+  // SigV4's, which AWS fixes (an external system: only Route 53 is signed with these).
+  dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
   std::unique_ptr<dannan::dns::Resolver> _http_names;
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;

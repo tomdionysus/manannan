@@ -62,8 +62,9 @@ dannan::http::ClientOptions client_options(const Settings& settings);
 class AwsRoute53 final : public RegistryPlugin {
  public:
   // `http` reaches Route 53; every exchange runs on `executor`, and the calls
-  // wait for it from the service's thread. `wall` dates the signatures.
-  AwsRoute53(Settings settings, dannan::http::Requester& http, boost::asio::any_io_executor executor, const dannan::contract::WallClock& wall,
+  // wait for it from the service's thread. `wall` dates the signatures, which
+  // `signing` computes.
+  AwsRoute53(Settings settings, dannan::http::Requester& http, boost::asio::any_io_executor executor, const dannan::contract::WallClock& wall, Signing signing,
              std::shared_ptr<loggers::Logger> logger);
 
   std::vector<std::string> records() const override;
@@ -81,6 +82,7 @@ class AwsRoute53 final : public RegistryPlugin {
   dannan::http::Requester& _http;
   boost::asio::any_io_executor _executor;
   const dannan::contract::WallClock& _wall;
+  Signing _signing;
   std::shared_ptr<loggers::Logger> _logger;
 };
 

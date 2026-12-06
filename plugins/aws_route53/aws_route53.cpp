@@ -222,8 +222,8 @@ dannan::http::ClientOptions client_options(const Settings&) {
 }
 
 AwsRoute53::AwsRoute53(Settings settings, dannan::http::Requester& http, boost::asio::any_io_executor executor, const dannan::contract::WallClock& wall,
-                       std::shared_ptr<loggers::Logger> logger)
-    : _settings(std::move(settings)), _http(http), _executor(std::move(executor)), _wall(wall), _logger(std::move(logger)) {
+                       Signing signing, std::shared_ptr<loggers::Logger> logger)
+    : _settings(std::move(settings)), _http(http), _executor(std::move(executor)), _wall(wall), _signing(signing), _logger(std::move(logger)) {
   for (const auto& record : _settings.records) _logger->debug("record " + record.name + " in zone " + record.zone + " with TTL " + std::to_string(record.ttl));
 }
 
@@ -279,7 +279,7 @@ std::string AwsRoute53::request(const Record& record, dannan::http::Verb method,
   const auto base = _settings.scheme + "://" + _settings.host + path;
   _logger->debug(std::string(verb_name(method)) + " " + base);
   const std::chrono::system_clock::time_point now{std::chrono::milliseconds(_wall.unix_ms())};
-  const auto signed_request = sign_v4(verb_name(method), _settings.host, path, query, payload, record.credentials, _settings.region, "route53", now);
+  const auto signed_request = sign_v4(verb_name(method), _settings.host, path, query, payload, record.credentials, _settings.region, "route53", now, _signing);
 
   dannan::http::ClientRequest outgoing;
   outgoing.method = method;
