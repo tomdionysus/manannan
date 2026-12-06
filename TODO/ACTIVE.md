@@ -56,14 +56,18 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         fixtures/support.h, shared with the Route 53 test); migrate()
         returns the two files' text and the root's replace_file writes
         them at 0644 and 0600 (modes and the refusal now checked in
-        daemon_node_test). Left to settle, in order: forwarder.cpp's
-        network_exchange (sockets, steady_clock) into its own adapter
-        file, forwarder_network.cpp; loggers/util.cpp's get_zulu_time
-        (an adapter with the stdio sink, or a clock injected);
-        plugins/aws_route53/secret.cpp (mlock: an adapter, or Dannan's
-        secret type); admin_certificate.cpp listed until step 5. Then
+        daemon_node_test); network_exchange moved verbatim into its own
+        adapter file, daemon/forwarder_network.cpp; aws::Secret held in
+        Dannan's identity::Secret (no mmap or mlock left; locking now
+        best effort). loggers/util.cpp counts as the stdio sink's
+        adapter (get_zulu_time is its timestamp); admin_certificate.cpp
+        is listed until step 5. The survey found one more: upstream.cpp
+        keys records with OpenSSL's SHA256() directly; it goes onto the
+        Hash port (the root's EvpHash) before the check. Adapters: node.cpp,
+        clock.*, forwarder_network.cpp, sealing.*, frost/*, exchange.h,
+        logger_stdio.*, util.cpp, admin_certificate.cpp. Then
         manannan/test/ioc_check_test.cpp with MANANNAN_SOURCE_DIR,
-        clang-format, the release suite on a claimed Pi, one commit.
+        clang-format, the release suite on a claimed Pi, commits.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
