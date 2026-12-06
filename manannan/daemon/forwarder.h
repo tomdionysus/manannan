@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/ports.h"
 
 namespace manannan::daemon {
@@ -49,8 +50,9 @@ std::vector<std::uint8_t> fit_for_client(std::vector<std::uint8_t> response, std
 
 class Forwarder {
  public:
-  // `entropy`: the root's, for each query's ID.
-  Forwarder(boost::asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy);
+  // `entropy`: the root's, for each query's ID; `time` decides when a cached
+  // answer expires.
+  Forwarder(boost::asio::io_context& io, ForwarderSettings settings, dannan::crypto::Entropy& entropy, const dannan::contract::TimeSource& time);
   ~Forwarder();
   Forwarder(const Forwarder&) = delete;
   Forwarder& operator=(const Forwarder&) = delete;

@@ -401,7 +401,7 @@ class Serving {
     const auto log = _program.logger("manannan");
     // Without the store, or until it holds zones, every query is answered REFUSED.
     if (!_dns_settings.listen.empty()) {
-      _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings, _entropy);
+      _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings, _entropy, _time, _wall);
       // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
       _dns->on_update(
           [queue = _update_queue](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -414,9 +414,9 @@ class Serving {
     }
     // The resolver for internal clients: the cluster's zones as above, every other name forwarded.
     if (_resolver_settings) {
-      _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server, _entropy);
+      _resolver = std::make_unique<DnsServer>(_program.io(), _resolver_settings->server, _entropy, _time, _wall);
       if (!_resolver_settings->forwarder.servers.empty()) {
-        _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder, _entropy);
+        _forwarder = std::make_unique<Forwarder>(_program.io(), _resolver_settings->forwarder, _entropy, _time);
         _resolver->on_resolve([forwarder = _forwarder.get()](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
           forwarder->resolve(std::move(query), tcp, std::move(reply));
         });
@@ -426,7 +426,7 @@ class Serving {
             dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
             dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384, nsec3_sha1(),
                                 [this](const dns::Name& zone) { warn_nsec3("an NSEC3 denial from " + zone.to_text() + " checked"); }},
-            _entropy, dns::RecursorLimits{.validate = _resolver_settings->validate});
+            _entropy, _time, _wall, dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
         _resolver->on_resolve([queue = _recursion_queue](std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply) {
@@ -473,7 +473,7 @@ class Serving {
         while (auto job = _update_queue->pop()) {
           std::vector<std::uint8_t> response;
           if (_updates) {
-            const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            const auto now = wall_seconds();
             try {
               response = _updates->handle(job->first, static_cast<std::uint64_t>(now));
             } catch (const std::exception& error) {                                                            // LCOV_EXCL_LINE
@@ -663,7 +663,7 @@ class Serving {
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));
 
-    const auto now_ns = [] { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+    const auto now_ns = [this] { return wall_ns(); };
     const auto run = [this](std::function<void()> job) {
       const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan admin API");
       return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
@@ -691,8 +691,7 @@ class Serving {
     // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
     dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
     if (paths.chain.empty()) {
-      const auto made = admin_certificate(_admin_settings.state / "admin", admin_names(_admin_settings.listen),
-                                          std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+      const auto made = admin_certificate(_admin_settings.state / "admin", admin_names(_admin_settings.listen), wall_seconds());
       log.info(std::string(made.made ? "made" : "using") + " the admin API's self-signed certificate, SHA-256 fingerprint " + made.fingerprint);
       paths.chain = made.chain;
       paths.key = made.key;
@@ -793,7 +792,7 @@ class Serving {
   // is never in a node-bound answer).
   Bindings bindings() {
     Bindings out;
-    out.now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    out.now_ns = wall_ns();
     const auto roster = _program.context().nodes().snapshot();
     for (const auto& [id, addresses] : _upstream->all_addresses()) {
       NodeView view{addresses.ipv4, addresses.ipv6, addresses.observed_ns, false, false};
@@ -817,10 +816,14 @@ class Serving {
     return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(_ed25519_signer, secret.reveal().first(32)));
   }
 
+  // The wall clock's time since the epoch, as the store and the signatures date things.
+  std::int64_t wall_seconds() const { return static_cast<std::int64_t>(_wall.unix_ms() / 1000); }
+  std::int64_t wall_ns() const { return static_cast<std::int64_t>(_wall.unix_ms()) * 1000000; }
+
   // A signature window from an hour before the hour to `days` after it, so
   // builds within the hour sign alike.
-  static dns::SignatureWindow window_of(std::int64_t days) {
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  dns::SignatureWindow window_of(std::int64_t days) const {
+    const auto now = wall_seconds();
     const auto hour = now - now % 3600;
     return {static_cast<std::uint32_t>(hour - 3600), static_cast<std::uint32_t>(hour + days * 24 * 3600)};
   }
@@ -869,7 +872,7 @@ class Serving {
       if (active.count(node)) wanted.holders.push_back(node);
     wanted.key_sets = _key_sets;
     wanted.window = window_of(30);
-    wanted.now = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    wanted.now = static_cast<std::uint32_t>(wall_seconds());
     const auto lines = _threshold->step(wanted);
     if (lines != _threshold_lines)
       for (const auto& line : lines) log.info("key-signing key: " + line);
@@ -899,7 +902,7 @@ class Serving {
             next_in_sets && set != sets.end() && std::find(set->second.dnskeys.begin(), set->second.dnskeys.end(), next) != set->second.dnskeys.end();
       }
     }
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto now = wall_seconds();
     const RolloverStep step = roll(state, now, next_in_sets);
     if (step.advanced) {
       identity.advance_counter(zone_signing_counter, step.state.generation);
@@ -941,8 +944,7 @@ class Serving {
       _dns->serve(snapshot.catalog, snapshot.internal, std::move(views));
       // The change batches this snapshot holds, now served here; a failure is retried at the next load.
       try {
-        _zones->acknowledge(_node_id, snapshot.batches,
-                            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        _zones->acknowledge(_node_id, snapshot.batches, wall_ns());
       } catch (const std::exception& error) {                                             // LCOV_EXCL_LINE
         log.warn(std::string("cannot acknowledge the change batches: ") + error.what());  // LCOV_EXCL_LINE
       }
@@ -1051,7 +1053,7 @@ class Serving {
     // What this node sees of its own addresses, for the cluster.
     if (_upstream)
       _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
-        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto now = wall_ns();
         _upstream->record(_node_id, {ipv4, ipv6, now});
       });
   }
@@ -1164,6 +1166,7 @@ class Serving {
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::Environment& _environment = dannan::config::process_environment();
   dannan::contract::SystemWallClock _wall;
+  dannan::contract::SteadyTimeSource _time;
   std::unique_ptr<dannan::dns::Resolver> _http_names;
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;

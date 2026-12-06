@@ -48,12 +48,10 @@ struct Octets {
   std::string key() const { return {bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)}; }
 };
 
-std::uint32_t unix_seconds() {
-  return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-}
+std::uint32_t unix_seconds(const dannan::contract::WallClock& wall) { return static_cast<std::uint32_t>(wall.unix_ms() / 1000); }
 
-std::uint64_t steady_seconds() {
-  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+std::uint64_t steady_seconds(const dannan::contract::TimeSource& time) {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(time.now().time_since_epoch()).count());
 }
 
 using ReusePort = asio::detail::socket_option::boolean<SOL_SOCKET, SO_REUSEPORT>;
@@ -101,6 +99,8 @@ struct Views {
 bool is_update(std::span<const std::uint8_t> message) { return message.size() >= dns::header_octets && ((message[2] >> 3) & 0x0f) == 5; }
 
 struct DnsServer::Shared {
+  const dannan::contract::TimeSource* time = nullptr;
+  const dannan::contract::WallClock* wall = nullptr;
   DnsServerSettings settings;
   DnsServer::UpdateHandler update;
   DnsServer::ResolveHandler resolve;
@@ -258,7 +258,7 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
     const Octets client(_from.address());
     // An update goes to its handler, off the query path; the reply comes back to this socket's strand.
     if (_shared->update && is_update(std::span(_buffer.data(), size))) {
-      if (_shared->limiter->decide(client.span(), steady_seconds()) != dns::RateVerdict::answer) return;
+      if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
       _shared->update(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
                       std::vector<std::uint8_t>(client.span().begin(), client.span().end()),
                       [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
@@ -270,12 +270,12 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
                       });
       return;
     }
-    const dns::Cookies cookies{_shared->secret, unix_seconds()};
+    const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
     auto reply = dns::answer(_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
                              dns::Client{client.span(), &cookies}, _shared->settings.engine);
     if (reply.octets.empty()) return;
     if (!reply.cookie_valid) {
-      switch (_shared->limiter->decide(client.span(), steady_seconds())) {
+      switch (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time))) {
         case dns::RateVerdict::answer:
           break;
         case dns::RateVerdict::slip:
@@ -387,7 +387,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
                       });
       return;
     }
-    const dns::Cookies cookies{_shared->secret, unix_seconds()};
+    const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
     auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
                               _shared->settings.engine);
     if (answer.octets.empty()) return shut();
@@ -548,7 +548,11 @@ Network parse_network(const std::string& text) {
   return network;
 }
 
-DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy) : _io(io), _shared(std::make_shared<Shared>()) {
+DnsServer::DnsServer(asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy, const dannan::contract::TimeSource& time,
+                     const dannan::contract::WallClock& wall)
+    : _io(io), _shared(std::make_shared<Shared>()) {
+  _shared->time = &time;
+  _shared->wall = &wall;
   _shared->settings = std::move(settings);
   for (const auto& text : _shared->settings.internal_networks) _shared->internal_networks.push_back(parse_network(text));
   entropy.fill(_shared->secret);

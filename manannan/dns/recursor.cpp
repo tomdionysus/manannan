@@ -97,10 +97,6 @@ bool bitmap_has(std::span<const std::uint8_t> bitmap, std::uint16_t type) {
   return false;
 }
 
-std::uint32_t unix_now() {
-  return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-}
-
 std::uint32_t soa_minimum(const std::vector<std::uint8_t>& rdata) {
   if (rdata.size() < 4) return 0;
   const std::size_t at = rdata.size() - 4;
@@ -115,8 +111,18 @@ std::vector<ServerAddress> Recursor::root_hints() {
           {198, 97, 190, 53}, {192, 36, 148, 17}, {192, 58, 128, 30}, {193, 0, 14, 129}, {199, 7, 83, 42},    {202, 12, 27, 33}};
 }
 
-Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy, RecursorLimits limits)
-    : _roots(std::move(roots)), _exchange(std::move(exchange)), _crypto(crypto), _entropy(entropy), _limits(limits), _anchors(root_trust_anchors()) {}
+Recursor::Recursor(std::vector<ServerAddress> roots, Exchange exchange, ValidatorPorts crypto, dannan::crypto::Entropy& entropy,
+                   const dannan::contract::TimeSource& time, const dannan::contract::WallClock& wall, RecursorLimits limits)
+    : _roots(std::move(roots)),
+      _exchange(std::move(exchange)),
+      _crypto(crypto),
+      _entropy(entropy),
+      _time(time),
+      _wall(wall),
+      _limits(limits),
+      _anchors(root_trust_anchors()) {}
+
+std::uint32_t Recursor::unix_now() const { return static_cast<std::uint32_t>(_wall.unix_ms() / 1000); }
 
 void Recursor::trust(std::vector<std::vector<std::uint8_t>> anchors) { _anchors = std::move(anchors); }
 
@@ -124,7 +130,7 @@ std::optional<Recursor::Cached> Recursor::lookup(const Name& name, std::uint16_t
   const std::lock_guard lock(_mutex);
   const auto found = _cache.find(key_of(name, type));
   if (found == _cache.end()) return std::nullopt;
-  if (found->second.expires <= std::chrono::steady_clock::now()) {
+  if (found->second.expires <= _time.now()) {
     _order.erase(found->second.order);
     _cache.erase(found);
     return std::nullopt;
@@ -141,7 +147,7 @@ void Recursor::keep(const Name& name, std::uint16_t type, Cached entry, std::uin
     _cache.erase(found);
   }
   _order.push_back(key);
-  entry.expires = std::chrono::steady_clock::now() + std::chrono::seconds(std::min(ttl, _limits.max_ttl));
+  entry.expires = _time.now() + std::chrono::seconds(std::min(ttl, _limits.max_ttl));
   entry.order = std::prev(_order.end());
   _cache[key] = std::move(entry);
   while (_cache.size() > _limits.cache_entries) {
@@ -214,7 +220,7 @@ Recursor::Result Recursor::resolve_name(Name name, std::uint16_t type, Budget& b
     for (std::size_t referral = 0; referral <= _limits.referrals && !chased; ++referral) {
       bool moved = false;
       for (const auto& server : servers) {
-        if (++budget.queries > _limits.queries || std::chrono::steady_clock::now() > budget.deadline) return fail();
+        if (++budget.queries > _limits.queries || _time.now() > budget.deadline) return fail();
         Writer writer;
         writer.header().id = random_id(_entropy);
         writer.add_question({name, type, rr_class::in});
@@ -306,7 +312,7 @@ Recursor::Result Recursor::resolve_name(Name name, std::uint16_t type, Budget& b
 std::vector<std::uint8_t> Recursor::resolve(std::span<const std::uint8_t> query) {
   Message m;
   if (parse_message(query, m, ParseLimits{.max_records = 16}) != ParseError::none || m.questions.size() != 1 || m.header.qr) return {};
-  Budget budget{0, std::chrono::steady_clock::now() + _limits.time};
+  Budget budget{0, _time.now() + _limits.time};
   const Question& question = m.questions.front();
   Result result;
   if (question.klass == rr_class::in)
@@ -381,12 +387,12 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
   const std::string key = zone.lowered().to_text();
   {
     const std::lock_guard lock(_mutex);
-    if (const auto found = _keys.find(key); found != _keys.end() && found->second.second > std::chrono::steady_clock::now()) return found->second.first;
+    if (const auto found = _keys.find(key); found != _keys.end() && found->second.second > _time.now()) return found->second.first;
   }
   Keys keys;
   const auto done = [&](Keys k) {
     const std::lock_guard lock(_mutex);
-    _keys[key] = {k, std::chrono::steady_clock::now() + std::chrono::hours(1)};
+    _keys[key] = {k, _time.now() + std::chrono::hours(1)};
     return k;
   };
   if (depth > 32) return keys;  // bogus: deeper than any name
