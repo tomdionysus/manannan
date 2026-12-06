@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -62,7 +61,7 @@ void set(YAML::Node node, const std::vector<std::string>& parts, std::size_t ind
   set(node[parts[index]], parts, index + 1, value);
 }
 
-void apply_overrides(YAML::Node& document, const Flags& flags) {
+void apply_overrides(YAML::Node& document, const dannan::config::Environment& environment, const Flags& flags) {
   std::vector<std::string> paths;
   scalar_paths(document, "", paths);
   for (const char* always : {"log.level", "log.format"})
@@ -73,7 +72,7 @@ void apply_overrides(YAML::Node& document, const Flags& flags) {
     if (!added) throw std::runtime_error("settings " + found->second + " and " + path + " would share the flag --" + found->first);
   }
   for (const auto& path : paths)
-    if (const auto* value = std::getenv(environment_name(path).c_str()); value && *value) set(document, split(path), 0, value);
+    if (const auto value = environment.get(environment_name(path)); value && !value->empty()) set(document, split(path), 0, *value);
   for (const auto& [name, value] : flags) {
     const auto found = by_flag.find(name);
     if (found == by_flag.end()) throw std::runtime_error("unknown setting --" + name);
@@ -140,7 +139,8 @@ YAML::Node resolve_yaml_root(const YAML::Node& document, const std::string& rout
   return node;
 }
 
-Config load_config(const std::filesystem::path& path, const std::optional<std::filesystem::path>& secrets, const Flags& flags) {
+Config load_config(const std::filesystem::path& path, const std::optional<std::filesystem::path>& secrets, const dannan::config::Environment& environment,
+                   const Flags& flags) {
   Config config;
   config.document = YAML::LoadFile(path.string());
   if (!config.document.IsMap()) throw std::runtime_error(path.string() + " is not a mapping");
@@ -148,7 +148,7 @@ Config load_config(const std::filesystem::path& path, const std::optional<std::f
     const auto secret_document = load_secrets(*secrets);
     if (secret_document.IsMap()) merge_into(config.document, secret_document);
   }
-  apply_overrides(config.document, flags);
+  apply_overrides(config.document, environment, flags);
 
   const auto& document = std::as_const(config.document);
   const auto service = document["manannan"];

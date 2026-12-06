@@ -392,7 +392,7 @@ SettingsSchema registry_schema(const std::string& kind) {
 // The kinds' configuration: config.yaml with secrets.yaml merged over it,
 // the environment's overrides applied, and the command line's for Manannan's
 // own scalar settings (Dannan's reader has refused any other flag).
-Config plugin_config(const dannan::config::Settings& settings) {
+Config plugin_config(const dannan::config::Settings& settings, const dannan::config::Environment& environment) {
   if (settings.path.empty()) throw std::runtime_error("no configuration file: name one with --config or MANANNAN_CONFIG");
   Flags flags;
   for (const char* key : {"manannan.cadence", "manannan.source"}) {
@@ -401,7 +401,7 @@ Config plugin_config(const dannan::config::Settings& settings) {
   }
   std::optional<std::filesystem::path> secrets;
   if (!settings.secrets_path.empty()) secrets = settings.secrets_path;
-  auto config = load_config(settings.path, secrets, flags);
+  auto config = load_config(settings.path, secrets, environment, flags);
   if (const auto registries = settings.list("manannan.registries"); !registries.empty()) config.registry_plugins = registries;
   return config;
 }
@@ -487,7 +487,7 @@ class Serving {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
       if (!_admin_settings.listen.empty()) log.warn("the admin API is not served: it needs the store");
     }
-    _config = plugin_config(_program.settings());
+    _config = plugin_config(_program.settings(), _environment);
     _logger = std::make_shared<loggers::LoggerDannan>(log);
     _source = make_source(_config.source_plugin, _config.document);
     // Followed before the first load, so no change between the two is missed.

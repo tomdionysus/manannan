@@ -31,14 +31,14 @@ using manannan::daemon::parse_log_level;
 using manannan::daemon::resolve_yaml_root;
 using manannan::loggers::LogFormat;
 using manannan::test::contains;
-using manannan::test::ScopedEnvironment;
+using manannan::test::FakeEnvironment;
 using manannan::test::work_directory;
 using manannan::test::write_file;
 
 const std::string header = "manannan:\n  cadence: 5m\n  source: test_source\n";
 const std::string valid = header + "  registries: [first, second]\n";
 
-// Every test starts from an environment without the log overrides.
+// Every test starts from an environment with no variables set.
 class Config : public ::testing::Test {
  protected:
   std::filesystem::path file(const std::string& name, const std::string& text) { return write_file(directory / name, text); }
@@ -47,9 +47,12 @@ class Config : public ::testing::Test {
     std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
     return path;
   }
+  manannan::daemon::Config load(const std::filesystem::path& path, const std::optional<std::filesystem::path>& secrets_path, const Flags& flags = {}) {
+    return load_config(path, secrets_path, environment, flags);
+  }
   std::string error_loading(const std::string& text, const Flags& flags = {}) {
     try {
-      (void)load_config(file("config.yaml", text), std::nullopt, flags);
+      (void)load(file("config.yaml", text), std::nullopt, flags);
     } catch (const std::exception& error) {
       return error.what();
     }
@@ -57,8 +60,7 @@ class Config : public ::testing::Test {
   }
 
   std::filesystem::path directory = work_directory("config");
-  ScopedEnvironment level{"MANANNAN_LOG_LEVEL", std::nullopt};
-  ScopedEnvironment format{"MANANNAN_LOG_FORMAT", std::nullopt};
+  FakeEnvironment environment;
 };
 
 TEST_F(Config, ParsesLogLevelsAndFormatsInAnyCase) {
@@ -74,7 +76,7 @@ TEST_F(Config, ParsesLogLevelsAndFormatsInAnyCase) {
 }
 
 TEST_F(Config, LoadsEverySetting) {
-  const auto config = load_config(file("config.yaml", valid + "log:\n  level: warn\n  format: json\n"), std::nullopt);
+  const auto config = load(file("config.yaml", valid + "log:\n  level: warn\n  format: json\n"), std::nullopt);
   EXPECT_EQ(config.cadence, std::chrono::minutes(5));
   EXPECT_EQ(config.log_level, manannan::loggers::WARN);
   EXPECT_EQ(config.log_format, LogFormat::json);
@@ -85,12 +87,12 @@ TEST_F(Config, LoadsEverySetting) {
 
 TEST_F(Config, StillLoadsTheOldPluginDirectories) {
   // Read before 0.6.0 built the kinds in: an older configuration still loads, the key unread.
-  const auto config = load_config(file("config.yaml", header + "  plugin_directories: [/a, /b]\n  registries: [first]\n"), std::nullopt);
+  const auto config = load(file("config.yaml", header + "  plugin_directories: [/a, /b]\n  registries: [first]\n"), std::nullopt);
   EXPECT_EQ(config.registry_plugins, (std::vector<std::string>{"first"}));
 }
 
 TEST_F(Config, LogsAtInfoAsTextByDefault) {
-  const auto config = load_config(file("config.yaml", valid), std::nullopt);
+  const auto config = load(file("config.yaml", valid), std::nullopt);
   EXPECT_EQ(config.log_level, manannan::loggers::INFO);
   EXPECT_EQ(config.log_format, LogFormat::text);
 }
@@ -112,14 +114,14 @@ TEST_F(Config, RefusesMissingOrMalformedSettings) {
 }
 
 TEST_F(Config, MergesTheSecretsOverTheConfiguration) {
-  const auto config = load_config(file("config.yaml", valid + "registry:\n  first:\n    ttl: 60\n    records: [a, b]\n"),
-                                  secrets("registry:\n  first:\n    credentials: {key: k}\n    records: [c]\n"));
+  const auto config = load(file("config.yaml", valid + "registry:\n  first:\n    ttl: 60\n    records: [a, b]\n"),
+                           secrets("registry:\n  first:\n    credentials: {key: k}\n    records: [c]\n"));
   const auto first = config.document["registry"]["first"];
   EXPECT_EQ(first["ttl"].as<int>(), 60);
   EXPECT_EQ(first["credentials"]["key"].as<std::string>(), "k");
   ASSERT_EQ(first["records"].size(), 1u);  // a list is replaced, not merged
   EXPECT_EQ(first["records"][0].as<std::string>(), "c");
-  EXPECT_EQ(load_config(file("config.yaml", valid), secrets("# nothing yet\n")).registry_plugins.size(), 2u);
+  EXPECT_EQ(load(file("config.yaml", valid), secrets("# nothing yet\n")).registry_plugins.size(), 2u);
 }
 
 TEST_F(Config, RefusesSecretsOthersCanReadOrThatAreMissingOrMalformed) {
@@ -127,13 +129,13 @@ TEST_F(Config, RefusesSecretsOthersCanReadOrThatAreMissingOrMalformed) {
   const auto readable = file("readable.yaml", "a: 1\n");
   std::filesystem::permissions(readable, std::filesystem::perms::owner_read | std::filesystem::perms::group_read, std::filesystem::perm_options::replace);
   try {
-    (void)load_config(config, readable);
+    (void)load(config, readable);
     FAIL();
   } catch (const std::runtime_error& error) {
     EXPECT_TRUE(contains(error.what(), "readable by its owner only")) << error.what();
   }
-  EXPECT_THROW((void)load_config(config, directory / "absent.yaml"), std::runtime_error);
-  EXPECT_THROW((void)load_config(config, secrets("- a\n")), std::runtime_error);
+  EXPECT_THROW((void)load(config, directory / "absent.yaml"), std::runtime_error);
+  EXPECT_THROW((void)load(config, secrets("- a\n")), std::runtime_error);
 }
 
 TEST_F(Config, NamesTheOverridesAfterTheSetting) {
@@ -144,28 +146,23 @@ TEST_F(Config, NamesTheOverridesAfterTheSetting) {
 
 TEST_F(Config, TheEnvironmentOverridesTheFilesAndFlagsOverrideTheEnvironment) {
   const auto path = file("config.yaml", valid + "log:\n  level: warn\nregistry:\n  first:\n    ttl: 60\n    region:\n");
-  {
-    ScopedEnvironment debug("MANANNAN_LOG_LEVEL", "debug");
-    ScopedEnvironment ttl("MANANNAN_REGISTRY_FIRST_TTL", "300");
-    ScopedEnvironment region("MANANNAN_REGISTRY_FIRST_REGION", "eu-west-1");
-    const auto config = load_config(path, std::nullopt);
-    EXPECT_EQ(config.log_level, manannan::loggers::DEBUG);
-    EXPECT_EQ(config.document["registry"]["first"]["ttl"].as<int>(), 300);
-    EXPECT_EQ(config.document["registry"]["first"]["region"].as<std::string>(), "eu-west-1");
-    const auto flagged = load_config(path, std::nullopt, {{"log-level", "error"}, {"registry-first-ttl", "30"}, {"manannan-cadence", "1s"}});
-    EXPECT_EQ(flagged.log_level, manannan::loggers::ERROR);
-    EXPECT_EQ(flagged.document["registry"]["first"]["ttl"].as<int>(), 30);
-    EXPECT_EQ(flagged.cadence, std::chrono::seconds(1));
-  }
-  {
-    ScopedEnvironment empty("MANANNAN_LOG_LEVEL", "");
-    EXPECT_EQ(load_config(path, std::nullopt).log_level, manannan::loggers::WARN);
-  }
+  environment.variables = {{"MANANNAN_LOG_LEVEL", "debug"}, {"MANANNAN_REGISTRY_FIRST_TTL", "300"}, {"MANANNAN_REGISTRY_FIRST_REGION", "eu-west-1"}};
+  const auto config = load(path, std::nullopt);
+  EXPECT_EQ(config.log_level, manannan::loggers::DEBUG);
+  EXPECT_EQ(config.document["registry"]["first"]["ttl"].as<int>(), 300);
+  EXPECT_EQ(config.document["registry"]["first"]["region"].as<std::string>(), "eu-west-1");
+  const auto flagged = load(path, std::nullopt, {{"log-level", "error"}, {"registry-first-ttl", "30"}, {"manannan-cadence", "1s"}});
+  EXPECT_EQ(flagged.log_level, manannan::loggers::ERROR);
+  EXPECT_EQ(flagged.document["registry"]["first"]["ttl"].as<int>(), 30);
+  EXPECT_EQ(flagged.cadence, std::chrono::seconds(1));
+  // An empty variable overrides nothing.
+  environment.variables = {{"MANANNAN_LOG_LEVEL", ""}};
+  EXPECT_EQ(load(path, std::nullopt).log_level, manannan::loggers::WARN);
   // log.level and log.format can be set when the files leave them out.
   const auto bare = file("bare.yaml", valid);
-  ScopedEnvironment json("MANANNAN_LOG_FORMAT", "json");
-  EXPECT_EQ(load_config(bare, std::nullopt).log_format, LogFormat::json);
-  EXPECT_EQ(load_config(bare, std::nullopt, {{"log-level", "all"}}).log_level, manannan::loggers::DEBUG);
+  environment.variables = {{"MANANNAN_LOG_FORMAT", "json"}};
+  EXPECT_EQ(load(bare, std::nullopt).log_format, LogFormat::json);
+  EXPECT_EQ(load(bare, std::nullopt, {{"log-level", "all"}}).log_level, manannan::loggers::DEBUG);
 }
 
 TEST_F(Config, RefusesUnknownFlagsAndClashingNames) {

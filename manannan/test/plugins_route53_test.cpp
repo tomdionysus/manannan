@@ -38,16 +38,7 @@ using manannan::test::respond;
 
 const std::string base_credentials = "    credentials: {access_key_id: AKIDBASE, secret_access_key: base}\n";
 
-// The variables a test sets, and no others.
-class FakeEnvironment final : public dannan::config::Environment {
- public:
-  std::optional<std::string> get(const std::string& name) const override {
-    const auto found = variables.find(name);
-    if (found == variables.end()) return std::nullopt;
-    return found->second;
-  }
-  std::map<std::string, std::string> variables;
-};
+using manannan::test::FakeEnvironment;
 
 // 2015-08-30T12:36:00Z, always.
 class FixedWall final : public dannan::contract::WallClock {
