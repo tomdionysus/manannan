@@ -106,17 +106,23 @@ void add_settings(dannan::config::Reader& reader) {
   // Each relaxation of external security for compatibility (Decision 39) can be refused.
   add(reader, "relaxations.dnssec.nsec3.refuse", Kind::toggle,
       "refuse NSEC3's SHA-1: sign zones with NSEC and accept only NSEC denials (default false; Decision 40)");
+  add(reader, "relaxations.dnssec.validate.refuse", Kind::toggle,
+      "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
 }
 
 // The relaxations of external security (Decision 39), each accepted unless
 // its refuse setting says otherwise.
 struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_nsec3;
+  dannan::crypto::Relaxation dnssec_validate;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
   return {{"dnssec.nsec3", "SHA-1, the only hash RFC 5155 defines; set relaxations.dnssec.nsec3.refuse to use NSEC alone",
-           settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)}};
+           settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)},
+          {"dnssec.validate",
+           "a classical DNSSEC signature (RSA, ECDSA or EdDSA: DNSSEC has no post-quantum algorithm); set relaxations.dnssec.validate.refuse to refuse them",
+           settings.toggle("relaxations.dnssec.validate.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -398,6 +404,7 @@ class Serving {
           RelaxationSettings relaxations)
       : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
+    _validate = std::move(relaxations.dnssec_validate);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -427,10 +434,14 @@ class Serving {
         });
       } else {
         // Full recursion from the roots, on four threads of its own, at most 256 waiting.
+        // Each signature verified is a use of the relaxation "dnssec.validate", WARN-logged (Decision 39).
+        const auto relaxed = [&](const dannan::crypto::Verifier& verifier) -> const dannan::crypto::Verifier& {
+          return *_relaxed_verifiers.emplace_back(std::make_unique<dannan::crypto::RelaxedVerifier>(verifier, _validate, log));
+        };
         _recursor = std::make_unique<dns::Recursor>(
             dns::Recursor::root_hints(), network_exchange(53, std::chrono::milliseconds(1500)),
-            dns::ValidatorPorts{_rsa_sha256, _rsa_sha512, _ecdsa_p256, _ecdsa_p384, _ed25519, _ed448, _sha256, _sha384, nsec3_sha1(),
-                                [this](const dns::Name& zone) { return admit_nsec3(zone.to_text(), "an NSEC3 denial"); }},
+            dns::ValidatorPorts{relaxed(_rsa_sha256), relaxed(_rsa_sha512), relaxed(_ecdsa_p256), relaxed(_ecdsa_p384), relaxed(_ed25519), relaxed(_ed448),
+                                _sha256, _sha384, nsec3_sha1(), [this](const dns::Name& zone) { return admit_nsec3(zone.to_text(), "an NSEC3 denial"); }},
             _entropy, _time, _wall, dns::RecursorLimits{.validate = _resolver_settings->validate});
         // A query here recurses from the real roots: never in a test (no network).
         // LCOV_EXCL_START
@@ -1141,6 +1152,10 @@ class Serving {
   dannan::crypto::openssl::EvpVerifier _ecdsa_p384{dannan::crypto::algorithm::es384};
   dannan::crypto::openssl::EvpVerifier _ed25519{dannan::crypto::algorithm::ed25519};
   dannan::crypto::openssl::EvpVerifier _ed448{dannan::crypto::algorithm::ed448};
+  // Every one of them is classical: the relaxation "dnssec.validate", each
+  // above under it, as the recursor holds them; they outlive it.
+  dannan::crypto::Relaxation _validate;
+  std::vector<std::unique_ptr<dannan::crypto::RelaxedVerifier>> _relaxed_verifiers;
   DnsServerSettings _dns_settings;
   std::optional<ResolverSettings> _resolver_settings;
   std::unique_ptr<DnsServer> _dns;

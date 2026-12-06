@@ -205,13 +205,21 @@ offers a setting to refuse it.
 | Setting | Default | |
 | --- | --- | --- |
 | `dnssec.nsec3.refuse` | false | Whether to refuse NSEC3, whose hash is SHA-1 (RFC 5155 defines no other) |
+| `dnssec.validate.refuse` | false | Whether the resolver refuses classical DNSSEC signatures (RSA, ECDSA, EdDSA), the only kind DNSSEC has |
 
 With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
 for each NSEC3 denial the resolver checks, as `relaxation dnssec.nsec3 used:
-accepted ...`; a denial whose warning cannot be written is not accepted. Refused, every signed zone is
-served with NSEC whatever its own setting asks, and the resolver accepts no
-NSEC3 proof: a denial from a zone that proves it only by NSEC3 is answered
-SERVFAIL, while NSEC proofs are checked as before.
+accepted ...`; a denial whose warning cannot be written is not accepted.
+Refused, every signed zone is served with NSEC whatever its own setting
+asks, and the resolver accepts no NSEC3 proof: a denial from a zone that
+proves it only by NSEC3 is answered SERVFAIL, while NSEC proofs are checked
+as before.
+
+When the resolver validates (`resolver.validate`), each signature it
+verifies is a use of `dnssec.validate` and logs one warning. Refused, no
+signature verifies, so every signed zone fails validation and is answered
+SERVFAIL; to resolve without validating, set `resolver.validate: false`
+instead.
 
 ### `source.cloudflare_trace`
 
