@@ -43,11 +43,14 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         sodium box behind it, the box as the relaxation "sealing.x25519";
         each node reseals its own held share, so no reshare). It needs
         Dannan's Relaxation, so it follows step 4's repin.
-     4. Repin to fa4c75f, where Dannan's crypto::Relaxation
-        (relaxation.h: admit(), RelaxedVerifier; fakes in
-        test/fixtures/crypto_fakes.h) has landed; dnssec.nsec3 onto it, and
-        the Decision 39 relaxations; FROST
-        behind Manannan's own port.
+     4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
+        crypto::Relaxation (5eaddeb: COMPLETED.md). Left: dnssec.validate
+        (the classical verifiers in RelaxedVerifier in the root),
+        dnssec.sign (Ed25519 signing's WARN and refuse), FROST behind
+        Manannan's own port. The TLS cases (aws.checkip, aws.route53,
+        cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
+        no relaxation at fa4c75f. build-2 and build-4 hold fa4c75f; build-3
+        and build-1 need the bundle.
      5. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
      6. The IoC check test, and the docs.
