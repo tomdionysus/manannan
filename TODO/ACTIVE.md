@@ -46,32 +46,13 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         MANANNAN_DAGDA_REPOSITORY pointing there).
      5. Waits on Dannan. admin_certificate, once Dannan's Certificates adapter lands (only
         the interface, dannan/crypto/certificates.h, is on the branch).
-     6. In progress. The IoC check test, after Lugh's
-        node_ioc_check_test.cpp (patterns with an example each, comments
-        stripped, an adapter list checked to exist), over manannan/,
-        plugins/ but not test/ or fuzz/; then the docs. Composition root:
-        daemon/node.cpp. Edited, not yet built or committed: config
-        reads MANANNAN_* through Dannan's config::Environment port (the
-        root passes process_environment(); tests a FakeEnvironment in
-        fixtures/support.h, shared with the Route 53 test); migrate()
-        returns the two files' text and the root's replace_file writes
-        them at 0644 and 0600 (modes and the refusal now checked in
-        daemon_node_test); network_exchange moved verbatim into its own
-        adapter file, daemon/forwarder_network.cpp; aws::Secret held in
-        Dannan's identity::Secret (no mmap or mlock left; locking now
-        best effort). loggers/util.cpp counts as the stdio sink's
-        adapter (get_zulu_time is its timestamp); admin_certificate.cpp
-        is listed until step 5; upstream.cpp's record keys now take the
-        SHA-256 Hash port (the root's EvpHash) instead of OpenSSL's
-        SHA256(). manannan/test/ioc_check_test.cpp is written (Lugh's
-        patterns less "unchecked lock", plus POSIX socket calls, crypto
-        library includes and Manannan's concrete adapters; at least 80
-        sources; MANANNAN_SOURCE_DIR in test/CMakeLists.txt). Adapters:
-        node.cpp, clock.*, forwarder_network.cpp, sealing.*, frost.cpp,
-        frost_ed25519.*, exchange.h, logger_dannan.h, logger_stdio.*,
-        util.cpp, admin_certificate.cpp. Next: clang-format, the release
-        suite on a claimed Pi, one commit per concern, then
-        docs/building.md and COMPLETED.md.
+     6. Done (81fa746 to 6e5f179, 374/374 on build-1):
+        - The IoC check is manannan/test/ioc_check_test.cpp, described in
+          docs/building.md.
+        - The steps that made it pass are in COMPLETED.md.
+        - admin_certificate.cpp stays on its adapter list until step 5.
+          Step 5 then drops it from the list and drops OpenSSL::Crypto
+          from manannan_core.
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
@@ -481,6 +462,18 @@ before 0.6.0 ships. Aonbharr has been told where each sits.
     with public_share; no reshare. A dealing that cannot seal to a member
     is not written. Reason: the design's choices, fixed where it left
     them open; post-quantum is never weakened for compatibility.
+45. 2026-12-06: the IoC check's boundaries (step C.6).
+    - The check covers manannan/ and plugins/, but not the tests or the
+      fuzz targets.
+    - loggers/util.cpp counts as the console sink's adapter, because its
+      timestamp is that sink's clock.
+    - Network code is split into its own adapter files, as
+      forwarder_network.cpp was. Asio is not forbidden.
+    - aws::Secret uses Dannan's identity::Secret, so locking its memory
+      is now best effort.
+    - Reason: each port stays with its one real adapter (no new
+      interfaces for the domain), and secrets are handled in one place,
+      Dannan's.
 
 ## Waiting on the owner
 
