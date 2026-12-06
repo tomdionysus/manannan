@@ -112,11 +112,12 @@ std::vector<Record> example_com() {
 const Catalog& catalog() {
   static const Catalog catalog = [] {
     Catalog built;
-    built.add(std::make_shared<const Zone>(dns_name("example.com"), example_com()));
+    built.add(std::make_shared<const Zone>(dns_name("example.com"), example_com(), nullptr));
     built.add(std::make_shared<const Zone>(
         dns_name("example.org"),
         std::vector<Record>{record("example.org", rr_type::soa, 600, soa_rdata("ns.example.org", "admin.example.org", 60)),
-                            record("example.org", rr_type::ns, 600, name_rdata("ns.example.org")), record("www.example.org", rr_type::a, 60, a_rdata(99))}));
+                            record("example.org", rr_type::ns, 600, name_rdata("ns.example.org")), record("www.example.org", rr_type::a, 60, a_rdata(99))},
+        nullptr));
     return built;
   }();
   return catalog;

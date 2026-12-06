@@ -65,7 +65,8 @@ std::shared_ptr<const Catalog> catalog_with(std::uint8_t address) {
                                                 record("example.com", rr_type::soa, 3600, soa_rdata("ns1.example.com", "admin.example.com", 300)),
                                                 record("example.com", rr_type::ns, 3600, name_rdata("ns1.example.com")),
                                                 record("www.example.com", rr_type::a, 60, a_rdata(address)),
-                                            }));
+                                            },
+                                            nullptr));
   return catalog;
 }
 

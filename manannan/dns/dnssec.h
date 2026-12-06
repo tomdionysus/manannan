@@ -11,8 +11,9 @@
 // Signing happens ahead of time, never on the query path.
 //
 // The cryptography is Dannan's ports, handed in by the root: an Ed25519
-// Signer and Verifier, and SHA-256 for DS digests. NSEC3's SHA-1 (RFC 5155
-// allows no other) is still OpenSSL's own until Dannan's Hash offers it.
+// Signer and Verifier, SHA-256 for DS digests, and SHA-1 for NSEC3 (RFC 5155
+// defines no other hash): Manannan's relaxation "dnssec.nsec3" (Decision
+// 40), which the root leaves out when it is refused.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -111,8 +112,8 @@ bool verify_rrsig(const RRset& rrset, std::span<const std::uint8_t> rrsig_rdata,
 // RFC 4034 4.1.2: the type bitmap for a set of types.
 std::vector<std::uint8_t> type_bitmap(std::vector<std::uint16_t> types);
 
-// RFC 5155 5: the SHA-1 hash of the lowered name, iterated.
-std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations);
+// RFC 5155 5: the SHA-1 hash of the lowered name, iterated, by `sha1`.
+std::array<std::uint8_t, 20> nsec3_hash(const Name& name, std::span<const std::uint8_t> salt, std::uint16_t iterations, const dannan::crypto::Hash& sha1);
 // RFC 4648 7, lowercase and unpadded, as NSEC3 owner labels are written.
 std::string base32hex(std::span<const std::uint8_t> data);
 
@@ -124,13 +125,16 @@ struct ZoneSigning {
   // Whether the key also signs the DNSKEY RRset. In a cluster the
   // key-signing key does that, and its RRSIG comes in with the records.
   bool sign_dnskey = false;
+  // SHA-1, for NSEC3 denial alone (Decision 40); sign_zone throws
+  // std::invalid_argument for NSEC3 without it.
+  const dannan::crypto::Hash* nsec3_sha1 = nullptr;
 };
 
 // The zone's records, signed: an RRSIG by `key` (tag `tag`) over every
 // authoritative RRset (RFC 4035 2.2: not the NS at a cut, nor glue), the
 // NSEC or NSEC3 chain (with NSEC3PARAM) and its RRSIGs. RRSIGs already in
 // `records` are kept and not re-signed. Throws std::invalid_argument if the
-// records do not hold the apex SOA.
+// records do not hold the apex SOA, or for NSEC3 without SHA-1.
 std::vector<Record> sign_zone(const Name& origin, const std::vector<Record>& records, const Ed25519Key& key, std::uint16_t tag, const ZoneSigning& signing);
 
 }  // namespace manannan::dns

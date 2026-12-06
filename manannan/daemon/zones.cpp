@@ -246,7 +246,7 @@ std::vector<dns::Record> sign_records(const dns::Name& origin, std::vector<dns::
   records.push_back(
       dns::Record{origin, dns::rr_type::rrsig, dns::rr_class::in, ttl, dns::sign_rrset(dnskeys, *keys.key_signing, dns::key_tag(ksk), origin, keys.window)});
   return dns::sign_zone(origin, records, *keys.zone_signing, dns::key_tag(zsk),
-                        dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
+                        dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1});
 }
 
 struct Candidate {
@@ -408,7 +408,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       if (!origin) throw std::invalid_argument("not a name");
       settings = decode_zone(parts.settings->value);
       apex = apex_records(*origin, settings, serial);
-      dns::Zone check(*origin, apex);
+      dns::Zone check(*origin, apex, nullptr);  // unsigned: no NSEC3 to hash
     } catch (const std::exception& error) {
       snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());
       continue;
@@ -437,7 +437,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           throw std::invalid_argument("the apex SOA and NS come from the zone's settings");
         std::vector<dns::Record> alone = apex;
         alone.insert(alone.end(), records.begin(), records.end());
-        dns::Zone check(*origin, alone);
+        dns::Zone check(*origin, alone, nullptr);
         kept.push_back(Candidate{stored, std::move(set), std::move(records)});
       } catch (const std::exception& error) {
         snapshot.repairs.push_back(label + " dropped: " + error.what());
@@ -498,6 +498,10 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         all.insert(all.end(), kept[i].records.begin(), kept[i].records.end());
         if (!kept[i].set.internal) public_records.insert(public_records.end(), kept[i].records.begin(), kept[i].records.end());
       }
+      // NSEC3 needs SHA-1; where the root refuses it, NSEC whatever the settings ask.
+      const bool nsec = settings.nsec || keys.nsec3_sha1 == nullptr;
+      const bool signs = threshold_signed || (settings.dnssec && keys.zone_signing && keys.key_signing);
+      if (signs && !nsec) snapshot.nsec3_zones.push_back(origin_key);
       if (threshold_signed) {
         const auto& [dnskeys, rrsig] = threshold_set->second;
         const auto add_set = [&](std::vector<dns::Record> records) {
@@ -506,17 +510,17 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
           const auto zsk = zone_signing_dnskey(*keys.zone_signing);
           return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
-                                dns::ZoneSigning{keys.window, settings.nsec ? dns::Denial::nsec : dns::Denial::nsec3, false});
+                                dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1});
         };
         all = add_set(std::move(all));
         public_records = add_set(std::move(public_records));
       } else if (settings.dnssec && keys.zone_signing && keys.key_signing) {
-        all = sign_records(*origin, std::move(all), published, keys, settings.nsec, settings.ttl);
-        public_records = sign_records(*origin, std::move(public_records), published, keys, settings.nsec, settings.ttl);
+        all = sign_records(*origin, std::move(all), published, keys, nsec, settings.ttl);
+        public_records = sign_records(*origin, std::move(public_records), published, keys, nsec, settings.ttl);
       }
       try {
-        auto internal_zone = std::make_shared<const dns::Zone>(*origin, all);
-        auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records);
+        auto internal_zone = std::make_shared<const dns::Zone>(*origin, all, keys.nsec3_sha1);
+        auto public_zone = std::make_shared<const dns::Zone>(*origin, public_records, keys.nsec3_sha1);
         catalogs.second->add(std::move(internal_zone));
         catalogs.first->add(std::move(public_zone));
       } catch (const std::exception& error) {                                               // LCOV_EXCL_LINE
@@ -531,6 +535,10 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   for (const auto& repair : snapshot.repairs)
     if (std::find(repairs.begin(), repairs.end(), repair) == repairs.end()) repairs.push_back(repair);
   snapshot.repairs = std::move(repairs);
+  std::vector<std::string> nsec3_zones;
+  for (const auto& zone : snapshot.nsec3_zones)
+    if (std::find(nsec3_zones.begin(), nsec3_zones.end(), zone) == nsec3_zones.end()) nsec3_zones.push_back(zone);
+  snapshot.nsec3_zones = std::move(nsec3_zones);
   snapshot.catalog = view_catalogs.at("").first;
   snapshot.internal = view_catalogs.at("").second;
   for (auto& [view, catalogs] : view_catalogs)
@@ -741,7 +749,7 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
 void Zones::put_zone(const std::string& origin, const ZoneSettings& zone) {
   const std::string key = key_name(origin);
   // Validation on write: the zone must hold with its apex alone.
-  dns::Zone check(*dns::Name::from_text(origin), apex_records(*dns::Name::from_text(origin), zone, 1));
+  dns::Zone check(*dns::Name::from_text(origin), apex_records(*dns::Name::from_text(origin), zone, 1), nullptr);
   const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(zone_prefix + key, bytes(encode_zone(zone)))}, _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + key + ": " + written.mutation.why);
 }

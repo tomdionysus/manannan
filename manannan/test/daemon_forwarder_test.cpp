@@ -50,7 +50,7 @@ std::shared_ptr<const dns::Catalog> zone(const std::string& origin, std::uint8_t
                                    record("www." + origin, dns::rr_type::a, 60, a_rdata(address))};
   for (int i = 0; i < many; ++i) records.push_back(record("big." + origin, dns::rr_type::a, 60, a_rdata(static_cast<std::uint8_t>(i))));
   auto catalog = std::make_shared<dns::Catalog>();
-  catalog->add(std::make_shared<const dns::Zone>(dns_name(origin), records));
+  catalog->add(std::make_shared<const dns::Zone>(dns_name(origin), records, nullptr));
   return catalog;
 }
 

@@ -21,6 +21,7 @@
 // reads. ECDSA signatures are raw r||s in both DNSSEC and the port.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -41,6 +42,13 @@ struct ValidatorPorts {
   const dannan::crypto::Verifier& ed448;       // 16
   const dannan::crypto::Hash& sha256;          // DS digest 2
   const dannan::crypto::Hash& sha384;          // DS digest 4
+  // NSEC3's SHA-1 (RFC 5155 defines no other hash): Manannan's relaxation
+  // "dnssec.nsec3" (Decision 40). nullptr when it is refused: NSEC alone is
+  // accepted, and an NSEC3 proof is bogus.
+  const dannan::crypto::Hash* nsec3_sha1;
+  // Called for each NSEC3 proof checked with it, naming the zone: the
+  // relaxation's WARN line. Empty: nothing is told.
+  std::function<void(const Name& zone)> nsec3_used{};
 };
 
 // The algorithms validated: RSA/SHA-256 (8), RSA/SHA-512 (10), ECDSA P-256

@@ -59,14 +59,16 @@ struct Signer {
   std::vector<std::uint8_t> dnskey() const { return dnskey_rdata(257, algorithm_ed25519, key.public_key()); }
 };
 
-std::shared_ptr<const Zone> zone(const std::string& origin, std::vector<Record> records, const Signer* signer, Denial denial) {
+std::shared_ptr<const Zone> zone(const std::string& origin, std::vector<Record> records, const Signer* signer, Denial denial,
+                                 const dannan::crypto::Hash& sha1) {
   const std::string under = origin == "." ? "root." : origin;
   records.push_back(record(origin, rr_type::soa, 3600, soa_rdata("ns." + under, "h." + under, 300)));
   if (signer) {
     records.push_back(record(origin, rr_type::dnskey, 3600, signer->dnskey()));
-    records = sign_zone(dns_name(origin), records, signer->key, key_tag(signer->dnskey()), ZoneSigning{{now() - 3600, now() + 30 * 86400}, denial, true});
+    records =
+        sign_zone(dns_name(origin), records, signer->key, key_tag(signer->dnskey()), ZoneSigning{{now() - 3600, now() + 30 * 86400}, denial, true, &sha1});
   }
-  return std::make_shared<const Zone>(dns_name(origin), records);
+  return std::make_shared<const Zone>(dns_name(origin), records, &sha1);
 }
 
 struct Signed {
@@ -85,7 +87,7 @@ struct Signed {
                 {record(".", rr_type::ns, 3600, name_rdata("a.root.")), record("a.root.", rr_type::a, 3600, v4(root_server)),
                  record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
                  record("test.", rr_type::ds, 3600, ds_rdata(dns_name("test."), tld.dnskey(), dnssec.sha256))},
-                &root, Denial::nsec));
+                &root, Denial::nsec, dnssec.sha1));
     auto t = std::make_shared<Catalog>();
     t->add(zone("test.",
                 {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
@@ -96,18 +98,18 @@ struct Signed {
                  record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
                  record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey(), dnssec.sha256)),
                  record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
-                &tld, Denial::nsec));
+                &tld, Denial::nsec, dnssec.sha1));
     auto l = std::make_shared<Catalog>();
     l->add(zone("example.test.",
                 {record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
                  record("www.example.test.", rr_type::a, 60, a_rdata(80)), record("alias.example.test.", rr_type::cname, 60, name_rdata("www.example.test.")),
                  record("*.wild.example.test.", rr_type::a, 60, a_rdata(91))},
-                &leaf, Denial::nsec3));
+                &leaf, Denial::nsec3, dnssec.sha1));
     l->add(zone("insecure.test.",
                 {record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("www.insecure.test.", rr_type::a, 60, a_rdata(81))},
-                nullptr, Denial::nsec));
+                nullptr, Denial::nsec, dnssec.sha1));
     l->add(zone("bogus.test.", {record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("www.bogus.test.", rr_type::a, 60, a_rdata(82))},
-                &other, Denial::nsec3));
+                &other, Denial::nsec3, dnssec.sha1));
     servers = {{key(root_server), r}, {key(tld_server), t}, {key(leaf_server), l}};
   }
 
@@ -200,7 +202,7 @@ std::vector<std::uint8_t> referral(const Message& asked, const std::string& chil
 void serve_child(Signed& s, const std::string& origin) {
   auto c = std::make_shared<Catalog>();
   c->add(zone(origin, {record(origin, rr_type::ns, 3600, name_rdata("ns." + origin)), record("www." + origin, rr_type::a, 60, a_rdata(84))}, nullptr,
-              Denial::nsec));
+              Denial::nsec, s.dnssec.sha1));
   s.servers[key(child_server)] = c;
 }
 
@@ -236,6 +238,30 @@ TEST(DnsValidation, ProvesDenialsByNsec3Rfc5155Section8) {
   EXPECT_EQ(m.header.rcode, rcode::noerror);
   EXPECT_TRUE(m.answers.empty());
   EXPECT_TRUE(m.header.ad);
+}
+
+// Decision 40: each NSEC3 proof checked is told to the root, which logs it;
+// with SHA-1 refused, an NSEC3 proof proves nothing and NSEC's still do.
+TEST(DnsValidation, TellsEachNsec3ProofAndTakesNoneWithSha1Refused) {
+  Signed s;
+  std::vector<std::string> told;
+  Recursor telling({root_server}, s.exchange(), s.adapters.ports([&](const Name& zone) { told.push_back(zone.to_text()); }), RecursorLimits{.validate = true});
+  telling.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
+  const Message m = ask(telling, "nothing.example.test");
+  EXPECT_EQ(m.header.rcode, rcode::nxdomain);
+  EXPECT_TRUE(m.header.ad);
+  ASSERT_FALSE(told.empty());
+  EXPECT_EQ(told.front(), "example.test.");
+  told.clear();
+  EXPECT_TRUE(ask(telling, "nothing.test").header.ad);  // NSEC: nothing told
+  EXPECT_TRUE(told.empty());
+
+  Recursor refusing({root_server}, s.exchange(), s.adapters.ports_without_nsec3(), RecursorLimits{.validate = true});
+  refusing.trust({ds_rdata(Name(), s.root.dnskey(), s.dnssec.sha256)});
+  EXPECT_EQ(ask(refusing, "nothing.example.test").header.rcode, rcode::servfail);
+  const Message nsec = ask(refusing, "nothing.test");
+  EXPECT_EQ(nsec.header.rcode, rcode::nxdomain);
+  EXPECT_TRUE(nsec.header.ad);
 }
 
 TEST(DnsValidation, ProvesWildcardExpansionsRfc4035Section5_3_4) {
@@ -348,8 +374,9 @@ TEST(DnsValidation, AnswersAZoneWhoseDsNamesNoAlgorithmItSpeaksPlainlyRfc4035Sec
 }
 
 TEST(DnsValidation, ProvesNoDsByNsec3OptOutRfc5155Section8_6) {
-  const std::array<std::uint8_t, 20> apex = nsec3_hash(dns_name("example.test."), {}, 0);
-  const std::array<std::uint8_t, 20> child = nsec3_hash(dns_name("child.example.test."), {}, 0);
+  const manannan::test::DnssecAdapters dnssec;
+  const std::array<std::uint8_t, 20> apex = nsec3_hash(dns_name("example.test."), {}, 0, dnssec.sha1);
+  const std::array<std::uint8_t, 20> child = nsec3_hash(dns_name("child.example.test."), {}, 0, dnssec.sha1);
   std::array<std::uint8_t, 20> lowest{};
   std::array<std::uint8_t, 20> highest{};
   highest.fill(0xff);

@@ -196,6 +196,22 @@ made again within thirty days of its end. Its SHA-256 fingerprint is logged
 at each start, so a browser's warning can be checked against it. An RSA
 certificate is refused.
 
+### `relaxations`
+
+Where a standard leaves no post-quantum or modern choice, Manannan relaxes
+its security for that use alone, logs a warning each time it does, and
+offers a setting to refuse it.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `dnssec.nsec3.refuse` | false | Whether to refuse NSEC3, whose hash is SHA-1 (RFC 5155 defines no other) |
+
+With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
+for each NSEC3 denial the resolver checks. Refused, every signed zone is
+served with NSEC whatever its own setting asks, and the resolver accepts no
+NSEC3 proof: a denial from a zone that proves it only by NSEC3 is answered
+SERVFAIL, while NSEC proofs are checked as before.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

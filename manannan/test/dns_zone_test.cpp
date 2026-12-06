@@ -50,7 +50,7 @@ std::vector<Record> with(std::vector<Record> records, std::vector<Record> more) 
 
 void expect_refused(const std::vector<Record>& records, const std::string& fragment) {
   try {
-    Zone zone(dns_name("example.com"), records);
+    Zone zone(dns_name("example.com"), records, nullptr);
     ADD_FAILURE() << "built a zone that should be refused: " << fragment;
   } catch (const std::invalid_argument& e) {
     EXPECT_NE(std::string(e.what()).find(fragment), std::string::npos) << e.what();
@@ -58,7 +58,7 @@ void expect_refused(const std::vector<Record>& records, const std::string& fragm
 }
 
 TEST(DnsZone, FindsNamesIgnoringCase) {
-  const Zone zone(dns_name("example.com"), with(apex(), {record("www.example.com", rr_type::a, 60, a_rdata(1))}));
+  const Zone zone(dns_name("example.com"), with(apex(), {record("www.example.com", rr_type::a, 60, a_rdata(1))}), nullptr);
   EXPECT_EQ(zone.origin(), dns_name("example.com"));
   ASSERT_NE(zone.find(dns_name("WWW.Example.COM")), nullptr);
   EXPECT_NE(zone.find(dns_name("WWW.Example.COM"))->get(rr_type::a), nullptr);
@@ -68,7 +68,7 @@ TEST(DnsZone, FindsNamesIgnoringCase) {
 }
 
 TEST(DnsZone, EmptyNonTerminalsExistRfc8020) {
-  const Zone zone(dns_name("example.com"), with(apex(), {record("a.b.c.example.com", rr_type::a, 60, a_rdata(1))}));
+  const Zone zone(dns_name("example.com"), with(apex(), {record("a.b.c.example.com", rr_type::a, 60, a_rdata(1))}), nullptr);
   for (const char* name : {"b.c.example.com", "c.example.com"}) {
     ASSERT_NE(zone.find(dns_name(name)), nullptr) << name;
     EXPECT_TRUE(zone.find(dns_name(name))->rrsets.empty()) << name;
@@ -80,7 +80,8 @@ TEST(DnsZone, RRsetsRfc2181Section5) {
   const Zone zone(
       dns_name("example.com"),
       with(apex(), {record("www.example.com", rr_type::aaaa, 60, manannan::test::aaaa_rdata(1)), record("www.example.com", rr_type::a, 300, a_rdata(1)),
-                    record("www.example.com", rr_type::a, 60, a_rdata(2)), record("WWW.example.com", rr_type::a, 120, a_rdata(1))}));
+                    record("www.example.com", rr_type::a, 60, a_rdata(2)), record("WWW.example.com", rr_type::a, 120, a_rdata(1))}),
+      nullptr);
   const Zone::Node* node = zone.find(dns_name("www.example.com"));
   ASSERT_EQ(node->rrsets.size(), 2u);
   EXPECT_EQ(node->rrsets[0].type, rr_type::a);  // ordered by type
@@ -90,8 +91,8 @@ TEST(DnsZone, RRsetsRfc2181Section5) {
 }
 
 TEST(DnsZone, NegativeTtlRfc2308Section3) {
-  EXPECT_EQ(Zone(dns_name("example.com"), apex("example.com", 3600, 300)).negative_ttl(), 300u);
-  EXPECT_EQ(Zone(dns_name("example.com"), apex("example.com", 60, 300)).negative_ttl(), 60u);
+  EXPECT_EQ(Zone(dns_name("example.com"), apex("example.com", 3600, 300), nullptr).negative_ttl(), 300u);
+  EXPECT_EQ(Zone(dns_name("example.com"), apex("example.com", 60, 300), nullptr).negative_ttl(), 60u);
 }
 
 TEST(DnsZone, RefusesWhatCannotBeServed) {
@@ -100,6 +101,8 @@ TEST(DnsZone, RefusesWhatCannotBeServed) {
   expect_refused(with(apex(), {chaos}), "class is not IN");
   expect_refused(with(apex(), {record("www.example.net", rr_type::a, 60, a_rdata(1))}), "outside the zone example.com.");
   expect_refused(with(apex(), {record("www.example.com", rr_type::opt, 60, {})}), "type 41");
+  // NSEC3 with its SHA-1 refused (Decision 40).
+  expect_refused(with(apex(), {record("example.com", rr_type::nsec3param, 0, {1, 0, 0, 0, 0})}), "NSEC3 needs SHA-1, which is refused here (dnssec.nsec3)");
   expect_refused(with(apex(), {record("www.example.com", rr_type::any, 60, {})}), "type 255");
   expect_refused(with(apex(), {record("www.example.com", 128, 60, {})}), "type 128");
   expect_refused(with(apex(), {record("www.example.com", rr_type::a, 60, {1, 2, 3})}), "malformed RDATA");
@@ -124,8 +127,10 @@ TEST(DnsZone, RefusesRsa) {
   // Ed25519 is served; RDATA too short to name an algorithm is not judged here.
   std::vector<std::uint8_t> ed25519{1, 1, 3, 15};
   ed25519.resize(36, 1);
-  const Zone zone(dns_name("example.com"), with(apex(), {record("example.com", rr_type::dnskey, 60, ed25519), record("example.com", rr_type::ds, 60, {0, 1}),
-                                                         record("example.com", rr_type::cdnskey, 60, {0, 1, 3})}));
+  const Zone zone(dns_name("example.com"),
+                  with(apex(), {record("example.com", rr_type::dnskey, 60, ed25519), record("example.com", rr_type::ds, 60, {0, 1}),
+                                record("example.com", rr_type::cdnskey, 60, {0, 1, 3})}),
+                  nullptr);
   EXPECT_NE(zone.find(dns_name("example.com"))->get(rr_type::dnskey), nullptr);
 }
 
@@ -148,15 +153,15 @@ TEST(DnsZone, RefusesCnameBesideOtherDataRfc2181Section10_1) {
 TEST(DnsCatalog, NearestEnclosingZoneRfc1034Section4_3_2) {
   Catalog catalog;
   EXPECT_EQ(catalog.find(dns_name("www.example.com")), nullptr);
-  catalog.add(std::make_shared<const Zone>(dns_name("example.com"), apex("example.com")));
-  catalog.add(std::make_shared<const Zone>(dns_name("sub.example.com"), apex("sub.example.com")));
-  catalog.add(std::make_shared<const Zone>(dns_name("example.org"), apex("example.org")));
+  catalog.add(std::make_shared<const Zone>(dns_name("example.com"), apex("example.com"), nullptr));
+  catalog.add(std::make_shared<const Zone>(dns_name("sub.example.com"), apex("sub.example.com"), nullptr));
+  catalog.add(std::make_shared<const Zone>(dns_name("example.org"), apex("example.org"), nullptr));
   EXPECT_EQ(catalog.find(dns_name("www.example.com"))->origin(), dns_name("example.com"));
   EXPECT_EQ(catalog.find(dns_name("www.SUB.example.com"))->origin(), dns_name("sub.example.com"));
   EXPECT_EQ(catalog.find(dns_name("sub.example.com"))->origin(), dns_name("sub.example.com"));
   EXPECT_EQ(catalog.find(dns_name("example.org"))->origin(), dns_name("example.org"));
   EXPECT_EQ(catalog.find(dns_name("example.net")), nullptr);
   EXPECT_EQ(catalog.find(dns_name("com")), nullptr);
-  EXPECT_THROW(catalog.add(std::make_shared<const Zone>(dns_name("EXAMPLE.com"), apex("example.com"))), std::invalid_argument);
+  EXPECT_THROW(catalog.add(std::make_shared<const Zone>(dns_name("EXAMPLE.com"), apex("example.com"), nullptr)), std::invalid_argument);
 }
 }  // namespace
