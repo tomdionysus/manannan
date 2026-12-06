@@ -85,6 +85,16 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   sodium_init is no longer cached in a function-local static. Release
   build and suite 363/363 on build-3, which now holds Dannan
   fa4c75f and Dagda 0.7.0 (bundled from here).
+- b93e3da, FROST behind Manannan's own ThresholdScheme port (Decision
+  37; TODO/2026-12-06-threshold-port.md steps 2 and 3): threshold.cpp
+  holds the scheme's values as octets and Secrets, the DNSKEY algorithm
+  from the scheme; FrostEd25519 (frost/frost_ed25519.h) is the adapter,
+  built in node.cpp's root on SystemEntropy; the registers dkg/, commit/
+  and part/ are now deal/, round1/ and round2/ (ksk and held/ unchanged,
+  so the key carries over; docs/running.md says to upgrade every node
+  together). frost_ed25519_test: a key made, signed with two of three,
+  re-shared to four with the group key kept, and every malformed input
+  refused. Release build and suite 365/365 on build-3.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 

@@ -42,18 +42,9 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         Dannan's Relaxation, so it follows step 4's repin.
      4. Repinned to fa4c75f with dnssec.nsec3 on Dannan's
         crypto::Relaxation (5eaddeb), dnssec.validate (50758f2) and
-        dnssec.sign (65a8884): see COMPLETED.md. Left: FROST behind
-        Manannan's own port. Its randomness is on the Entropy port
-        (31c81e9, COMPLETED.md). In progress, per
-        TODO/2026-12-06-threshold-port.md step 2: written, not yet
-        committed or built, manannan/daemon/threshold_scheme.h (the port)
-        and manannan/frost/frost_ed25519.h (the adapter's header). Next,
-        in order: frost_ed25519.cpp on the frost:: functions; ThresholdKey
-        to octets and Threshold taking ThresholdScheme& (node.cpp's root
-        builds FrostEd25519 on its Entropy); the registers commit/, part/
-        and dkg/ renamed round1/, round2/ and deal/ (threshold.h's comment,
-        daemon_threshold_test); clang-format, build and suite on a claimed
-        Pi, commit, record; then step 3, docs/running.md. The TLS cases (aws.checkip, aws.route53,
+        dnssec.sign (65a8884), FROST's randomness on Entropy (31c81e9)
+        and FROST behind Manannan's own ThresholdScheme port (b93e3da,
+        365/365): see COMPLETED.md. The TLS cases (aws.checkip, aws.route53,
         cloudflare.trace, admin.browser) wait on Dannan's TLS, which has
         no relaxation at fa4c75f. build-2, build-4 and build-3 hold fa4c75f;
         build-1 needs the bundle.
@@ -63,7 +54,10 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
      the same library code, has them), so the pin moves to 0.7.1
      (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)), with a
-     bundle carrying the tag on the Pis.
+     bundle carrying the tag on the Pis. Dannan 0.14.1 is tagged (a
+     patch, ABI kept: an exchange released after its answer no longer
+     touches the next request); develop and 0.5.x pin 0.14.0, this
+     branch fa4c75f: weigh the repin then.
   D. Dagda's storage layout v20 (dagda TODO/2026-12-06-layout-v20.md,
      f4d7b31): migrated in place (the owner's ruling), cut at Dannan
      0.15.0's restart-together. Manannan keeps no Dagda id in its data
