@@ -84,6 +84,12 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   future IdP JWT verification (verify-only).
 - Waits on the owner: the pushes of develop, main and the 0.5.0 tag, and
   the upload; later, site A's manannan-dev.service to the package.
+- Site B as the second name server (agreed with Lir, 2026-12-06), in
+  order, nothing on the node before the owner's go: 0.5.0 published; his
+  go to upgrade; dns.listen <site B's LAN address>:53 (Ilmarinen's figure, confirmed
+  on the node at that go; one address, not 0.0.0.0); its firewall for UDP
+  and TCP 53; the apex NS naming dns2; only then the router's forward.
+  Site A stays as it is (forward to <a private address>).
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
   bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
   steps in order (nice 19, CI_JOBS=4) into gate-<step>.log and
