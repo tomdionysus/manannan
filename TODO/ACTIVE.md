@@ -28,12 +28,14 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
         (SystemClock, network_exchange's poll deadlines, the loggers'
         timestamps), for step 6's IoC check to allow. The fuzz target's
         change builds only at the 0.6.0 matrix.
-     3b. Sealing to peers (Decision 37's first item): updates.cpp's
+     3b. In progress. Sealing to peers (Decision 37's first item): updates.cpp's
         seal_secret and open_secret (TSIG secrets) and threshold.cpp's
         seal, unseal and BoxKeys::from_seed (FROST shares) are libsodium
         X25519 sealed boxes. They move to EvpKem(x25519_ml_kem_768) with
-        Kem::derive from the custody seed ("manannan/sealing/0") and an
-        AEAD (EvpAead) keyed by HKDF of the shared secret. The stored
+        Kem::derive from the custody seed ("manannan/sealing/1"; the kept
+        box stays on "/0") and an AEAD (EvpAead) keyed by HKDF of the
+        shared secret, the context ("update-key/<name>/<node>",
+        "held/<node>", "deal/<id>/<member>") in the AAD. The stored
         format changes: sealed values carry a version, and the old ones
         are resealed at upgrade. Design: TODO/2026-12-06-sealing.md
         (a Sealer of Manannan's own, the hybrid adapter and the kept
