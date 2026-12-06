@@ -6,7 +6,6 @@
 //
 #include "manannan/daemon/threshold.h"
 
-#include <sodium.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
@@ -58,19 +57,9 @@ YAML::Node load(const std::string& value) {
 using Secret = ThresholdScheme::Secret;
 using Octets = ThresholdScheme::Octets;
 
-// A secret sealed to a node's box key, and opened.
-std::vector<std::uint8_t> seal(std::span<const std::uint8_t> message, const std::array<std::uint8_t, 32>& to) {
-  std::vector<std::uint8_t> out(message.size() + crypto_box_SEALBYTES);
-  if (crypto_box_seal(out.data(), message.data(), message.size(), to.data()) != 0) throw std::runtime_error("cannot seal");  // LCOV_EXCL_LINE
-  return out;
-}  // LCOV_EXCL_LINE: unwound only when sealing fails, which it cannot
-
-std::optional<Secret> unseal(std::span<const std::uint8_t> sealed, const BoxKeys& keys) {
-  if (sealed.size() <= crypto_box_SEALBYTES) return std::nullopt;
-  dannan::identity::SecureBytes plain(sealed.size() - crypto_box_SEALBYTES);
-  if (crypto_box_seal_open(plain.data(), sealed.data(), sealed.size(), keys.public_key.data(), keys.secret_key.data()) != 0) return std::nullopt;
-  return Secret(std::move(plain));
-}
+// The contexts sealings are bound to: where each is kept.
+std::string deal_context(const std::string& ceremony, const std::string& member) { return "deal/" + ceremony + "/" + member; }
+std::string held_context(const std::string& node) { return "held/" + node; }
 
 struct Ceremony {
   std::uint64_t id = 0;
@@ -207,21 +196,13 @@ std::string random_id(dannan::crypto::Entropy& entropy) {
 
 }  // namespace
 
-BoxKeys BoxKeys::from_seed(std::span<const std::uint8_t> seed) {
-  if (sodium_init() < 0) throw std::runtime_error("libsodium could not start");  // LCOV_EXCL_LINE
-  if (seed.size() != crypto_box_SEEDBYTES) throw std::invalid_argument("a box seed is 32 octets");
-  BoxKeys keys;
-  crypto_box_seed_keypair(keys.public_key.data(), keys.secret_key.data(), seed.data());
-  return keys;
-}
-
 std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, algorithm, group_key); }
 
 std::uint32_t threshold_for(std::size_t nodes) { return nodes < 3 ? static_cast<std::uint32_t>(nodes) : 3; }
 
-Threshold::Threshold(dagda::Context& store, std::string node, BoxKeys box, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
+Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
                      std::chrono::milliseconds deadline)
-    : _store(store), _node(std::move(node)), _box(box), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
+    : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
 
 ThresholdKey Threshold::decode_key(const std::string& value) const {
   const YAML::Node n = load(value);
@@ -241,9 +222,9 @@ void Threshold::open() {
   _space = opened.space;
   (void)_store.heads().read(_space, dagda::HeadRead::local, _deadline);
   const auto all = read_all();
-  const std::string mine = to_hex(_box.public_key);
-  const auto held = all.find("box/" + _node);
-  if (held == all.end() || held->second.value != mine) write({dagda::heads::RegisterOp::put("box/" + _node, bytes(mine))}, "this node's sealing key");
+  const std::string mine = to_hex(_sealer.public_key());
+  const auto held = all.find("kem/" + _node);
+  if (held == all.end() || held->second.value != mine) write({dagda::heads::RegisterOp::put("kem/" + _node, bytes(mine))}, "this node's sealing key");
 }
 
 std::map<std::string, Threshold::Stored> Threshold::read_all() {
@@ -270,12 +251,33 @@ std::optional<Secret> Threshold::my_share(const std::map<std::string, Stored>& a
   try {
     const YAML::Node n = load(held->second.value);
     if (n["generation"].as<std::uint64_t>() != generation) return std::nullopt;
-    auto share = unseal(from_hex(n["sealed"].as<std::string>()), _box);
+    auto share = _sealer.open(from_hex(n["sealed"].as<std::string>()), held_context(_node));
     // Opened, but to something that is not a share: none.
     if (!share || !_scheme.public_share(*share)) return std::nullopt;
     return share;
   } catch (const std::exception&) {
     return std::nullopt;
+  }
+}
+
+bool Threshold::reseal_held(const std::map<std::string, Stored>& all) {
+  const auto held = all.find("held/" + _node);
+  if (held == all.end()) return false;
+  try {
+    YAML::Node n = load(held->second.value);
+    const auto sealed = from_hex(n["sealed"].as<std::string>());
+    if (_sealer.current(sealed)) return false;
+    const auto share = _sealer.open(sealed, held_context(_node));
+    if (!share || !_scheme.public_share(*share)) return false;
+    const auto again = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));
+    if (!again) return false;  // LCOV_EXCL_LINE: this node's own key is one
+    n["sealed"] = to_hex(*again);
+    write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
+    return true;
+  } catch (const YAML::Exception&) {
+    return false;
+  } catch (const std::invalid_argument&) {
+    return false;
   }
 }
 
@@ -310,19 +312,17 @@ void Threshold::unwatch() {
 std::vector<std::string> Threshold::sealers() {
   std::vector<std::string> nodes;
   for (const auto& [key, stored] : read_all())
-    if (key.starts_with("box/")) nodes.push_back(key.substr(4));
+    if (key.starts_with("kem/")) nodes.push_back(key.substr(4));
   return nodes;
 }
 
-std::map<std::string, std::array<std::uint8_t, 32>> Threshold::sealing_keys() {
-  std::map<std::string, std::array<std::uint8_t, 32>> keys;
+std::map<std::string, Sealer::Octets> Threshold::sealing_keys() {
+  std::map<std::string, Sealer::Octets> keys;
   for (const auto& [key, stored] : read_all()) {
-    if (!key.starts_with("box/")) continue;
-    // Each node writes its own as open() does: 64 hex digits.
-    const auto octets = stored.value.size() == 64 && stored.value.find_first_not_of("0123456789abcdef") == std::string::npos ? from_hex(stored.value)
-                                                                                                                             : std::vector<std::uint8_t>{};
-    if (octets.size() != 32) continue;
-    std::copy(octets.begin(), octets.end(), keys[key.substr(4)].begin());
+    if (!key.starts_with("kem/")) continue;
+    // Each node writes its own as open() does, in hex; whether it is a key is the sealer's to say.
+    if (stored.value.empty() || stored.value.find_first_not_of("0123456789abcdef") != std::string::npos || stored.value.size() % 2 != 0) continue;
+    keys[key.substr(4)] = from_hex(stored.value);
   }
   return keys;
 }
@@ -349,6 +349,10 @@ bool Threshold::holds_share() {
 std::vector<std::string> Threshold::step(const Wanted& wanted) {
   std::vector<std::string> lines;
   auto all = read_all();
+  if (reseal_held(all)) {
+    lines.push_back("this node's share, sealed in an older form, is sealed again in the current one");
+    all = read_all();
+  }
   // Nothing is acted on under an epoch lower than the coordinator lease's.
   const auto lease = _store.leases().read(lease_scope, lease_name);
   const std::uint64_t floor = lease ? lease->epoch : 0;
@@ -363,14 +367,15 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   std::vector<std::string> holders = wanted.holders;
   std::sort(holders.begin(), holders.end());
   holders.erase(std::unique(holders.begin(), holders.end()), holders.end());
-  const auto box_of = [&](const std::string& node) -> std::optional<std::array<std::uint8_t, 32>> {
-    const auto* b = value("box/" + node);
-    if (b == nullptr) return std::nullopt;
-    const auto octets = from_hex(*b);
-    if (octets.size() != 32) return std::nullopt;
-    std::array<std::uint8_t, 32> out{};
-    std::copy(octets.begin(), octets.end(), out.begin());
-    return out;
+  // A node's published sealing key; whether the sealer takes it is the sealer's to say.
+  const auto kem_of = [&](const std::string& node) -> std::optional<Sealer::Octets> {
+    const auto* k = value("kem/" + node);
+    if (k == nullptr) return std::nullopt;
+    try {
+      return from_hex(*k);
+    } catch (const std::invalid_argument&) {
+      return std::nullopt;
+    }
   };
 
   // The coordinator: opens and closes ceremonies, and asks for signatures.
@@ -569,20 +574,30 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       std::vector<std::uint32_t> recipients;
       for (std::size_t i = 0; i < ceremony->members.size(); ++i) recipients.push_back(static_cast<std::uint32_t>(i + 1));
       for (const auto& member : ceremony->members)
-        if (!box_of(member)) can_deal = false;
+        if (!kem_of(member)) can_deal = false;
       if (can_deal) {
         const auto context = ceremony_context(ceremony->id);
         const auto dealing =
             old ? _scheme.reshare(dealer_id, old_ids, *old, ceremony->t, recipients, context) : _scheme.deal(dealer_id, ceremony->t, recipients, context);
         YAML::Node n;
         n["published"] = to_hex(dealing.published);
+        std::optional<std::string> unsealable;
         for (const auto& [recipient, secret] : dealing.secrets) {
           const auto& member = ceremony->members[recipient - 1];
-          n["shares"][member] = to_hex(seal(secret.reveal(), *box_of(member)));
+          const auto sealed = _sealer.seal(*kem_of(member), secret.reveal(), deal_context(id, member));
+          if (!sealed) {
+            unsealable = member;
+            break;
+          }
+          n["shares"][member] = to_hex(*sealed);
         }
-        write({dagda::heads::RegisterOp::put("deal/" + id + "/" + _node, bytes(emit(n)))}, "this node's dealing");
-        lines.push_back("ceremony " + id + ": this node dealt");
-        all = read_all();
+        if (unsealable) {
+          lines.push_back("ceremony " + id + ": this node cannot seal to the key " + *unsealable + " published, and dealt nothing");
+        } else {
+          write({dagda::heads::RegisterOp::put("deal/" + id + "/" + _node, bytes(emit(n)))}, "this node's dealing");
+          lines.push_back("ceremony " + id + ": this node dealt");
+          all = read_all();
+        }
       }
     }
     const auto my_id = member_id(ceremony->members, _node);
@@ -599,7 +614,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           break;
         }
         const YAML::Node n = load(*d);
-        auto secret = n["shares"][_node] ? unseal(from_hex(n["shares"][_node].as<std::string>()), _box) : std::nullopt;
+        auto secret = n["shares"][_node] ? _sealer.open(from_hex(n["shares"][_node].as<std::string>()), deal_context(id, _node)) : std::nullopt;
         if (!secret || !_scheme.check_dealing(*my_id, *secret, from_hex(n["published"].as<std::string>()), ceremony_context(ceremony->id))) {
           sound = false;
           lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold");
@@ -613,7 +628,9 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         YAML::Node n;
         n["generation"] = ceremony->id;
         n["public"] = to_hex(*public_share);
-        n["sealed"] = to_hex(seal(share->reveal(), _box.public_key));
+        const auto sealed = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));
+        if (!sealed) throw std::logic_error("this node cannot seal to its own key");  // LCOV_EXCL_LINE
+        n["sealed"] = to_hex(*sealed);
         write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
         lines.push_back("ceremony " + id + ": this node holds its share");
       }

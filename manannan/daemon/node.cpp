@@ -111,6 +111,8 @@ void add_settings(dannan::config::Reader& reader) {
       "refuse classical DNSSEC signing: this node signs nothing and serves its zones unsigned (default false; Decision 39)");
   add(reader, "relaxations.dnssec.validate.refuse", Kind::toggle,
       "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
+  add(reader, "relaxations.sealing.x25519.refuse", Kind::toggle,
+      "refuse opening what 0.5 sealed with X25519 alone: those update keys and shares are not read (default false; Decision 44)");
 }
 
 // The relaxations of external security (Decision 39), each accepted unless
@@ -119,6 +121,7 @@ struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_nsec3;
   dannan::crypto::Relaxation dnssec_validate;
   dannan::crypto::Relaxation dnssec_sign;
+  dannan::crypto::Relaxation sealing_x25519;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
@@ -129,7 +132,10 @@ RelaxationSettings relaxation_settings(const dannan::config::Settings& settings)
            settings.toggle("relaxations.dnssec.validate.refuse").value_or(false)},
           {"dnssec.sign",
            "Ed25519 (algorithm 15), a classical signature: DNSSEC has no post-quantum algorithm; set relaxations.dnssec.sign.refuse to serve zones unsigned",
-           settings.toggle("relaxations.dnssec.sign.refuse").value_or(false)}};
+           settings.toggle("relaxations.dnssec.sign.refuse").value_or(false)},
+          {"sealing.x25519",
+           "a value 0.5 sealed with X25519 alone, opened to be sealed again post-quantum; set relaxations.sealing.x25519.refuse to leave it unread",
+           settings.toggle("relaxations.sealing.x25519.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -413,6 +419,7 @@ class Serving {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
     _validate = std::move(relaxations.dnssec_validate);
     _sign = std::move(relaxations.dnssec_sign);
+    _sealing_x25519 = std::move(relaxations.sealing_x25519);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -641,11 +648,19 @@ class Serving {
         _program.logger("manannan")
             .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
       }
-      // Its sealing key, for its share of the threshold key-signing key.
-      const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
-      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _frost, _entropy);
+      // Its sealing key (Decision 44), for its share of the threshold
+      // key-signing key and the update keys: X25519 + ML-KEM-768 from its
+      // custody. 0.5's X25519 box is kept to open what 0.5 sealed, under
+      // the relaxation "sealing.x25519", so it is sealed again.
+      const auto& identity = _program.context().identity();
+      _hybrid_sealer.emplace(_kem, _hkdf_sha384, _aead, identity.derive_local(HybridSealer::custody_label));
+      _box_sealer.emplace(BoxKeys::from_seed(identity.derive_local(SodiumBoxSealer::custody_label).reveal().first(32)));
+      _sealing.emplace(*_hybrid_sealer, *_box_sealer, [this](std::string_view context) {
+        return admit_relaxation(_sealing_x25519, context, "a value 0.5 sealed with X25519 alone, to be sealed again");
+      });
+      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key.
-      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)), _hmac_sha256);
+      _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
       _threshold->open();
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
@@ -686,7 +701,10 @@ class Serving {
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
-    sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, std::array<std::uint8_t, 32>>{}; };
+    sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, Sealer::Octets>{}; };
+    sources.seal = [this](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
+      return _sealing ? seal_secret(*_sealing, secret, to, context) : std::nullopt;
+    };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));
 
@@ -959,13 +977,15 @@ class Serving {
     } catch (const std::exception& error) {
       log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
     }
-    // The update keys sealed to each node that has joined since they were made.
+    // The update keys sealed to each node that has joined since they were
+    // made, and again to each whose sealing is in an older form.
     if (_updates && _threshold) {
       try {
         if (const auto sealed = _updates->reseal(_threshold->sealing_keys()))
-          log.info("sealed the update keys to the nodes that joined since they were made: " + std::to_string(sealed) + " sealings");
+          log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
+                   " sealings");
       } catch (const std::exception& error) {
-        log.warn(std::string("the update keys could not be sealed to the nodes that joined: ") + error.what());
+        log.warn(std::string("the update keys could not be sealed to the nodes that need them: ") + error.what());
       }
     }
     try {
@@ -1192,6 +1212,16 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
+  // Sealing (Decision 44): the hybrid KEM, HKDF-SHA-384 and AES-256-GCM it
+  // is built from, this node's sealers once it has custody, and 0.5's box
+  // under its relaxation "sealing.x25519". Declared before what holds them.
+  dannan::crypto::openssl::EvpKem _kem{dannan::crypto::algorithm::x25519_ml_kem_768, _entropy};
+  dannan::crypto::openssl::EvpHkdf _hkdf_sha384{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpAead _aead{dannan::crypto::algorithm::aes_256_gcm};
+  dannan::crypto::Relaxation _sealing_x25519;
+  std::optional<HybridSealer> _hybrid_sealer;
+  std::optional<SodiumBoxSealer> _box_sealer;
+  std::optional<Sealing> _sealing;
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
   std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();

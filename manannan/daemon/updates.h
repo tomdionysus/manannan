@@ -8,11 +8,13 @@
 //
 // A key is "tsig/<key name>" in manannan/zones: the zone it may change, the
 // subtree within it, the lifetime its records get, and its secret sealed to
-// each node's sealing key, so any node can take an update and no node holds
-// the secret in clear on disk. A node that publishes its sealing key after the
-// key was made is sealed to by a node that can open it, in a register of its
-// own, "tsig-seal/<key name>/<node id>": a key removed meanwhile is not
-// brought back, since a sealing without its key is never read. An update must be signed (TSIG, HMAC-SHA256)
+// each node's sealing key (sealing.h), so any node can take an update and no
+// node holds the secret in clear on disk. A node that publishes its sealing
+// key after the key was made, or whose sealing is in an older form, is sealed
+// to by a node that can open its own, in a register of its own,
+// "tsig-seal/<key name>/<node id>", which stands over the key's own sealing
+// to that node: a key removed meanwhile is not brought back, since a sealing
+// without its key is never read. An update must be signed (TSIG, HMAC-SHA256)
 // by a key for its zone; what it changes is written as record sets that
 // expire after the key's lifetime unless renewed. Responses are signed over
 // the request's MAC. All of it runs off the query path.
@@ -24,7 +26,7 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
-#include "manannan/daemon/threshold.h"
+#include "manannan/daemon/sealing.h"
 #include "manannan/daemon/zones.h"
 
 namespace manannan::daemon {
@@ -42,10 +44,14 @@ constexpr const char* update_seal_prefix = "tsig-seal/";
 
 std::string encode_update_key(const UpdateKey& key);
 UpdateKey decode_update_key(const std::string& text);
-// The secret sealed to a node's sealing key, as `sealed` holds it; and
-// opened with the node's keys, none when it cannot be.
-std::string seal_secret(std::span<const std::uint8_t> secret, const std::array<std::uint8_t, 32>& node_public_key);
-std::optional<std::vector<std::uint8_t>> open_secret(const std::string& sealed, const BoxKeys& box);
+// Where the key `name`'s secret sealed to `node` is kept: its sealing's context.
+std::string update_key_context(const std::string& name, const std::string& node);
+// The secret sealed to a node's sealing key `to` under `context`, as
+// `sealed` holds it (hex), none when `to` is not a key; and a sealing opened
+// with this node's key, none when it cannot be.
+std::optional<std::string> seal_secret(const Sealer& sealer, std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to,
+                                       const std::string& context);
+std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::string& sealed, const std::string& context);
 
 // Every update key the store holds, by name, the sealings added since it was
 // made in `sealed`; one that cannot be read is left out.
@@ -54,26 +60,27 @@ std::map<std::string, UpdateKey> read_update_keys(Zones& zones);
 // it; and one removed with them.
 void put_update_key(Zones& zones, const UpdateKey& key);
 void remove_update_key(Zones& zones, const std::string& name);
-// Seals each key's secret that `box` opens to each node of `sealers` (node
-// id to sealing public key) it is not yet sealed to. Returns how many it
-// wrote.
-std::size_t reseal_update_keys(Zones& zones, const std::string& node, const BoxKeys& box, const std::map<std::string, std::array<std::uint8_t, 32>>& sealers);
+// Seals each key's secret that `sealer` opens, as `node`'s, to each node of
+// `sealers` (node id to sealing public key) it is not yet sealed to in
+// `sealer`'s current form, this node among them. Returns how many it wrote.
+std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers);
 
 class Updates {
  public:
-  // `hmac_sha256` signs and checks the TSIGs.
-  Updates(Zones& zones, std::string node, BoxKeys box, const dannan::crypto::Mac& hmac_sha256);
+  // `sealer` opens this node's sealings and seals to the others; `hmac_sha256`
+  // signs and checks the TSIGs. Both outlive this.
+  Updates(Zones& zones, std::string node, const Sealer& sealer, const dannan::crypto::Mac& hmac_sha256);
 
   // The response to `message`, an update, at `now` (unix seconds): empty
   // when none should be sent. Waits on the store; never on an io thread.
   std::vector<std::uint8_t> handle(std::span<const std::uint8_t> message, std::uint64_t now);
   // reseal_update_keys as this node.
-  std::size_t reseal(const std::map<std::string, std::array<std::uint8_t, 32>>& sealers);
+  std::size_t reseal(const std::map<std::string, Sealer::Octets>& sealers);
 
  private:
   Zones& _zones;
   std::string _node;
-  BoxKeys _box;
+  const Sealer& _sealer;
   const dannan::crypto::Mac& _hmac_sha256;
 };
 

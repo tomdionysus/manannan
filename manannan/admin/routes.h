@@ -77,7 +77,10 @@ class Backend {
   virtual void put_update_key(const daemon::UpdateKey& key) = 0;
   virtual void remove_update_key(const std::string& name) = 0;
   // Each node's published sealing key, by node id: those a key is sealed to.
-  virtual std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() = 0;
+  virtual std::map<std::string, daemon::Sealer::Octets> sealing_keys() = 0;
+  // `secret` sealed to the sealing key `to` under `context`, as an update
+  // key holds it (hex); none when `to` is not a key it seals to.
+  virtual std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) = 0;
   // `size` random octets, for a key's secret.
   virtual std::vector<std::uint8_t> random_octets(std::size_t size) = 0;
 };

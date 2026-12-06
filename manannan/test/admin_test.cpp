@@ -427,13 +427,15 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
 // sealed to every node with a sealing key, listed and read without it,
 // removed, and gone with their zone.
 TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
-  const auto box_a = manannan::daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, 1));
-  const auto box_b = manannan::daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, 2));
   const std::map<std::string, std::string> zone{{"zone", "example.com"}};
 
-  // None until a node has published its sealing key.
+  // None until a node has published a sealing key this node can seal to.
   EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "no_sealing_key");
-  backend.sealers = {{"a", box_a.public_key}, {"b", box_b.public_key}};
+  backend.sealers = {{"c", {}}};
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "no_sealing_key");
+  EXPECT_TRUE(backend.keys.empty());
+  // A key it cannot seal to is passed over: another node seals to it later.
+  backend.sealers = {{"a", {0x0a}}, {"b", {0x0b}}, {"c", {}}};
 
   const auto made = call("POST", "/{zone}/keys", zone, R"({"name":"ACME.example.com","subtree":"_acme-challenge.git.example.com","lifetime":600})");
   ASSERT_EQ(made.status, 201);
@@ -447,8 +449,12 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   // The secret, base64 as nsupdate and certbot take it: 32 octets of 0x5a.
   EXPECT_EQ(made.body.at("secret"), "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo=");
   const auto& stored = backend.keys.at("acme.example.com.");
-  for (const auto& [node, box] : {std::pair{"a", box_a}, std::pair{"b", box_b}})
-    EXPECT_EQ(manannan::daemon::open_secret(stored.sealed.at(node), box), std::vector<std::uint8_t>(32, 0x5a)) << node;
+  // Each sealed under its place, so a sealing cannot be moved to another.
+  std::string expected_secret;
+  for (int i = 0; i < 32; ++i) expected_secret += "5a";
+  EXPECT_EQ(stored.sealed.size(), 2u);
+  EXPECT_EQ(stored.sealed.at("a"), "0a/update-key/acme.example.com./a/" + expected_secret);
+  EXPECT_EQ(stored.sealed.at("b"), "0b/update-key/acme.example.com./b/" + expected_secret);
   EXPECT_EQ(backend.log.back().action, "key.create");
   EXPECT_EQ(backend.log.back().detail, "acme.example.com.");
 

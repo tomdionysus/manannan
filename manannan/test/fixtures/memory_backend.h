@@ -81,11 +81,24 @@ class MemoryBackend : public admin::Backend {
   std::map<std::string, daemon::UpdateKey> update_keys() override { return keys; }
   void put_update_key(const daemon::UpdateKey& key) override { keys[key.name] = key; }
   void remove_update_key(const std::string& name) override { keys.erase(name); }
-  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() override { return sealers; }
+  std::map<std::string, daemon::Sealer::Octets> sealing_keys() override { return sealers; }
+  // A fake sealing that shows what it was given: "<to>/<context>/<secret>",
+  // the octets in hex; none to an empty key.
+  std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) override {
+    if (to.empty()) return std::nullopt;
+    return hex(to) + "/" + context + "/" + hex(secret);
+  }
   std::vector<std::uint8_t> random_octets(std::size_t size) override { return std::vector<std::uint8_t>(size, 0x5a); }
 
+  static std::string hex(std::span<const std::uint8_t> octets) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    for (const auto o : octets) out += std::string{digits[o >> 4], digits[o & 0x0f]};
+    return out;
+  }
+
   std::map<std::string, daemon::UpdateKey> keys;
-  std::map<std::string, std::array<std::uint8_t, 32>> sealers;
+  std::map<std::string, daemon::Sealer::Octets> sealers;
   std::vector<admin::NodeInfo> roster;
   std::vector<admin::AuditEntry> log;
   std::map<std::string, daemon::ZoneState> zones;

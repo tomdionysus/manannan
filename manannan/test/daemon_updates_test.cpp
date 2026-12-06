@@ -13,16 +13,17 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
 #include <chrono>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dagda/test/fixtures/cluster.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
+#include "manannan/daemon/sealing.h"
 #include "manannan/daemon/updates.h"
 #include "manannan/dns/engine.h"
 #include "manannan/dns/tsig.h"
@@ -75,11 +76,14 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
-  const BoxKeys box = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 9));
-  UpdateKey stored{key.name.to_text(), "example.com.", "hosts.example.com.", 600, {{node, seal_secret(secret, box.public_key)}}};
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string name = key.name.to_text();
+  UpdateKey stored{
+      name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}};
   EXPECT_EQ(decode_update_key(encode_update_key(stored)).sealed, stored.sealed);
-  zones.put_value("tsig/" + key.name.to_text(), encode_update_key(stored));
-  Updates updates(zones, node, box, hmac);
+  zones.put_value("tsig/" + name, encode_update_key(stored));
+  Updates updates(zones, node, sealer, hmac);
 
   // Signed, in the key's subtree: written, and the response signed.
   const auto add = update("example.com", {{dns_name("pc.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
@@ -144,34 +148,42 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
-  const BoxKeys box_first = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 1));
-  const BoxKeys box_second = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 2));
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer_first = adapters.hybrid(1);
+  const auto sealer_second = adapters.hybrid(2);
   const std::string name = key.name.to_text();
-  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, seal_secret(secret, box_first.public_key)}}});
+  const auto sealed_to = [&](const Sealer& to, const std::string& node) {
+    return *seal_secret(sealer_first, secret, to.public_key(), update_key_context(name, node));
+  };
+  // Sealed to another place, or not hex: none opens.
+  EXPECT_FALSE(open_secret(sealer_first, sealed_to(sealer_first, first), update_key_context(name, second)));
+  EXPECT_FALSE(open_secret(sealer_first, "zz", update_key_context(name, first)));
+  EXPECT_FALSE(seal_secret(sealer_first, secret, std::vector<std::uint8_t>(3, 1), "x"));
+  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}});
   // A key that cannot be read is left out.
   zones.put_value("tsig/broken.example.com.", "[");
   ASSERT_EQ(read_update_keys(zones).size(), 1u);
 
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
-  Updates joined(zones, second, box_second, hmac);
+  Updates joined(zones, second, sealer_second, hmac);
   EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
 
   // The second node cannot seal what it cannot open; the first can, once.
-  const std::map<std::string, std::array<std::uint8_t, 32>> sealers{{first, box_first.public_key}, {second, box_second.public_key}};
+  const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
   EXPECT_EQ(joined.reseal(sealers), 0u);
-  Updates sealer(zones, first, box_first, hmac);
+  Updates sealer(zones, first, sealer_first, hmac);
   EXPECT_EQ(sealer.reseal(sealers), 1u);
   EXPECT_EQ(sealer.reseal(sealers), 0u);
   ASSERT_EQ(read_update_keys(zones).at(name).sealed.size(), 2u);
   EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
 
   // A node sealed to under a key it does not hold cannot help.
-  const BoxKeys box_third = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 3));
-  Updates stranger(zones, first, box_third, hmac);
-  EXPECT_EQ(stranger.reseal({{std::string(32, 'c'), box_third.public_key}}), 0u);
+  const auto sealer_third = adapters.hybrid(3);
+  Updates stranger(zones, first, sealer_third, hmac);
+  EXPECT_EQ(stranger.reseal({{std::string(32, 'c'), sealer_third.public_key()}}), 0u);
 
   // Written again: the sealings added go, so the second node no longer opens it.
-  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, seal_secret(secret, box_first.public_key)}}});
+  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}});
   EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
   EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
   // Removed, with its sealings; a sealing left without its key is never read.
@@ -179,9 +191,59 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   remove_update_key(zones, name);
   EXPECT_TRUE(read_update_keys(zones).empty());
   EXPECT_TRUE(zones.values(update_seal_prefix).empty());
-  zones.put_value(std::string(update_seal_prefix) + name + "/" + second, seal_secret(secret, box_second.public_key));
+  zones.put_value(std::string(update_seal_prefix) + name + "/" + second, sealed_to(sealer_second, second));
   EXPECT_TRUE(read_update_keys(zones).empty());
   EXPECT_EQ(sealer.reseal(sealers), 0u);
+}
+
+// A key 0.5 sealed in a box: opened under the relaxation and sealed again
+// in the current form to every node, this one among them; refused, it is
+// neither read nor sealed again.
+TEST(Updates, KeysSealedInABoxAreSealedAgain) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string first(32, 'a'), second(32, 'b');
+  const manannan::test::SealingAdapters adapters;
+  const auto hybrid = adapters.hybrid(1);
+  const auto box = manannan::test::SealingAdapters::box(1);
+  bool admit = false;
+  int asked = 0;
+  const Sealing sealing(hybrid, box, [&](std::string_view) {
+    ++asked;
+    return admit;
+  });
+  const auto other = adapters.hybrid(2);
+  const std::string name = key.name.to_text();
+  put_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, *seal_secret(box, secret, box.public_key(), "")}}});
+  const std::map<std::string, Sealer::Octets> sealers{{first, sealing.public_key()}, {second, other.public_key()}};
+  const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
+
+  Updates updates(zones, first, sealing, hmac);
+  // Refused: the key signs nothing here, and nothing is sealed.
+  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
+  EXPECT_EQ(updates.reseal(sealers), 0u);
+  EXPECT_GT(asked, 0);
+
+  // Admitted: sealed again to both, and then each opens it without the relaxation.
+  admit = true;
+  EXPECT_EQ(updates.reseal(sealers), 2u);
+  EXPECT_EQ(updates.reseal(sealers), 0u);
+  const auto sealed = read_update_keys(zones).at(name).sealed;
+  ASSERT_EQ(sealed.size(), 2u);
+  EXPECT_TRUE(open_secret(hybrid, sealed.at(first), update_key_context(name, first)));
+  EXPECT_TRUE(open_secret(other, sealed.at(second), update_key_context(name, second)));
+  asked = 0;
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(asked, 0);
+  Updates joined(zones, second, other, hmac);
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
 }
 
 // A store that cannot be read; an update signed twice (FORMERR); and one
@@ -201,9 +263,12 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   Zones zones(a.api());
   zones.open();
   const std::string node(32, 'a');
-  const BoxKeys box = BoxKeys::from_seed(std::vector<std::uint8_t>(32, 9));
-  put_update_key(zones, {key.name.to_text(), "example.net.", "example.net.", 600, {{node, seal_secret(secret, box.public_key)}}});
-  Updates updates(zones, node, box, hmac);
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string name = key.name.to_text();
+  put_update_key(zones,
+                 {name, "example.net.", "example.net.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+  Updates updates(zones, node, sealer, hmac);
 
   const auto add = update("example.net", {{dns_name("pc.example.net"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
   const dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now));

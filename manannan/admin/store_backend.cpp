@@ -320,7 +320,11 @@ void StoreBackend::put_update_key(const daemon::UpdateKey& key) { daemon::put_up
 
 void StoreBackend::remove_update_key(const std::string& name) { daemon::remove_update_key(_zones, name); }
 
-std::map<std::string, std::array<std::uint8_t, 32>> StoreBackend::sealing_keys() { return _sources.sealing_keys(); }
+std::map<std::string, daemon::Sealer::Octets> StoreBackend::sealing_keys() { return _sources.sealing_keys(); }
+
+std::optional<std::string> StoreBackend::seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) {
+  return _sources.seal(secret, to, context);
+}
 
 std::vector<std::uint8_t> StoreBackend::random_octets(std::size_t size) {
   std::vector<std::uint8_t> octets(size);

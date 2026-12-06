@@ -207,6 +207,7 @@ offers a setting to refuse it.
 | `dnssec.nsec3.refuse` | false | Whether to refuse NSEC3, whose hash is SHA-1 (RFC 5155 defines no other) |
 | `dnssec.sign.refuse` | false | Whether this node refuses to sign its zones with Ed25519, a classical signature: DNSSEC has no post-quantum algorithm |
 | `dnssec.validate.refuse` | false | Whether the resolver refuses classical DNSSEC signatures (RSA, ECDSA, EdDSA), the only kind DNSSEC has |
+| `sealing.x25519.refuse` | false | Whether to refuse opening what 0.5 sealed with X25519 alone (update keys' secrets, threshold key shares) |
 
 With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
 for each NSEC3 denial the resolver checks, as `relaxation dnssec.nsec3 used:
@@ -228,6 +229,14 @@ verifies is a use of `dnssec.validate` and logs one warning. Refused, no
 signature verifies, so every signed zone fails validation and is answered
 SERVFAIL; to resolve without validating, set `resolver.validate: false`
 instead.
+
+Everything 0.6 seals is sealed with X25519 and ML-KEM-768 together. A
+value 0.5 sealed with X25519 alone is opened under `sealing.x25519`, one
+warning for each, and sealed again in the new form, so the warnings stop
+once every node has run 0.6 for a zone load. Refused, such a value is not
+read: an update key sealed only that way signs nothing on this node until
+another node seals it again, and a threshold share sealed that way is lost
+to this node, so the key-signing key must be made again if too few remain.
 
 ### `source.cloudflare_trace`
 

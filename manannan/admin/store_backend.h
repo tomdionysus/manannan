@@ -60,7 +60,9 @@ struct NodeSources {
   std::function<std::optional<daemon::ThresholdKey>()> key;
   std::function<std::optional<daemon::SignedKeySet>(const std::string& origin)> signed_set;
   // Each node's published sealing key, by node id; none where there is none.
-  std::function<std::map<std::string, std::array<std::uint8_t, 32>>()> sealing_keys;
+  std::function<std::map<std::string, daemon::Sealer::Octets>()> sealing_keys;
+  // A secret sealed with this node's sealer, as Backend::seal says.
+  std::function<std::optional<std::string>(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context)> seal;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -103,7 +105,8 @@ class StoreBackend : public Backend {
   std::map<std::string, daemon::UpdateKey> update_keys() override;
   void put_update_key(const daemon::UpdateKey& key) override;
   void remove_update_key(const std::string& name) override;
-  std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() override;
+  std::map<std::string, daemon::Sealer::Octets> sealing_keys() override;
+  std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) override;
   std::vector<std::uint8_t> random_octets(std::size_t size) override;
 
  private:
