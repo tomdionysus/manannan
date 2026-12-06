@@ -57,7 +57,7 @@ add_library(manannan_dns STATIC
   dns/zone.cpp
   dns/zone_file.cpp)
 target_include_directories(manannan_dns PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(manannan_dns PRIVATE OpenSSL::Crypto manannan_warnings)
+target_link_libraries(manannan_dns PUBLIC dannan::dannan PRIVATE OpenSSL::Crypto manannan_warnings)
 
 # FROST, the threshold key-signing key, on libsodium's Edwards25519 group (Decision 29).
 find_package(PkgConfig REQUIRED)
