@@ -55,6 +55,10 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
      ephemeral range that binds TCP and UDP (the port race in step A's
      run, 371/372). Step B is done: 6cdad82, 358/358 on build-2; the repin
      alone (050dce1) 372/372.
+     Before 0.6.0's package build: Dagda 0.7.0 has no packages (0.7.1,
+     the same library code, has them, staged 2026-12-06), so the pin moves
+     to 0.7.1 (MANANNAN_DAGDA_REF and debian/control's libdagda-dev (=)),
+     with a bundle carrying the tag on the Pis.
   C. Dannan's first OpenSSL adapters are on feature/crypto-ports at
      158dd92 (dannan/crypto/openssl/adapters.h: SystemEntropy, EvpHash,
      EvpHmac, EvpHkdf, EvpAead); KEM, signer, verifier and Argon2id
