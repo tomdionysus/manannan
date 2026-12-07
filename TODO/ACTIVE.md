@@ -7,8 +7,8 @@ text is in git history.
 
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge at 6520c05). 0.5.0 is
-tagged (947bab0 on main) and published; the nodes stay on 0.4.2 until the
-owner's go.
+tagged (947bab0 on main) and published; the three nodes run it (each a
+cluster of one, no DNS listener).
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pinned to Dannan's feature/crypto-ports at
@@ -83,11 +83,11 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| Rebuild manannan-dev from develop (the _acme-challenge TTL cap, Decision 42) | the owner | his go |
-| Upgrade the nodes to 0.5.0 | the owner | his go |
-| Site B as dns2: upgrade; dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
+| Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
+| Declare the source and registry blocks as Dannan node settings: 0.5.0 warns "unknown key source/registry, not read" at every start, though it reads them | Manannan | nothing |
+| Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
 | Move git.tomcully.com's zone and keys from manannan-dev to the packaged service, remove manannan-dev | Manannan | the owner's go, a cluster on 0.5+ |
-| Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner | nothing |
+| Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | 0.6.0; the owner's go for the test zone |
 | Aonbharr's M1 (routing policies and health checks, spec section 10; design document first) then M2 (ECS steering) | Manannan | M3 |

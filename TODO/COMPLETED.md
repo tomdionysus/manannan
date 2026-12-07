@@ -565,3 +565,14 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   a systemd unit, macOS build support (5443283), logging with LOG_LEVEL
   (5017703), docs/NAME.md.
 - Gates: not recorded.
+
+## The three nodes on 0.5.0, 2026-12-07
+
+On the owner's go, one node at a time: site C, then site B,
+then site A, each by `apt-get install --only-upgrade manannan` (with
+libdannan0.13 0.13.1 and libdagda0.6.1 0.6.1), after a backup of
+/etc/manannan. Each postinst made the node's custody; each node opened its
+store, put its records there bound to itself (1, 2 and 3), and a debug cycle
+found every record current. manannan-dev on site A was untouched and
+still answers git.tomcully.com. Found: every start warns "unknown key source"
+and "unknown key registry", blocks it then reads (an open item).
