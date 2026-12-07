@@ -5,10 +5,6 @@ text is in git history.
 
 ## Resume here
 
-Paused on the maintainer's word (via the coordinator, 2026-12-07), between
-steps: nothing running, no claims, the tree clean. Resume only on his word.
-Every next step below was waiting on someone else when the pause came.
-
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge at 6520c05). 0.5.0 is
 tagged (947bab0 on main) and published; the nodes stay on 0.4.2 until the
@@ -119,7 +115,9 @@ this one process, so no cross-node race arises today.
 - A published version is never rebuilt.
 - Build-cluster rules are CLAUDE.md's and the coordinator's: claimed Pis
   only, nice 19, -j at most the cores claimed, one step at a time, release
-  at once, wait in the background, never poll. The full matrix runs once
+  at once, wait in the background, never poll. Tir ML keeps 2 cores on
+  every Pi (the maintainer, 2026-12-07): steps run at -j2; the priority
+  order is Dagda, Ilmarinen, Manannan. The full matrix runs once
   per minor release; a branch or patch gets the release build and suite.
   A test that fails at random is a finding, never a rerun. Pins move only
   at a minor release or for a fix.
