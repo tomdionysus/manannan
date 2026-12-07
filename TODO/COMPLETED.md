@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6.0 step C.5, the admin certificate, 2026-12-07 (feature/pq-crypto, not pushed)
+
+- 2670495: the trial repin to Dannan 82cca47 and Dagda 04a817e (the
+  cluster key v2 and wrap/2; the storage key stays v1-derived until layout
+  v20, Decision 46). 374/374 on build-1.
+- ab2fb7e: repinned to Dannan c536e4a, which adds
+  identity::Certificate::alt_names at Manannan's request.
+- e797a96: admin_certificate is the class AdminCertificates on the
+  FileSystem, Entropy, ES256 Signer and Certificates ports, with no OpenSSL
+  of its own. It leaves the IoC check's adapter list; the check also names
+  posix_file_system; manannan_core and manannan_dns no longer link
+  OpenSSL. The admin directory is now created owner-only. 377/377 on
+  build-1 (Release, the release build and suite only).
+
 ## The description, 2026-12-06 (feature/pq-crypto, not pushed)
 
 - c1c1c23, Manannan described as a distributed DNS backend (Decision 41):
