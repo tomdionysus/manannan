@@ -11,10 +11,12 @@
 #include <dagda/lease/keeper.h>
 #include <dagda/node.h>
 #include <dannan/config/config.h>
+#include <dannan/config/node_settings.h>
 #include <dannan/context.h>
 #include <dannan/contract/time_source.h>
 #include <dannan/crypto/algorithm.h>
 #include <dannan/crypto/openssl/adapters.h>
+#include <dannan/crypto/openssl/standard.h>
 #include <dannan/crypto/relaxation.h>
 #include <dannan/dns/resolver.h>
 #include <dannan/http/server.h>
@@ -425,6 +427,54 @@ int admin_password_command(const dannan::config::Settings& settings) {
   return 0;
 }
 
+// The first eight octets of `path`, its format's magic; empty when it cannot be read.
+std::string magic_of(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  char magic[8] = {};
+  if (!input.read(magic, sizeof(magic))) return {};
+  return {magic, sizeof(magic)};
+}
+
+// manannan upgrade-custody: a 0.5 node's version 1 key custody rewritten as
+// version 2, which Dannan 0.15 opens, with the node stopped (the package's
+// postinst runs it). The seal root is kept, so every key derived from it
+// stays; the node key is new (ML-DSA-65). The custody is the node's, as its
+// settings name it (cluster.state, cluster.custody.*, or the packaged
+// credential). Run again, it says the custody is version 2 and succeeds. A
+// 0.5 revocation set, which a 0.15 node refuses, is kept aside first, as
+// Dannan's dannan-custody does.
+int upgrade_custody_command(const dannan::config::Settings& settings, const dannan::crypto::Suite& suite) {
+  if (settings.positional.size() != 1) {
+    std::cerr << "usage: manannan upgrade-custody   (with the node stopped)\n";
+    return 2;
+  }
+  try {
+    auto node = dannan::config::node_config(settings, cluster_key_v2);
+    if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
+    packaged_custody(node);
+    const auto identity = node.state_path / "identity";
+    const auto magic = magic_of(identity / "custody");
+    if (magic == "DNNKEY02") {
+      std::cout << "the node's key custody in " << node.state_path.string() << " is version 2 already\n";
+      return 0;
+    }
+    if (!node.custody) throw std::runtime_error("no key custody source: name cluster.custody.credential or cluster.custody.passphrase_env");
+    if (magic_of(identity / "revocations") == "DNNREV01") {
+      std::filesystem::rename(identity / "revocations", identity / "revocations.v1");
+      std::cerr << "the 0.5 revocation set is kept as " << (identity / "revocations.v1").string() << "; the node starts with none\n";
+    }
+    // What version 1 was sealed and derived with, named here and nowhere else.
+    const dannan::crypto::openssl::EvpHkdf sha256(dannan::crypto::algorithm::sha256);
+    const dannan::crypto::openssl::EvpAead aes(dannan::crypto::algorithm::aes_256_gcm);
+    dannan::identity::KeyCustody::upgrade(node.state_path, *node.custody, suite, dannan::identity::CustodyV1{sha256, aes});
+    std::cout << "the node's key custody in " << node.state_path.string() << " is upgraded to version 2\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "manannan upgrade-custody: " << error.what() << "\n";
+    return 1;
+  }
+}
+
 // The settings a registry kind describes, for the dashboard and for its secrets.
 SettingsSchema registry_schema(const std::string& kind) {
   if (kind == "aws_route53") return aws::schema();
@@ -455,9 +505,21 @@ Config plugin_config(const dannan::config::Settings& settings, const dannan::con
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin,
-          RelaxationSettings relaxations)
-      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {
+  // A node-local secret under `label` as 0.5 derived it (HKDF-SHA256), for
+  // what was sealed or published under that derivation (Decision 47).
+  using DeriveV1 = std::function<dannan::identity::Secret(std::string_view label)>;
+
+  // `suite` and `derive_v1` outlive this; `derive_v1` is set whenever the
+  // node has custody.
+  Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
+          std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations)
+      : _program(program),
+        _suite(suite),
+        _derive_v1(std::move(derive_v1)),
+        _store(store),
+        _dns_settings(std::move(dns)),
+        _resolver_settings(std::move(resolver)),
+        _admin_settings(std::move(admin)) {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
     _validate = std::move(relaxations.dnssec_validate);
     _sign = std::move(relaxations.dnssec_sign);
@@ -685,19 +747,23 @@ class Serving {
     // It signs under the relaxation "dnssec.sign"; refused, there is none.
     if (_program.context().identity().has_custody()) {
       if (admit_relaxation(_sign, {}, "this node's Ed25519 zone-signing key")) {
-        _zone_signing = derived_key(zone_signing_label(_program.context().identity().counter(zone_signing_counter)));
+        const auto state = rollover_state();
+        _zone_signing = derived_key(state.generation, state);
         roll_zone_signing();
         _program.logger("manannan")
             .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
       }
       // Its sealing key (Decision 44), for its share of the threshold
-      // key-signing key and the update keys: X25519 + ML-KEM-768 from its
-      // custody. 0.5's X25519 box is kept to open what 0.5 sealed, under
-      // the relaxation "sealing.x25519", so it is sealed again.
+      // key-signing key and the update keys: the Suite's KEM (X25519 +
+      // ML-KEM-768), KDF and AEAD, the key pair from its custody. The same
+      // pair as 0.5 derived it (Decision 47) opens what was sealed to it, so
+      // it is sealed again; 0.5's X25519 box, derived as 0.5 did, opens what
+      // 0.5 sealed in it, under the relaxation "sealing.x25519".
       const auto& identity = _program.context().identity();
-      _hybrid_sealer.emplace(_kem, _hkdf_sha384, _aead, identity.derive_local(HybridSealer::custody_label));
-      _box_sealer.emplace(BoxKeys::from_seed(identity.derive_local(SodiumBoxSealer::custody_label).reveal().first(32)));
-      _sealing.emplace(*_hybrid_sealer, *_box_sealer, [this](std::string_view context) {
+      _hybrid_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, identity.derive_local(HybridSealer::custody_label));
+      _previous_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, _derive_v1(HybridSealer::custody_label));
+      _box_sealer.emplace(BoxKeys::from_seed(_derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
+      _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, [this](std::string_view context) {
         return admit_relaxation(_sealing_x25519, context, "a value 0.5 sealed with X25519 alone, to be sealed again");
       });
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
@@ -899,10 +965,27 @@ class Serving {
     return out;
   }
 
-  // An Ed25519 key from custody's seal root under `label`.
-  std::shared_ptr<const dns::Ed25519Key> derived_key(const std::string& label) {
-    const auto secret = _program.context().identity().derive_local(label);
+  // The zone-signing key of `generation`, from custody's seal root: with
+  // SHA-384 from the state's boundary on, as 0.5 derived it before
+  // (Decision 47), so no key already published changes.
+  std::shared_ptr<const dns::Ed25519Key> derived_key(std::uint64_t generation, const RolloverState& state) {
+    const auto label = zone_signing_label(generation);
+    const auto secret = generation >= state.sha384_from.value_or(0) ? _program.context().identity().derive_local(label) : _derive_v1(label);
     return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(_ed25519_signer, secret.reveal().first(32)));
+  }
+
+  // The rollover as kept, its generation the sealed counter's (the truth),
+  // with the SHA-384 boundary: a state 0.5 kept has its current and next
+  // keys published under HKDF-SHA256, so the boundary is the generation
+  // after them, reached by an ordinary roll; with no state, none is
+  // published, and every key is SHA-384.
+  RolloverState rollover_state() {
+    RolloverState state;
+    const auto saved = _zones->rollover(_node_id);
+    if (saved) state = decode_rollover(*saved);
+    state.generation = _program.context().identity().counter(zone_signing_counter);
+    if (!state.sha384_from) state.sha384_from = saved ? state.generation + 2 : state.generation;
+    return state;
   }
 
   // The wall clock's time since the epoch, as the store and the signatures date things.
@@ -982,10 +1065,8 @@ class Serving {
   void roll_zone_signing() {
     if (!_zone_signing) return;
     auto& identity = _program.context().identity();
-    RolloverState state;
-    if (const auto saved = _zones->rollover(_node_id)) state = decode_rollover(*saved);
-    state.generation = identity.counter(zone_signing_counter);  // the sealed counter is the truth
-    const auto next = zone_signing_dnskey(*derived_key(zone_signing_label(state.generation + 1)));
+    const RolloverState state = rollover_state();
+    const auto next = zone_signing_dnskey(*derived_key(state.generation + 1, state));
     bool next_in_sets = false;
     if (_threshold) {
       const auto sets = _threshold->signed_sets();
@@ -1000,13 +1081,13 @@ class Serving {
     const RolloverStep step = roll(state, now, next_in_sets);
     if (step.advanced) {
       identity.advance_counter(zone_signing_counter, step.state.generation);
-      _zone_signing = derived_key(zone_signing_label(step.state.generation));
+      _zone_signing = derived_key(step.state.generation, step.state);
       _program.logger("manannan")
           .info("this node's zone-signing key rolled to generation " + std::to_string(step.state.generation) + ", key tag " +
                 std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
     }
     std::vector<std::vector<std::uint8_t>> published;
-    for (const auto generation : step.publish) published.push_back(zone_signing_dnskey(*derived_key(zone_signing_label(generation))));
+    for (const auto generation : step.publish) published.push_back(zone_signing_dnskey(*derived_key(generation, step.state)));
     _zones->publish_keys(_node_id, published);
     const std::string encoded = encode_rollover(step.state);
     if (_zones->rollover(_node_id) != encoded) _zones->save_rollover(_node_id, encoded);
@@ -1208,6 +1289,8 @@ class Serving {
   }
 
   dannan::supervise::Program& _program;
+  const dannan::crypto::Suite& _suite;
+  DeriveV1 _derive_v1;
   dagda::Node* _store;
   // The system's random octets: signing's, the query and request IDs, the
   // cookie secret. Declared first, so it outlives everything drawing on it.
@@ -1238,7 +1321,7 @@ class Serving {
   // port.
   dannan::crypto::openssl::EvpSigner _es256_signer{dannan::crypto::algorithm::es256, _entropy};
   dannan::crypto::openssl::X509Certificates _x509;
-  AdminCertificates _admin_certificates{dannan::storage::posix_file_system(), _entropy, _es256_signer, _x509};
+  AdminCertificates _admin_certificates{dannan::storage::posix_file_system(), _entropy, _es256_signer, _x509, _sha256};
   // DNSSEC validation (the resolver): a verifier per algorithm the zones of
   // the internet sign with, RSA among them because they force it (Decision
   // 31), and SHA-384 for DS digest 4.
@@ -1268,14 +1351,12 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
-  // Sealing (Decision 44): the hybrid KEM, HKDF-SHA-384 and AES-256-GCM it
-  // is built from, this node's sealers once it has custody, and 0.5's box
-  // under its relaxation "sealing.x25519". Declared before what holds them.
-  dannan::crypto::openssl::EvpKem _kem{dannan::crypto::algorithm::x25519_ml_kem_768, _entropy};
-  dannan::crypto::openssl::EvpHkdf _hkdf_sha384{dannan::crypto::algorithm::sha384};
-  dannan::crypto::openssl::EvpAead _aead{dannan::crypto::algorithm::aes_256_gcm};
+  // Sealing (Decision 44): this node's sealers once it has custody, the
+  // previous hybrid key, and 0.5's box under its relaxation
+  // "sealing.x25519". Declared before what holds them.
   dannan::crypto::Relaxation _sealing_x25519;
   std::optional<HybridSealer> _hybrid_sealer;
+  std::optional<HybridSealer> _previous_sealer;
   std::optional<SodiumBoxSealer> _box_sealer;
   std::optional<Sealing> _sealing;
   std::unique_ptr<Threshold> _threshold;
@@ -1323,24 +1404,27 @@ int run_node(int argc, char** argv) {
   spec.version = version;
   spec.default_config = MANANNAN_DEFAULT_CONFIG;
   spec.settings = add_settings;
+  // The stack's Suite, made once: the node signs, seals and derives through it (ML-DSA-65,
+  // X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384), and the store's wrap (Dagda's wrap/2) is
+  // the same primitives, its verifier the node identities'.
+  const dannan::crypto::openssl::StandardSuite crypto;
+  const auto& suite = crypto.suite();
   spec.commands["migrate"] = migrate_command;
   spec.commands["admin-password"] = admin_password_command;
-
-  // The store's wrap (Dagda's wrap/2): X25519MLKEM768, HKDF-SHA384, AES-256-GCM and SHA-384 on the
-  // system's entropy; the identity verifier is Ed25519 until Dannan's identity moves onto the Suite.
-  dannan::crypto::openssl::SystemEntropy store_entropy;
-  const dannan::crypto::openssl::EvpKem store_kem(dannan::crypto::algorithm::x25519_ml_kem_768, store_entropy);
-  const dannan::crypto::openssl::EvpHkdf store_kdf(dannan::crypto::algorithm::sha384);
-  const dannan::crypto::openssl::EvpAead store_aead(dannan::crypto::algorithm::aes_256_gcm);
-  const dannan::crypto::openssl::EvpVerifier store_verifier(dannan::crypto::algorithm::ed25519);
-  const dannan::crypto::openssl::EvpHash store_hash(dannan::crypto::algorithm::sha384);
-  const dagda::domain::WrapSuite store_wrap{store_kem, store_kdf, store_aead, store_entropy, store_verifier, store_hash};
+  spec.commands["upgrade-custody"] = [&suite](const dannan::config::Settings& settings) { return upgrade_custody_command(settings, suite); };
+  const dagda::domain::WrapSuite store_wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
   std::optional<dagda::NodeOptions> store_options;
   std::shared_ptr<const dagda::domain::StorageKey> store_key;
   DnsServerSettings dns;
   std::optional<ResolverSettings> resolver;
   AdminSettings admin;
   RelaxationSettings relaxations;
+  // The node's custody, opened again here (Program and Context do not hand
+  // it out) for 0.5's derivation, HKDF-SHA256 (Decision 47): a passphrase
+  // source is asked a second time.
+  std::optional<std::pair<std::filesystem::path, dannan::identity::KeySource>> custody_at;
+  const dannan::crypto::openssl::EvpHkdf hkdf_v1{dannan::crypto::algorithm::sha256};
+  std::optional<dannan::identity::KeyCustody> custody;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     relaxations = relaxation_settings(settings);
     dns = dns_settings(settings);
@@ -1355,6 +1439,7 @@ int run_node(int argc, char** argv) {
       key_file = settings.path_of("cluster.key");
     }
     packaged_custody(node);
+    if (node.custody) custody_at.emplace(node.state_path, *node.custody);
     // The store needs key custody and the cluster key its storage key derives from.
     if (node.custody && key_file) {
       dagda::NodeOptions options;
@@ -1367,11 +1452,17 @@ int run_node(int argc, char** argv) {
   spec.prepare = [&](dannan::Node& node) {
     // Dagda registers its message types here, before the node starts; it opens later.
     if (store_options) store = std::make_unique<dagda::Node>(node.context(), store_wrap, store_key, std::move(*store_options), dagda::Node::OpenLater{});
+    // The node has made or opened its custody by now.
+    if (custody_at) custody.emplace(dannan::identity::KeyCustody::open(custody_at->first, custody_at->second, suite));
+  };
+  const Serving::DeriveV1 derive_v1 = [&](std::string_view label) {
+    if (!custody) throw std::logic_error("this node has no key custody");  // LCOV_EXCL_LINE: Serving derives only with custody
+    return custody->derive(hkdf_v1, label);
   };
 
   std::unique_ptr<Serving> serving;
-  return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin, relaxations);
+  return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
+    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations);
     program.on_reload([&] {
       if (serving) serving->reload();
     });

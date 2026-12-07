@@ -247,10 +247,11 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   // This node's sealing: the hybrid, and 0.5's box opened when admitted.
   const manannan::test::SealingAdapters adapters;
   const auto hybrid = adapters.hybrid(1);
+  const auto previous = adapters.hybrid(9);
   const auto box = manannan::test::SealingAdapters::box(1);
   std::vector<std::string> admitted;
   bool admit = true;
-  const manannan::daemon::Sealing sealing(hybrid, box, [&](std::string_view context) {
+  const manannan::daemon::Sealing sealing(hybrid, previous, box, [&](std::string_view context) {
     admitted.emplace_back(context);
     return admit;
   });
@@ -296,6 +297,13 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   admit = false;
   admitted.clear();
   EXPECT_TRUE(threshold.holds_share());
+  EXPECT_TRUE(admitted.empty());
+  // Sealed to the node's previous hybrid key (0.5's derivation): read
+  // without the relaxation, and sealed again to the current key.
+  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + hex_of(*hybrid.seal(previous.public_key(), one, "held/" + node)) + "}"}});
+  EXPECT_TRUE(threshold.holds_share());
+  EXPECT_TRUE(says(threshold.step({}), "sealed again in the current one"));
+  EXPECT_FALSE(says(threshold.step({}), "sealed again"));
   EXPECT_TRUE(admitted.empty());
 
   // A signature that cannot be read is no signature.

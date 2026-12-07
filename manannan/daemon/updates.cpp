@@ -93,10 +93,11 @@ std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::strin
 
 namespace {
 
-// Whether `sealed` is in `sealer`'s current form.
-bool current(const Sealer& sealer, const std::string& sealed) {
+// Whether `sealed`, kept for `holder`, needs no sealing again: in the
+// current form; and, kept for this node, opening under its current key.
+bool settled(const Sealer& sealer, const std::string& sealed, bool own, std::string_view context) {
   const auto octets = from_hex(sealed);
-  return octets && sealer.current(*octets);
+  return octets && (own ? sealer.fresh(*octets, context) : sealer.current(*octets));
 }
 
 }  // namespace
@@ -157,7 +158,7 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
     std::optional<Sealer::Secret> secret;
     for (const auto& [other, public_key] : sealers) {
       const auto held = key.sealed.find(other);
-      if (held != key.sealed.end() && current(sealer, held->second)) continue;
+      if (held != key.sealed.end() && settled(sealer, held->second, other == node, update_key_context(name, other))) continue;
       if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
       if (!secret) break;  // sealed to this node under another key, or refused: it cannot help
       if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(name, other)))

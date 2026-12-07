@@ -94,6 +94,19 @@ TEST(HybridSealer, OpensNothingMovedAlteredOrNotItsOwn) {
   EXPECT_THROW(a.seal(b.public_key(), plain(1), std::string(0x10000, 'c')), std::invalid_argument);
 }
 
+TEST(HybridSealer, IsFreshOnlyWhatItsOwnKeyOpens) {
+  const manannan::test::SealingAdapters adapters;
+  const auto a = adapters.hybrid(1);
+  const auto b = adapters.hybrid(2);
+  const auto to_a = *b.seal(a.public_key(), plain(32), "held/a");
+  EXPECT_TRUE(a.fresh(to_a, "held/a"));
+  EXPECT_FALSE(a.fresh(to_a, "held/b"));
+  // In the current form, but to another key.
+  EXPECT_TRUE(b.current(to_a));
+  EXPECT_FALSE(b.fresh(to_a, "held/a"));
+  EXPECT_FALSE(a.fresh(Octets{}, "held/a"));
+}
+
 TEST(SodiumBoxSealer, OpensWhatZeroFiveSealed) {
   const auto a = manannan::test::SealingAdapters::box(1);
   const auto b = manannan::test::SealingAdapters::box(2);
@@ -114,10 +127,11 @@ TEST(SodiumBoxSealer, OpensWhatZeroFiveSealed) {
 TEST(Sealing, SealsHybridAndOpensTheBoxOnlyWhenAdmitted) {
   const manannan::test::SealingAdapters adapters;
   const auto hybrid = adapters.hybrid(1);
+  const auto previous = adapters.hybrid(9);
   const auto box = manannan::test::SealingAdapters::box(1);
   std::vector<std::string> asked;
   bool admit = true;
-  const Sealing sealing(hybrid, box, [&](std::string_view context) {
+  const Sealing sealing(hybrid, previous, box, [&](std::string_view context) {
     asked.emplace_back(context);
     return admit;
   });
@@ -130,6 +144,18 @@ TEST(Sealing, SealsHybridAndOpensTheBoxOnlyWhenAdmitted) {
   EXPECT_EQ(revealed(*sealing.open(*sealed, "held/a")), plain(32));
   // A hybrid sealing that does not open is not tried as a box.
   EXPECT_FALSE(sealing.open(*sealed, "held/b"));
+  EXPECT_TRUE(asked.empty());
+
+  EXPECT_TRUE(sealing.fresh(*sealed, "held/a"));
+
+  // Sealed to the previous hybrid key: opened with it, in the current form
+  // but not fresh (so it is sealed again), and no relaxation asked, for it
+  // is post-quantum.
+  const auto before = *hybrid.seal(previous.public_key(), plain(32), "held/a");
+  EXPECT_TRUE(sealing.current(before));
+  EXPECT_FALSE(sealing.fresh(before, "held/a"));
+  EXPECT_EQ(revealed(*sealing.open(before, "held/a")), plain(32));
+  EXPECT_FALSE(sealing.open(before, "held/b"));
   EXPECT_TRUE(asked.empty());
 
   // 0.5's box: opened, and the relaxation asked, naming the place.

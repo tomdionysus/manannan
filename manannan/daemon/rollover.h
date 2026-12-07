@@ -16,6 +16,7 @@
 // signatures made with it may still be cached, then goes.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,9 @@ struct RolloverState {
   std::int64_t since = 0;        // unix seconds the generation began signing
   std::int64_t next_in_set = 0;  // when the next key was first seen in every signed set; 0: not yet
   std::int64_t old_until = 0;    // the previous key is published until then
+  // The first generation whose key is derived with SHA-384 (Dannan 0.15's
+  // derive_local); those before it keep HKDF-SHA256. None: a state 0.5 kept.
+  std::optional<std::uint64_t> sha384_from;
 };
 
 struct RolloverTimes {

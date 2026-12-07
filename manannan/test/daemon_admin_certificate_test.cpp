@@ -47,7 +47,8 @@ class AdminCertificateTest : public ::testing::Test {
   openssl::SystemEntropy entropy;
   openssl::EvpSigner es256{algorithm::es256, entropy};
   openssl::X509Certificates x509;
-  AdminCertificates certificates{dannan::storage::posix_file_system(), entropy, es256, x509};
+  openssl::EvpHash sha256{algorithm::sha256};
+  AdminCertificates certificates{dannan::storage::posix_file_system(), entropy, es256, x509, sha256};
 };
 
 struct Loaded {
@@ -156,7 +157,12 @@ TEST_F(AdminCertificateTest, MakesItAgainOverAKeyThatIsNotItsOrNotES256) {
 
 TEST_F(AdminCertificateTest, RefusesASignerThatIsNotES256) {
   openssl::EvpSigner ed25519(algorithm::ed25519, entropy);
-  EXPECT_THROW(AdminCertificates(dannan::storage::posix_file_system(), entropy, ed25519, x509), std::invalid_argument);
+  EXPECT_THROW(AdminCertificates(dannan::storage::posix_file_system(), entropy, ed25519, x509, sha256), std::invalid_argument);
+}
+
+TEST_F(AdminCertificateTest, RefusesAFingerprintThatIsNotSha256) {
+  openssl::EvpHash sha384(algorithm::sha384);
+  EXPECT_THROW(AdminCertificates(dannan::storage::posix_file_system(), entropy, es256, x509, sha384), std::invalid_argument);
 }
 
 }  // namespace

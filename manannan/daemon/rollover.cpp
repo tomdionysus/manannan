@@ -19,7 +19,7 @@ RolloverStep roll(RolloverState state, std::int64_t now, bool next_in_sets, cons
   if (!next_in_sets) state.next_in_set = 0;  // a set that lost it starts the wait again
   // The switch: the period is over, and resolvers have had the next key long enough.
   if (now >= state.since + times.period && state.next_in_set != 0 && now >= state.next_in_set + 2 * times.ttl) {
-    state = RolloverState{state.generation + 1, now, 0, now + times.retire};
+    state = RolloverState{state.generation + 1, now, 0, now + times.retire, state.sha384_from};
     step.advanced = true;
   }
   step.publish.push_back(state.generation);
@@ -32,7 +32,9 @@ RolloverStep roll(RolloverState state, std::int64_t now, bool next_in_sets, cons
 std::string encode_rollover(const RolloverState& state) {
   YAML::Emitter out;
   out << YAML::Flow << YAML::BeginMap << YAML::Key << "generation" << YAML::Value << state.generation << YAML::Key << "since" << YAML::Value << state.since
-      << YAML::Key << "next_in_set" << YAML::Value << state.next_in_set << YAML::Key << "old_until" << YAML::Value << state.old_until << YAML::EndMap;
+      << YAML::Key << "next_in_set" << YAML::Value << state.next_in_set << YAML::Key << "old_until" << YAML::Value << state.old_until;
+  if (state.sha384_from) out << YAML::Key << "sha384_from" << YAML::Value << *state.sha384_from;
+  out << YAML::EndMap;
   return out.c_str();
 }
 
@@ -40,7 +42,10 @@ RolloverState decode_rollover(const std::string& text) {
   try {
     const YAML::Node n = YAML::Load(text);
     if (!n.IsMap()) throw std::runtime_error("a rollover state is a map");
-    return {n["generation"].as<std::uint64_t>(), n["since"].as<std::int64_t>(), n["next_in_set"].as<std::int64_t>(), n["old_until"].as<std::int64_t>()};
+    RolloverState state{n["generation"].as<std::uint64_t>(), n["since"].as<std::int64_t>(), n["next_in_set"].as<std::int64_t>(),
+                        n["old_until"].as<std::int64_t>(), std::nullopt};
+    if (const auto from = n["sha384_from"]) state.sha384_from = from.as<std::uint64_t>();
+    return state;
   } catch (const YAML::Exception& error) {
     throw std::runtime_error(std::string("not a rollover state: ") + error.what());
   }

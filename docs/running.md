@@ -317,6 +317,32 @@ sudo manannan migrate /etc/manannan/manannan.yaml.pre-0.4.0 /etc/manannan/enviro
 sudo chown manannan:manannan /etc/manannan/secrets.yaml
 ```
 
+An upgrade from 0.5 upgrades the node's key custody to the form 0.6 opens,
+once, with the service stopped: its seal root is kept, so every key derived
+from it carries over, and its node key is made again (ML-DSA-65). A 0.5
+revocation set is kept aside as `identity/revocations.v1`. If the upgrade
+says the custody was not upgraded, the node will not start; upgrade it by
+hand:
+
+```sh
+sudo systemctl stop manannan
+sudo systemd-run --wait --pipe --collect -p User=manannan \
+    -p LoadCredentialEncrypted=manannan-custody:/etc/credstore.encrypted/manannan-custody \
+    /usr/bin/manannan upgrade-custody --cluster-state /var/lib/manannan \
+    --cluster-custody-credential manannan-custody
+sudo systemctl start manannan
+```
+
+A node whose custody is under a passphrase names it as at start
+(`--cluster-custody-passphrase-env`). Run again, the command says the
+custody is upgraded already.
+
+Keys derived from the custody move to SHA-384 in 0.6. What a node sealed
+under its 0.5 sealing key is opened with that key and sealed again under
+the new one, with no relaxation (both are post-quantum). Its zone-signing
+keys already published keep their derivation; the move comes with the next
+rollover, so no signed DNSKEY set changes under a signature.
+
 ## Uninstalling
 
 ```sh

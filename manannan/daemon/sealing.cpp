@@ -91,10 +91,14 @@ std::optional<SodiumBoxSealer::Secret> SodiumBoxSealer::open(std::span<const std
 
 bool SodiumBoxSealer::current(std::span<const std::uint8_t> sealed) const { return sealed.size() > crypto_box_SEALBYTES; }
 
-Sealing::Sealing(const Sealer& sealer, const Sealer& legacy, Admit admit_legacy) : _sealer(sealer), _legacy(legacy), _admit_legacy(std::move(admit_legacy)) {}
+Sealing::Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& legacy, Admit admit_legacy)
+    : _sealer(sealer), _previous(previous), _legacy(legacy), _admit_legacy(std::move(admit_legacy)) {}
 
 std::optional<Sealing::Secret> Sealing::open(std::span<const std::uint8_t> sealed, std::string_view context) const {
-  if (_sealer.current(sealed)) return _sealer.open(sealed, context);
+  if (_sealer.current(sealed)) {
+    if (auto opened = _sealer.open(sealed, context)) return opened;
+    return _previous.open(sealed, context);
+  }
   // A value that does not open used nothing: only one that opens is a use of the relaxation.
   auto opened = _legacy.open(sealed, context);
   if (!opened || !_admit_legacy(context)) return std::nullopt;
