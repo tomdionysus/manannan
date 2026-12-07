@@ -54,8 +54,9 @@ foreach(dependency DANNAN DAGDA)
   set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
 endforeach()
 # Until Dannan 0.15.0 and Dagda 0.9.0 are tagged: Dannan's feature/crypto-ports (the cluster key v2
-# and the X.509 adapter) and Dagda's feature/wrap2 (its side of the cluster key v2).
-set(MANANNAN_DANNAN_REF "82cca4789146625d7e221d5546ac003998399b79")
+# and the X.509 adapter with Certificate::alt_names) and Dagda's feature/wrap2 (its side of the
+# cluster key v2).
+set(MANANNAN_DANNAN_REF "c536e4a8fe215c99afbccd85703c7b60f4ba504f")
 set(MANANNAN_DANNAN_VERSION "0.14.0")
 set(MANANNAN_DAGDA_REF "04a817e23f23c54d676fa7da935a984c044e58ec")
 set(MANANNAN_DAGDA_VERSION "0.7.1")
