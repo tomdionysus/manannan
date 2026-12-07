@@ -90,6 +90,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Move git.tomcully.com's zone and keys from manannan-dev to the packaged service, remove manannan-dev | Manannan | the owner's go, a cluster on 0.5+ |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
+| Dagda refuses a register value over 64 KiB (std::invalid_argument, never spilled): a dynamic update's RRset is stored in presentation form, which can pass 64 KiB below the wire limit; refuse it as an update error and test it at the bound | Manannan | 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | 0.6.0; the owner's go for the test zone |
 | Aonbharr's M1 (routing policies and health checks, spec section 10; design document first) then M2 (ECS steering) | Manannan | M3 |
 | Answer a wildcard UDP bind from the arrival address (IP_PKTINFO) | Manannan | 0.6.0 |
