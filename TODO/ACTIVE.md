@@ -5,7 +5,8 @@ text is in git history.
 
 ## Resume here
 
-On feature/pq-crypto (from develop at 36714a8, not pushed). 0.5.0 is
+On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
+forge at 6520c05). 0.5.0 is
 tagged (947bab0 on main) and published; the nodes stay on 0.4.2 until the
 owner's go.
 
@@ -79,7 +80,6 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| Push develop (427f96a), main (947bab0), tag 0.5.0, feature/pq-crypto; then the forge mirror (forge --all, --tags) | the owner | his "push" |
 | Rebuild manannan-dev from develop (the _acme-challenge TTL cap, Decision 42) | the owner | his go |
 | Upgrade the nodes to 0.5.0 | the owner | his go |
 | Site B as dns2: upgrade; dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
