@@ -26,19 +26,25 @@ Next, in order:
    crypto::Relaxation: confirmed as Dannan 0.15.0 step 3 (classical
    groups only under a named Relaxation), Manannan named a consumer.
    Sanitized -dev debs: Dannan's in the release after 0.15.0, Dagda's in
-   0.9.0.
-2. Step D, Dagda's storage layout v20 (Dagda's
-   TODO/2026-12-06-layout-v20.md): migrated in place, cut at Dannan
-   0.15.0's restart-together. Manannan's part is a rebuild against
-   contract 9 and retiring the v1 storage-key bridge (Decision 46).
-   Manannan keeps no Dagda ids; the Dannan node ids it keeps (dnskey/<node>,
-   bound records, FROST holder lists) do not change at 0.15.0. Waits on
-   Dagda's v20 on feature/wrap2.
-   Dannan 0.15.0's adoption goes with it (Dannan 0b598e8 on
+   0.9.0. Today Dannan has only crypto::Relaxation and RelaxedVerifier;
+   TLS still has ClientTls::allow_rsa and TlsTuning::groups, and Dannan's
+   step 3 text names listeners only: asked Dannan to confirm it covers
+   outgoing clients (Connector, http::Client) too.
+2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Dannan 0b598e8 on
    feature/crypto-ports; Decision 47). Waits on a Dagda feature/wrap2
    commit on 0b598e8, which Dagda will send after its ABI step. Dagda's
-   constructor is unchanged from 04a817e and Dagda reseals its own
-   node-local ledgers at startup.
+   constructor, Node(context, WrapSuite, storage key, options), is
+   unchanged from 04a817e. Dagda 0.9.0 is the prepare phase: it keeps its
+   node-local ledgers under derive_local_v1 (WARN at startup) and the v1
+   storage key, so Manannan keeps its storage_key_v1 bridge (Decision 46)
+   through 0.9.0. The store's WrapSuite verifier (node.cpp, Ed25519 now)
+   comes from the Suite.
+   Step D, Dagda's layout v20 and contract 9 (rebuild, retire the
+   bridge), is not in 0.9.0: it is Dagda 0.10.0, whose dagda-migrate
+   --to-v20 reseals the ledgers. derive_local_v1 goes in Dannan 0.16, so
+   Manannan does not move to Dannan 0.16 before Dagda's cut. Manannan
+   keeps no Dagda ids; the Dannan node ids it keeps (dnskey/<node>, bound
+   records, FROST holder lists) do not change at 0.15.0.
    - The root builds the default `crypto::openssl::StandardSuite()` once
      (ML-DSA-65: Dannan's handshake v3 landed on crypto-ports, c69a8bc and
      a5c38b2, so there is no ES256 interim) and passes `suite()` to
@@ -52,11 +58,18 @@ Next, in order:
      `identity::KeyCustody::upgrade(state, source, suite,
      identity::CustodyV1{kdf HKDF-SHA256, seal AES-256-GCM})`. It keeps
      the seal root, makes the new node key, and is safe to rerun after a
-     crash.
+     crash before the rewrite; after it, upgrade throws "is version 2
+     already", so --upgrade-custody checks the version first and treats v2
+     as done. It also moves a DNNREV01 identity/revocations aside (as
+     Dannan's dannan-custody tool does), or a 0.15 node refuses to start.
    - derive_local becomes SHA-384. The old derivation is
      `KeyCustody::derive(kdf, label, size)` with an HKDF-SHA256 Kdf,
-     called from the root; it stays after 0.15.x (derive_local_v1 does
-     not, so it is not used). The hybrid sealing key moves to SHA-384; the
+     called from the root, which opens the custody itself with
+     KeyCustody::open(state, source, suite) (Program and Context do not
+     expose it; a passphrase source is asked twice, documented); it stays
+     after 0.15.x (derive_local_v1 does not, so it is not used). The
+     derived_key calls in node.cpp move to SHA-384 silently with the pin,
+     so this lands in the same commit as the repin. The hybrid sealing key moves to SHA-384; the
      old key, re-derived that way, opens what it sealed and
      the value is sealed again (each node its own FROST share, update keys
      resealed to nodes whose key changed). The 0.5 box key keeps the
@@ -66,19 +79,28 @@ Next, in order:
      one, SHA-384. The boundary is kept in the rollover state, so the move
      is an ordinary pre-published roll and no DNSKEY set changes under a
      signature.
+   - Before Dannan's step 4 removes the steady_time_source fallbacks,
+     the root passes its TimeSource explicitly to http::Server options,
+     StreamListener, ResolverOptions and the requester's http::Client.
 3. Before the package build: the pins move to the tags Dannan 0.15.0 and
-   Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION, debian/control's
-   libdagda-dev (=)), with bundles carrying them on the Pis. Waits on those
-   tags.
+   Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION), with bundles
+   carrying them on the Pis. Dagda's package is SameMinorVersion, so
+   find_package(dagda) drops EXACT and debian/control takes
+   libdagda-dev (>= 0.9.0), (<< 0.10~). Waits on those tags.
    Dagda 0.8.0 (e79e4b5, on Dannan 0.14) is published but is not a pin
    for 0.6.0: the wrap2 pin already holds all of it but its version commit.
    0.5.x stays on libdagda-dev (= 0.7.0) unless a 0.5 patch needs 0.8.0.
 4. 0.6.0's remaining scope: the authentication plugin and dashboard, the
    routes the KSK roll needs, the rest of Dannan 0.13 (named_slots,
-   true_time, watch_revocations, plugin_config, external_ip per family),
-   and the registrar plugins on Dagda's lease-bound secret. Then the full
+   true_time, watch_revocations, Setting::Kind::node, external_ip per
+   family), and the registrar plugins on Dagda's lease-bound secret (designed,
+   not built: Dagda's step 6, no release named; asked Dagda which). Then the full
    matrix once and the release.
-5. After every node is on 0.6: remove the box/ registers and box sealings
+5. Step D (item 2) once Dagda 0.10.0 is tagged. The version-checked
+   RRset write and Aonbharr M3 need Dagda's G3 (a cluster-decided
+   version): RegisterExpect checks only one node's view; asked Dagda for
+   G3's release.
+6. After every node is on 0.6: remove the box/ registers and box sealings
    (sealing.x25519).
 
 Pi set-up: build-1's /root/mapi/pqdeps holds Dannan and Dagda as bundles
