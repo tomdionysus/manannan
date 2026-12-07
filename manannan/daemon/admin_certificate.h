@@ -35,9 +35,10 @@ struct AdminCertificate {
 
 class AdminCertificates {
  public:
-  // `signer` must be ES256 (std::invalid_argument otherwise); `entropy` draws the serial numbers.
+  // `signer` must be ES256 and `sha256` SHA-256, the fingerprint a browser
+  // shows (std::invalid_argument otherwise); `entropy` draws the serial numbers.
   AdminCertificates(dannan::storage::FileSystem& files, dannan::crypto::Entropy& entropy, const dannan::crypto::Signer& signer,
-                    const dannan::crypto::Certificates& certificates);
+                    const dannan::crypto::Certificates& certificates, const dannan::crypto::Hash& sha256);
 
   // The certificate in `directory` (admin.crt and admin.key), made when it is
   // missing, unreadable, not its key's, not ES256, lacking one of `names`, or
@@ -51,6 +52,7 @@ class AdminCertificates {
   dannan::crypto::Entropy& _entropy;
   const dannan::crypto::Signer& _signer;
   const dannan::crypto::Certificates& _certificates;
+  const dannan::crypto::Hash& _sha256;
 };
 
 }  // namespace manannan::daemon

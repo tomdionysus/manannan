@@ -67,6 +67,20 @@ case "$1" in
                 fi
             fi
         fi
+        # 0.5's custody (version 1) is upgraded once to version 2, which 0.6
+        # opens, with the node stopped; the restart below starts it again. The
+        # credential is decrypted only inside the transient unit, never to
+        # disk. A failure leaves the custody as it was, to upgrade by hand.
+        if [ -e "$CREDSTORE/$CREDENTIAL" ] && [ "$(head -c 8 "$STATE/identity/custody" 2>/dev/null)" = DNNKEY01 ]; then
+            systemctl stop manannan.service 2>/dev/null || true
+            if systemd-run --quiet --wait --pipe --collect -p User=manannan \
+                -p LoadCredentialEncrypted="$CREDENTIAL:$CREDSTORE/$CREDENTIAL" \
+                /usr/bin/manannan upgrade-custody --cluster-state "$STATE" --cluster-custody-credential "$CREDENTIAL"; then
+                echo "manannan: the node's key custody is upgraded to version 2"
+            else
+                echo "manannan: the node's key custody was not upgraded, and 0.6 will not open it. See /usr/share/doc/manannan/running.md.gz." >&2
+            fi
+        fi
         ;;
 esac
 

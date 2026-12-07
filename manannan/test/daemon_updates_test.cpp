@@ -212,10 +212,11 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   const std::string first(32, 'a'), second(32, 'b');
   const manannan::test::SealingAdapters adapters;
   const auto hybrid = adapters.hybrid(1);
+  const auto previous = adapters.hybrid(9);
   const auto box = manannan::test::SealingAdapters::box(1);
   bool admit = false;
   int asked = 0;
-  const Sealing sealing(hybrid, box, [&](std::string_view) {
+  const Sealing sealing(hybrid, previous, box, [&](std::string_view) {
     ++asked;
     return admit;
   });
@@ -244,6 +245,20 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   EXPECT_EQ(asked, 0);
   Updates joined(zones, second, other, hmac);
   EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+
+  // This node's sealing made to its previous hybrid key (0.5's derivation):
+  // in the current form, so no other node seals it again, but this one
+  // does, to its current key, without the relaxation.
+  put_update_key(zones, {name,
+                         "example.com.",
+                         "example.com.",
+                         600,
+                         {{first, *seal_secret(hybrid, secret, previous.public_key(), update_key_context(name, first))}, {second, sealed.at(second)}}});
+  EXPECT_EQ(Updates(zones, second, other, hmac).reseal(sealers), 0u);
+  EXPECT_EQ(updates.reseal(sealers), 1u);
+  EXPECT_EQ(updates.reseal(sealers), 0u);
+  EXPECT_TRUE(open_secret(hybrid, read_update_keys(zones).at(name).sealed.at(first), update_key_context(name, first)));
+  EXPECT_EQ(asked, 0);
 }
 
 // A store that cannot be read; an update signed twice (FORMERR); and one

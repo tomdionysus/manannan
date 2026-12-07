@@ -266,7 +266,7 @@ bool Threshold::reseal_held(const std::map<std::string, Stored>& all) {
   try {
     YAML::Node n = load(held->second.value);
     const auto sealed = from_hex(n["sealed"].as<std::string>());
-    if (_sealer.current(sealed)) return false;
+    if (_sealer.fresh(sealed, held_context(_node))) return false;
     const auto share = _sealer.open(sealed, held_context(_node));
     if (!share || !_scheme.public_share(*share)) return false;
     const auto again = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));

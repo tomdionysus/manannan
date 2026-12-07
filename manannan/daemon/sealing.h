@@ -17,9 +17,13 @@
 // - SodiumBoxSealer, 0.5's sealed box (X25519 and XSalsa20-Poly1305), kept
 //   to open what 0.5 sealed. It binds no context.
 // - Sealing, what the daemon holds: it seals with the hybrid alone, and
-//   opens a value in the hybrid's form with it, any other with the box,
+//   opens a value in the hybrid's form with it or, failing that, with the
+//   previous hybrid key (the custody secret 0.5 derived with HKDF-SHA256,
+//   before Dannan 0.15 derived it with SHA-384), and any other with the box,
 //   each value the box opens a use of the relaxation "sealing.x25519"
-//   (Decision 39), asked of `admit_legacy`.
+//   (Decision 39), asked of `admit_legacy`. The previous hybrid key is
+//   post-quantum: no relaxation. A value that only it opens is not fresh,
+//   so its holder seals it again to the current key.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -50,6 +54,9 @@ class Sealer {
   virtual std::optional<Secret> open(std::span<const std::uint8_t> sealed, std::string_view context) const = 0;
   // Whether `sealed` has the form this sealer seals in.
   virtual bool current(std::span<const std::uint8_t> sealed) const = 0;
+  // Whether `sealed`, kept for this node, opens under its current key in
+  // the current form, so needs no sealing again.
+  virtual bool fresh(std::span<const std::uint8_t> sealed, std::string_view context) const { return current(sealed) && open(sealed, context).has_value(); }
 };
 
 class HybridSealer final : public Sealer {
@@ -112,9 +119,9 @@ class Sealing final : public Sealer {
   // WARNed), false refuses it. `context` names where the value is kept.
   using Admit = std::function<bool(std::string_view context)>;
 
-  // `sealer` seals; `legacy` opens what an older version sealed. Both
-  // outlive this.
-  Sealing(const Sealer& sealer, const Sealer& legacy, Admit admit_legacy);
+  // `sealer` seals; `previous` opens what the previous hybrid key sealed,
+  // and `legacy` what 0.5's box sealed. All outlive this.
+  Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& legacy, Admit admit_legacy);
 
   Octets public_key() const override { return _sealer.public_key(); }
   std::optional<Octets> seal(std::span<const std::uint8_t> to, std::span<const std::uint8_t> plaintext, std::string_view context) const override {
@@ -122,9 +129,11 @@ class Sealing final : public Sealer {
   }
   std::optional<Secret> open(std::span<const std::uint8_t> sealed, std::string_view context) const override;
   bool current(std::span<const std::uint8_t> sealed) const override { return _sealer.current(sealed); }
+  bool fresh(std::span<const std::uint8_t> sealed, std::string_view context) const override { return _sealer.fresh(sealed, context); }
 
  private:
   const Sealer& _sealer;
+  const Sealer& _previous;
   const Sealer& _legacy;
   Admit _admit_legacy;
 };

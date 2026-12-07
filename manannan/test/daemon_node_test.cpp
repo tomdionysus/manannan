@@ -27,6 +27,7 @@
 #include <boost/beast/http.hpp>
 #include <csignal>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -37,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "fixtures/custody_v1.h"
 #include "fixtures/http_server.h"
 #include "fixtures/support.h"
 #include "manannan/version.h"
@@ -633,6 +635,67 @@ std::string ask_https(int port, const std::string& target, const std::string& me
   } catch (const std::exception& error) {
     return std::string("failed: ") + error.what();
   }
+}
+
+TEST(Daemon, UpgradesAZeroFiveCustodyOnceAndThenStartsOnIt) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto config = configuration("daemon-upgrade-custody", services.config());
+  const auto state = config.parent_path() / "state";
+  const std::string phrase = "correct horse battery staple";
+  manannan::test::write_custody_v1(state, dannan::identity::Secret(std::vector<std::uint8_t>(32, 5)),
+                                   dannan::identity::Secret(std::span(reinterpret_cast<const std::uint8_t*>(phrase.data()), phrase.size())));
+  write_file(state / "identity" / "revocations", "DNNREV01 a 0.5 revocation set");
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> upgrade{"upgrade-custody", "--config", config.string(), "--cluster-state", state.string()};
+
+  // A word too many; no custody source named: nothing is changed.
+  auto [status, output] = run_daemon({"upgrade-custody", "now", "--config", config.string(), "--cluster-state", state.string()});
+  EXPECT_EQ(status, 2) << output;
+  std::tie(status, output) = run_daemon(upgrade);
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "no key custody source")) << output;
+  EXPECT_TRUE(std::filesystem::exists(state / "identity" / "revocations"));
+
+  upgrade.insert(upgrade.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(upgrade);
+  ASSERT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "is upgraded to version 2")) << output;
+  EXPECT_TRUE(contains(output, "the 0.5 revocation set is kept as")) << output;
+  EXPECT_FALSE(std::filesystem::exists(state / "identity" / "revocations"));
+  EXPECT_TRUE(std::filesystem::exists(state / "identity" / "revocations.v1"));
+  // Again: nothing to do.
+  std::tie(status, output) = run_daemon(upgrade);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "is version 2 already")) << output;
+
+  // The node starts on it, its store open.
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state.string(), "--node-seconds", "3"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "no key custody")) << output;
+}
+
+// A version 1 custody that does not open under the passphrase given is left as it was.
+TEST(Daemon, LeavesACustodyItCannotOpen) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "not the passphrase it was made under");
+  const Services services;
+  const auto config = configuration("daemon-upgrade-wrong", services.config());
+  const auto state = config.parent_path() / "state";
+  const std::string phrase = "correct horse battery staple";
+  manannan::test::write_custody_v1(state, dannan::identity::Secret(std::vector<std::uint8_t>(32, 5)),
+                                   dannan::identity::Secret(std::span(reinterpret_cast<const std::uint8_t*>(phrase.data()), phrase.size())));
+  const auto [status, output] = run_daemon(
+      {"upgrade-custody", "--config", config.string(), "--cluster-state", state.string(), "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"});
+  EXPECT_EQ(status, 1) << output;
+  EXPECT_TRUE(contains(output, "manannan upgrade-custody: ")) << output;
+  std::ifstream input(state / "identity" / "custody", std::ios::binary);
+  char magic[8] = {};
+  input.read(magic, sizeof(magic));
+  EXPECT_EQ(std::string(magic, sizeof(magic)), "DNNKEY01");
 }
 
 TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {

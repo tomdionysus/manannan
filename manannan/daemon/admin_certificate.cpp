@@ -107,10 +107,10 @@ bool covers(const std::vector<AltName>& alt_names, const std::string& name) {
   });
 }
 
-std::string fingerprint_of(const Certificate& certificate) {
+std::string fingerprint_of(const Certificate& certificate, const dannan::crypto::Hash& sha256) {
   static constexpr char digits[] = "0123456789ABCDEF";
   std::string out;
-  for (const uint8_t octet : certificate.fingerprint().bytes) {
+  for (const uint8_t octet : sha256.digest(certificate.der())) {
     if (!out.empty()) out += ':';
     out += digits[octet >> 4];
     out += digits[octet & 0x0f];
@@ -123,9 +123,10 @@ uint64_t unix_ms(std::int64_t unix_seconds) { return static_cast<uint64_t>(std::
 }  // namespace
 
 AdminCertificates::AdminCertificates(dannan::storage::FileSystem& files, dannan::crypto::Entropy& entropy, const dannan::crypto::Signer& signer,
-                                     const dannan::crypto::Certificates& certificates)
-    : _files(files), _entropy(entropy), _signer(signer), _certificates(certificates) {
+                                     const dannan::crypto::Certificates& certificates, const dannan::crypto::Hash& sha256)
+    : _files(files), _entropy(entropy), _signer(signer), _certificates(certificates), _sha256(sha256) {
   if (_signer.id() != dannan::crypto::algorithm::es256) throw std::invalid_argument("the admin certificate is signed with ES256");
+  if (_sha256.id() != dannan::crypto::algorithm::sha256) throw std::invalid_argument("the admin certificate's fingerprint is SHA-256");
 }
 
 AdminCertificate AdminCertificates::ensure(const fs::path& directory, const std::vector<std::string>& names, std::int64_t now_unix) const {
@@ -144,7 +145,7 @@ AdminCertificate AdminCertificates::ensure(const fs::path& directory, const std:
         const auto alt_names = certificate.alt_names();
         if (key.size() && _signer.public_key(key) == certificate.public_key() && certificate.not_after_unix_ms() > renew &&
             std::all_of(names.begin(), names.end(), [&](const std::string& name) { return covers(alt_names, name); })) {
-          out.fingerprint = fingerprint_of(certificate);
+          out.fingerprint = fingerprint_of(certificate, _sha256);
           return out;
         }
       } catch (const std::exception&) {
@@ -173,7 +174,7 @@ AdminCertificate AdminCertificates::ensure(const fs::path& directory, const std:
   key_to_pem(key, key_pem);
   dannan::identity::durable_replace_file(out.key, key_pem.text, _files);
   dannan::identity::durable_replace_file(out.chain, certificate.pem(), _files);
-  out.fingerprint = fingerprint_of(certificate);
+  out.fingerprint = fingerprint_of(certificate, _sha256);
   out.made = true;
   return out;
 }
