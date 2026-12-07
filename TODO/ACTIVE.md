@@ -105,13 +105,16 @@ Next, in order:
 4. 0.6.0's remaining scope: the authentication plugin and dashboard, the
    routes the KSK roll needs, the rest of Dannan 0.13 (named_slots,
    true_time, watch_revocations, Setting::Kind::node, external_ip per
-   family), and the registrar plugins on Dagda's lease-bound secret (designed,
-   not built: Dagda's step 6, no release named; asked Dagda which). Then the full
-   matrix once and the release.
+   family), and the registrar plugins on Dagda's lease-bound secret. Then
+   the full matrix once and the release. The lease-bound secret comes
+   after Dagda 0.11.0 (Dagda is held to 0.8.1 to 0.11.0: the collector,
+   the v20 prepare, the v20 cut, the durable AcceptorStore), so whether
+   0.6.0 ships without the registrar plugins is asked of the maintainer.
 5. Step D (item 2) once Dagda 0.10.0 is tagged. The version-checked
    RRset write and Aonbharr M3 need Dagda's G3 (a cluster-decided
-   version): RegisterExpect checks only one node's view; asked Dagda for
-   G3's release.
+   version): RegisterExpect checks only one node's view. G3 comes after
+   Dagda 0.11.0, its options go to the maintainer first; Dagda records
+   both users and will say when it has a release.
 6. After every node is on 0.6: remove the box/ registers and box sealings
    (sealing.x25519).
 
