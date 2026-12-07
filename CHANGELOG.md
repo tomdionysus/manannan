@@ -2,7 +2,7 @@
 
 Newest first.
 
-## Unreleased
+## 0.5.1
 
 - Records a dynamic update writes at an `_acme-challenge` name are kept
   with TTL 0, whatever TTL the client sent, so a CA validating one
@@ -10,7 +10,7 @@ Newest first.
 - The `source` and `registry` blocks no longer draw "unknown key ... not
   read" warnings at every start: they were always read.
 
-## Unreleased (0.5.0)
+## 0.5.0
 
 - Plugin ABI 3, keeping ABI 2's interface (a plugin built for 2 builds
   unchanged, but must be rebuilt): AAAA records beside A, a source's IPv6
