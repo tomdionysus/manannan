@@ -3,6 +3,16 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.5.1, the source and registry settings, 2026-12-07 (develop 8d5dbe5; tag 0.5.1 on main 28d37ef, pushed)
+
+- add_settings declares source and registry as Dannan node settings, so a
+  start no longer warns "unknown key source/registry, not read"; the test
+  RefusesARegistryWithNoRecords checks no "unknown key" is logged. On
+  pq-crypto as 7c7f9ff, on develop as b63a2cc.
+- 0.5.1 carries it and the _acme-challenge TTL 0 fix. Gates: develop 372/372
+  (Release, -Werror) on build-2; pq-crypto 377/377 on build-4.
+- CLAUDE.md (untracked, local): arm64 only, no hosted CI.
+
 ## 0.6.0 step C.5, the admin certificate, 2026-12-07 (feature/pq-crypto, not pushed)
 
 - 2670495: the trial repin to Dannan 82cca47 and Dagda 04a817e (the
