@@ -39,9 +39,10 @@ inline HttpOutcome exchange(dannan::http::Requester& http, const boost::asio::an
 // for each external system's connection.
 class ClientRequester final : public dannan::http::Requester {
  public:
-  // `names` looks the hosts up and must outlive this.
-  ClientRequester(boost::asio::any_io_executor executor, dannan::dns::Resolver& names, dannan::http::ClientOptions options)
-      : _client(std::move(executor), names, std::move(options)) {}
+  // `names` looks the hosts up and `time` keeps the deadlines; both must outlive this.
+  ClientRequester(boost::asio::any_io_executor executor, dannan::dns::Resolver& names, dannan::http::ClientOptions options,
+                  const dannan::contract::TimeSource& time)
+      : _client(std::move(executor), names, std::move(options), &time) {}
 
   void send(dannan::http::ClientRequest request, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
             std::function<void(HttpOutcome)> done) override {

@@ -44,7 +44,7 @@ class Trace : public ::testing::Test {
 
   // The source's IPv4 (or IPv6) answer through a client made with `options`.
   std::string read(const manannan::trace::Settings& settings, const dannan::http::ClientOptions& options, bool ipv6 = false) {
-    ClientRequester http(answers.executor(), names, options);
+    ClientRequester http(answers.executor(), names, options, time);
     manannan::trace::CloudflareTrace source(settings, http, answers.executor(), logger);
     return ipv6 ? source.get_ipv6_value() : source.get_value();
   }
@@ -67,13 +67,15 @@ class Trace : public ::testing::Test {
   }
 
   std::shared_ptr<RecordingLogger> logger = std::make_shared<RecordingLogger>();
+  dannan::contract::SteadyTimeSource time;
   AnswerThread answers;
   // No name is looked up: every endpoint here is an address.
-  dannan::dns::Resolver names{answers.executor(), resolver_options()};
+  dannan::dns::Resolver names{answers.executor(), resolver_options(time)};
 
  private:
-  static dannan::dns::ResolverOptions resolver_options() {
+  static dannan::dns::ResolverOptions resolver_options(const dannan::contract::TimeSource& time) {
     dannan::dns::ResolverOptions options;
+    options.time = &time;
     options.servers = {{boost::asio::ip::make_address("127.0.0.1"), 53}};
     return options;
   }
