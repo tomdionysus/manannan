@@ -12,6 +12,15 @@ are staged in incoming/manannan/0.5.1/ for the maintainer to sign. The
 dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
 the plan below corrected by it.
 
+The maintainer's order (2026-12-07, via the coordinator): the single focus
+is adopting the latest Dannan and Dagda PQ work. 0.6.0 goes only as far as
+Dannan 0.15.0 and Dagda's PQ releases: the repin, Suite wiring, the custody
+upgrade, the derive move, the TimeSource, the TLS Relaxations, and what
+the repin breaks. Paused: Aonbharr M1/M3/M2, the registrar plugins, the
+authentication plugin and dashboard, the KSK-roll routes, and the other
+Dannan 0.13 features (item 4). Until Dannan 0.15.0 is on apt, work
+against its branch with no gate runs.
+
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pinned to Dannan's feature/crypto-ports at
 c536e4a and Dagda's feature/wrap2 at 04a817e. Dannan's design:
@@ -102,7 +111,7 @@ Next, in order:
    Dagda 0.8.0 (e79e4b5, on Dannan 0.14) is published but is not a pin
    for 0.6.0: the wrap2 pin already holds all of it but its version commit.
    0.5.x stays on libdagda-dev (= 0.7.0) unless a 0.5 patch needs 0.8.0.
-4. 0.6.0's remaining scope: the authentication plugin and dashboard, the
+4. Paused by the order above. 0.6.0's remaining scope: the authentication plugin and dashboard, the
    routes the KSK roll needs, the rest of Dannan 0.13 (named_slots,
    true_time, watch_revocations, Setting::Kind::node, external_ip per
    family). Then the full matrix once and the release. The registrar
@@ -141,9 +150,9 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
 | Dagda refuses a register value over 64 KiB (std::invalid_argument, never spilled): a dynamic update's RRset is stored in presentation form, which can pass 64 KiB below the wire limit; refuse it as an update error and test it at the bound | Manannan | 0.6.0 |
-| Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | 0.6.0 |
-| Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | M1; the owner's go for the test zone |
-| Aonbharr's M2 (ECS steering) | Manannan | M3 |
+| Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
+| Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
+| Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
 | Answer a wildcard UDP bind from the arrival address (IP_PKTINFO) | Manannan | 0.6.0 |
 | Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
 
