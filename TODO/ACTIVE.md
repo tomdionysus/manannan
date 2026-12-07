@@ -2,7 +2,7 @@
 
 ## Resume here
 
-State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
+State at 2026-12-07, on feature/pq-crypto (from develop at 36714a8).
 
 - 0.5.0 is tagged (947bab0 on main) and published (seen in the
   repository's Packages from site A, InRelease 2026-12-06
@@ -10,7 +10,7 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
   plugins (Decision 38), released together as 0.6.0, pinned to Dannan's
-  feature/crypto-ports at fa4c75f.
+  feature/crypto-ports at c536e4a (uncommitted; 82cca47 committed).
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -62,20 +62,19 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
           root loads the cluster key as v2 for Dannan and as v1 for
           Dagda's storage key (Decision 46), and builds Dagda's WrapSuite
           at its own scope.
-        - In progress, uncommitted (it needs Dannan's next commit):
-          admin_certificate.cpp is now the class AdminCertificates on the
-          FileSystem, Entropy, ES256 Signer and Certificates ports. Names
-          are matched against identity::Certificate::alt_names(), which
-          Dannan is adding on feature/crypto-ports at Manannan's request
-          (approved by the maintainer). It is off the IoC check's list;
-          OpenSSL::Crypto is off manannan_core and manannan_dns; the
-          check now also names posix_file_system; the docs are updated.
-          Next: repin to Dannan's commit when it is sent, build, run the
-          suite, then commit the repin and the move separately.
-        - Then admin_certificate.cpp goes onto X509Certificates and
-          EvpSigner (ES256 on P-256, the admin listener's), it leaves
-          the IoC check's adapter list, and OpenSSL::Crypto leaves
-          manannan_core.
+        - In progress, uncommitted: admin_certificate.cpp is now the
+          class AdminCertificates on the FileSystem, Entropy, ES256 Signer
+          and Certificates ports, matching names against
+          identity::Certificate::alt_names(), which Dannan added at
+          Manannan's request (c536e4a on feature/crypto-ports, pushed; IPs
+          come as RFC 5952 text, so Manannan parses both sides). It is off
+          the IoC check's list; OpenSSL::Crypto is off manannan_core and
+          manannan_dns; the check also names posix_file_system; the docs
+          are updated. CMakeLists.txt is repinned to c536e4a; build-1's
+          /root/mapi/pqdeps/dannan holds branch pin-c536e4a. The first
+          build stopped on one error (fingerprint() iterated as a range).
+          Next: fix it, build, run the suite (expect 377), then commit the
+          repin and the move as two commits.
      6. Done (81fa746 to 6e5f179, 374/374 on build-1):
         - The IoC check is manannan/test/ioc_check_test.cpp, described in
           docs/building.md.
