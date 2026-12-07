@@ -7,10 +7,10 @@ text is in git history.
 
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge). 0.5.0 is published and the three nodes run it (each a cluster of
-one, no DNS listener). 0.5.1 is tagged (28d37ef on main, pushed); its debs
-are building from an unpacked Dannan 0.13.1 / Dagda 0.6.1 prefix on
-build-2, then go to incoming/manannan/0.5.1/. A read-only audit of
-this plan against Dannan crypto-ports and Dagda wrap2 is running for Lir.
+one, no DNS listener). 0.5.1 is tagged (28d37ef on main, pushed) and its debs
+are staged in incoming/manannan/0.5.1/ for the maintainer to sign. The
+dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
+the plan below corrected by it.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pinned to Dannan's feature/crypto-ports at
@@ -133,7 +133,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Item | Owner | Waits on |
 | --- | --- | --- |
 | Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
-| Build 0.5.1's debs (manannan, manannan-dbgsym arm64; manannan-dev all) against Dannan 0.13.1 and Dagda 0.6.1 unpacked into a prefix (no Pi holds those -dev packages installed), lintian clean, and stage them in the apt tree's incoming/manannan/0.5.1/ | Manannan | the build on build-2 |
+| Sign and publish 0.5.1 (staged in the apt tree's incoming/manannan/0.5.1/: manannan and manannan-dbgsym arm64, manannan-dev all; built on build-2 from a clone of the tag against Dannan 0.13.1 and Dagda 0.6.1 unpacked into a prefix, 372/372 in the build, lintian clean; Depends libdannan0.13 (>= 0.13.1), libdagda0.6.1 (>= 0.6.1)). The .buildinfo lists the Pi's installed libdannan-dev 0.14.1 / libdagda-dev 0.7.1, not the prefix the build used | Tom | his signing and upload |
 | Upgrade the nodes to 0.5.1 | Tom | his go, once staged and published |
 | Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
