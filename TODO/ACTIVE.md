@@ -29,7 +29,10 @@ Next, in order:
    bound records, FROST holder lists) do not change at 0.15.0. Waits on
    Dagda's v20 on feature/wrap2.
    Dannan 0.15.0's adoption goes with it (Dannan 0b598e8 on
-   feature/crypto-ports; Decision 47):
+   feature/crypto-ports; Decision 47). Waits on a Dagda feature/wrap2
+   commit on 0b598e8, which Dagda will send after its ABI step. Dagda's
+   constructor is unchanged from 04a817e and Dagda reseals its own
+   node-local ledgers at startup.
    - The root builds `crypto::openssl::StandardSuite` once and passes
      `suite()` to run_node_program; StandardSuite(es256) until Dannan's
      handshake v3, then ML-DSA-65 everywhere together.
