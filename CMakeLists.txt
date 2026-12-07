@@ -5,7 +5,7 @@
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
 cmake_minimum_required(VERSION 3.24)
-project(Manannan VERSION 0.5.0 LANGUAGES CXX)
+project(Manannan VERSION 0.5.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -40,7 +40,7 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
 endif()
 
 # Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.13.0 (the HTTP
-# server, the register layer, named slots, true time, the revocation watch) and Dagda 0.5.0
+# server, the register layer, named slots, true time, the revocation watch) and Dagda 0.6.1
 # (register maps, head-backed leases), built from source against it. Not cache variables: a moved
 # pin must take effect without clearing the build tree.
 # The repositories default to the sibling checkouts, or to $MANANNAN_DANNAN_REPOSITORY and

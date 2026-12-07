@@ -2,26 +2,38 @@
 
 ## Resume here
 
-State at the compaction of 2026-12-03 (auto-compaction runs at 200k; no
-/clear is asked for).
+State at 2026-12-06.
 
-- develop is 150995e, six commits ahead of origin, none pushed: f529989
-  (feature/api squashed), 8618fab (feature/update-keys squashed),
-  acd0c4c, 6af781f (release 0.5.0 pins), 8757c5a (coverage tests and
-  exclusions), 150995e (use-after-move fix in the update queue). Pins:
-  Dannan 0.13.0, Dagda 0.6.0. This file is uncommitted.
-- The 0.5.0 gate passed at 150995e (COMPLETED.md has the counts).
-- Dagda 0.6.0 will not be published (two bugs fixed since); 0.5.0 is
-  pinned to Dagda 0.6.1 (in apt), release build and suite 372/372 on it.
-  The gate's other results stand (the change is only the pin).
-- Next, in order: build the debs from a fresh clone of the 0.5.0 tag on a
-  trixie arm64 Pi (tools/build-deb.sh, lintian clean); check the built
-  deb's Depends names libdagda0.6.1 (from ${shlibs:Depends}); stage them
-  in tomcully-apt/incoming/manannan/0.5.0/; tell the coordinator at once
-  (uds:/tmp/cc-socks/61681.sock) where and which architectures.
-- The IoC audit (the owner's new rule in ~/.claude/CLAUDE.md, via the
-  coordinator): report the breaches to the coordinator; fixes come after
-  the mission.
+- develop and main (947bab0, annotated tag 0.5.0) are not pushed. Pins:
+  Dannan 0.13.0, Dagda 0.6.1 (Dagda 0.6.0 was never published). The
+  0.5.0 gate passed at 150995e; the release build and suite on 0.6.1
+  passed at e99ba2b (COMPLETED.md has the counts).
+- 0.5.0 is tagged (947bab0 on main, on Dagda 0.6.1) and its debs are
+  staged in tomcully-apt/incoming/manannan/0.5.0/ (arm64 and all; built
+  on build-4 from a fresh clone of the tag, 372/372, lintian clean,
+  Depends libdagda0.6.1 and libdannan0.13 >= 0.13.1). The coordinator is
+  told. Building needs libdannan-dev 0.13.x by name: apt picks 0.14.0,
+  which Dagda 0.6.1 refuses. build-3 has no tomcully apt source.
+- Sent to the coordinator: the crypto inventory and the IoC audit (the
+  owner's new rules: post-quantum by default behind crypto ports, and
+  inversion of control). The coordinator accepted the order: sealing to
+  peers first (KEM port, X25519+ML-KEM-768 hybrid), TSIG HMAC-SHA-512 for
+  new keys, DS digest type 4, the session-token hash, then DNSSEC Ed25519
+  and FROST as classical adapters behind the signature port; RSA and
+  ECDSA validation stay verify-only. The IoC breaches in those files go
+  with them, the rest after. Dannan's design arrived:
+  dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md (branch
+  feature/crypto-ports, 954cb47). It defines the ports, a Suite and
+  dannan/ports.h (one ports struct from the root). identity::* is
+  deprecated in 0.15 and removed in 0.16. Handshake v3 only, so a cluster
+  restarts together. Gaps sent to Dannan: Signer key import from a seed
+  (DNSSEC keys derived from custody); Verifier lacks RSASHA512, ECDSA
+  P-384 and Ed448 (the validator); an Argon2id port; FROST kept as
+  Manannan's libsodium adapter; the BLAKE2b store-key format; TLS groups
+  into the plugins (a plugin ABI bump); self-signed admin certificates.
+  Blocked: no code until Dannan 0.15.0 is tagged and the owner confirms
+  the work directly. IoC item H (the plugin descriptor) waits
+  on the owner; leave it.
 - Waits on the owner: the pushes of develop, main and the tag.
 - Pi trees: /root/mapi/{dannan,dagda,m050} with tags carried as git
   bundles (the Pis have no GitHub); /root/mapi/gate.sh runs the gate
@@ -71,8 +83,7 @@ notes:
    owner's go: move the zone and keys to the packaged service and remove
    manannan-dev.
 1. The 0.5.0 gate: passed at 150995e.
-2. On Dagda 0.6.1 (372/372). Merge, tag, build, stage, tell the
-   coordinator.
+2. Tagged, built and staged; waits on the owner's upload and pushes.
 3. Left for later: the cluster settings for three sites (Decision 25), the
    upgrade and zone set-up as a runbook.
 

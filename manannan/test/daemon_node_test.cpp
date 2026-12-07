@@ -143,6 +143,8 @@ TEST(Daemon, RefusesARegistryWithNoRecords) {
   const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()});
   EXPECT_EQ(status, 1);
   EXPECT_TRUE(contains(output, "registry test_registry has no records configured")) << output;
+  // The source and registry blocks are read, not warned of as unknown.
+  EXPECT_FALSE(contains(output, "unknown key")) << output;
   // No custody given: the node runs without its store, and says how to make one.
   EXPECT_TRUE(contains(output, "no key custody: the store is not opened")) << output;
 }
