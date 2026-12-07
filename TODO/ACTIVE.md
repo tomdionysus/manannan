@@ -22,8 +22,17 @@ Dannan 0.13 features (item 4). Until Dannan 0.15.0 is on apt, work
 against its branch with no gate runs.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
-plugins built in (Decision 38). Pinned to Dannan's feature/crypto-ports at
-c536e4a and Dagda's feature/wrap2 at 04a817e. Dannan's design:
+plugins built in (Decision 38). Committed pins: Dannan's feature/crypto-ports
+at c536e4a and Dagda's feature/wrap2 at 04a817e. In the working tree, not
+yet built or committed: the repin to ea4a465 and 3049ffb with the Suite
+wiring (StandardSuite in run_node, WrapSuite from it). Still to write for
+that one commit: RolloverState::sha384_from, HybridSealer's form octet (2
+by default, 1 for the old-derivation key) and Sealing's previous opener,
+Serving's derive_v1 (the root opens the custody in prepare with an
+HKDF-SHA256 EvpHkdf), and `manannan upgrade-custody` (a command word, as
+admin-password; it builds its KeySource from cluster.custody.* as Dannan's
+dannan-custody upgrade does), then postinst running it with the node
+stopped, tests and running.md. Dannan's design:
 TODO/2026-12-06-crypto-ports.md in Dannan; Manannan's: TODO/2026-12-06-sealing.md
 and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
 (COMPLETED.md; last gate 377/377 on build-1).
