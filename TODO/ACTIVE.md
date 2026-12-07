@@ -24,15 +24,20 @@ against its branch with no gate runs.
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Committed pins: Dannan's feature/crypto-ports
 at c536e4a and Dagda's feature/wrap2 at 04a817e. In the working tree, not
-yet built or committed: the repin to ea4a465 and 3049ffb with the Suite
-wiring (StandardSuite in run_node, WrapSuite from it). Still to write for
-that one commit: RolloverState::sha384_from, HybridSealer's form octet (2
-by default, 1 for the old-derivation key) and Sealing's previous opener,
-Serving's derive_v1 (the root opens the custody in prepare with an
-HKDF-SHA256 EvpHkdf), and `manannan upgrade-custody` (a command word, as
-admin-password; it builds its KeySource from cluster.custody.* as Dannan's
-dannan-custody upgrade does), then postinst running it with the node
-stopped, tests and running.md. Dannan's design:
+yet built or committed, one repin commit: the pins at ea4a465 and 3049ffb;
+the Suite wiring (StandardSuite in run_node, WrapSuite from it, Serving
+takes the Suite and seals through its KEM, KDF and AEAD); the sealing
+re-seal (Decision 51: Sealer::fresh and Sealing's previous HybridSealer,
+derived with HKDF-SHA256, with tests in the sealing, threshold and updates
+suites); RolloverState::sha384_from (tested) and node.cpp's derived_key
+choosing the derivation by it; Serving's DeriveV1. Still to write for that
+commit: the root opening the custody in prepare (KeyCustody::open with the
+node's KeySource, an HKDF-SHA256 EvpHkdf for derive_v1), and `manannan
+upgrade-custody` (a command word, as admin-password; KeySource from
+cluster.custody.*; version check, DNNREV01 revocations aside, then
+KeyCustody::upgrade with CustodyV1), postinst running it with the node
+stopped, its tests and running.md. Then clang-format, a build on a claimed
+Pi, and the breaks fixed. Dannan's design:
 TODO/2026-12-06-crypto-ports.md in Dannan; Manannan's: TODO/2026-12-06-sealing.md
 and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
 (COMPLETED.md; last gate 377/377 on build-1).
@@ -101,10 +106,9 @@ Next, in order:
      expose it; a passphrase source is asked twice, documented); it stays
      after 0.15.x (derive_local_v1 does not, so it is not used). The
      derived_key calls in node.cpp move to SHA-384 silently with the pin,
-     so this lands in the same commit as the repin. The hybrid sealing key moves to SHA-384; the
-     old key, re-derived that way, opens what it sealed and
-     the value is sealed again (each node its own FROST share, update keys
-     resealed to nodes whose key changed). The 0.5 box key keeps the
+     so this lands in the same commit as the repin. The hybrid sealing key
+     moves to SHA-384; the old key, re-derived that way, opens what was
+     sealed to it and the value is sealed again (Decision 51). The 0.5 box key keeps the
      HKDF-SHA256 derivation until the box is removed.
    - Zone-signing keys: generations already current or published keep the
      HKDF-SHA256 derivation; from the generation after the published next
@@ -333,3 +337,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     debs only"), building from source only until those are on apt.
 50. Aonbharr's work runs M1, then M3, then M2 (the owner, 2026-12-07).
     Reason: Aonbharr is blocked on M1's routing policies and health checks.
+51. The hybrid sealing keeps one wire form across the derivation move: no
+    form octet per derivation. A node knows a value needs sealing again by
+    Sealer::fresh (it opens under the node's current key), and Sealing
+    opens with the previous HybridSealer (HKDF-SHA256) when the current one
+    fails, with no relaxation, since that key is post-quantum too. Reason:
+    a form octet records the sender's derivation, not the recipient's, so a
+    value a 0.6 node sealed to a 0.5 node's old key would look current once
+    that node upgraded.
