@@ -39,9 +39,13 @@ Next, in order:
    commit on 0b598e8, which Dagda will send after its ABI step. Dagda's
    constructor is unchanged from 04a817e and Dagda reseals its own
    node-local ledgers at startup.
-   - The root builds `crypto::openssl::StandardSuite` once and passes
-     `suite()` to run_node_program; StandardSuite(es256) until Dannan's
-     handshake v3, then ML-DSA-65 everywhere together.
+   - The root builds the default `crypto::openssl::StandardSuite()` once
+     (ML-DSA-65: Dannan's handshake v3 landed on crypto-ports, c69a8bc and
+     a5c38b2, so there is no ES256 interim) and passes `suite()` to
+     run_node_program. Dannan confirms the rest of 0.15.0 as planned: the
+     TLS Relaxations (step 3), KeyCustody::upgrade with CustodyV1,
+     derive(kdf, label, size), and NSEC3 through the Hash port with
+     RelaxedVerifier.
    - Custody v2 (DNNKEY02, ML-DSA-65 node key): a 0.15 node refuses v1, so
      the 0.6.0 upgrade upgrades custody in postinst, node stopped, with a
      `manannan --upgrade-custody` on the library call
