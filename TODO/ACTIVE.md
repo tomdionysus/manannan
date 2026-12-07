@@ -87,7 +87,8 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Item | Owner | Waits on |
 | --- | --- | --- |
 | Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
-| Declare the source and registry blocks as Dannan node settings: 0.5.0 warns "unknown key source/registry, not read" at every start, though it reads them. Done on feature/pq-crypto (uncommitted, suite running on build-4) and on feature/config-blocks off develop (b63a2cc), which is 0.5.1 once its suite passes | Manannan | the two suites |
+| Build 0.5.1's debs (manannan, manannan-dbgsym arm64; manannan-dev all) against Dannan 0.13.1 and Dagda 0.6.1 unpacked into a prefix (no Pi holds those -dev packages installed), lintian clean, and stage them in the apt tree's incoming/manannan/0.5.1/ | Manannan | the build on build-2 |
+| Upgrade the nodes to 0.5.1 | Tom | his go, once staged and published |
 | Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
 | Move git.tomcully.com's zone and keys from manannan-dev to the packaged service, remove manannan-dev | Manannan | the owner's go, a cluster on 0.5+ |
