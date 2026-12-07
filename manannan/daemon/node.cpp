@@ -787,6 +787,7 @@ class Serving {
     const auto certificates = std::make_shared<dannan::listen::Certificates>(paths);
     dannan::http::ServerOptions server_options;
     server_options.error_body = admin::error_response;
+    server_options.time = &_time;
     _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router));
     for (const auto& text : _admin_settings.listen) {
       const auto [host, port] = parse_listen(text);
@@ -796,7 +797,7 @@ class Serving {
       config.port = port;
       config.certificates = certificates;
       config.tls.alpn = {"http/1.1"};
-      auto& listener = _admin_listeners.emplace_back(std::make_unique<dannan::listen::StreamListener>(_program.io(), std::move(config)));
+      auto& listener = _admin_listeners.emplace_back(std::make_unique<dannan::listen::StreamListener>(_program.io(), std::move(config), &_time));
       try {
         _admin_server->serve(*listener);
       } catch (const std::exception& error) {
@@ -1073,7 +1074,11 @@ class Serving {
 
   // The names HTTP exchanges look their hosts up through: resolv.conf's servers.
   dannan::dns::Resolver& http_names() {
-    if (!_http_names) _http_names = std::make_unique<dannan::dns::Resolver>(_program.io().get_executor(), dannan::dns::ResolverOptions{});
+    if (!_http_names) {
+      dannan::dns::ResolverOptions options;
+      options.time = &_time;
+      _http_names = std::make_unique<dannan::dns::Resolver>(_program.io().get_executor(), std::move(options));
+    }
     return *_http_names;
   }
 
@@ -1091,12 +1096,12 @@ class Serving {
     const auto block = block_at(document, "source." + kind);
     if (kind == "cloudflare_trace") {
       auto settings = trace::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), trace::client_options(settings));
+      _source_http = std::make_unique<ClientRequester>(executor, http_names(), trace::client_options(settings), _time);
       return std::make_unique<trace::CloudflareTrace>(std::move(settings), *_source_http, executor, _logger);
     }
     if (kind == "amazon_check_ip") {
       auto settings = check_ip::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings));
+      _source_http = std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings), _time);
       return std::make_unique<check_ip::AmazonCheckIp>(std::move(settings), *_source_http, executor, _logger);
     }
     throw std::runtime_error("unknown source: " + kind + " (amazon_check_ip or cloudflare_trace)");
@@ -1107,7 +1112,7 @@ class Serving {
     const auto executor = _program.io().get_executor();
     if (kind == "aws_route53") {
       auto settings = aws::read_settings(block_at(document, "registry.aws_route53"), _environment);
-      if (!_route53_http) _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings));
+      if (!_route53_http) _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings), _time);
       return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, aws::Signing{_sha256, _hmac_sha256}, _logger);
     }
     throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
@@ -1207,6 +1212,9 @@ class Serving {
   // The system's random octets: signing's, the query and request IDs, the
   // cookie secret. Declared first, so it outlives everything drawing on it.
   dannan::crypto::openssl::SystemEntropy _entropy;
+  // The clocks every server, listener, resolver and client is handed; likewise declared first.
+  dannan::contract::SystemWallClock _wall;
+  dannan::contract::SteadyTimeSource _time;
   // The local administrator's password check (Argon2id, RFC 9106).
   dannan::crypto::openssl::Argon2id _argon2id{_entropy};
   // SHA-256 and HMAC-SHA256, which the protocols using them fix: SigV4's
@@ -1295,8 +1303,6 @@ class Serving {
   std::shared_ptr<loggers::Logger> _logger;
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::Environment& _environment = dannan::config::process_environment();
-  dannan::contract::SystemWallClock _wall;
-  dannan::contract::SteadyTimeSource _time;
   std::unique_ptr<dannan::dns::Resolver> _http_names;
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;

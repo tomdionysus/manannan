@@ -69,8 +69,9 @@ struct Mounted {
   manannan::test::MemoryBackend backend;
   std::atomic<bool> full{false};
   asio::thread_pool workers{2};
+  dannan::contract::SteadyTimeSource time;
   Io io;
-  dannan::listen::StreamListener listener{io.context, plain()};
+  dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
   Mounted() {
@@ -94,6 +95,7 @@ struct Mounted {
     mount(router, backend, std::move(options));
     http::ServerOptions server_options;
     server_options.error_body = error_response;
+    server_options.time = &time;
     server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router));
     server->serve(listener);
   }
@@ -139,8 +141,9 @@ struct WithSessions {
   std::atomic<bool> full{false};
   std::vector<std::string> warnings;
   asio::thread_pool workers{2};
+  dannan::contract::SteadyTimeSource time;
   Io io;
-  dannan::listen::StreamListener listener{io.context, plain()};
+  dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
   WithSessions() {
@@ -170,6 +173,7 @@ struct WithSessions {
     mount_sessions(router, std::move(session_options));
     http::ServerOptions server_options;
     server_options.error_body = error_response;
+    server_options.time = &time;
     server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router));
     server->serve(listener);
   }
