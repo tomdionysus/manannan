@@ -5,10 +5,6 @@ text is in git history.
 
 ## Resume here
 
-Paused on the maintainer's word (via the coordinator, 2026-12-07), between
-steps: nothing running, no claims, the tree clean. Resume only on his word.
-Every next step below was waiting on someone else when the pause came.
-
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge at 6520c05). 0.5.0 is
 tagged (947bab0 on main) and published; the nodes stay on 0.4.2 until the
