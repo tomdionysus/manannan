@@ -23,21 +23,18 @@ against its branch with no gate runs.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Committed pins: Dannan's feature/crypto-ports
-at c536e4a and Dagda's feature/wrap2 at 04a817e. In the working tree, not
-yet built or committed, one repin commit: the pins at ea4a465 and 3049ffb;
-the Suite wiring (StandardSuite in run_node, WrapSuite from it, Serving
-takes the Suite and seals through its KEM, KDF and AEAD); the sealing
-re-seal (Decision 51: Sealer::fresh and Sealing's previous HybridSealer,
-derived with HKDF-SHA256, with tests in the sealing, threshold and updates
-suites); RolloverState::sha384_from (tested) and node.cpp's derived_key
-choosing the derivation by it; Serving's DeriveV1. Still to write for that
-commit: the root opening the custody in prepare (KeyCustody::open with the
-node's KeySource, an HKDF-SHA256 EvpHkdf for derive_v1), and `manannan
-upgrade-custody` (a command word, as admin-password; KeySource from
-cluster.custody.*; version check, DNNREV01 revocations aside, then
-KeyCustody::upgrade with CustodyV1), postinst running it with the node
-stopped, its tests and running.md. Then clang-format, a build on a claimed
-Pi, and the breaks fixed. Dannan's design:
+at ea4a465 and Dagda's feature/wrap2 at 3049ffb: the repin is 814e192, one
+commit, built clean on build-1 (release,
+Ninja, deps at ea4a465 and 3049ffb), suite 382/382. It holds: the
+pins; the Suite wiring (StandardSuite in run_node, Serving seals through its
+KEM, KDF and AEAD); the sealing re-seal (Decision 51); RolloverState::
+sha384_from and derived_key choosing the derivation by it; the root opening
+the custody with KeyCustody::open and derive_v1 (HKDF-SHA256); `manannan
+upgrade-custody`, postinst running it with the node stopped, its tests
+(fixture test/fixtures/custody_v1.h) and running.md; AdminCertificates
+taking an injected SHA-256 Hash for the browser fingerprint (Dannan's
+Certificate::fingerprint now takes a Hash).
+Dannan's design:
 TODO/2026-12-06-crypto-ports.md in Dannan; Manannan's: TODO/2026-12-06-sealing.md
 and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
 (COMPLETED.md; last gate 377/377 on build-1).
@@ -45,9 +42,16 @@ and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
 Next, in order:
 
 1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
-   admin.browser (Decision 39). Waits on Dannan's TLS carrying a
-   crypto::Relaxation: confirmed as Dannan 0.15.0 step 3 (classical
-   groups only under a named Relaxation), Manannan named a consumer.
+   admin.browser (Decision 39). Unblocked: Dannan's step 3 landed on
+   crypto-ports at ba71d8a (Dannan, 2026-12-07), next after the repin
+   commit. TlsTuning's groups and signature_algorithms are required (from
+   suite.tls; empty is refused); classical uses go under
+   TlsTuning::classical (logger, Relaxations groups, certificate, peer);
+   allow_rsa needs classical.peer, and AWS's ClientTls must add
+   ":rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pkcs1_sha256" to its
+   signature_algorithms; supervise::add_relaxation_setting and
+   relaxation_setting give tls.relaxations.<name>.refuse;
+   Stream::group() names the group (X25519 lower case).
    Sanitized -dev debs (libdannan-asan-dev, libdannan-tsan-dev,
    libsha1dc-dev) come in Dannan 0.16.0, and Dagda's (prefixes
    /opt/dagda/{asan,tsan}) in its first release on Dannan 0.16.0, so not
