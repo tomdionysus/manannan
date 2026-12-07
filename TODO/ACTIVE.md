@@ -25,8 +25,12 @@ Next, in order:
    admin.browser (Decision 39). Waits on Dannan's TLS carrying a
    crypto::Relaxation: confirmed as Dannan 0.15.0 step 3 (classical
    groups only under a named Relaxation), Manannan named a consumer.
-   Sanitized -dev debs: Dannan's in the release after 0.15.0, Dagda's in
-   0.9.0. Today Dannan has only crypto::Relaxation and RelaxedVerifier;
+   Sanitized -dev debs (libdannan-asan-dev, libdannan-tsan-dev,
+   libsha1dc-dev) come in Dannan 0.16.0, and Dagda's (prefixes
+   /opt/dagda/{asan,tsan}) in its first release on Dannan 0.16.0, so not
+   for 0.6.0: its matrix builds the sanitized siblings from source. Dannan's
+   OpenSSL floor is 3.5 from crypto-ports 5f3ee35 (breaking; trixie
+   carries 3.5). Today Dannan has only crypto::Relaxation and RelaxedVerifier;
    TLS still has ClientTls::allow_rsa and TlsTuning::groups, and Dannan's
    step 3 text names listeners only: asked Dannan to confirm it covers
    outgoing clients (Connector, http::Client) too.
