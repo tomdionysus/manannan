@@ -31,9 +31,17 @@ Next, in order:
    for 0.6.0: its matrix builds the sanitized siblings from source. Dannan's
    OpenSSL floor is 3.5 from crypto-ports 5f3ee35 (breaking; trixie
    carries 3.5). Today Dannan has only crypto::Relaxation and RelaxedVerifier;
-   TLS still has ClientTls::allow_rsa and TlsTuning::groups, and Dannan's
-   step 3 text names listeners only: asked Dannan to confirm it covers
-   outgoing clients (Connector, http::Client) too.
+   Dannan confirms step 3 covers both ends: TlsTuning (carried by
+   ClientTls) gains `ClassicalTls classical { optional<ScopedLogger>
+   logger; optional<Relaxation> groups, certificate, peer; }`, and its
+   groups and signature_algorithms become required strings the root
+   passes from the Suite. A classical group needs classical.groups; a
+   server's classical (WebPKI ECDSA or RSA) leaf needs classical.peer;
+   allow_rsa without classical.peer is refused at build. Each use WARNs
+   naming the peer; an unwritable WARN refuses the connection. So
+   aws.checkip, aws.route53 and cloudflare.trace each get a named peer
+   Relaxation (and a groups one where the service offers no hybrid), with
+   the logger set; admin.browser a groups/certificate one on the listener.
 2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Dannan 0b598e8 on
    feature/crypto-ports; Decision 47). Waits on a Dagda feature/wrap2
    commit on 0b598e8, which Dagda will send after its ABI step. Dagda's
