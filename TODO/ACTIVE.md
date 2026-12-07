@@ -21,7 +21,10 @@ Next, in order:
 
 1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
    admin.browser (Decision 39). Waits on Dannan's TLS carrying a
-   crypto::Relaxation.
+   crypto::Relaxation: confirmed as Dannan 0.15.0 step 3 (classical
+   groups only under a named Relaxation), Manannan named a consumer.
+   Sanitized -dev debs: Dannan's in the release after 0.15.0, Dagda's in
+   0.9.0.
 2. Step D, Dagda's storage layout v20 (Dagda's
    TODO/2026-12-06-layout-v20.md): migrated in place, cut at Dannan
    0.15.0's restart-together. Manannan's part is a rebuild against
@@ -85,7 +88,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | --- | --- | --- |
 | Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
 | Declare the source and registry blocks as Dannan node settings: 0.5.0 warns "unknown key source/registry, not read" at every start, though it reads them. Done on feature/pq-crypto (uncommitted, suite running on build-4) and on feature/config-blocks off develop (b63a2cc), which is 0.5.1 once its suite passes | Manannan | the two suites |
-| Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh and hosted CI install the pinned siblings into a prefix first ; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
+| Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | his go at each node step |
 | Move git.tomcully.com's zone and keys from manannan-dev to the packaged service, remove manannan-dev | Manannan | the owner's go, a cluster on 0.5+ |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
@@ -121,10 +124,13 @@ this one process, so no cross-node race arises today.
 - A published version is never rebuilt.
 - Build-cluster rules are CLAUDE.md's and the coordinator's: claimed Pis
   only, nice 19, -j at most the cores claimed, one step at a time, release
-  at once, wait in the background, never poll. Tir ML keeps 2 cores on
-  every Pi (the maintainer, 2026-12-07): steps run at -j2; the priority
-  order is Dagda, Ilmarinen, Manannan. The full matrix runs once
-  per minor release; a branch or patch gets the release build and suite.
+  at once, wait in the background, never poll. Tir ML keeps 1 core on
+  every Pi (the maintainer, 2026-12-07); the priority order is Dannan,
+  Ilmarinen, Dagda, Manannan. The full matrix runs once per minor
+  release; a branch or patch gets the release build and suite, with no
+  hosted CI and arm64 only (the maintainer, 2026-12-07). A minor or patch
+  release is tagged as soon as its gate passes, reported to the
+  coordinator and staged in incoming/.
   A test that fails at random is a finding, never a rerun. Pins move only
   at a minor release or for a fix.
 
