@@ -58,14 +58,20 @@ State at 2026-12-06, on feature/pq-crypto (from develop at 36714a8).
           The step-4 Pi setup carries the bundles (build-1's
           /root/mapi/pqdeps, branches pin-82cca47 and pin-04a817e; build
           tree /root/mapi/pq-build/trial).
-        - In progress, uncommitted: CMakeLists.txt's pins, and node.cpp's
-          root. cluster_of_one returns the key file; the root loads it as
-          v2 (SHA-384, HKDF-SHA384) for Dannan and as v1 for Dagda's
-          storage key (storage_key_label_v1, the bridge until layout v20
-          re-keys the store), and builds Dagda's WrapSuite
-          (X25519MLKEM768, HKDF-SHA384, AES-256-GCM, Ed25519 verifier,
-          SHA-384) at the root's scope. Next: the trial build and suite,
-          commit the repin, then admin_certificate.
+        - The repin is done (2670495, 374/374 on build-1). The
+          root loads the cluster key as v2 for Dannan and as v1 for
+          Dagda's storage key (Decision 46), and builds Dagda's WrapSuite
+          at its own scope.
+        - In progress, uncommitted (it needs Dannan's next commit):
+          admin_certificate.cpp is now the class AdminCertificates on the
+          FileSystem, Entropy, ES256 Signer and Certificates ports. Names
+          are matched against identity::Certificate::alt_names(), which
+          Dannan is adding on feature/crypto-ports at Manannan's request
+          (approved by the maintainer). It is off the IoC check's list;
+          OpenSSL::Crypto is off manannan_core and manannan_dns; the
+          check now also names posix_file_system; the docs are updated.
+          Next: repin to Dannan's commit when it is sent, build, run the
+          suite, then commit the repin and the move separately.
         - Then admin_certificate.cpp goes onto X509Certificates and
           EvpSigner (ES256 on P-256, the admin listener's), it leaves
           the IoC check's adapter list, and OpenSSL::Crypto leaves
