@@ -34,9 +34,17 @@ Next, in order:
      `suite()` to run_node_program; StandardSuite(es256) until Dannan's
      handshake v3, then ML-DSA-65 everywhere together.
    - Custody v2 (DNNKEY02, ML-DSA-65 node key): a 0.15 node refuses v1, so
-     the 0.6.0 upgrade upgrades custody (postinst, keeping the seal root).
-   - derive_local becomes SHA-384. The hybrid sealing key moves to it; the
-     old key, re-derived with an HKDF-SHA256 Kdf, opens what it sealed and
+     the 0.6.0 upgrade upgrades custody in postinst, node stopped, with a
+     `manannan --upgrade-custody` on the library call
+     `identity::KeyCustody::upgrade(state, source, suite,
+     identity::CustodyV1{kdf HKDF-SHA256, seal AES-256-GCM})`. It keeps
+     the seal root, makes the new node key, and is safe to rerun after a
+     crash.
+   - derive_local becomes SHA-384. The old derivation is
+     `KeyCustody::derive(kdf, label, size)` with an HKDF-SHA256 Kdf,
+     called from the root; it stays after 0.15.x (derive_local_v1 does
+     not, so it is not used). The hybrid sealing key moves to SHA-384; the
+     old key, re-derived that way, opens what it sealed and
      the value is sealed again (each node its own FROST share, update keys
      resealed to nodes whose key changed). The 0.5 box key keeps the
      HKDF-SHA256 derivation until the box is removed.
