@@ -28,6 +28,23 @@ Next, in order:
    Manannan keeps no Dagda ids; the Dannan node ids it keeps (dnskey/<node>,
    bound records, FROST holder lists) do not change at 0.15.0. Waits on
    Dagda's v20 on feature/wrap2.
+   Dannan 0.15.0's adoption goes with it (Dannan 0b598e8 on
+   feature/crypto-ports; Decision 47):
+   - The root builds `crypto::openssl::StandardSuite` once and passes
+     `suite()` to run_node_program; StandardSuite(es256) until Dannan's
+     handshake v3, then ML-DSA-65 everywhere together.
+   - Custody v2 (DNNKEY02, ML-DSA-65 node key): a 0.15 node refuses v1, so
+     the 0.6.0 upgrade upgrades custody (postinst, keeping the seal root).
+   - derive_local becomes SHA-384. The hybrid sealing key moves to it; the
+     old key, re-derived with an HKDF-SHA256 Kdf, opens what it sealed and
+     the value is sealed again (each node its own FROST share, update keys
+     resealed to nodes whose key changed). The 0.5 box key keeps the
+     HKDF-SHA256 derivation until the box is removed.
+   - Zone-signing keys: generations already current or published keep the
+     HKDF-SHA256 derivation; from the generation after the published next
+     one, SHA-384. The boundary is kept in the rollover state, so the move
+     is an ordinary pre-published roll and no DNSKEY set changes under a
+     signature.
 3. Before the package build: the pins move to the tags Dannan 0.15.0 and
    Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION, debian/control's
    libdagda-dev (=)), with bundles carrying them on the Pis. Waits on those
@@ -201,3 +218,10 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     as v2 (SHA-384). Not a relaxation, no WARN: a 256-bit key keeps 128
     bits against Grover, and the wrap is wrap/2. Reason: wrap2 refuses
     wrap/1 data.
+47. Node-local keys move to SHA-384 at Dannan 0.15.0 (the maintainer:
+    "SHA-384, consumers re-seal"). Sealed data is opened under the old
+    HKDF-SHA256 key and sealed again; DNSSEC zone-signing keys change only
+    through a pre-published roll (generations already published keep the
+    old derivation). Reason: re-deriving a published signing key in place
+    would break validation, and the roll is what Decision 30 already
+    provides.
