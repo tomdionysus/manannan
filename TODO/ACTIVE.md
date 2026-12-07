@@ -6,9 +6,11 @@ text is in git history.
 ## Resume here
 
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
-forge at 6520c05). 0.5.0 is
-tagged (947bab0 on main) and published; the three nodes run it (each a
-cluster of one, no DNS listener).
+forge). 0.5.0 is published and the three nodes run it (each a cluster of
+one, no DNS listener). 0.5.1 is tagged (28d37ef on main, pushed); its debs
+are building from an unpacked Dannan 0.13.1 / Dagda 0.6.1 prefix on
+build-2, then go to incoming/manannan/0.5.1/. A read-only audit of
+this plan against Dannan crypto-ports and Dagda wrap2 is running for Lir.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pinned to Dannan's feature/crypto-ports at
