@@ -160,7 +160,8 @@ on any of the following outside the root and the adapters it lists:
 
 - a clock, the environment or the host name
 - a thread or a child process
-- a file write, a POSIX file or socket call, or the terminal
+- a file write, a POSIX file or socket call, Dannan's real file system, or
+  the terminal
 - the process's memory
 - randomness
 - an OpenSSL or libsodium header

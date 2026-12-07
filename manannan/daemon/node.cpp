@@ -776,7 +776,7 @@ class Serving {
     // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
     dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
     if (paths.chain.empty()) {
-      const auto made = admin_certificate(_admin_settings.state / "admin", admin_names(_admin_settings.listen), wall_seconds());
+      const auto made = _admin_certificates.ensure(_admin_settings.state / "admin", admin_names(_admin_settings.listen), wall_seconds());
       log.info(std::string(made.made ? "made" : "using") + " the admin API's self-signed certificate, SHA-256 fingerprint " + made.fingerprint);
       paths.chain = made.chain;
       paths.key = made.key;
@@ -1222,6 +1222,12 @@ class Serving {
   // The threshold key-signing key's scheme, FROST(Ed25519, SHA-512): used
   // only where "dnssec.sign" is admitted. Declared before the Threshold.
   frost::FrostEd25519 _frost{_entropy};
+  // The admin listener's own certificate when the operator names none: ECDSA P-256 (ES256), the
+  // browser-facing exception in Dannan's table of external systems, made through the Certificates
+  // port.
+  dannan::crypto::openssl::EvpSigner _es256_signer{dannan::crypto::algorithm::es256, _entropy};
+  dannan::crypto::openssl::X509Certificates _x509;
+  AdminCertificates _admin_certificates{dannan::storage::posix_file_system(), _entropy, _es256_signer, _x509};
   // DNSSEC validation (the resolver): a verifier per algorithm the zones of
   // the internet sign with, RSA among them because they force it (Decision
   // 31), and SHA-384 for DS digest 4.

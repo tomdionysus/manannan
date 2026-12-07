@@ -38,10 +38,9 @@ target_compile_definitions(manannan_core PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
                                                  MANANNAN_DEFAULT_SECRETS="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/secrets.yaml"
                                                  MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
 # The daemon is a Dannan node with Dagda's store beside it (dagda::dagda brings dannan::dannan).
-# OpenSSL for the admin listener's self-signed certificate alone, until Dannan's Certificates
-# adapter takes it (every other digest goes through Dannan's crypto ports).
-find_package(OpenSSL REQUIRED)
-target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda PRIVATE OpenSSL::Crypto manannan_warnings)
+# No crypto library of its own: every primitive goes through Dannan's crypto ports, whose OpenSSL
+# adapters the root names.
+target_link_libraries(manannan_core PUBLIC manannan_api manannan_dns manannan_frost dagda::dagda PRIVATE manannan_warnings)
 
 # The DNS server's core: the wire format, zones, the query engine, cookies and rate limiting.
 add_library(manannan_dns STATIC
@@ -59,7 +58,7 @@ add_library(manannan_dns STATIC
   dns/zone.cpp
   dns/zone_file.cpp)
 target_include_directories(manannan_dns PUBLIC ${PROJECT_SOURCE_DIR})
-target_link_libraries(manannan_dns PUBLIC dannan::dannan PRIVATE OpenSSL::Crypto manannan_warnings)
+target_link_libraries(manannan_dns PUBLIC dannan::dannan PRIVATE manannan_warnings)
 
 # FROST, the threshold key-signing key, on libsodium's Edwards25519 group (Decision 29).
 find_package(PkgConfig REQUIRED)

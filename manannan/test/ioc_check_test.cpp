@@ -94,11 +94,11 @@ std::vector<Pattern> patterns() {
        std::regex(
            R"(\b(?:SystemClock|ClientRequester|HybridSealer|SodiumBoxSealer|FrostEd25519|LoggerStdIO|LoggerDannan|SystemEntropy)\b|\bopenssl::[A-Z]\w*|\bEvp[A-Z]\w*)"),
        "const auto sealer = std::make_unique<HybridSealer>(kem, hkdf, aead, custody);"},
-      // Dannan's clocks and environment are the process's: only the
+      // Dannan's clocks, environment and disk are the process's: only the
       // composition root reaches for them.
-      {"Dannan clock or environment",
-       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "process_environment"},
-       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|process_environment)\b)"),
+      {"Dannan clock, environment or disk",
+       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "process_environment", "posix_file_system"},
+       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|process_environment|posix_file_system)\b)"),
        "const auto& wall = dannan::contract::system_wall_clock();"},
   };
 }
@@ -112,8 +112,7 @@ const std::set<std::string> kAdapters = {
     "manannan/daemon/forwarder_network.cpp",  // the recursor's sockets and their deadlines
     "manannan/daemon/sealing.h",              // HybridSealer and SodiumBoxSealer, behind the Sealer port
     "manannan/daemon/sealing.cpp",
-    "manannan/daemon/admin_certificate.cpp",  // the admin listener's certificate on OpenSSL, until Dannan's Certificates adapter
-    "manannan/frost/frost.cpp",               // FROST on libsodium's Edwards25519, behind ThresholdScheme
+    "manannan/frost/frost.cpp",  // FROST on libsodium's Edwards25519, behind ThresholdScheme
     "manannan/frost/frost_ed25519.h",
     "manannan/frost/frost_ed25519.cpp",
     "manannan/include/manannan/exchange.h",  // ClientRequester: Dannan's HTTP client behind the Requester port
