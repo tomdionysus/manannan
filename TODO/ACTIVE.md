@@ -10,7 +10,7 @@ State at 2026-12-07, on feature/pq-crypto (from develop at 36714a8).
   until the owner's go. COMPLETED.md has the counts.
 - In progress: the P0 post-quantum work (Decision 37) and the C++20
   plugins (Decision 38), released together as 0.6.0, pinned to Dannan's
-  feature/crypto-ports at c536e4a (uncommitted; 82cca47 committed).
+  feature/crypto-ports at c536e4a and Dagda's feature/wrap2 at 04a817e.
   The design: dannan/build/wt-crypto/TODO/2026-12-06-crypto-ports.md.
   HTTP goes through Dannan's port, dannan/http/requester.h, with
   http::Client wrapped by manannan::ClientRequester (exchange.h).
@@ -44,7 +44,7 @@ State at 2026-12-07, on feature/pq-crypto (from develop at 36714a8).
         build-1 has it, and Dagda 0.7.0, cloned from bundles in
         /root/mapi/pqdeps (configure with MANANNAN_DANNAN_REPOSITORY and
         MANANNAN_DAGDA_REPOSITORY pointing there).
-     5. Next. admin_certificate onto Dannan's Certificates port.
+     5. Done. admin_certificate onto Dannan's Certificates port.
         - Dannan's adapter, crypto::openssl::X509Certificates, landed in
           867d095 on feature/crypto-ports (tip 82cca47).
         - It sits after Dannan's cluster key v2 (438e817).
@@ -62,19 +62,9 @@ State at 2026-12-07, on feature/pq-crypto (from develop at 36714a8).
           root loads the cluster key as v2 for Dannan and as v1 for
           Dagda's storage key (Decision 46), and builds Dagda's WrapSuite
           at its own scope.
-        - In progress, uncommitted: admin_certificate.cpp is now the
-          class AdminCertificates on the FileSystem, Entropy, ES256 Signer
-          and Certificates ports, matching names against
-          identity::Certificate::alt_names(), which Dannan added at
-          Manannan's request (c536e4a on feature/crypto-ports, pushed; IPs
-          come as RFC 5952 text, so Manannan parses both sides). It is off
-          the IoC check's list; OpenSSL::Crypto is off manannan_core and
-          manannan_dns; the check also names posix_file_system; the docs
-          are updated. CMakeLists.txt is repinned to c536e4a; build-1's
-          /root/mapi/pqdeps/dannan holds branch pin-c536e4a. The first
-          build stopped on one error (fingerprint() iterated as a range).
-          Next: fix it, build, run the suite (expect 377), then commit the
-          repin and the move as two commits.
+        - Done: the admin certificate on Dannan's ports (ab2fb7e repin to
+          c536e4a, e797a96 the move; 377/377 on build-1). See
+          COMPLETED.md.
      6. Done (81fa746 to 6e5f179, 374/374 on build-1):
         - The IoC check is manannan/test/ioc_check_test.cpp, described in
           docs/building.md.
