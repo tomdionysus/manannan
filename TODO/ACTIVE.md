@@ -91,8 +91,9 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
 | Dagda refuses a register value over 64 KiB (std::invalid_argument, never spilled): a dynamic update's RRset is stored in presentation form, which can pass 64 KiB below the wire limit; refuse it as an update error and test it at the bound | Manannan | 0.6.0 |
-| Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | 0.6.0; the owner's go for the test zone |
-| Aonbharr's M1 (routing policies and health checks, spec section 10; design document first) then M2 (ECS steering) | Manannan | M3 |
+| Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | 0.6.0 |
+| Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | M1; the owner's go for the test zone |
+| Aonbharr's M2 (ECS steering) | Manannan | M3 |
 | Answer a wildcard UDP bind from the arrival address (IP_PKTINFO) | Manannan | 0.6.0 |
 | Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
 
@@ -254,3 +255,5 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     packages; copies in a build drift from what the nodes run.
     Sanitizer builds link the sanitized -dev debs (the owner: "Sanitized
     debs only"), building from source only until those are on apt.
+50. Aonbharr's work runs M1, then M3, then M2 (the owner, 2026-12-07).
+    Reason: Aonbharr is blocked on M1's routing policies and health checks.
