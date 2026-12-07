@@ -77,8 +77,11 @@ void add(dannan::config::Reader& reader, const std::string& key, Kind kind, cons
 
 // Manannan's own settings, beside Dannan's (cluster.*, log.*, node.*). The
 // plugins' blocks (source.<name>, registry.<name>) are read from the files
-// as 0.4 read them, until they move into the store.
+// as 0.4 read them, until they move into the store: each is a node setting,
+// read whole and only from the files, so the reader does not warn of it.
 void add_settings(dannan::config::Reader& reader) {
+  reader.settings.push_back({"source", Kind::node, "", "", "the source plugins' blocks, source.<name>"});
+  reader.settings.push_back({"registry", Kind::node, "", "", "the registry plugins' blocks, registry.<name>"});
   add(reader, "manannan.cadence", Kind::value, "an interval: a number with ms, s, m or h");
   add(reader, "manannan.source", Kind::value, "the source plugin's name");
   add(reader, "manannan.registries", Kind::list, "registry plugin names");

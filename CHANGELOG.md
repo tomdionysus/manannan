@@ -7,6 +7,8 @@ Newest first.
 - Records a dynamic update writes at an `_acme-challenge` name are kept
   with TTL 0, whatever TTL the client sent, so a CA validating one
   certificate never reads another's challenge from its cache.
+- The `source` and `registry` blocks no longer draw "unknown key ... not
+  read" warnings at every start: they were always read.
 
 ## Unreleased (0.5.0)
 
