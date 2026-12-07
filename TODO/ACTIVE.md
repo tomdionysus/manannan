@@ -61,6 +61,9 @@ Next, in order:
    Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION, debian/control's
    libdagda-dev (=)), with bundles carrying them on the Pis. Waits on those
    tags.
+   Dagda 0.8.0 (e79e4b5, on Dannan 0.14) is published but is not a pin
+   for 0.6.0: the wrap2 pin already holds all of it but its version commit.
+   0.5.x stays on libdagda-dev (= 0.7.0) unless a 0.5 patch needs 0.8.0.
 4. 0.6.0's remaining scope: the authentication plugin and dashboard, the
    routes the KSK roll needs, the rest of Dannan 0.13 (named_slots,
    true_time, watch_revocations, plugin_config, external_ip per family),
