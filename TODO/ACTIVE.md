@@ -242,3 +242,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     old derivation). Reason: re-deriving a published signing key in place
     would break validation, and the roll is what Decision 30 already
     provides.
+48. Dagda runs the only collector (the owner, 2026-12-07, relayed by
+    Dagda): Manannan never collects, sweeps or deletes Dagda's objects;
+    it keeps everything as register values and removes only its own keys
+    with register ops. Reason: Dagda's collector frees what no register,
+    claim or provider names; a second collector would race it.
+49. Dependencies are linked, never built from their sources (the owner,
+    2026-12-07): find_package against installed packages, or a sibling's
+    install prefix during development. Reason: the stack ships -dev
+    packages; copies in a build drift from what the nodes run.
