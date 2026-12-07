@@ -191,8 +191,9 @@ internet only on purpose, and prefer a VPN or an SSH tunnel.
 
 Without `certificate` and `key` the node makes its own: an ECDSA P-256 key
 and a self-signed certificate for the host's name, `localhost` and the
-addresses listened on, kept in the state directory's `admin` directory and
-made again within thirty days of its end. Its SHA-256 fingerprint is logged
+addresses listened on, kept in the state directory's `admin` directory (its
+owner's alone) and made again within thirty days of its end, or when the
+names listened on change. Its SHA-256 fingerprint is logged
 at each start, so a browser's warning can be checked against it. An RSA
 certificate is refused.
 
