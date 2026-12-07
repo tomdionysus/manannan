@@ -51,9 +51,11 @@ Next, in order:
    aws.checkip, aws.route53 and cloudflare.trace each get a named peer
    Relaxation (and a groups one where the service offers no hybrid), with
    the logger set; admin.browser a groups/certificate one on the listener.
-2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Dannan 0b598e8 on
-   feature/crypto-ports; Decision 47). Waits on a Dagda feature/wrap2
-   commit on 0b598e8, which Dagda will send after its ABI step. Dagda's
+2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Decision 47). Prepared,
+   without gate runs, against Dannan ea4a465 (crypto-ports) and Dagda
+   3049ffb (wrap2), read from exports. Gating waits on the tested pair
+   Dagda sends after its rerun, which follows Dagda 0.8.1 being staged;
+   the package waits on the 0.15.0 and 0.9.0 tags on apt. Dagda's
    constructor, Node(context, WrapSuite, storage key, options), is
    unchanged from 04a817e. Dagda 0.9.0 is the prepare phase: it keeps its
    node-local ledgers under derive_local_v1 (WARN at startup) and the v1
@@ -102,7 +104,10 @@ Next, in order:
      signature.
    - Before Dannan's step 4 removes the steady_time_source fallbacks,
      the root passes its TimeSource explicitly to http::Server options,
-     StreamListener, ResolverOptions and the requester's http::Client.
+     StreamListener, ResolverOptions and the requester's http::Client
+     (ClientRequester takes it). Done: 377/377 on build-4 on the
+     current pin; the clocks are declared first in Node so every holder
+     of them is destroyed before them.
 3. Before the package build: the pins move to the tags Dannan 0.15.0 and
    Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION), with bundles
    carrying them on the Pis. Dagda's package is SameMinorVersion, so
