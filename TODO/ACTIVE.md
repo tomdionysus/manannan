@@ -9,7 +9,7 @@ On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge). 0.5.1 (28d37ef on main) is on apt and the three nodes run it, each
 a cluster of one with no DNS listener (upgraded 2026-12-08). The stack
 repin, develop to Dannan 0.14.1 and Dagda 0.8.2, is on
-feature/dannan-0.14.1, in its gate (open items). The
+feature/dannan-0.14.1, gated 372/372 (open items). The
 dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
 the plan below corrected by it.
 
@@ -169,7 +169,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| The stack repin (the coordinator, 2026-12-08): develop to Dannan 0.14.1 and Dagda 0.8.2 by find_package, fixing only what it breaks, gated, then 0.5.2. Branch feature/dannan-0.14.1 (worktree ../manannan-0141); no code change needed by the changelogs; gate on build-3 against Dagda 0.8.2 unpacked into a prefix | Manannan | the gate |
+| The stack repin (the coordinator, 2026-12-08): develop to Dannan 0.14.1 and Dagda 0.8.2 by find_package, fixing only what it breaks, gated, then 0.5.2. Branch feature/dannan-0.14.1 (worktree ../manannan-0141); 1bef8da (pushed), no code change; gate 372/372 on build-3 (Release, -Werror; Dannan from apt, Dagda 0.8.2 unpacked into a prefix). Next: squash onto develop as 0.5.2, tag, debs, stage | Manannan | libdagda-dev 0.8.2 on a Pi for build-deb (the coordinator), else a prefix |
 | Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
 | Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
