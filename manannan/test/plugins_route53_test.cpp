@@ -24,6 +24,7 @@
 #include "fixtures/crypto.h"
 #include "fixtures/requester.h"
 #include "fixtures/support.h"
+#include "fixtures/tls_tuning.h"
 #include "manannan/version.h"
 #include "route53_response.h"
 
@@ -291,10 +292,18 @@ TEST_F(Route53Requests, ReportsAFailedExchange) {
 }
 
 TEST_F(Route53Requests, AllowsRsaForThisConnectionAlone) {
-  // Route 53 serves only RSA certificates: an external system that forces it.
-  const auto options = manannan::aws::client_options(manannan::aws::Settings{});
+  // Route 53 serves only RSA certificates: an external system that forces it,
+  // taken under aws.route53 with the hybrid group still offered first.
+  const auto options = manannan::aws::client_options(manannan::aws::Settings{}, manannan::test::suite_tuning(std::make_shared<manannan::test::RecordingSink>()),
+                                                     manannan::test::relaxation(manannan::aws::relaxation_name, manannan::aws::relaxation_allows));
   EXPECT_TRUE(options.tls.allow_rsa);
   EXPECT_EQ(options.answer_limit, manannan::aws::max_response_bytes);
+  EXPECT_EQ(options.tls.tuning.groups, "X25519MLKEM768:X25519");
+  EXPECT_EQ(options.tls.tuning.signature_algorithms, "mldsa65:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pkcs1_sha256");
+  ASSERT_TRUE(options.tls.tuning.classical.groups);
+  ASSERT_TRUE(options.tls.tuning.classical.peer);
+  EXPECT_EQ(options.tls.tuning.classical.peer->name, "aws.route53");
+  EXPECT_FALSE(options.tls.tuning.classical.peer->refuse);
 }
 
 TEST(Route53Response, DecodesOnlyValidOctalEscapes) {

@@ -72,10 +72,17 @@ in its own namespace, and offers:
   whether it is required; a default as YAML). A setting of kind `secret`
   (a credential) is never put in the store: it stays in each node's
   `secrets.yaml`, for the plugin's block and for each record.
-- `dannan::http::ClientOptions client_options(const Settings&)`, when it
-  makes HTTP requests: the connection's limits and TLS. TLS refuses RSA
-  anywhere in the chain by default; a plugin sets `tls.allow_rsa` only for
-  an external system that serves nothing else, and says so.
+- `dannan::http::ClientOptions client_options(const Settings&,
+  dannan::listen::TlsTuning, dannan::crypto::Relaxation)`, when it makes
+  HTTP requests: the connection's limits and TLS. The root hands it the
+  Suite's tuning (the hybrid group and ML-DSA-65 alone, and the logger) and
+  the plugin's own relaxation, named by its `relaxation_name` and
+  `relaxation_allows` constants and read from
+  `tls.relaxations.<name>.refuse`. Anything classical the far end needs is
+  taken under that relaxation: `manannan/exchange.h`'s
+  `ecdsa_external_tls` for an ECDSA chain, `rsa_external_tls` for an
+  external system that serves only RSA (it also sets `tls.allow_rsa`, for
+  that connection alone, and allows X25519).
 - The class, constructed from its settings and its ports: Dannan's
   `http::Requester` for its connection, the executor the exchanges run on,
   its logger, and whatever else it needs from outside (`aws_route53` takes
@@ -83,8 +90,9 @@ in its own namespace, and offers:
   `manannan/exchange.h` waits for one exchange from the service's thread.
 
 The composition root, `manannan/daemon/node.cpp`, constructs it by name
-(`make_source`, `make_registry`, and `registry_schema` for its schema) and
-builds a Dannan HTTP client with its `client_options` for it. Tests give it
+(`make_source`, `make_registry`, and `registry_schema` for its schema),
+registers its relaxation's setting, and builds a Dannan `http::Client` with
+its `client_options` for it. Tests give it
 a fake `Requester` (`manannan/test/fixtures/requester.h`).
 
 ## Behaviour

@@ -45,9 +45,10 @@ Settings read_settings(const YAML::Node& block) {
 
 SettingsSchema schema() { return settings_schema; }
 
-dannan::http::ClientOptions client_options(const Settings& settings) {
+dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation) {
   dannan::http::ClientOptions options;
   options.answer_limit = max_body_bytes;
+  options.tls = ecdsa_external_tls(std::move(tuning), std::move(relaxation));
   if (!settings.ca_file.empty()) options.tls.trust = std::make_shared<const dannan::listen::ClientTrust>(settings.ca_file);
   return options;
 }

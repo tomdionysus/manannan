@@ -17,8 +17,10 @@
 #include <memory>
 #include <string>
 
+#include "dannan/crypto/relaxation.h"
 #include "dannan/http/client.h"
 #include "dannan/http/requester.h"
+#include "dannan/listen/certificates.h"
 #include "manannan/loggers/logger.h"
 #include "manannan/plugin.h"
 
@@ -36,10 +38,17 @@ Settings read_settings(const YAML::Node& block);
 // Its settings, described.
 SettingsSchema schema();
 
+// The relaxation the connection takes (Decision 39); the root reads its
+// setting, tls.relaxations.aws.checkip.refuse.
+inline constexpr const char* relaxation_name = "aws.checkip";
+inline constexpr const char* relaxation_allows = "checkip.amazonaws.com's RSA certificate chain, and X25519 where it offers no hybrid group";
+
 // The connection's client: checkip.amazonaws.com serves only RSA
-// certificates, so RSA is allowed for this connection alone (an external
-// system that forces it); no more than max_body_bytes of body.
-dannan::http::ClientOptions client_options(const Settings& settings);
+// certificates, so on top of `tuning` (the Suite's groups and signature
+// algorithms, and the logger) its RSA chain and X25519 are taken under
+// `relaxation`, for this connection alone (rsa_external_tls); no more than
+// max_body_bytes of body.
+dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation);
 
 class AmazonCheckIp final : public SourcePlugin {
  public:

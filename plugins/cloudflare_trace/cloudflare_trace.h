@@ -19,8 +19,10 @@
 #include <memory>
 #include <string>
 
+#include "dannan/crypto/relaxation.h"
 #include "dannan/http/client.h"
 #include "dannan/http/requester.h"
+#include "dannan/listen/certificates.h"
 #include "manannan/loggers/logger.h"
 #include "manannan/plugin.h"
 #include "trace_body.h"
@@ -42,14 +44,21 @@ Settings read_settings(const YAML::Node& block);
 // Its settings, described.
 SettingsSchema schema();
 
-// The connection's client: RSA anywhere in the chain refused (ClientTls's
-// default), the roots ca_file names trusted when it names any, and no more
-// than max_body_bytes of body.
-dannan::http::ClientOptions client_options(const Settings& settings);
+// The relaxation the connection takes (Decision 39); the root reads its
+// setting, tls.relaxations.cloudflare.trace.refuse.
+inline constexpr const char* relaxation_name = "cloudflare.trace";
+inline constexpr const char* relaxation_allows = "the trace endpoint's ECDSA certificate chain";
+
+// The connection's client: the Suite's key exchange alone (Cloudflare offers
+// the hybrid), its ECDSA chain under `relaxation` (ecdsa_external_tls), RSA
+// anywhere in the chain refused (ClientTls's default), the roots ca_file
+// names trusted when it names any, and no more than max_body_bytes of body.
+// `tuning` is the Suite's groups and signature algorithms, and the logger.
+dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation);
 
 class CloudflareTrace final : public SourcePlugin {
  public:
-  // `http` is a client made with client_options(settings); every exchange runs on `executor`, and the calls wait for it
+  // `http` is a client made with client_options; every exchange runs on `executor`, and the calls wait for it
   // from the service's thread.
   CloudflareTrace(Settings settings, dannan::http::Requester& http, boost::asio::any_io_executor executor, std::shared_ptr<loggers::Logger> logger);
 

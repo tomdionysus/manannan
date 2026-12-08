@@ -19,6 +19,7 @@
 #include <dannan/crypto/openssl/standard.h>
 #include <dannan/crypto/relaxation.h>
 #include <dannan/dns/resolver.h>
+#include <dannan/http/client.h>
 #include <dannan/http/server.h>
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
@@ -37,6 +38,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -88,6 +90,16 @@ void add(dannan::config::Reader& reader, const std::string& key, Kind kind, cons
   reader.settings.push_back({key, kind, "--" + flag_name(key), environment_name(key), what});
 }
 
+// The TLS relaxations (Decision 39), by name and what each lets through, in
+// RelaxationSettings' order: the external systems' (named by their kinds)
+// and the admin listener's certificate for browsers.
+const std::array<std::pair<const char*, const char*>, 4> tls_relaxations{{
+    {check_ip::relaxation_name, check_ip::relaxation_allows},
+    {aws::relaxation_name, aws::relaxation_allows},
+    {trace::relaxation_name, trace::relaxation_allows},
+    {"admin.browser", "the admin listener's ECDSA certificate, for browsers, which take no ML-DSA certificate"},
+}};
+
 // Manannan's own settings, beside Dannan's (cluster.*, log.*, node.*). The
 // kinds' blocks (source.<kind>, registry.<kind>) are read from the files
 // as 0.4 read them, until they move into the store: each is a node setting,
@@ -120,6 +132,8 @@ void add_settings(dannan::config::Reader& reader) {
       "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
   add(reader, "relaxations.sealing.x25519.refuse", Kind::toggle,
       "refuse opening what 0.5 sealed with X25519 alone: those update keys and shares are not read (default false; Decision 44)");
+  // The TLS ones, each connection's own, under Dannan's tls.relaxations.<name>.refuse.
+  for (const auto& [name, allows] : tls_relaxations) dannan::supervise::add_relaxation_setting(reader, "MANANNAN", name, allows);
 }
 
 // The relaxations of external security (Decision 39), each accepted unless
@@ -129,9 +143,18 @@ struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_validate;
   dannan::crypto::Relaxation dnssec_sign;
   dannan::crypto::Relaxation sealing_x25519;
+  // TLS, each named by its connection: the external systems' chains, and the admin listener's
+  // own ECDSA certificate for browsers.
+  dannan::crypto::Relaxation aws_checkip;
+  dannan::crypto::Relaxation aws_route53;
+  dannan::crypto::Relaxation cloudflare_trace;
+  dannan::crypto::Relaxation admin_browser;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
+  const auto tls = [&settings](std::size_t at) {
+    return dannan::supervise::relaxation_setting(settings, tls_relaxations[at].first, tls_relaxations[at].second);
+  };
   return {{"dnssec.nsec3", "SHA-1, the only hash RFC 5155 defines; set relaxations.dnssec.nsec3.refuse to use NSEC alone",
            settings.toggle("relaxations.dnssec.nsec3.refuse").value_or(false)},
           {"dnssec.validate",
@@ -142,7 +165,11 @@ RelaxationSettings relaxation_settings(const dannan::config::Settings& settings)
            settings.toggle("relaxations.dnssec.sign.refuse").value_or(false)},
           {"sealing.x25519",
            "a value 0.5 sealed with X25519 alone, opened to be sealed again post-quantum; set relaxations.sealing.x25519.refuse to leave it unread",
-           settings.toggle("relaxations.sealing.x25519.refuse").value_or(false)}};
+           settings.toggle("relaxations.sealing.x25519.refuse").value_or(false)},
+          tls(0),
+          tls(1),
+          tls(2),
+          tls(3)};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -523,6 +550,10 @@ class Serving {
     _validate = std::move(relaxations.dnssec_validate);
     _sign = std::move(relaxations.dnssec_sign);
     _sealing_x25519 = std::move(relaxations.sealing_x25519);
+    _aws_checkip = std::move(relaxations.aws_checkip);
+    _aws_route53 = std::move(relaxations.aws_route53);
+    _cloudflare_trace = std::move(relaxations.cloudflare_trace);
+    _admin_browser = std::move(relaxations.admin_browser);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -862,6 +893,11 @@ class Serving {
       config.port = port;
       config.certificates = certificates;
       config.tls.alpn = {"http/1.1"};
+      // Browsers take no ML-DSA certificate: the ECDSA one (the operator's or the made one) under
+      // admin.browser, a WARN at each handshake. The key exchange stays the Suite's.
+      config.tls.tuning = tls_tuning();
+      config.tls.tuning.signature_algorithms += std::string(":") + ecdsa_signature_algorithms;
+      config.tls.tuning.classical.certificate = _admin_browser;
       auto& listener = _admin_listeners.emplace_back(std::make_unique<dannan::listen::StreamListener>(_program.io(), std::move(config), &_time));
       try {
         _admin_server->serve(*listener);
@@ -1162,6 +1198,17 @@ class Serving {
     return *_http_names;
   }
 
+  // What every TLS context starts from: the Suite's groups and signature
+  // algorithms, with no classical fallback, and the logger each relaxation's
+  // WARN goes to. Each connection that takes more adds it under its own name.
+  dannan::listen::TlsTuning tls_tuning() const {
+    dannan::listen::TlsTuning tuning;
+    tuning.groups = _suite.tls.groups;
+    tuning.signature_algorithms = _suite.tls.signature_algorithms;
+    tuning.classical.logger.emplace(_program.logger("tls"));
+    return tuning;
+  }
+
   // The kind's block at `route` (source.<kind>, registry.<kind>); throws when there is none.
   static YAML::Node block_at(const YAML::Node& document, const std::string& route) {
     auto block = resolve_yaml_root(document, route);
@@ -1176,12 +1223,12 @@ class Serving {
     const auto block = block_at(document, "source." + kind);
     if (kind == "cloudflare_trace") {
       auto settings = trace::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), trace::client_options(settings), _time);
+      _source_http = std::make_unique<dannan::http::Client>(executor, http_names(), &_time, trace::client_options(settings, tls_tuning(), _cloudflare_trace));
       return std::make_unique<trace::CloudflareTrace>(std::move(settings), *_source_http, executor, _logger);
     }
     if (kind == "amazon_check_ip") {
       auto settings = check_ip::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings), _time);
+      _source_http = std::make_unique<dannan::http::Client>(executor, http_names(), &_time, check_ip::client_options(settings, tls_tuning(), _aws_checkip));
       return std::make_unique<check_ip::AmazonCheckIp>(std::move(settings), *_source_http, executor, _logger);
     }
     throw std::runtime_error("unknown source: " + kind + " (amazon_check_ip or cloudflare_trace)");
@@ -1192,7 +1239,8 @@ class Serving {
     const auto executor = _program.io().get_executor();
     if (kind == "aws_route53") {
       auto settings = aws::read_settings(block_at(document, "registry.aws_route53"), _environment);
-      if (!_route53_http) _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings), _time);
+      if (!_route53_http)
+        _route53_http = std::make_unique<dannan::http::Client>(executor, http_names(), &_time, aws::client_options(settings, tls_tuning(), _aws_route53));
       return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, aws::Signing{_sha256, _hmac_sha256}, _logger);
     }
     throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
@@ -1360,6 +1408,12 @@ class Serving {
   std::optional<HybridSealer> _previous_sealer;
   std::optional<SodiumBoxSealer> _box_sealer;
   std::optional<Sealing> _sealing;
+  // TLS: each external system's connection under its own relaxation, and the admin listener's
+  // browser certificate under admin.browser.
+  dannan::crypto::Relaxation _aws_checkip;
+  dannan::crypto::Relaxation _aws_route53;
+  dannan::crypto::Relaxation _cloudflare_trace;
+  dannan::crypto::Relaxation _admin_browser;
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
   std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();
@@ -1386,8 +1440,8 @@ class Serving {
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::Environment& _environment = dannan::config::process_environment();
   std::unique_ptr<dannan::dns::Resolver> _http_names;
-  std::unique_ptr<ClientRequester> _source_http;
-  std::unique_ptr<ClientRequester> _route53_http;
+  std::unique_ptr<dannan::http::Client> _source_http;
+  std::unique_ptr<dannan::http::Client> _route53_http;
   std::unique_ptr<SourcePlugin> _source;
   std::vector<std::unique_ptr<RegistryPlugin>> _registries;
   SystemClock _clock;

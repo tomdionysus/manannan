@@ -214,10 +214,10 @@ Settings read_settings(const YAML::Node& block, const dannan::config::Environmen
 
 SettingsSchema schema() { return settings_schema; }
 
-dannan::http::ClientOptions client_options(const Settings&) {
+dannan::http::ClientOptions client_options(const Settings&, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation) {
   dannan::http::ClientOptions options;
   options.answer_limit = max_response_bytes;
-  options.tls.allow_rsa = true;
+  options.tls = rsa_external_tls(std::move(tuning), std::move(relaxation));
   return options;
 }
 
