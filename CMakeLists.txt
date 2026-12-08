@@ -57,7 +57,7 @@ endforeach()
 # ML-DSA-65 identities, custody v2, the cluster key v2) and Dagda's feature/wrap2 on it.
 set(MANANNAN_DANNAN_REF "ea4a4656fd8837b0472acc22ae46f3989eedae4e")
 set(MANANNAN_DANNAN_VERSION "0.15.0")
-set(MANANNAN_DAGDA_REF "3049ffbf8388294a349d132b383060ef3bb71607")
+set(MANANNAN_DAGDA_REF "8f429dd39585e7453ef36db6f2a5f1587d932832")
 set(MANANNAN_DAGDA_VERSION "0.9.0")
 include(FetchContent)
 if(MANANNAN_SYSTEM_DEPENDENCIES)
