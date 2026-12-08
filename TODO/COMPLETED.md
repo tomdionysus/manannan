@@ -3,7 +3,7 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
-## 0.5.2, the stack repin, 2026-12-08 (develop bb26a65, pushed; tag 0.5.2 on main 19a952d, local)
+## 0.5.2, the stack repin, 2026-12-08 (develop bb26a65, pushed; tag 0.5.2 on main 19a952d, pushed)
 
 - 1bef8da on feature/dannan-0.14.1, squashed onto develop as 305511e: the
   pins move to Dannan 0.14.1 and Dagda 0.8.2, debian/control to
