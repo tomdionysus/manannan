@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The nodes on 0.5.2, site A's DNS, 2026-12-08 (the owner's go)
+
+- site A's node renamed (hostname and /etc/hosts).
+- All three nodes upgraded to 0.5.2 from apt, a backup each
+  (manannan-backup-pre-0.5.2-*.tgz): "Manannan 0.5.2 started", records
+  managed, no WARN or ERROR.
+- site A: git.tomcully.com moved from manannan-dev to the packaged
+  service through the admin API (zone, its A set, three TSIG keys made
+  again and written to each node's certbot ini); manannan-dev stopped and
+  disabled; dns.listen on the four addresses. Answers on all four and via
+  a public resolver; each key's signed add and delete works.
+- Found on the way: a key can be made only once the node serves zones (no
+  sealing key before), and a change needs If-Match with the zone's ETag.
+
 ## 0.5.2, the stack repin, 2026-12-08 (develop bb26a65, pushed; tag 0.5.2 on main 19a952d, pushed)
 
 - 1bef8da on feature/dannan-0.14.1, squashed onto develop as 305511e: the
