@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.5.2, the stack repin, 2026-12-08 (develop bb26a65, pushed; tag 0.5.2 on main 19a952d, local)
+
+- 1bef8da on feature/dannan-0.14.1, squashed onto develop as 305511e: the
+  pins move to Dannan 0.14.1 and Dagda 0.8.2, debian/control to
+  libdannan-dev (>= 0.14.1, << 0.15~) and libdagda-dev (= 0.8.2). No code
+  change. Gate 372/372 on build-3 (Release, -Werror).
+- bb26a65: version 0.5.2 and its CHANGELOG entry; merged to main as
+  19a952d, tagged 0.5.2 (annotated).
+- Debs from a fresh clone of the tag on build-4 against /usr
+  (libdannan-dev 0.14.1, libdagda-dev 0.8.2, as the .buildinfo records,
+  which closes 0.5.1's caveat): suite 372/372 in the build, lintian clean.
+  Staged in incoming/manannan/0.5.2/. Depends libdannan0.14 (>= 0.14.1),
+  libdagda0.8.2 (>= 0.8.2).
+
 ## 0.5.1, the source and registry settings, 2026-12-07 (develop 8d5dbe5; tag 0.5.1 on main 28d37ef, pushed)
 
 - add_settings declares source and registry as Dannan node settings, so a
