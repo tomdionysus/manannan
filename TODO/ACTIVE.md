@@ -13,11 +13,16 @@ b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
 post-heal fix in wrap2) when it lands. The branch is
 feature/dannan-0.15-tip (off pq-crypto 06f66f1). Done there: the root
 makes Dannan's PosixFileSystem once and hands it to every file reader
-(a8cc628). In progress: item 1, the TLS relaxations (plugins'
+(a8cc628); item 1, the TLS relaxations (0d549e6: plugins'
 client_options take the root's tuning and their relaxation, the root
 builds dannan::http::Client, the admin listener's ECDSA certificate under
-admin.browser; ClientRequester goes). Then: the tip's other constructor
-changes node.cpp uses, then push the branch.
+admin.browser, tls.relaxations.<name>.refuse documented; ClientRequester
+gone). The tip's other changes need nothing more in node.cpp:
+run_node_program keeps its signature and builds the Node and its Ports,
+and the resolver, HTTP server and listeners already take the root's
+clock. The branch is written in full; what is left on it is the compile
+and gate, when Dagda sends a pair on the tip (then the fixes the compile
+finds, and item 2's repin).
 It cannot be compiled yet: Dagda wrap2's headers default to
 `contract::steady_time_source()`, which b4f9240 removes (Dagda's plan:
 register_map.h, replica.h, collector.h, retention_ledger.h, data_work.h,
@@ -72,7 +77,7 @@ Next, in order:
 1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
    admin.browser (Decision 39). Dannan's step 3 landed on crypto-ports at
    ba71d8a, after the ea4a465 the tested pair uses, so this is prepared
-   only: it lands when wrap2 moves past ea4a465 (Dagda 0.9.0 work, Dagda
+   only (written on feature/dannan-0.15-tip, 0d549e6): it lands when wrap2 moves past ea4a465 (Dagda 0.9.0 work, Dagda
    2026-12-08). Crypto-ports' tip is now b0be855 (the Ports commit: Node's
    constructor changes and posix_file_system() goes; node.cpp and the
    admin-certificate code use it). TlsTuning's groups and signature_algorithms are required (from
