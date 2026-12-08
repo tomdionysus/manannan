@@ -12,13 +12,13 @@ post-heal fix merged into wrap2), repin to it, and carry on with item 1
 below (prepared only, ungated) unless the coordinator lifts "ungated".
 
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
-forge). 0.5.1 (28d37ef on main) is on apt and the three nodes run it, each
-a cluster of one with no DNS listener (upgraded 2026-12-08). 0.5.2, the
-stack repin to Dannan 0.14.1 and Dagda 0.8.2, is tagged (main 19a952d,
-tag 0.5.2 and develop bb26a65, all pushed to origin and the forge)
-and staged in the apt tree's incoming/manannan/0.5.2/, built on
-build-4 against /usr, 372/372, lintian clean: it waits on the owner's
-go for the nodes (signed and uploaded by the maintainer). The
+forge). 0.5.2 (main 19a952d, tag 0.5.2, develop bb26a65, all pushed),
+the stack repin to Dannan 0.14.1 and Dagda 0.8.2, is on apt and the three
+nodes run it, each a cluster of one (upgraded 2026-12-08 on the owner's
+go). site A's node (renamed the same day) answers DNS
+on its four addresses and serves git.tomcully.com, moved from
+manannan-dev, which is stopped and disabled; site B and site C answer
+no DNS. The
 dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
 the plan below corrected by it.
 
@@ -182,11 +182,9 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| 0.5.2 on the nodes (on apt) | the owner, then Manannan | the pause lifted, then his go |
-| Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
 | Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
-| Move git.tomcully.com's zone and keys from manannan-dev to the packaged service, remove manannan-dev | Manannan | the owner's go, a cluster on 0.5+ |
+| Remove manannan-dev's files on site A (/opt, /etc and /var/lib/manannan-dev, /root/manannan-dev-admin); the service is stopped and disabled | the owner | his go |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
 | Dagda refuses a register value over 64 KiB (std::invalid_argument, never spilled): a dynamic update's RRset is stored in presentation form, which can pass 64 KiB below the wire limit; refuse it as an update error and test it at the bound | Manannan | 0.6.0 |
@@ -196,16 +194,15 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Answer a wildcard UDP bind from the arrival address (IP_PKTINFO) | Manannan | 0.6.0 |
 | Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
 
-manannan-dev on site A (since 2026-12-03, on the owner's go): a develop
-build beside production, /opt/manannan-dev, config /etc/manannan-dev,
-state /var/lib/manannan-dev, custody passphrase in
-/etc/manannan-dev/custody.env, admin password in /root/manannan-dev-admin,
-DNS on port 53 of the node's four addresses, admin API on 127.0.0.1:8444.
-It serves git.tomcully.com (SOA and NS dns1.tomcully.com, the three sites'
-A records, TTL 60), delegated from Route 53 (NS dns1.tomcully.com, TTL
-60), with TSIG keys {a,b,c}.acme.git.tomcully.com
-limited to _acme-challenge.git.tomcully.com. All three certbots send to
-this one process, so no cross-node race arises today.
+git.tomcully.com on site A's packaged service (since 2026-12-08, moved
+from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
+three sites' A records, TTL 60, delegated from Route 53 (NS
+dns1.tomcully.com, TTL 60). TSIG keys
+{a,b,c}.acme.git.tomcully.com, limited to
+_acme-challenge.git.tomcully.com, were made again there (new secrets in
+each node's certbot ini; each proved by a signed add and delete). All
+three certbots send to this one node, so no cross-node race arises today.
+The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Principles
 
