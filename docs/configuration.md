@@ -239,6 +239,25 @@ read: an update key sealed only that way signs nothing on this node until
 another node seals it again, and a threshold share sealed that way is lost
 to this node, so the key-signing key must be made again if too few remain.
 
+### `tls.relaxations`
+
+Every TLS connection offers the hybrid key exchange X25519MLKEM768 and
+ML-DSA-65 certificates, and nothing classical. Where an external system
+serves no post-quantum certificate, or a browser takes none, the connection
+takes the classical one under its own relaxation: a warning at each
+handshake that uses it, as `relaxation <name> used: accepted ...`, and a
+setting that refuses it. Refused, that connection fails its handshake.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `tls.relaxations.aws.checkip.refuse` | false | Whether to refuse checkip.amazonaws.com's RSA certificate chain, and X25519 where it offers no hybrid group (`source.amazon_check_ip`) |
+| `tls.relaxations.aws.route53.refuse` | false | Whether to refuse Route 53's RSA certificate chain, and X25519 where it offers no hybrid group (`registry.aws_route53`) |
+| `tls.relaxations.cloudflare.trace.refuse` | false | Whether to refuse the trace endpoint's ECDSA certificate chain (`source.cloudflare_trace`); its key exchange stays hybrid |
+| `tls.relaxations.admin.browser.refuse` | false | Whether the admin listener refuses to present its ECDSA certificate, which browsers need; its key exchange stays hybrid |
+
+RSA is accepted only on the two AWS connections, which serve nothing else,
+and never in what Manannan serves.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

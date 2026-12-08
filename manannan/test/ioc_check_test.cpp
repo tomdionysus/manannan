@@ -89,10 +89,9 @@ std::vector<Pattern> patterns() {
       {"crypto library", {"openssl/", "sodium"}, std::regex(R"(#\s*include\s*[<"](?:openssl/|sodium\.h|sodium/))"), "#include <openssl/sha.h>"},
       // The concrete adapters and sinks, by name, ours and Dannan's.
       {"concrete adapter",
-       {"SystemClock", "ClientRequester", "HybridSealer", "SodiumBoxSealer", "FrostEd25519", "LoggerStdIO", "LoggerDannan", "SystemEntropy",
-        "openssl::", "Evp"},
+       {"SystemClock", "http::Client", "HybridSealer", "SodiumBoxSealer", "FrostEd25519", "LoggerStdIO", "LoggerDannan", "SystemEntropy", "openssl::", "Evp"},
        std::regex(
-           R"(\b(?:SystemClock|ClientRequester|HybridSealer|SodiumBoxSealer|FrostEd25519|LoggerStdIO|LoggerDannan|SystemEntropy)\b|\bopenssl::[A-Z]\w*|\bEvp[A-Z]\w*)"),
+           R"(\b(?:SystemClock|http::Client|HybridSealer|SodiumBoxSealer|FrostEd25519|LoggerStdIO|LoggerDannan|SystemEntropy)\b|\bopenssl::[A-Z]\w*|\bEvp[A-Z]\w*)"),
        "const auto sealer = std::make_unique<HybridSealer>(kem, hkdf, aead, custody);"},
       // Dannan's clocks, environment and disk are the process's: only the
       // composition root reaches for them.
@@ -115,9 +114,8 @@ const std::set<std::string> kAdapters = {
     "manannan/frost/frost.cpp",  // FROST on libsodium's Edwards25519, behind ThresholdScheme
     "manannan/frost/frost_ed25519.h",
     "manannan/frost/frost_ed25519.cpp",
-    "manannan/include/manannan/exchange.h",  // ClientRequester: Dannan's HTTP client behind the Requester port
-    "manannan/loggers/logger_dannan.h",      // the sink onto Dannan's status log
-    "manannan/loggers/logger_stdio.h",       // the console sink
+    "manannan/loggers/logger_dannan.h",  // the sink onto Dannan's status log
+    "manannan/loggers/logger_stdio.h",   // the console sink
     "manannan/loggers/logger_stdio.cpp",
     "manannan/loggers/util.cpp",  // the console sink's timestamp
 };
