@@ -14,6 +14,9 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   again and written to each node's certbot ini); manannan-dev stopped and
   disabled; dns.listen on the four addresses. Answers on all four and via
   a public resolver; each key's signed add and delete works.
+- certbot's git.tomcully.com renewal dry run passes on all three nodes
+  with the new keys; the retired secrets' .ini backups are deleted, and
+  manannan-dev's files and unit are removed (the owner's go).
 - Found on the way: a key can be made only once the node serves zones (no
   sealing key before), and a change needs If-Match with the zone's ETag.
 
