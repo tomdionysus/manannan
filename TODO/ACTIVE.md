@@ -5,12 +5,15 @@ text is in git history.
 
 ## Resume here
 
-PAUSED by the maintainer's order (2026-12-08, via the coordinator; the focus is
-Dannan, Mimir, Ath, tomcully.com and Tir ML only, nothing else starts):
-nothing runs, no claims held. Do not upgrade the nodes to 0.5.2 until he
-resumes. On resume, the next step: wait for Dagda's next pair (0.8.3's
-post-heal fix merged into wrap2), repin to it, and carry on with item 1
-below (prepared only, ungated) unless the coordinator lifts "ungated".
+RESUMED (2026-12-08, the maintainer to this session directly: "No, you
+can continue, I forgot"; the coordinator told). Next, in order: prepare
+the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
+crypto-ports' tip (the required clocks of b4f9240, the Ports commit
+b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
+post-heal fix in wrap2) when it lands. Node installs: pin every package
+not meant to move and simulate with apt-get -s first (the 0.5.2 install
+moved dannan-tools 0.12.4 to 0.14.1 on all three nodes; reported to the
+coordinator, no rollback without its word).
 
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge). 0.5.2 (main 19a952d, tag 0.5.2, develop bb26a65, all pushed),
