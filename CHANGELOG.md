@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 0.5.2
+
+- Built on Dannan 0.14.1 and Dagda 0.8.2 (the stack's Boost 1.92.0; bulk
+  transfers no longer starve a node's control lane). The package depends on
+  libdannan0.14 and libdagda0.8.2. Nothing else changes.
+
 ## 0.5.1
 
 - Records a dynamic update writes at an `_acme-challenge` name are kept
