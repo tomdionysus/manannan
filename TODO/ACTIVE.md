@@ -10,7 +10,14 @@ can continue, I forgot"; the coordinator told). Next, in order: prepare
 the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
 crypto-ports' tip (the required clocks of b4f9240, the Ports commit
 b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
-post-heal fix in wrap2) when it lands. Node installs: pin every package
+post-heal fix in wrap2) when it lands. The branch is
+feature/dannan-0.15-tip (off pq-crypto 06f66f1, nothing committed yet).
+It cannot be compiled yet: Dagda wrap2's headers default to
+`contract::steady_time_source()`, which b4f9240 removes (Dagda's plan:
+register_map.h, replica.h, collector.h, retention_ledger.h, data_work.h,
+durability_domain.h, local_store.h), and Dagda ports onto the tip only in
+its 0.9.0. So the branch is written against the tip's headers and
+compile-checked when Dagda sends a pair on the tip. Node installs: pin every package
 not meant to move and simulate with apt-get -s first (the 0.5.2 install
 moved dannan-tools 0.12.4 to 0.14.1 on all three nodes; reported to the
 coordinator, no rollback without its word).
