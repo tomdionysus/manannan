@@ -42,9 +42,12 @@ and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
 Next, in order:
 
 1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
-   admin.browser (Decision 39). Unblocked: Dannan's step 3 landed on
-   crypto-ports at ba71d8a (Dannan, 2026-12-07), next after the repin
-   commit. TlsTuning's groups and signature_algorithms are required (from
+   admin.browser (Decision 39). Dannan's step 3 landed on crypto-ports at
+   ba71d8a, after the ea4a465 the tested pair uses, so this is prepared
+   only: it lands when wrap2 moves past ea4a465 (Dagda 0.9.0 work, Dagda
+   2026-12-08). Crypto-ports' tip is now b0be855 (the Ports commit: Node's
+   constructor changes and posix_file_system() goes; node.cpp and the
+   admin-certificate code use it). TlsTuning's groups and signature_algorithms are required (from
    suite.tls; empty is refused); classical uses go under
    TlsTuning::classical (logger, Relaxations groups, certificate, peer);
    allow_rsa needs classical.peer, and AWS's ClientTls must add
@@ -72,7 +75,9 @@ Next, in order:
 2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Decision 47). Prepared,
    without gate runs, against Dannan ea4a465 (crypto-ports) and Dagda
    3049ffb (wrap2), read from exports. Gating waits on the tested pair
-   Dagda sends after its rerun, which follows Dagda 0.8.1 being staged;
+   Dagda sends after its rerun: the wrap2 hash (0.8.2 merged in, ee036e1
+   locally) with Dannan ea4a465 by commit. Dagda 0.8.2 (0.8.1 with a test
+   fix; 0.8.1 was never packaged) is staged in incoming/dagda/0.8.2/;
    the package waits on the 0.15.0 and 0.9.0 tags on apt. Dagda's
    constructor, Node(context, WrapSuite, storage key, options), is
    unchanged from 04a817e. Dagda 0.9.0 is the prepare phase: it keeps its
