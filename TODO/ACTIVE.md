@@ -11,7 +11,13 @@ the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
 crypto-ports' tip (the required clocks of b4f9240, the Ports commit
 b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
 post-heal fix in wrap2) when it lands. The branch is
-feature/dannan-0.15-tip (off pq-crypto 06f66f1, nothing committed yet).
+feature/dannan-0.15-tip (off pq-crypto 06f66f1). Done there: the root
+makes Dannan's PosixFileSystem once and hands it to every file reader
+(a8cc628). In progress: item 1, the TLS relaxations (plugins'
+client_options take the root's tuning and their relaxation, the root
+builds dannan::http::Client, the admin listener's ECDSA certificate under
+admin.browser; ClientRequester goes). Then: the tip's other constructor
+changes node.cpp uses, then push the branch.
 It cannot be compiled yet: Dagda wrap2's headers default to
 `contract::steady_time_source()`, which b4f9240 removes (Dagda's plan:
 register_map.h, replica.h, collector.h, retention_ledger.h, data_work.h,
