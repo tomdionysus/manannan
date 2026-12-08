@@ -5,6 +5,12 @@ text is in git history.
 
 ## Resume here
 
+PAUSED by the maintainer's order (2026-12-08, via the coordinator):
+nothing runs, no claims held. Do not upgrade the nodes to 0.5.2 until he
+resumes. On resume, the next step: wait for Dagda's next pair (0.8.3's
+post-heal fix merged into wrap2), repin to it, and carry on with item 1
+below (prepared only, ungated) unless the coordinator lifts "ungated".
+
 On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
 forge). 0.5.1 (28d37ef on main) is on apt and the three nodes run it, each
 a cluster of one with no DNS listener (upgraded 2026-12-08). 0.5.2, the
@@ -12,7 +18,7 @@ stack repin to Dannan 0.14.1 and Dagda 0.8.2, is tagged (main 19a952d,
 tag 0.5.2 and develop bb26a65, all pushed to origin and the forge)
 and staged in the apt tree's incoming/manannan/0.5.2/, built on
 build-4 against /usr, 372/372, lintian clean: it waits on the owner's
-signing and upload, then his go for the nodes. The
+go for the nodes (signed and uploaded by the maintainer). The
 dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
 the plan below corrected by it.
 
@@ -27,9 +33,8 @@ against its branch with no gate runs.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pins: Dannan's feature/crypto-ports
-at ea4a465 and Dagda's feature/wrap2 at 8f429dd, Dagda's tested pair
-(uncommitted in CMakeLists.txt; its build and suite run on build-4,
-a check, not a gate). The earlier repin to wrap2 3049ffb is 814e192, one
+at ea4a465 and Dagda's feature/wrap2 at 8f429dd, Dagda's tested pair, committed:
+release build and suite 382/382 on build-4 (a check, not a gate). The earlier repin to wrap2 3049ffb is 814e192, one
 commit, built clean on build-1 (release,
 Ninja, deps at ea4a465 and 3049ffb), suite 382/382. It holds: the
 pins; the Suite wiring (StandardSuite in run_node, Serving seals through its
@@ -177,7 +182,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| 0.5.2: sign and upload incoming/manannan/0.5.2/, then upgrade the nodes | the owner | his say at each step |
+| 0.5.2 on the nodes (on apt) | the owner, then Manannan | the pause lifted, then his go |
 | Rebuild manannan-dev: not from develop; it waits for 0.6.0 (the owner) | Manannan | 0.6.0 |
 | Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
