@@ -97,8 +97,8 @@ std::vector<Pattern> patterns() {
       // Dannan's clocks, environment and disk are the process's: only the
       // composition root reaches for them.
       {"Dannan clock, environment or disk",
-       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "process_environment", "posix_file_system"},
-       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|process_environment|posix_file_system)\b)"),
+       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "process_environment", "PosixFileSystem"},
+       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|process_environment|PosixFileSystem)\b)"),
        "const auto& wall = dannan::contract::system_wall_clock();"},
   };
 }
