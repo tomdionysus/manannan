@@ -12,6 +12,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 - 0.5.1 carries it and the _acme-challenge TTL 0 fix. Gates: develop 372/372
   (Release, -Werror) on build-2; pq-crypto 377/377 on build-4.
 - CLAUDE.md (untracked, local): arm64 only, no hosted CI.
+- Signed and published by the maintainer. The three nodes upgraded to 0.5.1
+  on 2026-12-08 on his go: a backup each (manannan-backup-pre-0.5.1-*.tgz),
+  apt install, "Manannan 0.5.1 started" with its records managed and no
+  WARN or ERROR in the first minute; manannan-dev on site A untouched
+  and active.
 
 ## 0.6.0 step C.5, the admin certificate, 2026-12-07 (feature/pq-crypto, not pushed)
 
