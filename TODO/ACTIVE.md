@@ -5,7 +5,8 @@ text is in git history.
 
 ## Resume here
 
-PAUSED by the maintainer's order (2026-12-08, via the coordinator):
+PAUSED by the maintainer's order (2026-12-08, via the coordinator; the focus is
+Dannan, Mimir, Ath, tomcully.com and Tir ML only, nothing else starts):
 nothing runs, no claims held. Do not upgrade the nodes to 0.5.2 until he
 resumes. On resume, the next step: wait for Dagda's next pair (0.8.3's
 post-heal fix merged into wrap2), repin to it, and carry on with item 1
@@ -138,6 +139,15 @@ Next, in order:
      one, SHA-384. The boundary is kept in the rollover state, so the move
      is an ordinary pre-published roll and no DNSKEY set changes under a
      signature.
+   - Dannan b4f9240 (crypto-ports, step 4, unreleased; recorded only,
+     under the pause): contract::steady_time_source(), system_wall_clock()
+     and every default falling back to them are gone. A constructor clock
+     is required, after the last required parameter; options clocks
+     (ServerOptions, SessionOptions, SupervisorOptions, ResolverOptions,
+     the HTTP server's, fanout Hooks) default to nullptr and throw
+     std::invalid_argument when left so. Membership is (self, dead_after,
+     time, wall, known, ...); Readiness takes wall first. The root builds
+     SteadyTimeSource and SystemWallClock and hands them in everywhere.
    - Before Dannan's step 4 removes the steady_time_source fallbacks,
      the root passes its TimeSource explicitly to http::Server options,
      StreamListener, ResolverOptions and the requester's http::Client
