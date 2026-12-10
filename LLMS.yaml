@@ -59,7 +59,7 @@ project:
       changing address. From 0.5 it is a clustered DNS server on the Tir
       stack, and it still does that first job.
     environment:
-      - Debian 13 on arm64, as a systemd service under its own system user. The published package is built and tested there.
+      - Debian 13 on arm64 or amd64, as a systemd service under its own system user. The published package is built and tested there.
       - Built from source elsewhere, as docs/building.md describes.
     assumptions:
       - The nodes of a cluster trust one another and hold the same cluster key.
