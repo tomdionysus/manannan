@@ -2,7 +2,39 @@
 
 Newest first.
 
-## Unreleased (0.5.0)
+## 0.5.3
+
+A security release for nodes whose internal resolver recurses (`resolver.listen`
+set, with no `forwarders`). Other nodes are not affected.
+
+- The resolver no longer accepts a denial, or an unsigned delegation, whose
+  DNSSEC proof does not show it: an NXDOMAIN without proof that no wildcard
+  matches, a denial from the parent's side of a zone cut, a missing DS proved
+  by a record that names no delegation, and an NSEC expanded from a wildcard.
+  Any of them could let a forged answer pass, or a signed name be taken for
+  an unsigned one.
+- It no longer answers SERVFAIL for valid answers: no data at an empty
+  non-terminal or from a wildcard, and zones served by their parent's servers.
+- A client that sets CD is given what fails validation, as it asked. An
+  answer proved only by an opt-out span no longer carries AD.
+- A node holding both a zone and its parent answers the child's DS from the
+  parent.
+
+## 0.5.2
+
+- Built on Dannan 0.14.1 and Dagda 0.8.2 (the stack's Boost 1.92.0; bulk
+  transfers no longer starve a node's control lane). The package depends on
+  libdannan0.14 and libdagda0.8.2. Nothing else changes.
+
+## 0.5.1
+
+- Records a dynamic update writes at an `_acme-challenge` name are kept
+  with TTL 0, whatever TTL the client sent, so a CA validating one
+  certificate never reads another's challenge from its cache.
+- The `source` and `registry` blocks no longer draw "unknown key ... not
+  read" warnings at every start: they were always read.
+
+## 0.5.0
 
 - Plugin ABI 3, keeping ABI 2's interface (a plugin built for 2 builds
   unchanged, but must be rebuilt): AAAA records beside A, a source's IPv6

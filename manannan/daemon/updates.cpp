@@ -17,6 +17,15 @@
 namespace manannan::daemon {
 namespace {
 
+// Whether `owner` is an ACME DNS-01 challenge's name: "_acme-challenge" first.
+bool is_acme_challenge(const dns::Name& owner) {
+  const dns::Name lowered = owner.lowered();
+  const auto parent = lowered.parent();
+  if (!parent) return false;
+  const auto challenge = parent->prefixed("_acme-challenge");
+  return challenge && *challenge == lowered;
+}
+
 std::string to_hex(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
   std::string out;
@@ -229,8 +238,10 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   if (!zone || !subtree || request.questions.size() != 1 || !(request.questions.front().name.lowered() == zone->lowered())) return sign(dns::rcode::notauth);
   // The TSIG is not the update's: it is the last additional record, and an update has no others it reads.
   request.additionals.clear();
-  const dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree);
+  dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree);
   if (result.rcode != dns::rcode::noerror) return sign(result.rcode);
+  for (auto& change : result.changes)
+    if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
   try {
     const auto expires = static_cast<std::int64_t>(now + key.lifetime) * 1000000000LL;
     _zones.apply_changes(key.zone, result.changes, expires);
