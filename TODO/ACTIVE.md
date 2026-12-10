@@ -41,7 +41,12 @@ Next, in order:
    when a minor opens. LLMS.yaml's build route changes when squashed. The
    hosted workflows cannot be run before a push to develop, and the macOS
    job passes only while Homebrew's Boost is the release Dannan pins.
-2. 227, then 225, then 226 (Open items). Both test branches build like the
+2. 227, then 225, then 226 (Open items). New commits on
+   feature/validation-proofs stay local until a fixed version is out (the
+   coordinator, 2026-12-10). No production node runs the resolver, so the
+   order stands and 227 ships in 0.6.0. No host names or addresses are added
+   to these files; what is there waits on the owner's answer.
+   Both test branches build like the
    branch they come from (feature/pq-crypto): run them once 216's prefix is
    proved, by copying only the files they change over the 216 tree on the Pi.
    227: run cba0781 first, to see each test fail for its own reason, then
