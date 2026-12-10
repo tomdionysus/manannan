@@ -117,9 +117,9 @@ bool holds_names_below(std::span<const std::uint8_t> bitmap) { return !is_cut(bi
 
 // Whether the NSEC or NSEC3 of a name proves it has no `type`. At a cut the
 // parent speaks for the DS alone, and the child's apex not for it (RFC 6840 4.1, 4.4).
-bool proves_no_type(std::span<const std::uint8_t> bitmap, std::uint16_t type) {
+bool proves_no_type(std::span<const std::uint8_t> bitmap, std::uint16_t type, bool ds_of_child) {
   if (bitmap_has(bitmap, type) || bitmap_has(bitmap, rr_type::cname)) return false;
-  return type == rr_type::ds ? !bitmap_has(bitmap, rr_type::soa) : !is_cut(bitmap);
+  return ds_of_child ? !bitmap_has(bitmap, rr_type::soa) : !is_cut(bitmap);
 }
 
 // The closest name at or above both.
@@ -486,7 +486,8 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
 
 Recursor::Security Recursor::check_unsigned(const Name& name, const Name& zone, Budget& budget, std::size_t depth) {
   std::vector<Name> path{name};
-  while (!(path.back().lowered() == zone.lowered())) path.push_back(*path.back().parent());
+  // Down from the zone that answered; from the root, when that was no zone above the name (a child asked for its own DS).
+  while (!(path.back().lowered() == zone.lowered()) && !path.back().is_root()) path.push_back(*path.back().parent());
   for (auto at = path.rbegin(); at != path.rend(); ++at) {
     const Keys keys = keys_for(*at, budget, depth);
     if (keys.cut && keys.security != Security::secure) return keys.security;
@@ -497,7 +498,7 @@ Recursor::Security Recursor::check_unsigned(const Name& name, const Name& zone, 
 Recursor::Security Recursor::check_rrset(const std::vector<Record>& records, const std::vector<Record>& rrsigs, const Name& zone, Budget& budget,
                                          std::size_t depth) {
   const Name& owner = records.front().name;
-  const bool ds = records.front().type == rr_type::ds;
+  const bool ds = records.front().type == rr_type::ds && !owner.is_root();
   const auto signer = signer_of(rrsigs, owner, zone, ds);
   if (!signer) return check_unsigned(ds ? *owner.parent() : owner, zone, budget, depth);
   const Keys keys = keys_for(*signer, budget, depth);
@@ -522,13 +523,19 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
   std::vector<Record> nsec3s;
   for (const auto& r : denial) {
     if (r.type != rr_type::nsec && r.type != rr_type::nsec3) continue;
-    if (!rrset_verifies({r}, sigs_for(denial, r.name, r.type), keys.dnskeys, *signer, now, _crypto)) continue;
+    // One expanded from a wildcard would verify under any name, and is the wildcard's word alone.
+    auto sigs = sigs_for(denial, r.name, r.type);
+    std::erase_if(sigs, [&](const Record& sig) {
+      const auto rrsig = parse_rrsig(sig.rdata);
+      return !rrsig || rrsig->labels != rrsig_labels(r.name);
+    });
+    if (!rrset_verifies({r}, sigs, keys.dnskeys, *signer, now, _crypto)) continue;
     (r.type == rr_type::nsec ? nsecs : nsec3s).push_back(r);
   }
   // What a name's own NSEC or NSEC3 proves of `type`.
   const auto no_type = [&](std::span<const std::uint8_t> bitmap) {
     if (delegated) *delegated = is_cut(bitmap);
-    return proves_no_type(bitmap, type) ? Security::secure : Security::bogus;
+    return proves_no_type(bitmap, type, ds) ? Security::secure : Security::bogus;
   };
   if (!nsecs.empty()) {
     struct Link {
@@ -574,7 +581,7 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
     if (!wildcard) return Security::secure;  // LCOV_EXCL_LINE: too long to be a name, so there is none
     if (rcode == rcode::nxdomain) return covering_link(*wildcard) ? Security::secure : Security::bogus;
     const Link* star = matching_link(*wildcard);
-    return star && proves_no_type(star->bitmap, type) ? Security::secure : Security::bogus;  // RFC 4035 3.1.3.4
+    return star && proves_no_type(star->bitmap, type, ds) ? Security::secure : Security::bogus;  // RFC 4035 3.1.3.4
   }
   // NSEC3 only with SHA-1, which the root may refuse (Decision 40); each proof hashed is admitted first.
   if (nsec3s.empty() || _crypto.nsec3_sha1 == nullptr) return Security::bogus;
@@ -624,7 +631,9 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
     // A wildcard expansion (RFC 5155 8.8): the next closer name, one label below the wildcard's parent, covered.
     std::optional<Name> next_closer = name;
     while (next_closer && rrsig_labels(*next_closer) > wildcard_labels + 1) next_closer = next_closer->parent();
-    return next_closer && covered(*next_closer) ? Security::secure : Security::bogus;
+    const Span* absent = next_closer ? covered(*next_closer) : nullptr;
+    if (absent == nullptr) return Security::bogus;
+    return absent->opt_out ? Security::insecure : Security::secure;  // RFC 5155 9.2
   }
   // The closest encloser matched, not at a cut, and the next closer name covered (RFC 5155 8.3).
   Name next_closer = name;
@@ -640,7 +649,7 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
   const auto wildcard = encloser->prefixed("*");
   if (rcode == rcode::noerror) {
     // No data from a wildcard (RFC 5155 8.7); else, under opt-out, an unsigned delegation there or below (8.6).
-    if (const Span* star = wildcard ? matches(*wildcard) : nullptr) return proves_no_type(star->bitmap, type) ? Security::secure : Security::bogus;
+    if (const Span* star = wildcard ? matches(*wildcard) : nullptr) return proves_no_type(star->bitmap, type, ds) ? Security::secure : Security::bogus;
     return span->opt_out ? Security::insecure : Security::bogus;
   }
   // NXDOMAIN (RFC 5155 8.4): no wildcard either; under opt-out an unsigned delegation may hide there (9.2).
