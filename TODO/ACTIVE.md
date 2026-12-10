@@ -15,7 +15,7 @@ Branches, on origin and the forge unless the state says local:
 
 | Branch | Holds | State |
 | --- | --- | --- |
-| feature/pq-crypto (be9b0f3) | 0.6.0 so far, with 216, 220 and 224, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 384/384 |
+| feature/pq-crypto (a500088) | 0.6.0 so far, with 216, 220 and 224, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 384/384 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
@@ -66,15 +66,14 @@ Next, in order:
    list went to the coordinator, who asks the owner.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
-   standards then point to it; and the stack on Dannan and Dagda is named
-   the Tir stack wherever the docs name it (the owner, through Dannan).
+   standards then point to it. The docs and LLMS.yaml name the Tir stack.
 4. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
    when told it is, pin that commit and drop sibling-version.cmake's Dannan
    half.
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (be9b0f3) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (a500088) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
