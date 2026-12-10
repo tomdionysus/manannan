@@ -21,7 +21,7 @@ Branches, all pushed to origin and the forge:
 | feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
 | feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
-| feature/validation-proofs (cba0781) | item 227 | seven tests written, expected to fail, not yet run; no fix yet |
+| feature/validation-proofs (9b74a79) | item 227 | seven tests (cba0781) and the fix (9b74a79) written; neither compiled nor run |
 
 Next, in order:
 
@@ -43,7 +43,9 @@ Next, in order:
    job passes only while Homebrew's Boost is the release Dannan pins.
 2. 227, then 225, then 226 (Open items). Both test branches build like the
    branch they come from (feature/pq-crypto): run them once 216's prefix is
-   proved, by copying only their test file over the 216 tree on the Pi.
+   proved, by copying only the files they change over the 216 tree on the Pi.
+   227: run cba0781 first, to see each test fail for its own reason, then
+   9b74a79 (recursor.cpp, recursor.h, engine.cpp, the test).
    225 has its worktree on
    feature/cluster-guide, with a probe test (FoundsAClusterWithTheKeyItMadeAlone,
    committed, not yet run) for the question below. 225 is documentation and a runbook, as far as
@@ -151,7 +153,7 @@ throws.
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | nothing; part of 0.6.0 |
-| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs, not yet run. Intended fix: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | nothing; part of 0.6.0, before 226 states the conformance |
+| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs, not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | nothing; part of 0.6.0, before 226 states the conformance |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
