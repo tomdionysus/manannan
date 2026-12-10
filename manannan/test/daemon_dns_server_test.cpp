@@ -592,6 +592,67 @@ TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
   server.stop();
 }
 
+// A client takes a reply only from the address it asked (RFC 2181 4.1), so a
+// listener on every address answers from the one each datagram came to. The
+// clients are connected sockets: the kernel gives them nothing sent from
+// 127.0.0.1 when they asked 127.0.0.2.
+TEST(DnsServer, AnswersAWildcardBindFromTheAddressAsked) {
+  Io io;
+  manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"0.0.0.0:0", "[::]:0"}}, entropy, clocks.time, clocks.wall);
+  const auto echo = [](const std::vector<std::uint8_t>& message) {
+    auto response = message;
+    response[2] |= 0x80;  // QR
+    return response;
+  };
+  std::atomic<int> updates{0};
+  std::atomic<int> resolved{0};
+  server.on_update([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
+    ++updates;
+    reply(echo(message));
+  });
+  server.on_resolve([&](std::vector<std::uint8_t> message, bool, std::function<void(std::vector<std::uint8_t>)> reply) {
+    ++resolved;
+    reply(echo(message));
+  });
+  // Served before the start, so that every listener begins with it.
+  server.serve(catalog_with(10));
+  server.start();
+
+  const auto ask = [&](int family, const std::string& address, const std::string& wildcard) {
+    SCOPED_TRACE(address);
+    Client udp(SOCK_DGRAM, family);
+    ASSERT_TRUE(udp.connect(address, port_of(server, false, wildcard)));
+    udp.send(query(1));  // answered from the catalog
+    auto reply = udp.receive();
+    EXPECT_TRUE(reply) << "no answer from the catalog";
+    if (reply) {
+      EXPECT_EQ(read(*reply).answers.size(), 1u);
+    }
+    auto update = query(2);
+    update[2] = static_cast<std::uint8_t>(update[2] | (5 << 3));  // opcode 5
+    udp.send(update);
+    reply = udp.receive();
+    EXPECT_TRUE(reply) << "no answer to the update";
+    if (reply) {
+      EXPECT_EQ(read(*reply).header.id, 2);
+    }
+    udp.send(query(3, "www.example.org"));  // in no zone here
+    reply = udp.receive();
+    EXPECT_TRUE(reply) << "no answer from the resolver";
+    if (reply) {
+      EXPECT_EQ(read(*reply).header.id, 3);
+    }
+  };
+  ask(AF_INET, "127.0.0.1", "0.0.0.0");
+  ask(AF_INET, "127.0.0.2", "0.0.0.0");
+  ask(AF_INET6, "::1", "::");
+  server.stop();
+  EXPECT_EQ(updates.load(), 3);
+  EXPECT_EQ(resolved.load(), 3);
+}
+
 TEST(DnsServer, SaysWhatItCannotBind) {
   Io io;
   manannan::test::CountingEntropy entropy;

@@ -94,8 +94,10 @@ node's (`cluster.*`, `log.*`, `node.*`).
 A node answers DNS only on the addresses `dns.listen` names, and none by
 default, so an upgrade changes nothing on the network. For each address it
 listens on UDP and TCP and logs `answering DNS over UDP on ADDRESS port
-PORT`, then the same for TCP. The unit grants the service
-`CAP_NET_BIND_SERVICE` for port 53.
+PORT`, then the same for TCP. On `0.0.0.0` or `[::]` every answer leaves from
+the address the query came to, so a node with several addresses can listen on
+all of them at once. The unit grants the service `CAP_NET_BIND_SERVICE` for
+port 53.
 
 With the store open, the node serves the zones the cluster keeps there,
 from its own copy: after a restart it answers at once, whether or not it

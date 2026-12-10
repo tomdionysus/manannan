@@ -6,17 +6,21 @@
 //
 #include "manannan/daemon/dns_server.h"
 
+#include <netinet/in.h>
 #include <sys/socket.h>
 
 #include <array>
 #include <atomic>
 #include <boost/asio.hpp>
 #include <condition_variable>
+#include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 
 namespace manannan::daemon {
 
@@ -55,6 +59,80 @@ std::uint64_t steady_seconds(const dannan::contract::TimeSource& time) {
 }
 
 using ReusePort = asio::detail::socket_option::boolean<SOL_SOCKET, SO_REUSEPORT>;
+using ArrivalV4 = asio::detail::socket_option::boolean<IPPROTO_IP, IP_PKTINFO>;
+using ArrivalV6 = asio::detail::socket_option::boolean<IPPROTO_IPV6, IPV6_RECVPKTINFO>;
+
+// Who sent a datagram, and the address here that it came to, which its reply
+// leaves from. With no source the kernel chooses one: right for a socket
+// bound to one address, and for an arrival at a multicast IPv6 address.
+struct Peer {
+  udp::endpoint client;
+  std::variant<std::monostate, in_pktinfo, in6_pktinfo> source;
+};
+
+// Room for either family's source as a control message.
+struct alignas(cmsghdr) Control {
+  std::array<std::uint8_t, CMSG_SPACE(sizeof(in6_pktinfo))> octets{};
+};
+
+// One datagram with the address it came to, on a socket with ArrivalV4 or
+// ArrivalV6 set; nothing when none waits, or for a datagram's error.
+std::optional<std::size_t> receive_datagram(int fd, std::span<std::uint8_t> buffer, Peer& peer) {
+  Control control;
+  iovec into{buffer.data(), buffer.size()};
+  msghdr message{};
+  message.msg_name = peer.client.data();
+  message.msg_namelen = static_cast<socklen_t>(peer.client.capacity());
+  message.msg_iov = &into;
+  message.msg_iovlen = 1;
+  message.msg_control = control.octets.data();
+  message.msg_controllen = control.octets.size();
+  const auto size = ::recvmsg(fd, &message, MSG_DONTWAIT);
+  if (size < 0) return std::nullopt;
+  peer.client.resize(message.msg_namelen);
+  peer.source = std::monostate{};
+  for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header)) {
+    if (header->cmsg_level == IPPROTO_IP && header->cmsg_type == IP_PKTINFO) {
+      in_pktinfo arrival{};
+      std::memcpy(&arrival, CMSG_DATA(header), sizeof arrival);
+      // ipi_spec_dst is the local address, for a broadcast too; the route chooses the interface.
+      arrival.ipi_ifindex = 0;
+      peer.source = arrival;
+    } else if (header->cmsg_level == IPPROTO_IPV6 && header->cmsg_type == IPV6_PKTINFO) {
+      in6_pktinfo arrival{};
+      std::memcpy(&arrival, CMSG_DATA(header), sizeof arrival);
+      if (IN6_IS_ADDR_MULTICAST(&arrival.ipi6_addr)) continue;  // LCOV_EXCL_LINE
+      // A link-local address means nothing without its interface; for any other the route chooses.
+      if (!IN6_IS_ADDR_LINKLOCAL(&arrival.ipi6_addr)) arrival.ipi6_ifindex = 0;
+      peer.source = arrival;
+    }
+  }
+  return static_cast<std::size_t>(size);
+}
+
+// Sends a reply to `peer` from the address it asked. A reply the socket's
+// buffer cannot take is dropped, as the network might.
+void send_datagram(int fd, std::span<const std::uint8_t> octets, const Peer& peer) {
+  Control control;
+  iovec from{const_cast<std::uint8_t*>(octets.data()), octets.size()};
+  msghdr message{};
+  message.msg_name = const_cast<sockaddr*>(peer.client.data());
+  message.msg_namelen = static_cast<socklen_t>(peer.client.size());
+  message.msg_iov = &from;
+  message.msg_iovlen = 1;
+  const auto leave_from = [&](int level, int type, const auto& source) {
+    message.msg_control = control.octets.data();
+    message.msg_controllen = CMSG_SPACE(sizeof source);
+    cmsghdr* header = CMSG_FIRSTHDR(&message);
+    header->cmsg_level = level;
+    header->cmsg_type = type;
+    header->cmsg_len = CMSG_LEN(sizeof source);
+    std::memcpy(CMSG_DATA(header), &source, sizeof source);
+  };
+  if (const auto* v4 = std::get_if<in_pktinfo>(&peer.source)) leave_from(IPPROTO_IP, IP_PKTINFO, *v4);
+  if (const auto* v6 = std::get_if<in6_pktinfo>(&peer.source)) leave_from(IPPROTO_IPV6, IPV6_PKTINFO, *v6);
+  ::sendmsg(fd, &message, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
 
 }  // namespace
 
@@ -204,9 +282,11 @@ using Shared = DnsServer::Shared;
 class UdpListener : public Element, public std::enable_shared_from_this<UdpListener> {
  public:
   UdpListener(asio::io_context& io, std::shared_ptr<Shared> shared, const udp::endpoint& endpoint, bool reuse_port)
-      : _shared(std::move(shared)), _socket(asio::make_strand(io)) {
+      : _shared(std::move(shared)), _socket(asio::make_strand(io)), _wildcard(endpoint.address().is_unspecified()) {
     _socket.open(endpoint.protocol());
     if (endpoint.address().is_v6()) _socket.set_option(asio::ip::v6_only(true));
+    if (_wildcard && endpoint.address().is_v4()) _socket.set_option(ArrivalV4(true));
+    if (_wildcard && endpoint.address().is_v6()) _socket.set_option(ArrivalV6(true));
     if (reuse_port) _socket.set_option(ReusePort(true));
     _socket.bind(endpoint);
     _socket.non_blocking(true);
@@ -243,8 +323,24 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
 
  private:
   void receive() {
-    _socket.async_receive_from(asio::buffer(_buffer), _from,
+    if (_wildcard) {
+      _socket.async_wait(udp::socket::wait_read, [self = shared_from_this()](const error_code&) { self->readable(); });
+      return;
+    }
+    _socket.async_receive_from(asio::buffer(_buffer), _from.client,
                                [self = shared_from_this()](const error_code& error, std::size_t size) { self->received(error, size); });
+  }
+
+  // What waits on a wildcard socket, a burst at most, so that a refresh or a
+  // close on the strand is not held up by a stream of queries.
+  void readable() {
+    if (!_socket.is_open()) return;
+    for (int i = 0; i < burst; ++i) {
+      const auto size = receive_datagram(_socket.native_handle(), _buffer, _from);
+      if (!size) break;
+      answer(*size);
+    }
+    receive();
   }
 
   void received(const error_code& error, std::size_t size) {
@@ -255,19 +351,12 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
   }
 
   void answer(std::size_t size) {
-    const Octets client(_from.address());
+    const Octets client(_from.client.address());
     // An update goes to its handler, off the query path; the reply comes back to this socket's strand.
     if (_shared->update && is_update(std::span(_buffer.data(), size))) {
       if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
       _shared->update(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
-                      std::vector<std::uint8_t>(client.span().begin(), client.span().end()),
-                      [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
-                        asio::post(self->_socket.get_executor(), [self, to, response = std::move(response)] {
-                          if (response.empty() || !self->_socket.is_open()) return;
-                          error_code ignored;
-                          self->_socket.send_to(asio::buffer(response), to, 0, ignored);
-                        });
-                      });
+                      std::vector<std::uint8_t>(client.span().begin(), client.span().end()), reply_later());
       return;
     }
     const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
@@ -287,24 +376,29 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
     }
     // A name in no zone here, on a resolver's listener: resolved, and the answer sent from this socket's strand.
     if (reply.outside_catalog && _shared->resolve) {
-      _shared->resolve(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)), false,
-                       [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
-                         asio::post(self->_socket.get_executor(), [self, to, response = std::move(response)] {
-                           if (response.empty() || !self->_socket.is_open()) return;
-                           error_code ignored;
-                           self->_socket.send_to(asio::buffer(response), to, 0, ignored);
-                         });
-                       });
+      _shared->resolve(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)), false, reply_later());
       return;
     }
-    // Non-blocking: a reply the socket's buffer cannot take is dropped, as the network might.
-    error_code ignored;
-    _socket.send_to(asio::buffer(reply.octets), _from, 0, ignored);
+    send_datagram(_socket.native_handle(), reply.octets, _from);
   }
+
+  // What a handler calls, from any thread, to answer the datagram in hand.
+  std::function<void(std::vector<std::uint8_t>)> reply_later() {
+    return [self = shared_from_this(), to = _from](std::vector<std::uint8_t> response) {
+      asio::post(self->_socket.get_executor(), [self, to, response = std::move(response)] {
+        if (response.empty() || !self->_socket.is_open()) return;
+        send_datagram(self->_socket.native_handle(), response, to);
+      });
+    };
+  }
+
+  static constexpr int burst = 32;
 
   std::shared_ptr<Shared> _shared;
   udp::socket _socket;
-  udp::endpoint _from;
+  // Bound to every address: each datagram's own is read, and answered from.
+  bool _wildcard;
+  Peer _from;
   std::array<std::uint8_t, dns::max_message_octets> _buffer{};
   std::shared_ptr<const Views> _catalog;
   bool _enrolled = false;
