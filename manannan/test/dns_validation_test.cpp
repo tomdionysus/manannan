@@ -1,5 +1,5 @@
 //
-// Manannan - plugin-based dynamic DNS updater
+// Manannan - distributed DNS backend
 //
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
@@ -68,7 +68,7 @@ std::shared_ptr<const Zone> zone(const std::string& origin, std::vector<Record> 
 }
 
 struct Signed {
-  Signer root, tld, leaf, named, other;
+  Signer root, tld, leaf, named, other, shared;
   std::map<std::string, std::shared_ptr<Catalog>> servers;
   bool tamper = false;
   bool strip_proofs = false;
@@ -83,16 +83,24 @@ struct Signed {
                  record("test.", rr_type::ds, 3600, ds_rdata(dns_name("test."), tld.dnskey()))},
                 &root, Denial::nsec));
     auto t = std::make_shared<Catalog>();
-    t->add(
-        zone("test.",
-             {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
-              record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
-              record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey())),
-              record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
-              // Its DS names one key; the zone signs with another.
-              record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
-              record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey())), record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
-             &tld, Denial::nsec));
+    t->add(zone("test.",
+                {record("test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("ns.test.", rr_type::a, 3600, v4(tld_server)),
+                 record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
+                 record("example.test.", rr_type::ds, 3600, ds_rdata(dns_name("example.test."), leaf.dnskey())),
+                 record("insecure.test.", rr_type::ns, 3600, name_rdata("ns.insecure.test.")), record("ns.insecure.test.", rr_type::a, 3600, v4(leaf_server)),
+                 // Its DS names one key; the zone signs with another.
+                 record("bogus.test.", rr_type::ns, 3600, name_rdata("ns.bogus.test.")), record("ns.bogus.test.", rr_type::a, 3600, v4(leaf_server)),
+                 record("bogus.test.", rr_type::ds, 3600, ds_rdata(dns_name("bogus.test."), named.dnskey())),
+                 // Two zones on the TLD's own server: one signed, one not.
+                 record("shared.test.", rr_type::ns, 3600, name_rdata("ns.test.")),
+                 record("shared.test.", rr_type::ds, 3600, ds_rdata(dns_name("shared.test."), shared.dnskey())),
+                 record("open.test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("host.test.", rr_type::a, 60, a_rdata(92)),
+                 record("*.wild.test.", rr_type::a, 60, a_rdata(90)), record("real.wild.test.", rr_type::aaaa, 60, std::vector<std::uint8_t>(16, 1))},
+                &tld, Denial::nsec));
+    t->add(zone("shared.test.", {record("shared.test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("www.shared.test.", rr_type::a, 60, a_rdata(93))},
+                &shared, Denial::nsec));
+    t->add(zone("open.test.", {record("open.test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("www.open.test.", rr_type::a, 60, a_rdata(94))}, nullptr,
+                Denial::nsec));
     auto l = std::make_shared<Catalog>();
     l->add(zone("example.test.",
                 {record("example.test.", rr_type::ns, 3600, name_rdata("ns.example.test.")), record("ns.example.test.", rr_type::a, 3600, v4(leaf_server)),
@@ -170,11 +178,11 @@ std::vector<Record> signed_record(const std::string& owner, std::uint16_t type, 
   return {r, record(owner, rr_type::rrsig, 3600, rrsig)};
 }
 
-// An NSEC3 RDATA (RFC 5155 3.2): SHA-1, no salt, no extra iterations, the next hash given.
+// An apex's NSEC3 RDATA (RFC 5155 3.2): SHA-1, no salt, no extra iterations, the next hash given.
 std::vector<std::uint8_t> nsec3_rdata(const std::array<std::uint8_t, 20>& next, bool opt_out) {
   std::vector<std::uint8_t> rdata{1, static_cast<std::uint8_t>(opt_out ? 1 : 0), 0, 0, 0, 20};
   rdata.insert(rdata.end(), next.begin(), next.end());
-  const auto bitmap = type_bitmap({rr_type::ns});
+  const auto bitmap = type_bitmap({rr_type::ns, rr_type::soa});
   rdata.insert(rdata.end(), bitmap.begin(), bitmap.end());
   return rdata;
 }
@@ -402,6 +410,217 @@ TEST(DnsValidation, ProvesNoDsByNsec3OptOutRfc5155Section8_6) {
     const auto narrow = signed_record(base32hex(lowest) + ".example.test.", rr_type::nsec3, nsec3_rdata(just_above_lowest, true), s.leaf, "example.test.");
     EXPECT_EQ(asked_with(s, narrow).header.rcode, rcode::servfail);
   }
+}
+
+// A wildcard's answer turned into a denial of the name: its proof shows the
+// name is absent, and not that no wildcard stands in for it.
+TEST(DnsValidation, TakesNoNxdomainWithoutProofOfNoWildcardRfc4035Section5_4) {
+  for (const auto& [name, server] : {std::pair{"x.wild.test", tld_server}, std::pair{"x.wild.example.test", leaf_server}}) {
+    Signed s;
+    s.intercept = [&, server = server](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+      Message m;
+      if (key(address) != key(server) || parse_message(respond(*s.servers.at(key(server)), *write_message(asked), Transport::tcp), m) != ParseError::none ||
+          m.answers.empty() || asked.questions.front().type != rr_type::a)
+        return std::nullopt;
+      m.answers.clear();
+      m.header.rcode = rcode::nxdomain;
+      return write_message(m);
+    };
+    auto recursor_ = s.recursor();
+    EXPECT_EQ(ask(*recursor_, name).header.rcode, rcode::servfail) << name;
+  }
+}
+
+// The parent's NSEC at a cut denies nothing below the cut.
+TEST(DnsValidation, TakesNoDenialFromTheParentsSideOfACutRfc6840Section4_1) {
+  Signed s;
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || !(asked.questions.front().name.lowered() == dns_name("www.insecure.test."))) return std::nullopt;
+    Message ds = asked;
+    ds.questions.front() = {dns_name("insecure.test."), rr_type::ds, rr_class::in};
+    Message m;
+    if (parse_message(respond(*s.servers.at(key(tld_server)), *write_message(ds), Transport::tcp), m) != ParseError::none) return std::nullopt;
+    EXPECT_GT(count(m.authorities, rr_type::nsec), 0u);
+    m.questions = asked.questions;
+    m.header.rcode = rcode::nxdomain;
+    return write_message(m);
+  };
+  auto recursor_ = s.recursor();
+  EXPECT_EQ(ask(*recursor_, "www.insecure.test").header.rcode, rcode::servfail);
+}
+
+// A referral forged for a name that is no cut, with the name's own NSEC as
+// the proof it has no DS: without NS in the bitmap there is no delegation.
+TEST(DnsValidation, TakesNoInsecureDelegationWithoutNsInItsNsecRfc6840Section4_4) {
+  Signed s;
+  auto forged = std::make_shared<Catalog>();
+  forged->add(zone("host.test.", {record("host.test.", rr_type::ns, 3600, name_rdata("ns.host.test.")), record("host.test.", rr_type::a, 60, a_rdata(66))},
+                   nullptr, Denial::nsec));
+  s.servers[key(child_server)] = forged;
+  Message txt;
+  txt.questions.push_back({dns_name("host.test."), rr_type::txt, rr_class::in});
+  txt.edns = Edns{.udp_payload_size = 1232, .dnssec_ok = true};
+  Message denial;
+  ASSERT_EQ(parse_message(respond(*s.servers.at(key(tld_server)), *write_message(txt), Transport::tcp), denial), ParseError::none);
+  std::erase_if(denial.authorities, [](const Record& r) { return r.type == rr_type::soa; });
+  ASSERT_GT(count(denial.authorities, rr_type::nsec), 0u);
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || !(asked.questions.front().name.lowered() == dns_name("host.test."))) return std::nullopt;
+    return referral(asked, "host.test.", denial.authorities);
+  };
+  auto recursor_ = s.recursor();
+  EXPECT_EQ(ask(*recursor_, "host.test").header.rcode, rcode::servfail);
+}
+
+TEST(DnsValidation, ProvesNoDataAtAnEmptyNonTerminalAndFromAWildcardRfc4035Section5_4) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  // wild.test and wild.example.test hold nothing but the wildcard below them.
+  for (const auto& [name, type] : {std::pair{"wild.test", rr_type::a}, std::pair{"wild.example.test", rr_type::a}, std::pair{"x.wild.test", rr_type::aaaa},
+                                   std::pair{"x.wild.example.test", rr_type::aaaa}}) {
+    const Message m = ask(*recursor_, name, type);
+    EXPECT_EQ(m.header.rcode, rcode::noerror) << name;
+    EXPECT_TRUE(m.header.ad) << name;
+    EXPECT_TRUE(m.answers.empty()) << name;
+  }
+}
+
+// A server of both a zone and its child answers for the child at once, with no referral between.
+TEST(DnsValidation, ValidatesAChildOnItsParentsServersByItsOwnKeys) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  Message m = ask(*recursor_, "www.shared.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_TRUE(m.header.ad);
+  EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+  m = ask(*recursor_, "nothing.shared.test");
+  EXPECT_EQ(m.header.rcode, rcode::nxdomain);
+  EXPECT_TRUE(m.header.ad);
+  // The unsigned one: answered plainly, its denials too.
+  m = ask(*recursor_, "www.open.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_FALSE(m.header.ad);
+  EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+  m = ask(*recursor_, "nothing.open.test");
+  EXPECT_EQ(m.header.rcode, rcode::nxdomain);
+  EXPECT_FALSE(m.header.ad);
+  // Signatures stripped from a signed zone's answer stay bogus.
+  Signed t;
+  t.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    Message stripped;
+    if (key(address) != key(tld_server) || asked.questions.front().type != rr_type::a ||
+        parse_message(respond(*t.servers.at(key(tld_server)), *write_message(asked), Transport::tcp), stripped) != ParseError::none)
+      return std::nullopt;
+    std::erase_if(stripped.answers, [](const Record& r) { return r.type == rr_type::rrsig; });
+    return write_message(stripped);
+  };
+  auto misled = t.recursor();
+  EXPECT_EQ(ask(*misled, "www.shared.test").header.rcode, rcode::servfail);
+  EXPECT_EQ(ask(*misled, "host.test").header.rcode, rcode::servfail);
+}
+
+// A DS is the parent's to give, also by a server that holds the child.
+TEST(DnsValidation, AnswersADsFromTheParentWhenItHoldsBothRfc4035Section3_1_4_1) {
+  Signed s;
+  Message query;
+  query.questions.push_back({dns_name("shared.test."), rr_type::ds, rr_class::in});
+  Message m;
+  ASSERT_EQ(parse_message(respond(*s.servers.at(key(tld_server)), *write_message(query), Transport::tcp), m), ParseError::none);
+  EXPECT_TRUE(m.header.aa);
+  EXPECT_EQ(count(m.answers, rr_type::ds), 1u);
+}
+
+TEST(DnsValidation, GivesWhatItCannotValidateToAClientThatSetsCDRfc4035Section3_2_2) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  Message query;
+  query.header.id = 7;
+  query.header.cd = true;
+  query.questions.push_back({dns_name("www.bogus.test."), rr_type::a, rr_class::in});
+  query.edns = Edns{.udp_payload_size = 1232, .dnssec_ok = true};
+  Message m;
+  ASSERT_EQ(parse_message(recursor_->resolve(*write_message(query)), m), ParseError::none);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_FALSE(m.header.ad);
+  EXPECT_TRUE(m.header.cd);
+  EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+}
+
+// The root has no parent to give a DS: its own denial stands, and an answer forged there is bogus.
+TEST(DnsValidation, AnswersForADsAtTheRoot) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  const Message m = ask(*recursor_, ".", rr_type::ds);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_TRUE(m.header.ad);
+  Signed t;
+  t.intercept = [&](const ServerAddress&, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (asked.questions.front().type != rr_type::ds) return std::nullopt;
+    Message forged = asked;
+    forged.header.qr = true;
+    forged.header.aa = true;
+    forged.answers = {record(".", rr_type::ds, 60, ds_rdata(Name(), t.other.dnskey()))};
+    return write_message(forged);
+  };
+  auto misled = t.recursor();
+  EXPECT_EQ(ask(*misled, ".", rr_type::ds).header.rcode, rcode::servfail);
+}
+
+// A parent's server that answers a DS question with a bare referral to the child: the child's word is no proof.
+TEST(DnsValidation, TakesNoDenialOfADsFromTheChild) {
+  Signed s;
+  serve_child(s, "insecure.test.");
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || !asked.questions.front().name.is_subdomain_of(dns_name("insecure.test."))) return std::nullopt;
+    return referral(asked, "insecure.test.", {});
+  };
+  auto recursor_ = s.recursor();
+  EXPECT_EQ(ask(*recursor_, "insecure.test", rr_type::ds).header.rcode, rcode::servfail);
+  EXPECT_EQ(ask(*recursor_, "www.insecure.test").header.rcode, rcode::servfail);
+}
+
+// A wildcard's NSEC verifies under any name it could expand to; it is no word of theirs.
+TEST(DnsValidation, TakesNoNsecExpandedFromAWildcardRfc4035Section5_3_4) {
+  Signed s;
+  auto honest = s.recursor();
+  const Message real = ask(*honest, "real.wild.test", rr_type::aaaa);
+  EXPECT_TRUE(real.header.ad);
+  EXPECT_EQ(count(real.answers, rr_type::aaaa), 1u);
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || asked.questions.front().type != rr_type::aaaa) return std::nullopt;
+    Message wild = asked;
+    wild.questions.front().name = dns_name("*.wild.test.");
+    Message m;
+    if (parse_message(respond(*s.servers.at(key(tld_server)), *write_message(wild), Transport::tcp), m) != ParseError::none) return std::nullopt;
+    EXPECT_GT(count(m.authorities, rr_type::nsec), 0u);
+    m.questions = asked.questions;
+    for (auto& r : m.authorities)
+      if (r.name == dns_name("*.wild.test.")) r.name = dns_name("real.wild.test.");
+    return write_message(m);
+  };
+  auto misled = s.recursor();
+  EXPECT_EQ(ask(*misled, "real.wild.test", rr_type::aaaa).header.rcode, rcode::servfail);
+}
+
+// Under opt-out an unsigned delegation may hide in the span that proves the expansion: answered, without AD.
+TEST(DnsValidation, GivesNoADForAnExpansionProvedByAnOptOutSpanRfc5155Section9_2) {
+  Signed s;
+  std::array<std::uint8_t, 20> last{};
+  last.fill(0xff);
+  const auto span = signed_record(std::string(32, '0') + ".example.test.", rr_type::nsec3, nsec3_rdata(last, true), s.leaf, "example.test.");
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    Message m;
+    if (key(address) != key(leaf_server) || asked.questions.front().type != rr_type::a ||
+        parse_message(respond(*s.servers.at(key(leaf_server)), *write_message(asked), Transport::tcp), m) != ParseError::none || m.answers.empty())
+      return std::nullopt;
+    m.authorities = span;
+    return write_message(m);
+  };
+  auto recursor_ = s.recursor();
+  const Message m = ask(*recursor_, "x.wild.example.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+  EXPECT_FALSE(m.header.ad);
 }
 
 }  // namespace
