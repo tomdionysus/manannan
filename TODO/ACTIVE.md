@@ -56,8 +56,8 @@ Next, in order:
    lir-develop-cluster/build/intel-packages-order.md): one workflow,
    deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
    builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
-   0.5.1 is staged (run 48635067894, 372 tests); 0.5.0 is run 48636198265;
-   then one at a time 0.4.2, 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
+   Staged: 0.5.1 (run 48635067894) and 0.5.0 (run 48636198265), 372 tests
+   each. 0.4.2 is run 48637291623; then one at a time 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
    The branches order: compared 2026-12-10, both servers hold the same 20
