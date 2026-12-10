@@ -22,11 +22,11 @@ Branches, on origin and the forge unless the state says local:
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (0aea390, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
+| release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
 
 Next, in order:
 
-1. 0.5.3, on release/0.5.3 (0aea390). Gate
+1. 0.5.3, on release/0.5.3 (7511642). Gate
    passed 2026-12-10: check; release 383/383 (on the unfixed code nine of
    227's eleven tests fail); 300 s each of the recursor (2.1 M runs),
    signature (24.4 M) and engine (1.8 M) fuzz targets, clean. LLMS.yaml for
@@ -54,12 +54,14 @@ Next, in order:
    lir-develop-cluster/build/intel-packages-order.md): one workflow,
    deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
    builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
-   0.5.1 is run 48635067894; then one
-   at a time 0.5.0, 0.4.2, 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
+   0.5.1 is staged (run 48635067894, 372 tests); 0.5.0 is run 48636198265;
+   then one at a time 0.4.2, 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
-   Then the branches order (Standing orders): compare both remotes, record
-   and delete what is completely merged, report to the coordinator.
+   The branches order: compared 2026-12-10, both servers hold the same 20
+   branches and the same tags, and none is completely merged into develop or
+   main, so none was deleted. Fourteen are squash-merged or superseded; the
+   list went to the coordinator, who asks the owner.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it; and the stack on Dannan and Dagda is named
