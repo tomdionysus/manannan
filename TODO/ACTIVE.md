@@ -63,18 +63,9 @@ Next, in order:
    59. Left: 0.5.2 and 0.5.3 once
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
-   The branches order: compared 2026-12-10, both servers hold the same 20
-   branches and the same tags, and none is completely merged into develop or
-   main. Ten squash-merged branches are proved by content to be in develop
-   on both servers (each has the squash commit's tree, or differs from it
-   only in TODO/ files that moved on develop), to delete once the owner says
-   so to Manannan; name, tip, squash commit:
-   dannan-0.14.1 1bef8da 305511e; api c18228f f529989; update-keys 1f779e5
-   acd0c4c; dns-listeners 2584819 dd7d8f5; zones-in-dagda f09520a 151a587;
-   node-bound-records 0a65293 d50bd13; packages 0eb2926 2ddca30; and its
-   ancestors on-dannan 4739c43, upstream-in-dagda ef8f5f3 and migrate-0.4
-   3831109. link-siblings, udp-arrival-address and update-value-limit stay
-   until feature/pq-crypto reaches develop.
+   The branches order is done (COMPLETED.md). link-siblings,
+   udp-arrival-address and update-value-limit go once feature/pq-crypto
+   is in develop; from now on each merge backs up and cleans out.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
