@@ -7,7 +7,7 @@ text is in git history.
 
 Build cluster back and the pause lifted (2026-12-10, the coordinator
 relaying the maintainer: "Continue with everything"). The pair is asked of
-Dagda exactly (2026-12-10; Dagda takes it after its 0.8.3): Dannan
+Dagda exactly (2026-12-10; Dagda takes it third: after its 0.8.3 and DurableStore): Dannan
 crypto-ports 5a52e08 (holds ba71d8a, b4f9240, b0be855) with a Dagda commit
 at or after wrap2 8f429dd plus 0.8.3's fix, its seven headers off
 steady_time_source(); Dagda to send back the hash, the Dannan commit tested
@@ -15,6 +15,14 @@ and its suite count. Dannan's vote-counting partition reading (237b3f2)
 changes nothing here: Manannan never calls Nodes::partition() (answered to
 the coordinator). Meanwhile: the 0.6.0 items that need no pair (Open items),
 each on its own branch off pq-crypto, built against the current pins.
+A build Pi without sibling checkouts takes them from
+MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
+local .git stores; build-3 holds them in /root/m220-deps). Done so:
+220 on feature/update-value-limit (eef3ea0, pushed), release build and
+suite 383 of 383 on build-3; it squashes onto develop with the rest.
+Caution (the coordinator): Mimir holds tomcully.com's only live data in
+memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
+two Mimir services, at once.
 
 Earlier (2026-12-08, the maintainer: "No, you can continue, I forgot"): prepare
 the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
@@ -227,7 +235,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
-| Dagda refuses a register value over 64 KiB (std::invalid_argument, never spilled): a dynamic update's RRset is stored in presentation form, which can pass 64 KiB below the wire limit; refuse it as an update error and test it at the bound | Manannan | 0.6.0 |
+| Dagda refuses a register value over 64 KiB: an update's RRset past it is now REFUSED, nothing written, tested at the bound. Done on feature/update-value-limit (eef3ea0), waits only to squash onto develop | Manannan | 0.6.0 |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
