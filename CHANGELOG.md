@@ -2,6 +2,30 @@
 
 Newest first.
 
+## 0.6.0
+
+Not yet released. Upgrade every node of a cluster together: a 0.5 node and a
+0.6 node take no part in each other's key signing (docs/running.md,
+Upgrading).
+
+- What is sealed to a node (update keys' secrets, shares of the key-signing
+  key) is sealed with X25519 and ML-KEM-768 together, and a node's own key is
+  ML-DSA-65. What 0.5 sealed is still read, and sealed again in the new form.
+- Each use of classical or weak cryptography that a standard forces logs a
+  warning and has a setting that refuses it, under `relaxations`: Ed25519
+  zone signatures, the resolver's classical DNSSEC checks, NSEC3's SHA-1, and
+  values sealed by 0.5.
+- The plugins are built into the daemon. Nothing is loaded at run time,
+  `plugin_directories` is accepted and unused, and `manannan-dev` is gone.
+- A UDP listener on a wildcard address answers from the address that was
+  asked.
+- A dynamic update that would make a record set too large for the store is
+  refused whole.
+- The package is built for arm64 and amd64, and needs Dannan 0.15 and Dagda
+  0.9.
+- docs/running.md says how to make several nodes one cluster, and
+  docs/standards.md which standards are followed, and how far.
+
 ## 0.5.3
 
 A security release for nodes whose internal resolver recurses (`resolver.listen`
