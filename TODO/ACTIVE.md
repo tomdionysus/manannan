@@ -20,7 +20,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
-| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; nothing committed yet |
+| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
 | release/0.5.3 (bc4d840, off tag 0.5.2) | 227 ported to 0.5.2's code | local; the tests (c614e5c), then the fixes; not compiled |
 
 Next, in order:
