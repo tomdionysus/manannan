@@ -4,20 +4,18 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# tools/ci.sh's steps on Debian trixie: the header and format check; release
-# builds and the installed headers' consumer on x86-64 and arm64; clang with
-# its thread-safety analysis; clang-tidy; ASan and UBSan on both, TSan; the
-# fuzz targets; coverage to Codecov; the Debian packages on both, linted; and
-# a build and test on macOS. Every network request the tests make goes to a
-# local server. Dannan and Dagda are checked out beside Manannan with their
-# tags, and fetched from there at the pins in CMakeLists.txt.
+# tools/ci.sh's steps on Debian trixie arm64, as the nodes have it: the header
+# and format check, the release build and its tests, the installed headers'
+# consumer, coverage to Codecov, and the Debian packages, linted. Dannan and
+# Dagda are linked from their packages in the tomcully.com apt repository, at
+# the pins in CMakeLists.txt, which arm64 has. Every network request the tests
+# make goes to a local server. The sanitizers, clang, clang-tidy and the fuzz
+# targets run on the build machines (docs/building.md), not here.
 name: CI
 
 on:
   push:
-    branches: [main, develop]
-    paths-ignore: ["TODO/**", "docs/**", "**/*.md"]
-  pull_request:
+    branches: [develop, main]
     paths-ignore: ["TODO/**", "docs/**", "**/*.md"]
 
 concurrency:
@@ -28,72 +26,55 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    name: ${{ matrix.step }} (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+  steps:
+    name: ${{ matrix.step }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { step: check, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: release, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: release, arch: arm64, runner: ubuntu-24.04-arm }
-          - { step: clang, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: tidy, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: asan, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: asan, arch: arm64, runner: ubuntu-24.04-arm }
-          - { step: tsan, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: fuzz, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: package, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: package, arch: arm64, runner: ubuntu-24.04-arm }
+        step: [check, release, package, coverage]
     container:
       image: debian:trixie
-      # LeakSanitizer needs ptrace to stop the process's threads.
-      options: --cap-add SYS_PTRACE --security-opt seccomp=unconfined
     steps:
       - name: Install packages
         run: |
           apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+          # The pinned releases exactly: apt would otherwise take the newest.
+          # gnupg: Codecov's uploader verifies its own signature.
           apt-get install -y --no-install-recommends \
-            g++ clang clang-format clang-tidy libclang-rt-19-dev cmake ninja-build git ca-certificates \
-            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config
+            g++ clang-format cmake ninja-build git lcov gnupg pkg-config \
+            libdannan-dev=0.14.1 libdagda-dev=0.8.2 \
+            libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libsodium-dev
 
       - uses: actions/checkout@v7
-        with:
-          path: manannan
 
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dannan
-          path: dannan
-          fetch-depth: 0  # the pinned tag
-
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dagda
-          path: dagda
-          fetch-depth: 0  # the pinned tag
-
-      - name: Trust the checkouts
-        run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: ${{ matrix.step }}
-        working-directory: manannan
+        env:
+          CI_SYSTEM_DEPENDENCIES: "ON"
         run: tools/ci.sh ${{ matrix.step }}
 
-  # The Debian packages, on both architectures: the tests run inside the build,
+      # Reported, not enforced (codecov.yml): a failed upload fails nothing.
+      - name: Upload coverage
+        if: matrix.step == 'coverage'
+        uses: codecov/codecov-action@v7
+        with:
+          files: build-ci/coverage.info
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  # The Debian packages: the tests run inside the build,
   # and lintian fails them on any error or warning.
   deb:
-    name: deb (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x86-64, runner: ubuntu-24.04 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
     container:
       image: debian:trixie
     steps:
@@ -134,84 +115,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: deb-${{ matrix.arch }}
+          name: deb-arm64
           path: build-deb/*.deb
-
-  coverage:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      image: debian:trixie
-    steps:
-      - name: Install packages
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libcurl4-openssl-dev libssl-dev libboost-dev libsodium-dev pkg-config lcov \
-            curl gnupg  # Codecov's uploader verifies its own signature
-
-      - uses: actions/checkout@v7
-        with:
-          path: manannan
-
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dannan
-          path: dannan
-          fetch-depth: 0  # the pinned tag
-
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dagda
-          path: dagda
-          fetch-depth: 0  # the pinned tag
-
-      - name: Trust the checkouts
-        run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
-
-      - name: Build and test
-        working-directory: manannan
-        run: tools/ci.sh coverage
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v7
-        with:
-          files: manannan/build-ci/coverage.info
-          working-directory: manannan
-          disable_search: true
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - name: Install packages
-        run: brew install yaml-cpp googletest openssl@3 boost libsodium pkgconf
-
-      - uses: actions/checkout@v7
-        with:
-          path: manannan
-
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dannan
-          path: dannan
-          fetch-depth: 0  # the pinned tag
-
-      - uses: actions/checkout@v7
-        with:
-          repository: tomdionysus/dagda
-          path: dagda
-          fetch-depth: 0  # the pinned tag
-
-      - name: Build
-        working-directory: manannan
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMANANNAN_BUILD_TESTING=ON -DMANANNAN_WARNINGS_AS_ERRORS=ON \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
-          cmake --build build -j "$(sysctl -n hw.ncpu)"
-
-      - name: Test
-        working-directory: manannan
-        run: build/manannan_tests

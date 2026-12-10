@@ -24,6 +24,10 @@
 # jobs (default: every core). Needs g++ cmake libgtest-dev libyaml-cpp-dev
 # libcurl4-openssl-dev libssl-dev, ninja-build if present, and for its step
 # clang, clang-tidy, clang-format, libclang-rt-<version>-dev or lcov.
+#
+# Dannan and Dagda are built from source at their pins; CI_SYSTEM_DEPENDENCIES=ON
+# takes the installed libdannan-dev and libdagda-dev instead, as hosted CI does. The
+# sanitizer and fuzz steps always build them, so the stack has the same flags.
 
 PROJECT=manannan
 OPTION_PREFIX=MANANNAN
@@ -35,6 +39,7 @@ top=$(cd "$(dirname "$0")/.." && pwd)
 out=${CI_OUT:-$top/build-ci}
 jobs=${CI_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 step=${1:-}
+system=${CI_SYSTEM_DEPENDENCIES:-OFF}
 tests=${PROJECT}_tests
 generator=
 if command -v ninja >/dev/null 2>&1; then generator="-G Ninja"; fi
@@ -46,7 +51,8 @@ configure() {
   dir="$1"
   shift
   # shellcheck disable=SC2086
-  cmake -S "$top" -B "$out/$dir" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=ON "$@"
+  cmake -S "$top" -B "$out/$dir" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=ON \
+    -D${OPTION_PREFIX}_SYSTEM_DEPENDENCIES="$system" "$@"
   cmake --build "$out/$dir" -j "$jobs" --target "$tests"
 }
 
@@ -79,19 +85,20 @@ case "$step" in
     ;;
   tidy)
     # shellcheck disable=SC2086
-    CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/tidy" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_BUILD_FUZZING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/tidy" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_BUILD_FUZZING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+      -D${OPTION_PREFIX}_SYSTEM_DEPENDENCIES="$system"
     cd "$top"
     git ls-files '*.cpp' | xargs clang-tidy -p "$out/tidy" --quiet --checks='-*,bugprone-use-after-move' --warnings-as-errors='*'
     ;;
   asan)
     flags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
-    configure asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS="$flags" \
+    configure asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -D${OPTION_PREFIX}_SYSTEM_DEPENDENCIES=OFF -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
     ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1 UBSAN_OPTIONS=print_stacktrace=1 "$out/asan/$tests"
     ;;
   tsan)
     flags="-fsanitize=thread -fno-omit-frame-pointer"
-    configure tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS="$flags" \
+    configure tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -D${OPTION_PREFIX}_SYSTEM_DEPENDENCIES=OFF -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
     # The stack's suppressions (Asio's), from the Dannan the build fetched.
     suppressions="$out/tsan/_deps/dannan-src/dannan/test/tsan-suppressions.txt"
@@ -102,7 +109,8 @@ case "$step" in
     version=$(sed -n "s/^project(Manannan VERSION \([0-9.]*\).*/\1/p" "$top/CMakeLists.txt")
     rm -rf "$out/package"
     # shellcheck disable=SC2086
-    cmake -S "$top" -B "$out/package/build" $generator -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix"
+    cmake -S "$top" -B "$out/package/build" $generator -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix" \
+      -D${OPTION_PREFIX}_SYSTEM_DEPENDENCIES="$system"
     cmake --build "$out/package/build" -j "$jobs"
     cmake --install "$out/package/build"
     # shellcheck disable=SC2086
