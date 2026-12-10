@@ -32,11 +32,10 @@ Next, in order:
    signature (24.4 M) and engine (1.8 M) fuzz targets, clean. LLMS.yaml for
    this release is written and checked (0aea390: schema, paths, names,
    links) and cleared by the coordinator. Merged to main and tagged
-   locally (43dd112, tag 0.5.3). The package build from a fresh clone of the
-   tag runs on build-4 (/root/run-pkg053.sh, log
-   /root/manannan-pkg-053.log), with lintian. Then stage in
-   the apt tree's incoming/manannan/0.5.3/; tell the coordinator with
-   sha256s. The owner, 2026-12-10: main, develop and the tag are pushed only
+   locally (43dd112, tag 0.5.3). Its packages, built from a fresh
+   clone of the tag (383/383, lintian clean), are staged in the apt tree's
+   incoming/manannan/0.5.3/ and wait for the owner's signature and upload.
+   The owner, 2026-12-10: main, develop and the tag are pushed only
    after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
    this one and new commits on feature/validation-proofs stay local. Its
    dependency entries name the Dannan and Dagda versions it needs (7511642).
