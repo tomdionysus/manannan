@@ -13,7 +13,8 @@ Build-Depends:
  pkg-config,
  libdannan-dev (>= 0.15.0),
  libdannan-dev (<< 0.16~),
- libdagda-dev (= 0.7.0),
+ libdagda-dev (>= 0.9.0),
+ libdagda-dev (<< 0.10~),
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/manannan
 Vcs-Git: https://github.com/tomdionysus/manannan.git

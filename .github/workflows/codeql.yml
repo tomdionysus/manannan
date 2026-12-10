@@ -35,12 +35,32 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential cmake git ca-certificates libyaml-cpp-dev libssl-dev
+            build-essential cmake git ca-certificates curl pkg-config libyaml-cpp-dev libssl-dev libsodium-dev zlib1g-dev
 
       - uses: actions/checkout@v7
 
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Inside the workspace: the analysis needs Manannan at its root.
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dannan
+          path: build-stack/dannan
+          fetch-depth: 0  # the pinned commit
+
+      - uses: actions/checkout@v7
+        with:
+          repository: tomdionysus/dagda
+          path: build-stack/dagda
+          fetch-depth: 0  # the pinned commit
+
+      - name: Trust the checkouts
+        run: for repo in . build-stack/dannan build-stack/dagda; do git config --global --add safe.directory "$(realpath "$GITHUB_WORKSPACE/$repo")"; done
+
+      # Before the analysis starts, so only Manannan's own build is traced.
+      - name: Dannan and Dagda
+        run: |
+          build-stack/dannan/tools/ci.sh boost
+          MANANNAN_DANNAN_REPOSITORY="$PWD/build-stack/dannan" MANANNAN_DAGDA_REPOSITORY="$PWD/build-stack/dagda" \
+            tools/siblings.sh build-stack/prefix
 
       - uses: github/codeql-action/init@v4
         with:
@@ -50,7 +70,7 @@ jobs:
 
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build-stack/prefix"
           cmake --build build -j "$(nproc)"
 
       - uses: github/codeql-action/analyze@v4

@@ -10,7 +10,8 @@
 # fuzz targets; coverage to Codecov; the Debian packages on both, linted; and
 # a build and test on macOS. Every network request the tests make goes to a
 # local server. Dannan and Dagda are checked out beside Manannan with their
-# tags, and fetched from there at the pins in CMakeLists.txt.
+# whole history; tools/siblings.sh installs them from there at its pins, for
+# each build to link.
 name: CI
 
 on:
@@ -57,7 +58,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format clang-tidy libclang-rt-19-dev cmake ninja-build git ca-certificates \
-            libgtest-dev libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev pkg-config
+            libgtest-dev libyaml-cpp-dev libssl-dev libsodium-dev zlib1g-dev pkg-config curl dpkg-dev
 
       - uses: actions/checkout@v7
         with:
@@ -67,16 +68,22 @@ jobs:
         with:
           repository: tomdionysus/dannan
           path: dannan
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - uses: actions/checkout@v7
         with:
           repository: tomdionysus/dagda
           path: dagda
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - name: Trust the checkouts
         run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
+
+      # The stack's Boost, which Dannan needs at one exact release.
+      - name: Boost
+        if: matrix.step != 'check'
+        working-directory: dannan
+        run: tools/ci.sh boost
 
       - name: ${{ matrix.step }}
         working-directory: manannan
@@ -147,8 +154,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev pkg-config lcov \
-            curl gnupg  # Codecov's uploader verifies its own signature
+            g++ cmake ninja-build git ca-certificates libgtest-dev libyaml-cpp-dev libssl-dev libsodium-dev zlib1g-dev pkg-config lcov \
+            dpkg-dev curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v7
         with:
@@ -158,16 +165,21 @@ jobs:
         with:
           repository: tomdionysus/dannan
           path: dannan
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - uses: actions/checkout@v7
         with:
           repository: tomdionysus/dagda
           path: dagda
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - name: Trust the checkouts
         run: for repo in manannan dannan dagda; do git config --global --add safe.directory "$GITHUB_WORKSPACE/$repo"; done
+
+      # The stack's Boost, which Dannan needs at one exact release.
+      - name: Boost
+        working-directory: dannan
+        run: tools/ci.sh boost
 
       - name: Build and test
         working-directory: manannan
@@ -197,19 +209,21 @@ jobs:
         with:
           repository: tomdionysus/dannan
           path: dannan
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - uses: actions/checkout@v7
         with:
           repository: tomdionysus/dagda
           path: dagda
-          fetch-depth: 0  # the pinned tag
+          fetch-depth: 0  # the pinned commit
 
       - name: Build
         working-directory: manannan
         run: |
+          export CMAKE_PREFIX_PATH="$(brew --prefix)" OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          tools/siblings.sh build-siblings
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMANANNAN_BUILD_TESTING=ON -DMANANNAN_WARNINGS_AS_ERRORS=ON \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+            -DCMAKE_PREFIX_PATH="$PWD/build-siblings"
           cmake --build build -j "$(sysctl -n hw.ncpu)"
 
       - name: Test
