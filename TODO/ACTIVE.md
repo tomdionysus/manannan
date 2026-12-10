@@ -20,7 +20,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
-| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
+| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands are running on build-4 (/root/run-ci.sh, log /root/manannan-ci-run.log) |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
 
@@ -37,16 +37,18 @@ Next, in order:
    the apt tree's incoming/manannan/0.5.3/; tell the coordinator with
    sha256s. The owner, 2026-12-10: main, develop and the tag are pushed only
    after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
-   this one and new commits on feature/validation-proofs stay local.
+   this one and new commits on feature/validation-proofs stay local. Its
+   dependency entries name the Dannan and Dagda versions it needs (7511642).
    Installing it is the owner's word.
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
    deb job on the arm64 runner against the published packages, CodeQL
    without a build (Decision 58), pushes to develop and main alone; the
-   causes of the old failures are in its commit message. Left: run
-   /root/run-ci.sh on build-4 once the 0.5.3 run ends; bring it onto
-   develop, enable both workflows, push, watch the first runs (CodeQL's is
+   causes of the old failures are in its commit message. Its
+   commands are running on build-4: check passed, the rest to come. Left:
+   read that result; after 0.5.3 bring the mend onto develop (without
+   82208d4, which main has as ac760fb), enable both workflows, push, watch the first runs (CodeQL's is
    its only test) and report to the coordinator. The order is
    lir-develop-cluster/build/github-ci-order.md.
    With it, Intel packages (the owner, 2026-12-10: "all the versions of all
