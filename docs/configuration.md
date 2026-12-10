@@ -133,11 +133,14 @@ lists them all. The ones an operator sets:
 | `cluster.state` | `/var/lib/manannan` | The node's state directory |
 | `cluster.key` | a cluster of one | The cluster key file every node of the cluster holds |
 | `cluster.bootstrap` | none | Peers to join, `HOST:PORT` |
-| `cluster.listen.address`, `.port` | loopback, any port, as a cluster of one | Where the node listens for its peers |
+| `cluster.listen.address`, `.port` | loopback, any port, as a cluster of one | Where the node listens for its peers; `7437` once a cluster is named |
+| `cluster.listen.advertise` | none | The host the other nodes dial |
+| `cluster.name`, `cluster.domain` | none | A name for people; the node's failure domain, one per site |
 | `cluster.custody.credential` | none | The systemd credential holding the key custody's root (see [running.md](running.md)) |
 
 With neither `cluster.key` nor `cluster.bootstrap` the node is a cluster of
-one, as 0.4 was a single process: see [running.md](running.md).
+one, as 0.4 was a single process. Making several nodes one cluster is in
+[running.md](running.md).
 
 ### `dns`
 
