@@ -42,8 +42,8 @@ releases before 0.4.0 also carry the older `vx.y.z` tags.
    `tools/build-deb.sh`, and check it with
    `lintian --fail-on error,warning build-deb/*.changes`.
 3. Build the x86-64 package of the same tag with the `deb-amd64` workflow,
-   started by hand with the version, and take its artifact. `manannan-dev` is
-   for every architecture: only the arm64 build's copy is published.
+   started by hand with the version, and take its artifact: the packages whose
+   names end in `_amd64.deb`.
 4. Add the packages to the apt repository, which signs them, and upload it.
 
 A version, once published, is never rebuilt: any change, however small, is a
