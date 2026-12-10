@@ -65,8 +65,8 @@ Next, in order:
    0.5.3 is out, fast-forward feature/pq-crypto to it and push. Its LLMS.yaml
    still needs, at the repin: how the links between nodes are protected, the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
-   their main branches, and checked_against at the release. CHANGELOG.md has
-   no 0.6.0 section yet: to write, before the gate.
+   their main branches, and checked_against at the release. CHANGELOG.md
+   has its 0.6.0 section (560a97d): check it again at the release.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
    not a release (no full suite yet): build and test against it, never tag
