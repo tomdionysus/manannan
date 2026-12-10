@@ -17,19 +17,15 @@ the coordinator). Meanwhile: the 0.6.0 items that need no pair (Open items),
 each on its own branch off pq-crypto, built against the current pins.
 A build Pi without sibling checkouts takes them from
 MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
-local .git stores; build-3 holds them in /root/m220-deps). Done so:
-220 on feature/update-value-limit (eef3ea0, pushed), release build and
-suite 383 of 383 on build-3; it squashes onto develop with the rest.
-In progress: 224 on feature/udp-arrival-address (off pq-crypto, uncommitted
-in the working tree: dns_server.cpp, its test, docs/running.md). The test
-failed before the fix on all three reply paths (382 others passed); the run
-with the fix is /root/manannan-224.log on build-3 (tree
-/root/manannan-220, "EXIT n" at the end), under a 2-core claim to release
-when it ends. Green: commit, push to both remotes, record here.
-Then LLMS.yaml (standing order below) on feature/llms-yaml off pq-crypto,
-checked against the schema, linked from README under "More"; its path to
-Lir Development Cluster before 0.6.0 is tagged, and the three answers to
-the LLMS.yaml session after the commit. Then 219, 216, 225.
+local .git stores; build-3 holds them in /root/m220-deps). Done, to squash
+onto develop with the rest: 220 (eef3ea0) and 224 (6fa0aac), both pushed,
+both recorded in COMPLETED.
+In progress: LLMS.yaml (standing order below) on feature/llms-yaml off
+pq-crypto, written and valid against the schema, uncommitted; being cut to
+the maintainer's "refer, not contain" ruling, then linked from README under
+"More" and committed. Its path goes to Lir Development Cluster before 0.6.0
+is tagged, and three answers to the LLMS.yaml session after the commit.
+Next, in order: 219, 216, 225, 226.
 Caution (the coordinator): Mimir holds tomcully.com's only live data in
 memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
 two Mimir services, at once.
@@ -241,16 +237,15 @@ under test holds reach it with heads().id_of(name): a second open throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
+| 216: Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
-| Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
-| Dagda refuses a register value over 64 KiB: an update's RRset past it is now REFUSED, nothing written, tested at the bound. Done on feature/update-value-limit (eef3ea0), waits only to squash onto develop | Manannan | 0.6.0 |
+| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Answer a wildcard UDP bind from the arrival address (IP_PKTINFO); in progress, see Resume here | Manannan | 0.6.0 |
-| Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
+| 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
+| 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | 0.6.0 |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
@@ -295,11 +290,16 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 - LLMS.yaml (the owner, 2026-12-10): every project carries an `LLMS.yaml` in
   its root, following the LLMS.yaml project's specification, committed with
   its next release (0.6.0 here) and changed in the same commit as anything
-  it describes. Detailed, since Manannan is a core project: every route,
-  interface, standard with honest conformance, package, dependency,
-  component and document, each claim taken from the code or documents. No
-  commands, instructions, secrets, private addresses or host names. Checked
-  against the schema by hand, never in CMake, the suite or the scripts; not
+  it describes. It refers, it does not contain (the owner, the same day;
+  a size limit is coming): one interface entry per contract someone builds
+  against, pointing to the document that lists its members; a conformance
+  note is a sentence; major components only. A document it should point to
+  and cannot is a gap for this plan, never written out in the file. As a
+  core project's it covers every route, interface, outside standard
+  (cryptographic ones included, and whether TLS is post-quantum yet),
+  package and dependency, each claim taken from the code. No commands,
+  instructions, secrets, private addresses or host names. Checked against
+  the schema by hand, never in CMake, the suite or the scripts; not
   installed by the package. Anything the schema could usefully carry goes to
   the LLMS.yaml session as a suggestion (what, a real example, who would use
   it); a field of our own begins `x-` until the owner has reviewed it.
@@ -442,3 +442,9 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     a form octet records the sender's derivation, not the recipient's, so a
     value a 0.6 node sealed to a 0.5 node's old key would look current once
     that node upgraded.
+52. An update holding a set past the store's value bound is REFUSED, not
+    SERVFAIL. Reason: the fault is the update's, and a client would retry a
+    SERVFAIL.
+53. Only a wildcard UDP bind reads each datagram's arrival address; a
+    socket on one address receives as before. Reason: it already answers
+    from that address.

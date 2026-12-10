@@ -3,6 +3,17 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6.0 items that need no pair, 2026-12-10 (branches off pq-crypto, pushed)
+
+- 220, feature/update-value-limit (eef3ea0): an update holding a set past
+  the store's value bound is REFUSED. Release build and suite 383/383 on
+  build-3.
+- 224, feature/udp-arrival-address (6fa0aac): a wildcard UDP bind answers
+  from the address the query came to, on all three reply paths. The test
+  first failed without the fix on each path (382 passed, 1 failed); with it
+  383/383 on build-3, no warnings. Each branch adds one test to
+  pq-crypto's 382, so the two together should count 384.
+
 ## The nodes on 0.5.2, site A's DNS, 2026-12-08 (the owner's go)
 
 - site A's node renamed (hostname and /etc/hosts).
