@@ -171,9 +171,10 @@ by their TTL.
 Recursion validates DNSSEC from the root's published trust anchors: a
 signed answer that verifies carries the AD flag (to clients that ask with
 DO or AD), one that does not is SERVFAIL, and a name in an unsigned zone is
-answered plainly. The validator checks RSA signatures, since the root and
-most zones sign with RSA; it never makes, serves or accepts an RSA key of
-its own. Forwarded answers are passed on as the forwarder gave them.
+answered plainly. A client that sets CD (checking disabled) validates for
+itself: it is given what was found, unvalidated and without AD. The validator
+checks RSA signatures, since the root and most zones sign with RSA; it never
+makes, serves or accepts an RSA key of its own. Forwarded answers are passed on as the forwarder gave them.
 
 ### `admin`
 
