@@ -18,7 +18,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/pq-crypto (8f14e91) | 0.6.0 so far, with 216, 220, 224 and 225, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 385/385 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | 0.6.0's LLMS.yaml | in feature/merge-0.5.3 by content; delete once that is in develop |
-| feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers |
+| feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers, with feature/validation-proofs, once the 0.6 work is pushed and their content is compared with it (the owner's word, 2026-12-10) |
 | feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
 | feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | gate passed at a906c2e (COMPLETED.md), docs since; local until 0.5.3 is out |
 | feature/hosted-ci-053 (0e9b2c7, on 43dd112) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
@@ -32,8 +32,11 @@ Next, in order:
    upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
    upload"): push main, develop and the tag to origin and the forge, by
    name. Until then main, the tag, release/0.5.3, this branch and new commits
-   on 227 (feature/validation-0.6) stay local. The install on the nodes is
-   the owner's word, one node at a time (Mimir, Cautions).
+   on 227 (feature/validation-0.6) stay local. Then install
+   0.5.3 on the three nodes (his go, 2026-12-10): simulate first, pin
+   everything else, one node at a time, each seen answering before the next;
+   only Manannan restarts, never Mimir. If a simulation shows anything else
+   moving or restarting, stop and ask.
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
@@ -174,7 +177,7 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
+| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
 | The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
 | 226: docs/standards.md, with LLMS.yaml pointing to it, in feature/merge-0.5.3 (local) | Manannan | 227 on feature/pq-crypto |
 
