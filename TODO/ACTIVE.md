@@ -19,7 +19,7 @@ Branches, all pushed to origin and the forge:
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/update-value-limit (220, eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 3); then to squash |
-| feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
+| feature/link-siblings | item 216 | written, not committed; the daemon builds against the prefix, the suite not yet |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (9b74a79) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run |
 
@@ -31,16 +31,18 @@ Next, in order:
    (Decision 54); tools/ci.sh runs it, one prefix for the plain builds and
    one each for asan, tsan and fuzz; its package step now runs the installed
    daemon; debian/, both workflows, docs/building.md and CONTRIBUTING.md
-   follow. Proved so far: with only Dannan 0.14.1 installed, configure
-   refuses. Left: the release run's result (build-4,
-   /root/manannan-216, run.sh and run.log, started before the last edits to
-   CMakeLists.txt, siblings.sh and ci.sh); copy the tree again with
-   rsync --checksum, then the release step again (the prefix must be
-   skipped), package and check; release the claim; commit, push; tell the
-   coordinator, with the suggestion that Dannan raise its project version
-   when a minor opens. LLMS.yaml's build route changes when squashed. The
-   hosted workflows cannot be run before a push to develop, and the macOS
-   job passes only while Homebrew's Boost is the release Dannan pins.
+   follow. Proved: with only Dannan 0.14.1 installed, configure refuses; on
+   build-4 both pins build and install into the prefix, and the daemon
+   compiles and links against it. The first release run then failed in the
+   tests: Dagda's wrap2 installs its fixture cluster.h but not the crypto.h
+   it includes (missing from DAGDA_INSTALLED_FIXTURES in dagda/CMakeLists.txt,
+   at 8f429dd and at f10864d). Dagda's to fix; until the pin moves past the
+   fix, siblings.sh installs that one header from the pin itself, as it does
+   the version. Left: the release run again with the current tree, then
+   package and check; release the claim; commit, push; tell the coordinator.
+   LLMS.yaml's build route changes when squashed. The hosted workflows
+   cannot be run before a push to develop, and the macOS job passes only
+   while Homebrew's Boost is the release Dannan pins.
 2. 227, then 225, then 226 (Open items). New commits on
    feature/validation-proofs stay local until a fixed version is out (the
    coordinator, 2026-12-10). No production node runs the resolver, so the
