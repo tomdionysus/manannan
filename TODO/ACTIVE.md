@@ -246,6 +246,13 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   rationalised; no tag until it is (the owner, 2026-12-10: "Before any
   release, LLMS.yaml MUST be updated and rationalised"). Steps:
   lir-develop-cluster/build/llms-yaml-order.md, "Before every release".
+- LLMS.yaml's format 0.7.0 (the coordinator, 2026-12-10): taken up with
+  0.6.0's file, at the repin and before the tag; 0.5.3 stays as tagged. New:
+  project.manifest, manifest on dependencies, provided_by, identifier on
+  standards, project.checked_against, and a checker. A project is named or
+  linked only if its repository is public on GitHub. The seven points end
+  lir-develop-cluster/build/llms-yaml-order.md; the format is section 5.6 of
+  the LLMS.yaml project's docs/specification.md.
 - Every commit on GitHub is also on the forge, and branches completely
   merged are deleted from both (the owner, 2026-12-10). The old commits in
   GitHub's pull request refs are not copied back. A squash-merged branch
