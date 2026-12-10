@@ -6,6 +6,7 @@
 //
 #include "manannan/daemon/zones.h"
 
+#include <dagda/heads/register_map.h>
 #include <dannan/identity/node_id.h>
 #include <yaml-cpp/yaml.h>
 
@@ -570,6 +571,17 @@ StoredRegister stored_record_set(const std::string& origin, const RecordSet& set
   return {set_key(zone, owner, stored.type, set.view), encode_record_set(stored), 0, ""};
 }
 
+RecordSet update_record_set(const dns::UpdateChange& change) {
+  RecordSet set{key_name(change.owner.to_text()), dns::type_to_text(change.type), change.set->ttl, {}};
+  for (const auto& rdata : change.set->rdatas) {
+    const std::string line = dns::to_zone_text(dns::Record{change.owner, change.type, dns::rr_class::in, change.set->ttl, rdata});
+    std::size_t at = 0;
+    for (int field = 0; field < 4 && at != std::string::npos; ++field) at = line.find_first_not_of(" \t", line.find_first_of(" \t", at));
+    set.records.push_back(at == std::string::npos ? std::string() : line.substr(at));
+  }
+  return set;
+}
+
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
                                        const std::vector<SetKey>& removes) {
   const std::string zone = key_name(origin);
@@ -695,15 +707,12 @@ void Zones::apply_changes(const std::string& origin, const std::vector<dns::Upda
       ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
       continue;
     }
-    RecordSet set{owner, type, change.set->ttl, {}};
-    for (const auto& rdata : change.set->rdatas) {
-      // The RDATA in presentation form: the zone-file line after its owner, TTL, class and type.
-      const std::string line = dns::to_zone_text(dns::Record{change.owner, change.type, dns::rr_class::in, change.set->ttl, rdata});
-      std::size_t at = 0;
-      for (int field = 0; field < 4 && at != std::string::npos; ++field) at = line.find_first_not_of(" \t", line.find_first_of(" \t", at));
-      set.records.push_back(at == std::string::npos ? std::string() : line.substr(at));
-    }
-    ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(encode_record_set(set)), {}, expires_ns));
+    const std::string value = encode_record_set(update_record_set(change));
+    // Refused here, before anything is committed, rather than by the store's own check.
+    if (value.size() > dagda::heads::RegisterMap::value_max_bytes)
+      throw RecordSetTooLarge(owner + " " + type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
+                              std::to_string(dagda::heads::RegisterMap::value_max_bytes));
+    ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(value), {}, expires_ns));
   }
   if (!ops.empty()) commit_with_zone(zone, std::move(ops), "an update's changes");
 }

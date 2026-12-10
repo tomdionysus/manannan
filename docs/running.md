@@ -147,7 +147,10 @@ secret sealed to each node so that any node takes an update. An update must
 be signed by a key for its zone and may change only names in the key's
 subtree; what it writes lives for the key's lifetime and is gone unless the
 client renews it, so a registrant that dies leaves nothing behind. Updates
-are answered off the query path, at most 64 waiting.
+are answered off the query path, at most 64 waiting. A record set is stored
+in presentation form and the store holds at most 64 KiB in one value, which
+escaped TXT octets can pass while the update is well within DNS's own
+limits: an update holding such a set is answered REFUSED and writes nothing.
 
 An administrator makes a key through the admin API, for a zone and
 optionally a subtree of it, with the lifetime its records get (an hour by
