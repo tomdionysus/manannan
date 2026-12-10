@@ -35,25 +35,17 @@ Next, in order:
    feature/validation-proofs stay local. Installing it is the owner's word.
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
-   Traced on main's last run (only check and the arm64 deb job passed):
-   - every Linux build job: building Dannan from source wants Boost 1.92.0
-     exactly, which trixie does not have;
-   - CodeQL: no Dannan checkout to build from;
-   - the x86-64 deb job: libdagda-dev 0.8.2 cannot be installed there;
-   - fuzz: CC is not clang; macos: its libc++ has no std::jthread.
-   The mend: check; build and test on the arm64 runner with
-   MANANNAN_SYSTEM_DEPENDENCIES=ON and libdannan-dev and libdagda-dev at the
-   exact pins from apt; the arm64 deb job as it is. Remove the macOS,
-   x86-64, sanitizer, tidy and fuzz jobs (the Pis run those); push triggers
-   on develop and main alone, no pull_request. Still to settle: CodeQL
-   (the x86-64 package list has libdagda-dev 0.8.0 at the newest, not the
-   0.8.2 develop pins, so a built analysis there waits on the Intel
-   packages), and coverage on arm64
-   with an upload that cannot fail the job. Run each job's commands on a
-   claimed trixie Pi (not in a container there), then enable, push and watch
-   the first run; report to the coordinator. The order is
+   Written on feature/hosted-ci: check, release, package, coverage and the
+   deb job on the arm64 runner against the published packages, CodeQL
+   without a build (Decision 58), pushes to develop and main alone; the
+   causes of the old failures are in its commit message. Left: run
+   /root/run-ci.sh on build-4 once the 0.5.3 run ends; bring it onto
+   develop, enable both workflows, push, watch the first runs (CodeQL's is
+   its only test) and report to the coordinator. The order is
    lir-develop-cluster/build/github-ci-order.md.
-3. 225, then 226 (Open items); and the stack on Dannan and Dagda is named
+3. 226 first, as it needs no cores (docs/standards.md on a branch off
+   feature/pq-crypto; the sources are being read, nothing is written), then
+   225 (Open items); and the stack on Dannan and Dagda is named
    the Tir stack wherever the docs name it (the owner, through Dannan).
 4. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
    when told it is, pin that commit and drop sibling-version.cmake's Dannan
@@ -381,3 +373,6 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 57. Work that needs an unpublished Dannan or Dagda stays off develop. Reason:
     hosted CI builds develop against the published packages (the
     coordinator's CI order, 2026-12-10).
+58. CodeQL analyses without a build until x86-64 has the libdagda-dev that
+    develop pins. Reason: it has no arm64 Linux analyser, and the x86-64
+    list's newest is 0.8.0.
