@@ -80,6 +80,9 @@ Updates arrive with `sudo apt upgrade`.
 - [Writing plugins](docs/PLUGINS.md) for other sources and providers.
 - [Packaging](docs/packaging.md), [licensing](docs/licensing.md) and
   [the name](docs/NAME.md).
+- [`LLMS.yaml`](LLMS.yaml): this project described for people and for AI agents:
+  what it is, how to integrate with it, the standards it follows and where the
+  documentation is.
 - [Contributing](CONTRIBUTING.md), the [changelog](CHANGELOG.md) and the
   [code of conduct](CODE_OF_CONDUCT.md).
 
