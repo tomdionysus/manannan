@@ -3,6 +3,12 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 216, 220 and 224 together, 2026-12-10 (feature/pq-crypto be9b0f3, pushed)
+
+- One commit each on the 0.6.0 branch. On build-4: check passed; release
+  suite 384/384, no warnings; by name the base's 382 and the one new test of
+  220 and of 224.
+
 ## 216: Dannan and Dagda linked as installed, 2026-12-10 (feature/link-siblings, f3b0240, pushed)
 
 - CMakeLists.txt finds the installed libraries only and never compiles their
