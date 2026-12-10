@@ -69,6 +69,7 @@ project:
       - DNSSEC has no post-quantum algorithm, so signed zones use Ed25519. Zones are never signed with RSA.
       - Nodes running 0.5 and 0.6 do not take part in each other's key signing, so a cluster is upgraded together.
       - Two nodes taking dynamic updates to one record set at the same moment can lose one, so a client keeps to one server.
+      - The clocks of a cluster's nodes must agree, so each node runs NTP.
 
 stack:
   name: The Tir stack
