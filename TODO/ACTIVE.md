@@ -21,7 +21,7 @@ Branches, all pushed to origin and the forge:
 | feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
 | feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
-| feature/validation-proofs (9b74a79) | item 227 | seven tests (cba0781) and the fix (9b74a79) written; neither compiled nor run |
+| feature/validation-proofs (9b74a79) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run |
 
 Next, in order:
 
@@ -45,7 +45,11 @@ Next, in order:
    branch they come from (feature/pq-crypto): run them once 216's prefix is
    proved, by copying only the files they change over the 216 tree on the Pi.
    227: run cba0781 first, to see each test fail for its own reason, then
-   9b74a79 (recursor.cpp, recursor.h, engine.cpp, the test).
+   cc55711 (recursor.cpp, recursor.h, engine.cpp, the test). 3b09bdc's four
+   tests are for defects found on reading 9b74a79 again: a walk past the root
+   when a child answers for its own DS or the root is asked for one (a crash
+   a remote server could cause), an NSEC expanded from a wildcard taken as a
+   name's own, and AD on an expansion proved by an opt-out span.
    225 has its worktree on
    feature/cluster-guide, with a probe test (FoundsAClusterWithTheKeyItMadeAlone,
    committed, not yet run) for the question below. 225 is documentation and a runbook, as far as
