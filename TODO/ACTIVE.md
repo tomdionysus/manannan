@@ -22,17 +22,19 @@ Branches, on origin and the forge unless the state says local:
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (bc4d840, off tag 0.5.2) | 227 ported to 0.5.2's code | local; the tests (c614e5c), then the fixes; not compiled |
+| release/0.5.3 (49e9566, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; suite 383/383; the gate is running |
 
 Next, in order:
 
-1. 0.5.3, on release/0.5.3, on the Dannan 0.14.1 and Dagda that 0.5.2 uses:
-   run the eleven tests on the unfixed code and report which fail, then with
-   the fixes. Staged on build-4 in /root/manannan-053: run.sh does the
-   unfixed tree, check, then the fixed tree (started 2026-12-10; its log is run.log there).
-   Its gate: check, release, and the fuzz targets for recursion and
-   signatures. Stage it and tell the coordinator with sha256s. Until it
-   is published, its branch, this one and new commits on
+1. 0.5.3, on release/0.5.3 (49e9566, the version and changelog set). On the
+   unfixed code nine of the eleven tests of 227 fail and 374 of 383 tests
+   pass; with the fixes 383 of 383. The gate runs on build-4,
+   /root/manannan-053/gate.sh into gate.log: check, release, and 300 s each
+   of the recursor, signature and engine fuzz targets (its claim is
+   Manannan's). Then: merge to main and tag locally, build from a fresh
+   clone there, lintian, stage in the apt tree, and tell the coordinator
+   with sha256s. Pushing main and the tag is the owner's word. Until it is
+   published, its branch, this one and new commits on
    feature/validation-proofs stay local. Installing it is the owner's word.
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
@@ -44,6 +46,15 @@ Next, in order:
    develop, enable both workflows, push, watch the first runs (CodeQL's is
    its only test) and report to the coordinator. The order is
    lir-develop-cluster/build/github-ci-order.md.
+   With it, Intel packages (the owner, 2026-12-10: "all the versions of all
+   the packages"; the order is
+   lir-develop-cluster/build/intel-packages-order.md): one workflow,
+   deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
+   builds its tag. GitHub offers it only once it is on main, so it needs the
+   owner's word to push main; ask that with 0.5.3's push. Then 0.5.1, and one
+   at a time 0.5.0, 0.4.2, 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
+   Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
+   *_amd64.deb files and send the coordinator the run and the sha256s.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it; and the stack on Dannan and Dagda is named
@@ -152,7 +163,7 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Intel (amd64) packages of every version, 0.3.0 to 0.5.2, then 0.5.3 (the owner, through the coordinator, 2026-12-10). CLAUDE.md says arm64 only, so that rule changes with it, by the owner | Manannan | the owner's answer, through the coordinator, on where they are built; nothing is started |
+| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | the owner's word to push main; Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
 | 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs and, for 0.5.2, release/0.5.3; not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | Next, step 1; in 0.5.3 and 0.6.0, before 226 states the conformance |
@@ -377,3 +388,6 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 58. CodeQL analyses without a build until x86-64 has the libdagda-dev that
     develop pins. Reason: it has no arm64 Linux analyser, and the x86-64
     list's newest is 0.8.0.
+59. Intel packages are built on GitHub's x86-64 runners by a workflow
+    started by hand for one version (the owner, 2026-12-10). Reason: no Pi
+    can build them and the Mac must not.
