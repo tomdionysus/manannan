@@ -3,6 +3,22 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The history rewritten, 2026-12-10 (the owner: "Push to both")
+
+- Decision 55's names are out of every commit: 322 commits, 233 changed, 116
+  cited ids updated. Proof: 322 compared with the old ones and 0 wrong; 1912
+  objects searched, 0 names found, the same search finding 1671 in the old
+  history.
+- 15 branches and the tags 0.5.0, 0.5.1 and 0.5.2 force-pushed to both
+  remotes, all or none, and checked there: 26 refs each, 0 wrong. The two
+  workflows were off and nothing ran. Old tips: main 0ef23e1, develop
+  af6c846. No source changed, so the published packages stand.
+- Left on GitHub, which a push cannot change: its four pull request refs hold
+  two old names, and it serves old commits by id, until its support removes
+  them. The owner knows.
+- The scripts, the key and bundles of the old history are kept outside the
+  repository.
+
 ## 0.6.0 items that need no pair, 2026-12-10 (branches off pq-crypto, pushed)
 
 - 220, feature/update-value-limit (eef3ea0): an update holding a set past

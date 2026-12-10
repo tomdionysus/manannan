@@ -11,67 +11,51 @@ cluster of one. 0.6.0 is the post-quantum work (Decision 37) with the
 plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
 and what is paused are under "Scope of 0.6.0".
 
-Branches, all pushed to origin and the forge:
+Branches, on origin and the forge unless the state says local:
 
 | Branch | Holds | State |
 | --- | --- | --- |
 | feature/pq-crypto (06f66f1) | 0.6.0 so far, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 382/382 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/update-value-limit (220, eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
-| feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 3); then to squash |
-| feature/link-siblings | item 216 | written, not committed; the daemon builds against the prefix, the suite not yet |
+| feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 7); then to squash |
+| feature/link-siblings | item 216 | local, not committed; check passed, suite 382/382 against the prefix; package step running |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
-| feature/validation-proofs (9b74a79) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run |
+| feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
+| release/0.5.3 (bc4d840, off tag 0.5.2) | 227 ported to 0.5.2's code | local; the tests (c614e5c), then the fixes; not compiled |
 
 Next, in order:
 
-1. 216, on feature/link-siblings. All written: CMakeLists.txt only finds the
-   installed Dannan and Dagda (any patch of the minor, so no EXACT);
-   tools/siblings.sh holds the pins and installs them into a prefix
-   (Decision 54); tools/ci.sh runs it, one prefix for the plain builds and
-   one each for asan, tsan and fuzz; its package step now runs the installed
-   daemon; debian/, both workflows, docs/building.md and CONTRIBUTING.md
-   follow. Proved: with only Dannan 0.14.1 installed, configure refuses; on
-   build-4 both pins build and install into the prefix, and the daemon
-   compiles and links against it. The first release run then failed in the
-   tests: Dagda's wrap2 installs its fixture cluster.h but not the crypto.h
-   it includes (missing from DAGDA_INSTALLED_FIXTURES in dagda/CMakeLists.txt,
-   at 8f429dd and at f10864d). Dagda's to fix; until the pin moves past the
-   fix, siblings.sh installs that one header from the pin itself, as it does
-   the version. Left: the release run again with the current tree, then
-   package and check; release the claim; commit, push; tell the coordinator.
-   LLMS.yaml's build route changes when squashed. The hosted workflows
-   cannot be run before a push to develop, and the macOS job passes only
-   while Homebrew's Boost is the release Dannan pins.
-2. 227, then 225, then 226 (Open items). New commits on
-   feature/validation-proofs stay local until a fixed version is out (the
-   coordinator, 2026-12-10). No production node runs the resolver, so the
-   order stands and 227 ships in 0.6.0. No host names or addresses are added
-   to these files; what is there waits on the owner's answer.
-   Both test branches build like the
-   branch they come from (feature/pq-crypto): run them once 216's prefix is
-   proved, by copying only the files they change over the 216 tree on the Pi.
-   227: run cba0781 first, to see each test fail for its own reason, then
-   cc55711 (recursor.cpp, recursor.h, engine.cpp, the test). 3b09bdc's four
-   tests are for defects found on reading 9b74a79 again: a walk past the root
-   when a child answers for its own DS or the root is asked for one (a crash
-   a remote server could cause), an NSEC expanded from a wildcard taken as a
-   name's own, and AD on an expansion proved by an opt-out span.
-   225 has its worktree on
-   feature/cluster-guide, with a probe test (FoundsAClusterWithTheKeyItMadeAlone,
-   committed, not yet run) for the question below. 225 is documentation and a runbook, as far as
-   read: Dannan already has every cluster.* setting it needs (its
-   docs/config.md: listen.advertise and .inbound, domain, path_class, relay,
-   heartbeat_ms, dead_after_ms, upnp, external_ip, connectivity_check), and
-   docs/configuration.md names five. To settle first, with a test: the
-   store's key is derived from the cluster key (node.cpp, storage_key_v1), so
-   a node that ran as a cluster of one and is then given another
-   cluster.key should not open its own store, against the comment there
-   ("Naming a cluster later is a configuration change"). If so, the founder
-   shares the key it made, and it must be the node that holds zones; each
-   joiner starts with empty state and imports its configuration's
-   registries again.
-3. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
+1. 216 on feature/link-siblings: the package step failed once (the installed
+   daemon had no path to the prefix's libraries; tools/ci.sh now names it)
+   and runs again on build-4. Once it has passed, commit, push,
+   COMPLETED.md, release the claim. Configure refuses with only Dannan 0.14.1 installed, as it should. Dagda's pinned
+   commit does not install its fixture crypto.h; siblings.sh installs that
+   header until the pin moves past Dagda's fix (it sends the hash).
+2. The suite on 216, 220 and 224 combined: 384 tests expected, checked by
+   name (216 has its base's 382; 220 and 224 add one each). Then squash the
+   three onto the 0.6.0 feature branch, not develop: develop must build
+   against published packages, and Dannan 0.15.0 and Dagda 0.9.0 are not.
+   The coordinator agrees (2026-12-10).
+3. 0.5.3, on release/0.5.3, on the Dannan 0.14.1 and Dagda that 0.5.2 uses:
+   run the eleven tests on the unfixed code and report which fail, then with
+   the fixes. Its gate: check, release, and the fuzz targets for recursion
+   and signatures. Stage it and tell the coordinator with sha256s. Until it
+   is published, its branch, this one and new commits on
+   feature/validation-proofs stay local. Installing it is the owner's word.
+4. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
+   But it should work properly."), in ordinary develop commits after 0.5.3:
+   trace why the builds fail (not traced yet), take the published -dev
+   packages on the arm64 runner, push triggers on develop and main alone.
+   Run each job's commands on a claimed trixie Pi (not in a container there),
+   then enable, push and watch the first run; report to the coordinator. The
+   order is lir-develop-cluster/build/github-ci-order.md.
+5. 225, then 226 (Open items); and the stack on Dannan and Dagda is named
+   the Tir stack wherever the docs name it (the owner, through Dannan).
+6. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
+   when told it is, pin that commit and drop sibling-version.cmake's Dannan
+   half.
+7. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
    tools/siblings.sh, bring 216 into the tip branch, fix what the compile
@@ -81,17 +65,22 @@ Next, in order:
    node-to-node links are protected: its TLS entry covers only the admin API
    and outgoing requests. Dannan 0.14.1 has X25519 alone; the coordinator
    says 0.15.0's new wire protocol uses X25519MLKEM768 (to be checked).
-4. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
+8. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
    the tags, the full matrix once, squash onto develop, release.
 
-Who waits on what: step 3 on Dagda (third in its queue, after 0.8.3 and
-DurableStore); step 4 on both tags; the coordinator is told when a gate
-passes and when packages are staged. No question is open with the owner.
+Who waits on what: step 6 on Dannan; step 7 on Dagda; step 8 on both tags;
+the coordinator is told when a gate passes and when packages are staged. No question is open with the owner.
 
 Cautions:
+- Commits from before the rewrite (2026-12-10) must not come back: never
+  merge or push a branch made from an old id. Names in a new commit follow
+  Decision 55. CI and CodeQL stay disabled until step 4.
 - Mimir holds tomcully.com's only live data in memory on the three nodes
   until Mimir 0.3.0 (the owner leaves it so): never restart two nodes, or
-  two Mimir services, at once.
+  two Mimir services, at once. Nothing that restarts Mimir on a node (a
+  reboot, package work) until Mimir's own fix is in (the coordinator,
+  2026-12-10). Manannan may be restarted on the owner's go: 0.5.2 does not
+  reach Dannan's agreement layer, directly or through Dagda 0.8.2.
 - Node installs: pin every package not meant to move and simulate with
   apt-get -s first (the 0.5.2 install moved dannan-tools 0.12.4 to 0.14.1;
   Macha checks that against its custody files, no rollback without the
@@ -167,9 +156,10 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
+| Intel (amd64) packages of every version, 0.3.0 to 0.5.2, then 0.5.3 (the owner, through the coordinator, 2026-12-10). CLAUDE.md says arm64 only, so that rule changes with it, by the owner | Manannan | the owner's answer, through the coordinator, on where they are built; nothing is started |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | nothing; part of 0.6.0 |
-| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs, not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | nothing; part of 0.6.0, before 226 states the conformance |
+| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs and, for 0.5.2, release/0.5.3; not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | Next, step 3; in 0.5.3 and 0.6.0, before 226 states the conformance |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
@@ -377,3 +367,14 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Reason: Dannan's unreleased commits still say 0.14.1 while Dagda and
     Manannan ask find_package for 0.15.0; building the sources inside the
     build hid that. At a tag it changes nothing.
+55. The live sites, their addresses and the build machines are named in no
+    commit: sites A, B and C and build-1 to build-4, as Ilmarinen has them,
+    the key in a local file; history rewritten to match on both remotes
+    (the owner, 2026-12-10: "Push to both", "Replace them too"). The already
+    public text and branches on 227 stay public ("Leave them public").
+56. 227's fixes ship first as 0.5.3, from 0.5.2, on Dannan 0.14.1 (the
+    coordinator, 2026-12-10). Reason: the gap is already public and 0.6.0
+    waits on two other releases.
+57. Work that needs an unpublished Dannan or Dagda stays off develop. Reason:
+    hosted CI builds develop against the published packages (the
+    coordinator's CI order, 2026-12-10).
