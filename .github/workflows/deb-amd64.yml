@@ -1,5 +1,5 @@
 #
-# Manannan - plugin-based dynamic DNS updater
+# Manannan - distributed DNS backend
 #
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
@@ -8,7 +8,8 @@
 # Dagda packages from the tomcully.com apt repository that its debian/control
 # admits. Started by hand, for a version. The tests run inside the build, and
 # lintian fails it on any error or warning. The packages are the run's artifact:
-# manannan-dev is for every architecture and comes from the arm64 build alone.
+# manannan-dev, which releases before 0.6.0 have, is for every architecture and
+# comes from the arm64 build alone.
 name: deb-amd64
 run-name: deb-amd64 ${{ inputs.version }}
 
