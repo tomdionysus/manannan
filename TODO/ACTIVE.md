@@ -34,17 +34,29 @@ Next, in order:
    The coordinator agrees (2026-12-10).
 2. 0.5.3, on release/0.5.3, on the Dannan 0.14.1 and Dagda that 0.5.2 uses:
    run the eleven tests on the unfixed code and report which fail, then with
-   the fixes. Its gate: check, release, and the fuzz targets for recursion
+   the fixes. Staged on build-4 in /root/manannan-053: run.sh does the
+   unfixed tree, check, then the fixed tree (claim 2 cores first; not run). Its gate: check, release, and the fuzz targets for recursion
    and signatures. Stage it and tell the coordinator with sha256s. Until it
    is published, its branch, this one and new commits on
    feature/validation-proofs stay local. Installing it is the owner's word.
 3. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
-   But it should work properly."), in ordinary develop commits after 0.5.3:
-   trace why the builds fail (not traced yet), take the published -dev
-   packages on the arm64 runner, push triggers on develop and main alone.
-   Run each job's commands on a claimed trixie Pi (not in a container there),
-   then enable, push and watch the first run; report to the coordinator. The
-   order is lir-develop-cluster/build/github-ci-order.md.
+   But it should work properly."), in ordinary develop commits after 0.5.3.
+   Traced on main's last run (only check and the arm64 deb job passed):
+   - every Linux build job: building Dannan from source wants Boost 1.92.0
+     exactly, which trixie does not have;
+   - CodeQL: no Dannan checkout to build from;
+   - the x86-64 deb job: libdagda-dev 0.8.2 cannot be installed there;
+   - fuzz: CC is not clang; macos: its libc++ has no std::jthread.
+   The mend: check; build and test on the arm64 runner with
+   MANANNAN_SYSTEM_DEPENDENCIES=ON and libdannan-dev and libdagda-dev at the
+   exact pins from apt; the arm64 deb job as it is. Remove the macOS,
+   x86-64, sanitizer, tidy and fuzz jobs (the Pis run those); push triggers
+   on develop and main alone, no pull_request. Still to settle: CodeQL,
+   which needs a runner where both libraries install, and coverage on arm64
+   with an upload that cannot fail the job. Run each job's commands on a
+   claimed trixie Pi (not in a container there), then enable, push and watch
+   the first run; report to the coordinator. The order is
+   lir-develop-cluster/build/github-ci-order.md.
 4. 225, then 226 (Open items); and the stack on Dannan and Dagda is named
    the Tir stack wherever the docs name it (the owner, through Dannan).
 5. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
