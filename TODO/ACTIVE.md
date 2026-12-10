@@ -5,262 +5,127 @@ text is in git history.
 
 ## Resume here
 
-Build cluster back and the pause lifted (2026-12-10, the coordinator
-relaying the maintainer: "Continue with everything"). The pair is asked of
-Dagda exactly (2026-12-10; Dagda takes it third: after its 0.8.3 and DurableStore): Dannan
-crypto-ports 5a52e08 (holds ba71d8a, b4f9240, b0be855) with a Dagda commit
-at or after wrap2 8f429dd plus 0.8.3's fix, its seven headers off
-steady_time_source(); Dagda to send back the hash, the Dannan commit tested
-and its suite count. Dannan's vote-counting partition reading (237b3f2)
-changes nothing here: Manannan never calls Nodes::partition() (answered to
-the coordinator). Meanwhile: the 0.6.0 items that need no pair (Open items),
-each on its own branch off pq-crypto, built against the current pins.
-A build Pi without sibling checkouts takes them from
-MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
-local .git stores; build-3 holds them in /root/m220-deps). Done, to squash
-onto develop with the rest: 220 (eef3ea0) and 224 (6fa0aac), both pushed,
-both recorded in COMPLETED.
-LLMS.yaml is done on feature/llms-yaml (78890ba, pushed; 23 kB, valid
-against the v1 schema; path and answers sent): to squash with the rest, and
-to cut again when its size limit has a figure. Change it in the same commit
-as anything it describes (216 changes its build route).
-In progress: 216 on feature/link-siblings off pq-crypto, surveyed, nothing
-written. The shape: CMakeLists.txt loses FetchContent,
-MANANNAN_SYSTEM_DEPENDENCIES, the repository variables and the refs, and
-keeps two find_package calls (dannan, and dagda EXACT). The pins and the
-build of the siblings move to tools/ (a script that clones each at its pin
-from MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY, by default
-../dannan and ../dagda, and installs it into a prefix under build-ci/,
-again only when a pin or the flags change); tools/ci.sh runs it first and
-passes CMAKE_PREFIX_PATH. The asan, tsan and fuzz steps each need a prefix
-built with their own flags; tsan takes Dannan's suppressions from the
-clone. Check first: the version each pin's project() gives against what
-find_package asks (0.15.0 and 0.9.0), and that both install their CMake
-packages; then debian/rules, tools/build-deb.sh, .github/workflows,
-docs/building.md (its package row too), docs/packaging.md, CLAUDE.md where
-they name the old way, and LLMS.yaml. Gate: release build and suite on a
-claimed Pi.
-Next: 225, 226. 219 waits on Dagda (Open items).
-Caution (the coordinator): Mimir holds tomcully.com's only live data in
-memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
-two Mimir services, at once.
+State (2026-12-10). The maintainer, through the coordinator: "Continue with
+everything". 0.5.2 (tag 0.5.2, on apt) runs on the three nodes, each a
+cluster of one. 0.6.0 is the post-quantum work (Decision 37) with the
+plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
+and what is paused are under "Scope of 0.6.0".
 
-Earlier (2026-12-08, the maintainer: "No, you can continue, I forgot"): prepare
-the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
-crypto-ports' tip (the required clocks of b4f9240, the Ports commit
-b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
-post-heal fix in wrap2) when it lands. The branch is
-feature/dannan-0.15-tip (off pq-crypto 06f66f1). Done there: the root
-makes Dannan's PosixFileSystem once and hands it to every file reader
-(a8cc628); item 1, the TLS relaxations (0d549e6: plugins'
-client_options take the root's tuning and their relaxation, the root
-builds dannan::http::Client, the admin listener's ECDSA certificate under
-admin.browser, tls.relaxations.<name>.refuse documented; ClientRequester
-gone). The tip's other changes need nothing more in node.cpp:
-run_node_program keeps its signature and builds the Node and its Ports,
-and the resolver, HTTP server and listeners already take the root's
-clock. The branch is written in full; what is left on it is the compile
-and gate, when Dagda sends a pair on the tip (then the fixes the compile
-finds, and item 2's repin).
-It cannot be compiled yet: Dagda wrap2's headers default to
-`contract::steady_time_source()`, which b4f9240 removes (Dagda's plan:
-register_map.h, replica.h, collector.h, retention_ledger.h, data_work.h,
-durability_domain.h, local_store.h), and Dagda ports onto the tip only in
-its 0.9.0. So the branch is written against the tip's headers and
-compile-checked when Dagda sends a pair on the tip. Node installs: pin every package
-not meant to move and simulate with apt-get -s first (the 0.5.2 install
-moved dannan-tools 0.12.4 to 0.14.1 on all three nodes; reported to the
-coordinator, no rollback without its word).
+Branches, all pushed to origin and the forge:
 
-On feature/pq-crypto (from develop at 36714a8; pushed to origin and the
-forge). 0.5.2 (main 19a952d, tag 0.5.2, develop bb26a65, all pushed),
-the stack repin to Dannan 0.14.1 and Dagda 0.8.2, is on apt and the three
-nodes run it, each a cluster of one (upgraded 2026-12-08 on the owner's
-go). site A's node (renamed the same day) answers DNS
-on its four addresses and serves git.tomcully.com, moved from
-manannan-dev, which is removed; site B and site C answer
-no DNS. The
-dependency audit against Dannan crypto-ports and Dagda wrap2 is done and
-the plan below corrected by it.
-
-The maintainer's order (2026-12-07, via the coordinator): the single focus
-is adopting the latest Dannan and Dagda PQ work. 0.6.0 goes only as far as
-Dannan 0.15.0 and Dagda's PQ releases: the repin, Suite wiring, the custody
-upgrade, the derive move, the TimeSource, the TLS Relaxations, and what
-the repin breaks. Paused: Aonbharr M1/M3/M2, the registrar plugins, the
-authentication plugin and dashboard, the KSK-roll routes, and the other
-Dannan 0.13 features (item 4). Until Dannan 0.15.0 is on apt, work
-against its branch with no gate runs.
-
-In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
-plugins built in (Decision 38). Pins: Dannan's feature/crypto-ports
-at ea4a465 and Dagda's feature/wrap2 at 8f429dd, Dagda's tested pair, committed:
-release build and suite 382/382 on build-4 (a check, not a gate). The earlier repin to wrap2 3049ffb is 814e192, one
-commit, built clean on build-1 (release,
-Ninja, deps at ea4a465 and 3049ffb), suite 382/382. It holds: the
-pins; the Suite wiring (StandardSuite in run_node, Serving seals through its
-KEM, KDF and AEAD); the sealing re-seal (Decision 51); RolloverState::
-sha384_from and derived_key choosing the derivation by it; the root opening
-the custody with KeyCustody::open and derive_v1 (HKDF-SHA256); `manannan
-upgrade-custody`, postinst running it with the node stopped, its tests
-(fixture test/fixtures/custody_v1.h) and running.md; AdminCertificates
-taking an injected SHA-256 Hash for the browser fingerprint (Dannan's
-Certificate::fingerprint now takes a Hash).
-Dannan's design:
-TODO/2026-12-06-crypto-ports.md in Dannan; Manannan's: TODO/2026-12-06-sealing.md
-and TODO/2026-12-06-threshold-port.md. Steps A, B and C.1 to C.6 are done
-(COMPLETED.md; last gate 377/377 on build-1).
+| Branch | Holds | State |
+| --- | --- | --- |
+| feature/pq-crypto (06f66f1) | 0.6.0 so far, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 382/382 |
+| feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
+| item 220 (eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
+| feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
+| feature/link-siblings | item 216 | written, its release build and suite running on a claimed Pi |
 
 Next, in order:
 
-1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
-   admin.browser (Decision 39). Dannan's step 3 landed on crypto-ports at
-   ba71d8a, after the ea4a465 the tested pair uses, so this is prepared
-   only (written on feature/dannan-0.15-tip, 0d549e6): it lands when wrap2 moves past ea4a465 (Dagda 0.9.0 work, Dagda
-   2026-12-08). Crypto-ports' tip is now b0be855 (the Ports commit: Node's
-   constructor changes and posix_file_system() goes; node.cpp and the
-   admin-certificate code use it). TlsTuning's groups and signature_algorithms are required (from
-   suite.tls; empty is refused); classical uses go under
-   TlsTuning::classical (logger, Relaxations groups, certificate, peer);
-   allow_rsa needs classical.peer, and AWS's ClientTls must add
-   ":rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pkcs1_sha256" to its
-   signature_algorithms; supervise::add_relaxation_setting and
-   relaxation_setting give tls.relaxations.<name>.refuse;
-   Stream::group() names the group (X25519 lower case).
-   Sanitized -dev debs (libdannan-asan-dev, libdannan-tsan-dev,
-   libsha1dc-dev) come in Dannan 0.16.0, and Dagda's (prefixes
-   /opt/dagda/{asan,tsan}) in its first release on Dannan 0.16.0, so not
-   for 0.6.0: its matrix builds the sanitized siblings from source. Dannan's
-   OpenSSL floor is 3.5 from crypto-ports 5f3ee35 (breaking; trixie
-   carries 3.5). Today Dannan has only crypto::Relaxation and RelaxedVerifier;
-   Dannan confirms step 3 covers both ends: TlsTuning (carried by
-   ClientTls) gains `ClassicalTls classical { optional<ScopedLogger>
-   logger; optional<Relaxation> groups, certificate, peer; }`, and its
-   groups and signature_algorithms become required strings the root
-   passes from the Suite. A classical group needs classical.groups; a
-   server's classical (WebPKI ECDSA or RSA) leaf needs classical.peer;
-   allow_rsa without classical.peer is refused at build. Each use WARNs
-   naming the peer; an unwritable WARN refuses the connection. So
-   aws.checkip, aws.route53 and cloudflare.trace each get a named peer
-   Relaxation (and a groups one where the service offers no hybrid), with
-   the logger set; admin.browser a groups/certificate one on the listener.
-2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Decision 47). Prepared,
-   without gate runs, against Dannan ea4a465 (crypto-ports) and Dagda
-   3049ffb (wrap2), read from exports. Dagda's tested pair is wrap2
-   8f429dd (0.8.1 and 0.8.2 merged in, the collector's classes exported)
-   with Dannan ea4a465 by commit, gated by Dagda on build-1; the pin takes
-   it. A post-heal convergence fix comes as Dagda 0.8.3, then into wrap2,
-   and Dagda sends the next pair. Manannan's own gate on it waits on the
-   coordinator lifting "ungated". Dagda 0.8.2 (0.8.1 with a test
-   fix; 0.8.1 was never packaged) is staged in incoming/dagda/0.8.2/;
-   the package waits on the 0.15.0 and 0.9.0 tags on apt. Dagda's
-   constructor, Node(context, WrapSuite, storage key, options), is
-   unchanged from 04a817e. Dagda 0.9.0 is the prepare phase: it keeps its
-   node-local ledgers under derive_local_v1 (WARN at startup) and the v1
-   storage key, so Manannan keeps its storage_key_v1 bridge (Decision 46)
-   through 0.9.0. The store's WrapSuite verifier (node.cpp, Ed25519 now)
-   comes from the Suite.
-   Step D, Dagda's layout v20 and contract 9 (rebuild, retire the
-   bridge), is not in 0.9.0: it is Dagda 0.10.0, whose dagda-migrate
-   --to-v20 reseals the ledgers. derive_local_v1 goes in Dannan 0.16, so
-   Manannan does not move to Dannan 0.16 before Dagda's cut. Manannan
-   keeps no Dagda ids; the Dannan node ids it keeps (dnskey/<node>, bound
-   records, FROST holder lists) do not change at 0.15.0.
-   - The root builds the default `crypto::openssl::StandardSuite()` once
-     (ML-DSA-65: Dannan's handshake v3 landed on crypto-ports, c69a8bc and
-     a5c38b2, so there is no ES256 interim) and passes `suite()` to
-     run_node_program. Dannan confirms the rest of 0.15.0 as planned: the
-     TLS Relaxations (step 3), KeyCustody::upgrade with CustodyV1,
-     derive(kdf, label, size), and NSEC3 through the Hash port with
-     RelaxedVerifier.
-   - Custody v2 (DNNKEY02, ML-DSA-65 node key): a 0.15 node refuses v1, so
-     the 0.6.0 upgrade upgrades custody in postinst, node stopped, with a
-     `manannan --upgrade-custody` on the library call
-     `identity::KeyCustody::upgrade(state, source, suite,
-     identity::CustodyV1{kdf HKDF-SHA256, seal AES-256-GCM})`. It keeps
-     the seal root, makes the new node key, and is safe to rerun after a
-     crash before the rewrite; after it, upgrade throws "is version 2
-     already", so --upgrade-custody checks the version first and treats v2
-     as done. It also moves a DNNREV01 identity/revocations aside (as
-     Dannan's dannan-custody tool does), or a 0.15 node refuses to start.
-   - derive_local becomes SHA-384. The old derivation is
-     `KeyCustody::derive(kdf, label, size)` with an HKDF-SHA256 Kdf,
-     called from the root, which opens the custody itself with
-     KeyCustody::open(state, source, suite) (Program and Context do not
-     expose it; a passphrase source is asked twice, documented); it stays
-     after 0.15.x (derive_local_v1 does not, so it is not used). The
-     derived_key calls in node.cpp move to SHA-384 silently with the pin,
-     so this lands in the same commit as the repin. The hybrid sealing key
-     moves to SHA-384; the old key, re-derived that way, opens what was
-     sealed to it and the value is sealed again (Decision 51). The 0.5 box key keeps the
-     HKDF-SHA256 derivation until the box is removed.
-   - Zone-signing keys: generations already current or published keep the
-     HKDF-SHA256 derivation; from the generation after the published next
-     one, SHA-384. The boundary is kept in the rollover state, so the move
-     is an ordinary pre-published roll and no DNSKEY set changes under a
-     signature.
-   - Dannan b4f9240 (crypto-ports, step 4, unreleased; recorded only,
-     under the pause): contract::steady_time_source(), system_wall_clock()
-     and every default falling back to them are gone. A constructor clock
-     is required, after the last required parameter; options clocks
-     (ServerOptions, SessionOptions, SupervisorOptions, ResolverOptions,
-     the HTTP server's, fanout Hooks) default to nullptr and throw
-     std::invalid_argument when left so. Membership is (self, dead_after,
-     time, wall, known, ...); Readiness takes wall first. The root builds
-     SteadyTimeSource and SystemWallClock and hands them in everywhere.
-   - Before Dannan's step 4 removes the steady_time_source fallbacks,
-     the root passes its TimeSource explicitly to http::Server options,
-     StreamListener, ResolverOptions and the requester's http::Client
-     (ClientRequester takes it). Done: 377/377 on build-4 on the
-     current pin; the clocks are declared first in Node so every holder
-     of them is destroyed before them.
-3. Before the package build: the pins move to the tags Dannan 0.15.0 and
-   Dagda 0.9.0 (MANANNAN_*_REF, MANANNAN_*_VERSION), with bundles
-   carrying them on the Pis. Dagda's package is SameMinorVersion, so
-   find_package(dagda) drops EXACT and debian/control takes
-   libdagda-dev (>= 0.9.0), (<< 0.10~). Waits on those tags.
-   Dagda 0.8.0 (e79e4b5, on Dannan 0.14) is published but is not a pin
-   for 0.6.0: the wrap2 pin already holds all of it but its version commit.
-   0.5.2 is on libdagda-dev (= 0.8.2) and libdannan-dev 0.14.x.
-4. Paused by the order above. 0.6.0's remaining scope: the authentication plugin and dashboard, the
-   routes the KSK roll needs, the rest of Dannan 0.13 (named_slots,
-   true_time, watch_revocations, Setting::Kind::node, external_ip per
-   family). Then the full matrix once and the release. The registrar
-   plugins are not in 0.6.0: they wait on Dagda's lease-bound secret,
-   which comes after Dagda 0.11.0 (Dagda is held to 0.8.1 to 0.11.0: the
-   collector, the v20 prepare, the v20 cut, the durable AcceptorStore),
-   behind node retirement, with no release number yet (the coordinator,
-   2026-12-07: plan them after Dagda 0.11.0).
-5. Step D (item 2) once Dagda 0.10.0 is tagged. After Dagda 0.11.0, when
-   Dagda names releases for them: the registrar plugins (lease-bound
-   secret) and the version-checked RRset write (G3). The version-checked
-   RRset write and Aonbharr M3 need Dagda's G3 (a cluster-decided
-   version): RegisterExpect checks only one node's view. G3 comes after
-   Dagda 0.11.0, its options go to the maintainer first; Dagda records
-   both users and will say when it has a release.
-6. After every node is on 0.6: remove the box/ registers and box sealings
-   (sealing.x25519).
+1. 216, on feature/link-siblings. Written: CMakeLists.txt only finds the
+   installed Dannan and Dagda; tools/siblings.sh holds the pins and installs
+   them into a prefix (Decision 54); tools/ci.sh runs it, one prefix for
+   the plain builds and one each for asan, tsan and fuzz; debian/ follows.
+   Left: the release, package and check steps on the Pi; the two
+   workflows (codeql.yml checks out no siblings, so it is broken today;
+   both need Dannan's `tools/ci.sh boost`, zlib1g-dev, curl, dpkg-dev);
+   docs/building.md and CONTRIBUTING.md; LLMS.yaml's build route when
+   squashed.
+2. 225, then 226 (Open items).
+3. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
+   or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
+   Dannan commit tested and its suite count): move the pins in
+   tools/siblings.sh, bring 216 into the tip branch, fix what the compile
+   finds, and run the suite on a claimed Pi.
+4. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
+   the tags, the full matrix once, squash onto develop, release.
 
-Pi set-up: build-1's and build-4's /root/mapi/pqdeps holds Dannan and Dagda as bundles
-(branches pin-<commit>; the Pis have no GitHub); configure with
-MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY pointing there;
-build tree /root/mapi/pq-build/trial. TSan runs only on the clang 19 Pi
-(CLAUDE.local.md). Tests that write raw registers into a space the code
-under test holds reach it with heads().id_of(name): a second open throws.
+Who waits on what: step 3 on Dagda (third in its queue, after 0.8.3 and
+DurableStore); step 4 on both tags; the coordinator is told when a gate
+passes and when packages are staged. No question is open with the owner.
+
+Cautions:
+- Mimir holds tomcully.com's only live data in memory on the three nodes
+  until Mimir 0.3.0 (the owner leaves it so): never restart two nodes, or
+  two Mimir services, at once.
+- Node installs: pin every package not meant to move and simulate with
+  apt-get -s first (the 0.5.2 install moved dannan-tools 0.12.4 to 0.14.1;
+  Macha checks that against its custody files, no rollback without the
+  coordinator's word).
+- When the owner says EC2 is stopped: delete ssh.tomcully.com's A record and
+  the ACM validation CNAME from Route 53, keeping a copy first (his go is
+  given).
+
+## Scope of 0.6.0
+
+The maintainer's order (2026-12-07): the single focus is adopting the
+latest Dannan and Dagda post-quantum work: the repin, the Suite, the custody
+upgrade, the derivation move, the TimeSource, the TLS relaxations and what
+the repin breaks. Dannan's design is TODO/2026-12-06-crypto-ports.md there;
+Manannan's are TODO/2026-12-06-sealing.md and
+TODO/2026-12-06-threshold-port.md.
+
+Done on feature/pq-crypto: Steps A to C.6; the Suite wiring; the re-seal
+(Decision 51); the rollover's derivation boundary; `manannan
+upgrade-custody`, run by postinst with the node stopped; the injected
+clocks; the browser fingerprint through an injected Hash.
+
+Done on feature/dannan-0.15-tip, not compiled: one PosixFileSystem made by
+the root; the four TLS relaxations (aws.checkip, aws.route53,
+cloudflare.trace, admin.browser) with tls.relaxations.<name>.refuse.
+
+Facts the adoption rests on:
+- Dannan's clocks are required from b4f9240: options clocks left null throw
+  std::invalid_argument; Membership is (self, dead_after, time, wall,
+  known, ...); Readiness takes wall first. Dagda's wrap2 headers still
+  default to steady_time_source(), which is why the tip waits on its pair.
+- TlsTuning's groups and signature_algorithms are required, from suite.tls.
+  Classical use goes under TlsTuning::classical; allow_rsa needs
+  classical.peer, and AWS's ClientTls adds the three rsa_* algorithms.
+- Dannan's OpenSSL floor is 3.5. Its packages and Dagda's match any patch of
+  one minor: CMake asks 0.15.0 and 0.9.0, debian/control the same ranges.
+- Dagda 0.9.0 keeps its node-local ledgers under derive_local_v1 and the v1
+  storage key, so Decision 46's bridge stays through 0.9.0. The store's
+  WrapSuite verifier (node.cpp, Ed25519 now) comes from the Suite.
+- Sanitized -dev debs come with Dannan 0.16.0 and Dagda's first release on
+  it, so 0.6.0's matrix builds the sanitized siblings from source.
+
+Paused by the order, then in 0.6.0 or after it as the owner says: the
+authentication plugin and dashboard, the routes the KSK roll needs, the
+rest of Dannan 0.13 (named_slots, true_time, watch_revocations,
+Setting::Kind::node, external_ip per family).
+
+After 0.6.0:
+- Step D, once Dagda 0.10.0 is tagged: its layout v20 and contract 9
+  (dagda-migrate --to-v20), retiring the storage-key bridge. Manannan does
+  not move to Dannan 0.16, where derive_local_v1 goes, before that.
+- After Dagda 0.11.0, when Dagda names the releases: the registrar plugins
+  (its lease-bound secret) and the version-checked write (219).
+- After every node is on 0.6: remove the box/ registers and box sealings
+  (sealing.x25519).
+
+Pi set-up: the Pis have no GitHub. Dannan and Dagda are there as bundles or
+bare repositories, named by MANANNAN_DANNAN_REPOSITORY and
+MANANNAN_DAGDA_REPOSITORY: build-1 and build-4 /root/mapi/pqdeps, build-3
+/root/m220-deps, build-4 also /root/manannan-216/deps. TSan runs only on the
+clang 19 Pi (CLAUDE.local.md). Tests that write raw registers into a space
+the code under test holds reach it with heads().id_of(name): a second open
+throws.
 
 ## Open items
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| 216: Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
+| 216: Link Dannan and Dagda, never build their sources (Decision 49; Next, step 1). The apt -dev packages replace the prefix once both are tagged; sanitizer builds take the sanitized debs when those are on apt. Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
-| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0 (Next, step 5): RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
+| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
-| 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | 0.6.0 |
+| 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
+| 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | nothing; part of 0.6.0 |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
@@ -463,3 +328,8 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 53. Only a wildcard UDP bind reads each datagram's arrival address; a
     socket on one address receives as before. Reason: it already answers
     from that address.
+54. Until the pins are tags, tools/siblings.sh installs each pinned commit
+    under the release it leads to, the versions CMakeLists.txt asks for.
+    Reason: Dannan's unreleased commits still say 0.14.1 while Dagda and
+    Manannan ask find_package for 0.15.0; building the sources inside the
+    build hid that. At a tag it changes nothing.
