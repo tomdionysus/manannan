@@ -3,6 +3,21 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Branches cleaned out (2026-12-10)
+
+- GitHub and the forge held the same 20 branches and 10 tags, at the same
+  commits; nothing was missing.
+- Deleted on both servers with the owner's word, each proved by content to be
+  in develop (branch, tip, squash commit): dannan-0.14.1 1bef8da 305511e; api
+  c18228f f529989; update-keys 1f779e5 acd0c4c; dns-listeners 2584819 dd7d8f5;
+  zones-in-dagda f09520a 151a587; node-bound-records 0a65293 d50bd13; packages
+  0eb2926 2ddca30, with its ancestors on-dannan 4739c43, upstream-in-dagda
+  ef8f5f3 and migrate-0.4 3831109.
+- Deleted locally, ancestors of develop and on neither server: cds-and-retries
+  cfe69bb, dnssec-answers 5a0e8b4, dynamic-update 840b15f, internal-resolver
+  9555412, recursion a51b6c3, service-record-sets 9df63b7, threshold-ksk
+  15ed2df, zone-signing-keys e365260, zsk-rollover f413fbe.
+
 ## 216, 220 and 224 together, 2026-12-10 (feature/pq-crypto be9b0f3, pushed)
 
 - One commit each on the 0.6.0 branch. On build-4: check passed; release
