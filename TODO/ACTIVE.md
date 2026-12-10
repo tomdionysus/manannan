@@ -19,7 +19,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
 | feature/cluster-guide-0.6 (off feature/pq-crypto; replaces feature/cluster-guide, 887c908, which is public) | item 225 | local; the probe test, extended for a joining node, not yet run; the guide drafted |
-| feature/validation-0.6 (cf04a65, off feature/pq-crypto) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | local until 0.5.3 is out; red then green run in progress on build-4 |
+| feature/validation-0.6 (cf04a65, off feature/pq-crypto) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
@@ -57,11 +57,8 @@ Next, in order:
    The branches order is done (COMPLETED.md). link-siblings,
    udp-arrival-address and update-value-limit go once feature/pq-crypto
    is in develop; from now on each merge backs up and cleans out.
-3. 227 on 0.6.0: the run on build-4 (/root/run-val06.sh, log
-   /root/manannan-val06.log, ends "EXIT n") builds the siblings, runs the
-   suite on the tests alone (0e41d91, must fail on 227's tests only), then
-   on the tip (must pass), then check. Then squash onto feature/pq-crypto,
-   local until 0.5.3 is out, and release the claim.
+3. 227 on 0.6.0 has passed its gate: once 0.5.3 is out, squash
+   feature/validation-0.6 onto feature/pq-crypto and push.
    225: run the probe, TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone),
    in that clone's build; make its PROBE output an assertion. The guide is
    drafted on the same branch ("Making a cluster" in docs/running.md, the
@@ -182,7 +179,6 @@ throws.
 | Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
-| 227 on 0.6.0: the recursor's DNSSEC validation, fixed and proved for 0.5.3 (COMPLETED.md); the same eleven tests and fixes are on feature/validation-proofs, not yet compiled there. The fix: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | cores for the red run on cba0781 and 3b09bdc, then the suite on the tip |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
