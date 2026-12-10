@@ -411,6 +411,56 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
   for (const auto& name : posted) EXPECT_EQ(name, "a.example.com.");
 }
 
+// A node that ran as a cluster of one founds a cluster of several with the key it made: its store
+// is sealed under that key, so it opens under it and under no other. A node joining with another's
+// key sets its own store aside first.
+TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto config = configuration("daemon-named-cluster", services.config());
+  const auto directory = config.parent_path();
+  const auto state = directory / "state";
+  const auto run = [&](std::vector<std::string> extra) {
+    std::vector<std::string> words{"--config", config.string(), "--cluster-state", state.string(), "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+    words.insert(words.end(), extra.begin(), extra.end());
+    return run_daemon(words);
+  };
+  auto [status, output] = run({"--init-custody"});
+  ASSERT_EQ(status, 0) << output;
+  std::tie(status, output) = run({"--node-seconds", "3"});
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "in the store, bound to this node")) << output;
+
+  const auto named = [&](const std::filesystem::path& key) {
+    return run({"--cluster-key", key.string(), "--cluster-listen-address", "127.0.0.1", "--cluster-listen-port", std::to_string(free_port()),
+                "--cluster-listen-advertise", "127.0.0.1", "--node-seconds", "3"});
+  };
+  // Its own key, named: the same store, its records still in it.
+  std::tie(status, output) = named(state / "cluster.key");
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the store is open")) << output;
+  EXPECT_FALSE(contains(output, "in the store, bound to this node")) << output;
+
+  // Another cluster's key.
+  const auto other = write_file(directory / "other.key", std::string(64, 'd') + "\n");
+  std::filesystem::permissions(other, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  std::tie(status, output) = named(other);
+  EXPECT_NE(status, 0) << output;
+  EXPECT_TRUE(contains(output, "manannan: cannot open manannan/upstream: ")) << output;
+  EXPECT_FALSE(contains(output, "the store is open")) << output;
+  // The refusal changes nothing: under its own key the store still opens.
+  std::tie(status, output) = named(state / "cluster.key");
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_FALSE(contains(output, "in the store, bound to this node")) << output;
+
+  // As a node joining does: its own store set aside, its custody kept. It imports its records again.
+  std::filesystem::rename(state / "store", directory / "store-alone");
+  std::tie(status, output) = named(other);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "in the store, bound to this node")) << output;
+}
+
 TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
   Quiet quiet;
   const Services services;

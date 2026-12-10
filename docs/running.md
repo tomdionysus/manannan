@@ -49,6 +49,66 @@ sudo systemctl start manannan
 which encrypts it to this machine. A node never replaces its custody: to
 start again, remove both `/var/lib/manannan` and the credential.
 
+## Making a cluster
+
+Nodes that ran alone become one cluster in two steps: one founds it, with the
+key it made for itself, and the others join it with a copy of that key. The
+store is sealed under the cluster key, so the founder keeps everything in its
+store and a joining node starts with a new one. Found the cluster on the node
+that holds the zones: zones, update keys and the local administrator in a
+joining node's old store are left behind.
+
+Upgrade every node to the same version first, each still a cluster of one,
+and check that each has key custody (`the store is open` in its log).
+
+On the founder, name its key and where it listens for the others in
+`/etc/manannan/config.yaml`, then restart it:
+
+```yaml
+cluster:
+  key: /var/lib/manannan/cluster.key
+  name: a
+  domain: site-a
+  listen:
+    address: 0.0.0.0
+    port: 7437
+    advertise: a.example.net
+```
+
+`advertise` is the host the other nodes dial. Between sites it is the name or
+address the internet reaches, with the port (TCP) let through the firewall
+and forwarded by the router. `domain` is the node's failure domain: one per
+site. The nodes' clocks must agree: keep NTP running on each.
+
+On each joining node, one at a time:
+
+1. Stop it: `sudo systemctl stop manannan`.
+2. Copy the founder's `/var/lib/manannan/cluster.key` to
+   `/etc/manannan/cluster.key` over ssh, owned by `manannan` with mode 0600.
+   Whoever holds the key is a member of the cluster.
+3. Set its own store aside, and nothing else: its custody stays.
+   `sudo mv /var/lib/manannan/store /var/lib/manannan/store.alone`
+4. Give it the same `cluster` block with its own `name`, `domain` and
+   `advertise`, `key: /etc/manannan/cluster.key`, and the nodes already in the
+   cluster: `bootstrap: ["a.example.net:7437"]`.
+5. Start it: `sudo systemctl start manannan`.
+
+At that start it puts its configuration's registries in the cluster's store,
+bound to itself, as any node does (below). Check that its log says `the store
+is open` and that the admin API's node list (`GET /api/v1/nodes`) shows every
+node before going on to the next. Once all have joined, name the other nodes in each one's
+`bootstrap`, the founder's included, so that any of them can restart while
+another is down.
+
+A node started with the new key and its old store does not start (`cannot open
+manannan/upstream`, `authentication failed`) and leaves the store as it was:
+set the store aside, as in step 3. To take a node back out before anything depends on it, stop it, put
+its old store back, remove the `cluster` block and start it.
+
+Afterwards upgrade and restart one node at a time, the next once the last is
+back in the node list, except where a version's notes say otherwise (below,
+0.5 to 0.6).
+
 ## The registries in the store
 
 With the store open, the registries move into it, shared by every node of

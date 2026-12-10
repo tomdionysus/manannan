@@ -257,8 +257,9 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
 // A cluster of one, when the operator names no cluster: no cluster.key and no
 // cluster.bootstrap. Its key is the node's own, made at the first start in the
 // state directory (0600), and it listens on loopback on a port of its own
-// choosing, since there is no peer to reach it (as Lugh's does). Naming a
-// cluster later is a configuration change.
+// choosing, since there is no peer to reach it (as Lugh's does). To found a
+// cluster later it names this key as cluster.key; to join one, it sets aside
+// the store, which is sealed under this key (docs/running.md, Making a cluster).
 // The key file, when it made one; the caller loads it.
 std::optional<std::filesystem::path> cluster_of_one(const dannan::config::Settings& settings, dannan::NodeConfig& node) {
   if (settings.text("cluster.key") || !settings.list("cluster.bootstrap").empty()) return std::nullopt;
