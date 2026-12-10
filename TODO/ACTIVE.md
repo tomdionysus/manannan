@@ -21,7 +21,7 @@ Branches, all pushed to origin and the forge:
 | feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
 | feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
-| feature/validation-proofs (cba0781) | item 227 | eight failing tests written, not yet run; no fix yet |
+| feature/validation-proofs (cba0781) | item 227 | seven tests written, expected to fail, not yet run; no fix yet |
 
 Next, in order:
 
