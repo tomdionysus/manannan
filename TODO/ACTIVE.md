@@ -31,9 +31,10 @@ Next, in order:
    227's eleven tests fail); 300 s each of the recursor (2.1 M runs),
    signature (24.4 M) and engine (1.8 M) fuzz targets, clean. LLMS.yaml for
    this release is written and checked (0aea390: schema, paths, names,
-   links) and its path sent to the coordinator, whose reading comes before
-   the tag. Then, in order: merge to main (now ac760fb) and tag locally;
-   build from a fresh clone on a claimed Pi, lintian, stage in
+   links) and cleared by the coordinator. Merged to main and tagged
+   locally (43dd112, tag 0.5.3). The package build from a fresh clone of the
+   tag runs on build-4 (/root/run-pkg053.sh, log
+   /root/manannan-pkg-053.log), with lintian. Then stage in
    the apt tree's incoming/manannan/0.5.3/; tell the coordinator with
    sha256s. The owner, 2026-12-10: main, develop and the tag are pushed only
    after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
@@ -64,8 +65,16 @@ Next, in order:
    *_amd64.deb files and send the coordinator the run and the sha256s.
    The branches order: compared 2026-12-10, both servers hold the same 20
    branches and the same tags, and none is completely merged into develop or
-   main, so none was deleted. Fourteen are squash-merged or superseded; the
-   list went to the coordinator, who asks the owner.
+   main. Ten squash-merged branches are proved by content to be in develop
+   on both servers (each has the squash commit's tree, or differs from it
+   only in TODO/ files that moved on develop), to delete once the owner says
+   so to Manannan; name, tip, squash commit:
+   dannan-0.14.1 1bef8da 305511e; api c18228f f529989; update-keys 1f779e5
+   acd0c4c; dns-listeners 2584819 dd7d8f5; zones-in-dagda f09520a 151a587;
+   node-bound-records 0a65293 d50bd13; packages 0eb2926 2ddca30; and its
+   ancestors on-dannan 4739c43, upstream-in-dagda ef8f5f3 and migrate-0.4
+   3831109. link-siblings, udp-arrival-address and update-value-limit stay
+   until feature/pq-crypto reaches develop.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
