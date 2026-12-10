@@ -21,9 +21,14 @@
 #   tools/ci.sh fuzz       each fuzz target for FUZZ_SECONDS (default 60), with
 #                          ASan and UBSan, under clang's libFuzzer
 #
+# Every step but check links the Dannan and Dagda tools/siblings.sh installs at
+# their pins, under build-ci/siblings: one prefix for the plain builds, and one
+# for each step whose flags they must share.
+#
 # Builds go under build-ci/ (CI_OUT to move it); CI_JOBS sets the parallel
-# jobs (default: every core). Needs g++ cmake libgtest-dev libyaml-cpp-dev
-# libssl-dev, ninja-build if present, and for its step
+# jobs (default: every core). Needs g++ cmake git pkg-config libgtest-dev
+# libyaml-cpp-dev libssl-dev libsodium-dev zlib1g-dev, Dannan's Boost (its own
+# tools/ci.sh boost), ninja-build if present, and for its step
 # clang, clang-tidy, clang-format, libclang-rt-<version>-dev or lcov.
 
 PROJECT=manannan
@@ -40,6 +45,14 @@ tests=${PROJECT}_tests
 generator=
 if command -v ninja >/dev/null 2>&1; then generator="-G Ninja"; fi
 
+# Dannan and Dagda in a prefix of their own, for the builds that follow: the
+# prefix's name, then the flags they are built with.
+siblings() {
+  prefix="$out/siblings/$1"
+  shift
+  "$top/tools/siblings.sh" "$prefix" "$@"
+}
+
 # Warnings are errors in every build but the sanitizers': instrumented, g++ warns
 # inside the standard library. The release and clang steps hold the warning gate.
 # The plugins are modules, so every linker gets the flags.
@@ -47,7 +60,8 @@ configure() {
   dir="$1"
   shift
   # shellcheck disable=SC2086
-  cmake -S "$top" -B "$out/$dir" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=ON "$@"
+  cmake -S "$top" -B "$out/$dir" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=ON \
+    -DCMAKE_PREFIX_PATH="$prefix" "$@"
   cmake --build "$out/$dir" -j "$jobs" --target "$tests"
 }
 
@@ -71,50 +85,62 @@ case "$step" in
     git ls-files '*.h' '*.cpp' | xargs clang-format --dry-run -Werror
     ;;
   release)
+    siblings plain
     configure release -DCMAKE_BUILD_TYPE=Release
     "$out/release/$tests"
     ;;
   clang)
+    siblings plain
     CXX=${CLANGXX:-clang++} configure clang -DCMAKE_BUILD_TYPE=Release
     "$out/clang/$tests"
     ;;
   tidy)
+    siblings plain
     # shellcheck disable=SC2086
-    CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/tidy" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_BUILD_FUZZING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/tidy" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_BUILD_FUZZING=ON \
+      -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     cd "$top"
     git ls-files '*.cpp' | xargs clang-tidy -p "$out/tidy" --quiet --checks='-*,bugprone-use-after-move' --warnings-as-errors='*'
     ;;
   asan)
     flags="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+    siblings asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags"
     configure asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
     ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1 UBSAN_OPTIONS=print_stacktrace=1 "$out/asan/$tests"
     ;;
   tsan)
     flags="-fsanitize=thread -fno-omit-frame-pointer"
+    siblings tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags"
     configure tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
-    # The stack's suppressions (Asio's), from the Dannan the build fetched.
-    suppressions="$out/tsan/_deps/dannan-src/dannan/test/tsan-suppressions.txt"
-    [ -f "$suppressions" ] && suppressions="suppressions=$suppressions" || suppressions=""
-    TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 $suppressions" "$out/tsan/$tests"
+    # The stack's suppressions (Asio's), which Dannan installs.
+    suppressions="$prefix/share/dannan/tsan-suppressions.txt"
+    test -f "$suppressions"
+    TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 suppressions=$suppressions" "$out/tsan/$tests"
     ;;
   package)
+    siblings plain
     rm -rf "$out/package"
+    # The installed daemon runs against the prefix. Its library directory is named outright:
+    # CMAKE_INSTALL_RPATH_USE_LINK_PATH leaves out one inside the source tree, as build-ci is.
     # shellcheck disable=SC2086
-    cmake -S "$top" -B "$out/package/build" $generator -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix"
+    cmake -S "$top" -B "$out/package/build" $generator -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$out/package/prefix" \
+      -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_INSTALL_RPATH="$prefix/lib"
     cmake --build "$out/package/build" -j "$jobs"
     cmake --install "$out/package/build"
-    prefix="$out/package/prefix"
-    test -x "$prefix/bin/manannan"
-    test -f "$prefix/share/man/man8/manannan.8"
-    test -f "$prefix/share/manannan/openapi.json"
-    test -f "$prefix/etc/manannan/config.yaml"
-    # The kinds are built in (0.6.0): nothing installs plugin headers.
-    test ! -e "$prefix/include/manannan"
+    installed="$out/package/prefix"
+    "$installed/bin/manannan" --version
+    test -f "$installed/share/man/man8/manannan.8"
+    test -f "$installed/share/manannan/openapi.json"
+    test -f "$installed/etc/manannan/config.yaml"
+    # The kinds are built in (0.6.0): nothing installs plugin headers. Nor do
+    # Dannan and Dagda come with it: they are linked, not part of this build.
+    test ! -e "$installed/include"
     ;;
   coverage)
     flags=--coverage
+    siblings plain
     configure coverage -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
     find "$out/coverage" -name '*.gcda' -delete
@@ -128,9 +154,13 @@ case "$step" in
     ;;
   fuzz)
     flags="-fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+    CXX=${CLANGXX:-clang++}
+    CC=${CLANG:-clang}
+    export CC CXX
+    siblings fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags"
     # shellcheck disable=SC2086
-    CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/fuzz" $generator -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_BUILD_FUZZING=ON \
-      -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
+    cmake -S "$top" -B "$out/fuzz" $generator -DCMAKE_BUILD_TYPE=RelWithDebInfo -D${OPTION_PREFIX}_BUILD_FUZZING=ON \
+      -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
     cmake --build "$out/fuzz" -j "$jobs"
     for target in "$out"/fuzz/*_fuzz; do
       corpus="$out/fuzz/corpus/$(basename "$target")"

@@ -35,7 +35,8 @@ scheduling or retry says which discipline it follows.
 ## Building and testing
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMANANNAN_BUILD_TESTING=ON -DMANANNAN_WARNINGS_AS_ERRORS=ON
+tools/siblings.sh build-siblings
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMANANNAN_BUILD_TESTING=ON -DMANANNAN_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$PWD/build-siblings"
 cmake --build build -j4
 ./build/manannan_tests
 ```
@@ -48,8 +49,8 @@ a clock the tests step, so nothing sleeps.
 `tools/ci.sh <step>` runs one CI step the same on a build machine as in
 GitHub's runner (see `docs/building.md`). Hosted CI runs every step on each
 push to `develop` and `main`: the header and format check; g++ and clang
-release builds; clang-tidy; ASan with UBSan and TSan; the fuzz targets; a
-plugin built against the installed headers; coverage to Codecov; the Debian
+release builds; clang-tidy; ASan with UBSan and TSan; the fuzz targets; the
+installed tree; coverage to Codecov; the Debian
 packages on x86-64 and arm64, linted; and a build and test on macOS. Locally,
 sanitizers run at the end of a feature, before a release, or to hunt a bug.
 
@@ -88,7 +89,8 @@ manannan/test/               GoogleTest, <subsystem>_<thing>_test.cpp, one
                              among them)
 manannan/fuzz/               a libFuzzer target per reader of outside bytes
 plugins/                     the built-in plugins, each a static library
-tools/                       ci.sh and build-deb.sh
+tools/                       ci.sh, siblings.sh (the Dannan and Dagda pins)
+                             and build-deb.sh
 debian/, packaging/, man/,   packaging, the unit and sysusers file, the
 config/                      manual page and the configuration template
 docs/                        how it works, configuration, running, building,

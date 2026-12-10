@@ -6,35 +6,73 @@ other distributions and architectures, or to work on Manannan.
 
 ## Requirements
 
-- Linux with systemd. The package lists below cover Debian 12+, Ubuntu 24.04+,
-  Raspberry Pi OS, Fedora, RHEL 9+ and its rebuilds, Arch and openSUSE
-  Tumbleweed.
-- A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.6+, OpenSSL
-  libcrypto, Boost (Asio, header-only) and libsodium; GoogleTest 1.12+ for
-  the tests. Dannan and Dagda come from their packages (libdannan-dev,
-  libdagda-dev) or from checkouts beside this one.
+- Linux with systemd. The package lists below cover Debian 13+, Raspberry Pi
+  OS (trixie), Fedora, RHEL and its rebuilds, Arch and openSUSE Tumbleweed;
+  check that the release carries OpenSSL 3.5.
+- A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.7+, OpenSSL 3.5+,
+  zlib and libsodium; GoogleTest 1.12+ for the tests.
+- Dannan and Dagda, installed: see [below](#dannan-and-dagda).
 
 ```sh
-# Debian, Ubuntu, Raspberry Pi OS
-sudo apt install build-essential cmake git pkg-config libyaml-cpp-dev libssl-dev libboost-dev libsodium-dev libgtest-dev
+# Debian, Raspberry Pi OS
+sudo apt install build-essential cmake git pkg-config libyaml-cpp-dev libssl-dev zlib1g-dev libsodium-dev libgtest-dev
 
 # Fedora
-sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel boost-devel libsodium-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel zlib-devel libsodium-devel gtest-devel
 
 # Rocky Linux, AlmaLinux (yaml-cpp and libsodium come from EPEL)
 sudo dnf install epel-release && sudo crb enable
-sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel boost-devel libsodium-devel gtest-devel
+sudo dnf install gcc-c++ make cmake git pkgconf yaml-cpp-devel openssl-devel zlib-devel libsodium-devel gtest-devel
 
 # Arch Linux
-sudo pacman -S --needed base-devel cmake git pkgconf yaml-cpp openssl boost libsodium gtest
+sudo pacman -S --needed base-devel cmake git pkgconf yaml-cpp openssl zlib libsodium gtest
 
 # openSUSE Tumbleweed
-sudo zypper install gcc-c++ make cmake git pkg-config yaml-cpp-devel libopenssl-devel boost-devel libsodium-devel gtest
+sudo zypper install gcc-c++ make cmake git pkg-config yaml-cpp-devel libopenssl-devel zlib-devel libsodium-devel gtest
 ```
 
 On RHEL itself, enable CodeReady Builder with `subscription-manager` and
 install the `epel-release` RPM from the Fedora project instead of the first
 EL line.
+
+## Dannan and Dagda
+
+Manannan links Dannan (the network layer) and Dagda (the store) as installed
+libraries; its build never compiles their sources. `CMakeLists.txt` names the
+release of each it needs, and any later patch of the same minor does.
+
+On Debian trixie they come from the [apt repository](../README.md#install):
+
+```sh
+sudo apt install libdannan-dev libdagda-dev
+```
+
+Elsewhere, or while the release Manannan needs is not out yet, clone both
+beside this checkout and install them into a directory of their own:
+
+```sh
+git clone https://github.com/tomdionysus/dannan.git ../dannan
+git clone https://github.com/tomdionysus/dagda.git ../dagda
+sudo install -d -o "$USER" /opt/manannan-stack
+tools/siblings.sh /opt/manannan-stack
+```
+
+`tools/siblings.sh` names the commit of each that Manannan is tested with. It
+clones that commit from the checkout beside this one, or from the repository
+or bundle that `MANANNAN_DANNAN_REPOSITORY` and `MANANNAN_DAGDA_REPOSITORY`
+name, and builds and installs both. A directory that already holds them is
+left as it is.
+
+Then add these to the first `cmake` command below. The second keeps the
+directory in the installed daemon, which loads both libraries from it:
+
+```sh
+-DCMAKE_PREFIX_PATH=/opt/manannan-stack -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON
+```
+
+Dannan needs one exact release of Boost (headers only). On Debian,
+`tools/ci.sh boost` in its checkout installs it; elsewhere, see its
+`docs/building.md`.
 
 ## Build and install
 
@@ -140,11 +178,13 @@ runner as on a build machine:
 | `tidy` | clang-tidy's use-after-move check |
 | `asan` | the tests under AddressSanitizer and UndefinedBehaviorSanitizer |
 | `tsan` | the tests under ThreadSanitizer |
-| `package` | install, then build and run a plugin against the installed headers |
+| `package` | install into a prefix, check what is there and run the daemon's `--version` |
 | `coverage` | the tests in a coverage build, with an lcov report |
 | `fuzz` | each fuzz target for `FUZZ_SECONDS` (default 60) |
 
-Builds go under `build-ci/`. `tools/build-deb.sh` builds the Debian packages;
+Builds go under `build-ci/`, and every step but `check` first installs Dannan
+and Dagda there with `tools/siblings.sh`: one prefix for the plain builds, and
+one each for `asan`, `tsan` and `fuzz`, built with their flags. `tools/build-deb.sh` builds the Debian packages;
 see [packaging.md](packaging.md).
 
 `.clang-format` is authoritative: run `clang-format -i` on the files you
@@ -171,5 +211,6 @@ A new adapter goes on that list with a one-line reason; anything else takes
 the port.
 
 The project also builds on macOS (`brew install cmake pkgconf yaml-cpp
-googletest openssl boost libsodium`) for development; there is no service integration there.
+googletest openssl boost libsodium`, with Boost at the release Dannan needs)
+for development; there is no service integration there.
 [PLUGINS.md](PLUGINS.md) describes the plugin contract.
