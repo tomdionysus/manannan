@@ -176,6 +176,13 @@ void resolve(const Catalog& catalog, Name qname, std::uint16_t qtype, const Engi
   while (true) {
     const Zone* zone = catalog.find(qname);
     if (zone == nullptr) return;  // a CNAME led out of the catalog
+    // The DS at a cut is the parent's to answer, also where the catalog holds the child (RFC 4035 3.1.4.1).
+    if (qtype == rr_type::ds && zone->origin() == qname) {
+      const auto parent = qname.parent();
+      const Zone* above = parent ? catalog.find(*parent) : nullptr;
+      const Zone::Node* cut = above ? above->find(qname) : nullptr;
+      if (cut != nullptr && cut->get(rr_type::ns) != nullptr) zone = above;
+    }
     const Zone::Node* node = zone->find(zone->origin());
     bool exact = true;
     Name closest = zone->origin();
