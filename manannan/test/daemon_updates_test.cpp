@@ -140,18 +140,18 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   const auto challenge = dns_name("_ACME-Challenge.PC.hosts.example.com");
   for (const auto* value : {"one", "two"}) {
     const auto put = update("example.com", {{challenge, dns::rr_type::txt, dns::rr_class::in, 120, txt(value)}});
-    EXPECT_EQ(read(updates.handle(dns::append_tsig(put, key, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+    EXPECT_EQ(read(updates.handle(dns::append_tsig(put, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
   }
   auto held = zones.record_sets("example.com").at({"_acme-challenge.pc.hosts.example.com.", dns::rr_type::txt});
   EXPECT_EQ(held.ttl, acme_challenge_ttl);
   EXPECT_EQ(held.rdatas, (std::vector<std::vector<std::uint8_t>>{txt("one"), txt("two")}));
   const auto drop = update("example.com", {{challenge, dns::rr_type::txt, dns::rr_class_none, 0, txt("one")}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(drop, key, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(drop, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
   held = zones.record_sets("example.com").at({"_acme-challenge.pc.hosts.example.com.", dns::rr_type::txt});
   EXPECT_EQ(held.rdatas, std::vector<std::vector<std::uint8_t>>{txt("two")});
   // A name that only ends in it keeps the TTL it was given.
   const auto near = update("example.com", {{dns_name("x_acme-challenge.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 120, txt("t")}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(near, key, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(near, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(zones.record_sets("example.com").at({"x_acme-challenge.hosts.example.com.", dns::rr_type::txt}).ttl, 120u);
 
   // A record set an update wrote expires after the key's lifetime.
