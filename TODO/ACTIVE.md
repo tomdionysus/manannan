@@ -20,6 +20,16 @@ MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
 local .git stores; build-3 holds them in /root/m220-deps). Done so:
 220 on feature/update-value-limit (eef3ea0, pushed), release build and
 suite 383 of 383 on build-3; it squashes onto develop with the rest.
+In progress: 224 on feature/udp-arrival-address (local, off pq-crypto, no
+code yet). Design: a UdpListener bound to the unspecified address turns on
+IP_PKTINFO or IPV6_RECVPKTINFO, receives by async_wait and recvmsg, and
+sends every reply (direct, update and resolver) by sendmsg from the
+datagram's arrival address (with the interface index only for IPv6
+link-local, and no source for a multicast arrival); a listener on one
+address keeps async_receive_from. Test first in daemon_dns_server_test.cpp
+and see it fail: listen on 0.0.0.0, ask 127.0.0.2, the answer must come
+from 127.0.0.2, on all three reply paths; and [::] answering ::1. Then
+docs/configuration.md's dns.listen row. After 224: 219, 216, 225.
 Caution (the coordinator): Mimir holds tomcully.com's only live data in
 memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
 two Mimir services, at once.
@@ -239,7 +249,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Answer a wildcard UDP bind from the arrival address (IP_PKTINFO) | Manannan | 0.6.0 |
+| Answer a wildcard UDP bind from the arrival address (IP_PKTINFO); in progress, see Resume here | Manannan | 0.6.0 |
 | Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | 0.6.0 |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
