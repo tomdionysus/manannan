@@ -23,17 +23,29 @@ Branches, on origin and the forge unless the state says local:
 | feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | gate passed at a906c2e (COMPLETED.md), docs since; local until 0.5.3 is out |
 | feature/hosted-ci-053 (0e9b2c7, on 43dd112) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
+| feature/llms-yaml-live (worktree live, one commit on origin/main ac760fb) | LLMS.yaml for 0.5.2 and its README link, for GitHub's main now | local; its push asked of the owner |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
 
 Next, in order:
 
+0. LLMS.yaml live on main (the owner's order through the coordinator,
+   2026-12-10; steps in lir-develop-cluster/build/llms-yaml-push-order.md):
+   push feature/llms-yaml-live as main, by name, to origin and the forge,
+   once he confirms it here. Then local main, 43dd112, takes it by a merge
+   commit that keeps 0.5.3's text with the new manifest, version and
+   checked_against fields; tag 0.5.3 stays on 43dd112, an ancestor, and the
+   later push is a fast-forward. Tell the coordinator this way of joining
+   first, and report the push to it and to the LLMS.yaml session. develop
+   and feature/hosted-ci-053 follow the new main; so does the 0.6 line.
 1. 0.5.3 is tagged locally (43dd112 on main, not pushed) and staged for
    arm64; the gate is in COMPLETED.md. It waits for the owner's signature and
    upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
    upload"): push main, develop and the tag to origin and the forge, by
    name. Until then main, the tag, release/0.5.3, this branch and new commits
    on 227 (feature/validation-0.6) stay local. Then install
-   0.5.3 on the three nodes (his go, 2026-12-10): simulate first, pin
+   0.5.3 on the three nodes (his go, 2026-12-10, was given on a wrong
+   reason: TTL 0 came with 0.5.1, and 0.5.3 changes only nodes that recurse,
+   which none does; asked again): simulate first, pin
    everything else, one node at a time, each seen answering before the next;
    only Manannan restarts, never Mimir. If a simulation shows anything else
    moving or restarting, stop and ask.
