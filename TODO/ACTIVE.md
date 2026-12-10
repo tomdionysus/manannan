@@ -20,12 +20,27 @@ MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
 local .git stores; build-3 holds them in /root/m220-deps). Done, to squash
 onto develop with the rest: 220 (eef3ea0) and 224 (6fa0aac), both pushed,
 both recorded in COMPLETED.
-In progress: LLMS.yaml (standing order below) on feature/llms-yaml off
-pq-crypto, written and valid against the schema, uncommitted; being cut to
-the maintainer's "refer, not contain" ruling, then linked from README under
-"More" and committed. Its path goes to Lir Development Cluster before 0.6.0
-is tagged, and three answers to the LLMS.yaml session after the commit.
-Next, in order: 219, 216, 225, 226.
+LLMS.yaml is done on feature/llms-yaml (78890ba, pushed; 23 kB, valid
+against the v1 schema; path and answers sent): to squash with the rest, and
+to cut again when its size limit has a figure. Change it in the same commit
+as anything it describes (216 changes its build route).
+In progress: 216 on feature/link-siblings off pq-crypto, surveyed, nothing
+written. The shape: CMakeLists.txt loses FetchContent,
+MANANNAN_SYSTEM_DEPENDENCIES, the repository variables and the refs, and
+keeps two find_package calls (dannan, and dagda EXACT). The pins and the
+build of the siblings move to tools/ (a script that clones each at its pin
+from MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY, by default
+../dannan and ../dagda, and installs it into a prefix under build-ci/,
+again only when a pin or the flags change); tools/ci.sh runs it first and
+passes CMAKE_PREFIX_PATH. The asan, tsan and fuzz steps each need a prefix
+built with their own flags; tsan takes Dannan's suppressions from the
+clone. Check first: the version each pin's project() gives against what
+find_package asks (0.15.0 and 0.9.0), and that both install their CMake
+packages; then debian/rules, tools/build-deb.sh, .github/workflows,
+docs/building.md (its package row too), docs/packaging.md, CLAUDE.md where
+they name the old way, and LLMS.yaml. Gate: release build and suite on a
+claimed Pi.
+Next: 225, 226. 219 waits on Dagda (Open items).
 Caution (the coordinator): Mimir holds tomcully.com's only live data in
 memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
 two Mimir services, at once.
@@ -240,7 +255,7 @@ under test holds reach it with heads().id_of(name): a second open throws.
 | 216: Link Dannan and Dagda, never build their sources (the owner's order, 2026-12-07): drop FetchContent and MANANNAN_SYSTEM_DEPENDENCIES from CMakeLists.txt, use find_package only; tools/ci.sh installs the pinned siblings into a prefix first; the apt -dev packages once Dannan 0.15.0 and Dagda 0.9.0 are tagged. Sanitizer builds use the sanitized -dev debs Dannan and Dagda will ship on apt; until then they keep building the siblings from source (or a sanitized prefix). Installing stack -dev packages on a build Pi: claim 1 core and post a note | Manannan | nothing; part of 0.6.0 |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
-| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | 0.6.0 |
+| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0 (Next, step 5): RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
