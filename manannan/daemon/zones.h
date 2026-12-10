@@ -40,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -228,6 +229,19 @@ struct ZoneState {
 // Throws std::invalid_argument for a set the zone cannot hold on its own.
 StoredRegister stored_record_set(const std::string& origin, const RecordSet& set);
 
+// The record set an update's change puts (`change.set` is given): its RDATA
+// in presentation form, the zone-file line after owner, TTL, class and type.
+RecordSet update_record_set(const dns::UpdateChange& change);
+
+// A record set too long to store. Dagda bounds a register's value at
+// RegisterMap::value_max_bytes and refuses a longer one; RDATA in
+// presentation form can pass that while its wire form is well within DNS's
+// own limit (a TXT string of octets that are escaped, say).
+class RecordSetTooLarge : public std::length_error {
+ public:
+  using std::length_error::length_error;
+};
+
 // What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
 // with `puts` written and `removes` removed, later than every register, that
 // it does not need now. An empty answer: the batch keeps the zone whole.
@@ -284,7 +298,8 @@ class Zones {
   // to nodes or a service), as an update reads them.
   dns::RecordSets record_sets(const std::string& origin);
   // An update's changes written: each record set put to expire at
-  // `expires_ns` (wall nanoseconds), or removed.
+  // `expires_ns` (wall nanoseconds), or removed. Throws RecordSetTooLarge,
+  // writing nothing, when any set put would pass the store's bound.
   void apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
   // Every register under `prefix`, key to value; and one written.
   std::map<std::string, std::string> values(const std::string& prefix);

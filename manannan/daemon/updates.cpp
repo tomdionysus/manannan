@@ -234,6 +234,8 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   try {
     const auto expires = static_cast<std::int64_t>(now + key.lifetime) * 1000000000LL;
     _zones.apply_changes(key.zone, result.changes, expires);
+  } catch (const RecordSetTooLarge&) {
+    return sign(dns::rcode::refused);  // a set the store cannot hold: the update's fault, not the server's
   } catch (const std::exception&) {
     return sign(dns::rcode::servfail);
   }
