@@ -41,7 +41,7 @@ Next, in order:
    job passes only while Homebrew's Boost is the release Dannan pins.
 2. 225, then 227, then 226 (Open items). 225 has its worktree on
    feature/cluster-guide, with a probe test (FoundsAClusterWithTheKeyItMadeAlone,
-   uncommitted, not yet run) for the question below. 225 is documentation and a runbook, as far as
+   committed, not yet run) for the question below. 225 is documentation and a runbook, as far as
    read: Dannan already has every cluster.* setting it needs (its
    docs/config.md: listen.advertise and .inbound, domain, path_class, relay,
    heartbeat_ms, dead_after_ms, upnp, external_ip, connectivity_check), and
@@ -146,7 +146,7 @@ throws.
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, the DNS and cryptographic standards Manannan follows with what is and is not covered of each, for LLMS.yaml to point to; no document lists them today | Manannan | nothing; part of 0.6.0 |
-| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). A failing test for each first, then the fix | Manannan | nothing; part of 0.6.0, before 226 states the conformance |
+| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs, not yet run. Intended fix: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | nothing; part of 0.6.0, before 226 states the conformance |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
