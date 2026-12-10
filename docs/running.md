@@ -16,11 +16,11 @@ calls.
 ## The node
 
 Manannan is part of the Tir stack, the projects built on Dannan (the network
-layer) and Dagda (the store), and runs as a node of a cluster. With no cluster named (no `cluster.key` and no
-`cluster.bootstrap`), a node is a cluster of one: at its first start it makes
-its own cluster key in its state directory, readable by it alone, and it
-listens only on loopback, so it opens no port to the network. It then keeps
-its records exactly as 0.4 did.
+layer) and Dagda (the store), and runs as a node of a cluster. With no
+cluster named (no `cluster.key` and no `cluster.bootstrap`), a node is a
+cluster of one: at its first start it makes its own cluster key in its state
+directory, readable by it alone, and it listens only on loopback, so it opens
+no port to the network. It then keeps its records exactly as 0.4 did.
 
 The store opens when the node has key custody: the root its private keys are
 sealed under, kept as an encrypted systemd credential and never on disk in
