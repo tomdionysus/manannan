@@ -45,12 +45,13 @@ checked against vectors computed independently, and the service loop runs on
 a clock the tests step, so nothing sleeps.
 
 `tools/ci.sh <step>` runs one CI step the same on a build machine as in
-GitHub's runner (see `docs/building.md`). Hosted CI runs every step on each
-push to `develop` and `main`: the header and format check; g++ and clang
-release builds; clang-tidy; ASan with UBSan and TSan; the fuzz targets; a
-plugin built against the installed headers; coverage to Codecov; the Debian
-packages on x86-64 and arm64, linted; and a build and test on macOS. Locally,
-sanitizers run at the end of a feature, before a release, or to hunt a bug.
+GitHub's runner (see `docs/building.md`). Hosted CI runs on each push to
+`develop` and `main`, on arm64, against the published Dannan and Dagda
+packages: the header and format check; the g++ release build and its tests; a
+plugin built against the installed headers; coverage to Codecov; and the
+Debian packages, linted. So `develop` pins only published releases of both.
+The clang build, clang-tidy, the sanitizers and the fuzz targets run on a
+build machine: at the end of a feature, before a release, or to hunt a bug.
 
 Write tests from what is required, watch them fail, then write the code.
 Coverage is held near 100% of lines; `LCOV_EXCL_LINE` marks only lines a test
