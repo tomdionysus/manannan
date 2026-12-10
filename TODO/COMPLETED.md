@@ -3,6 +3,18 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.5.3 merged into the 0.6 line, 2026-12-10 (feature/merge-0.5.3 a906c2e, local)
+
+- Brings 227, docs/standards.md (226), LLMS.yaml for 0.6.0, 0.5.3's TTL 0 at
+  _acme-challenge and its Intel workflow, and CHANGELOG.md's 0.6.0 section.
+  Every conflict took the 0.6 side.
+- The first build failed on the merge: 0.5.3's new test called append_tsig
+  without 0.6's Mac port, and the workflow's header had the old description.
+  Both mended in a906c2e.
+- Gate on build-1: release suite 396/396, no warnings; check passed, with
+  clang-format-19 put on the path as clang-format (that machine has only the
+  versioned name).
+
 ## 225: the cluster guide, 2026-12-10 (feature/pq-crypto 8f14e91, pushed)
 
 - docs/running.md, "Making a cluster": the node holding the zones founds,
