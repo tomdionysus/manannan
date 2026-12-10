@@ -17,22 +17,40 @@ Branches, all pushed to origin and the forge:
 | --- | --- | --- |
 | feature/pq-crypto (06f66f1) | 0.6.0 so far, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 382/382 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
-| item 220 (eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
+| feature/update-value-limit (220, eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
 | feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
-| feature/link-siblings | item 216 | written, its release build and suite running on a claimed Pi |
+| feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
 
 Next, in order:
 
-1. 216, on feature/link-siblings. Written: CMakeLists.txt only finds the
-   installed Dannan and Dagda; tools/siblings.sh holds the pins and installs
-   them into a prefix (Decision 54); tools/ci.sh runs it, one prefix for
-   the plain builds and one each for asan, tsan and fuzz; debian/ follows.
-   Left: the release, package and check steps on the Pi; the two
-   workflows (codeql.yml checks out no siblings, so it is broken today;
-   both need Dannan's `tools/ci.sh boost`, zlib1g-dev, curl, dpkg-dev);
-   docs/building.md and CONTRIBUTING.md; LLMS.yaml's build route when
-   squashed.
-2. 225, then 226 (Open items).
+1. 216, on feature/link-siblings. All written: CMakeLists.txt only finds the
+   installed Dannan and Dagda (any patch of the minor, so no EXACT);
+   tools/siblings.sh holds the pins and installs them into a prefix
+   (Decision 54); tools/ci.sh runs it, one prefix for the plain builds and
+   one each for asan, tsan and fuzz; its package step now runs the installed
+   daemon; debian/, both workflows, docs/building.md and CONTRIBUTING.md
+   follow. Proved so far: with only Dannan 0.14.1 installed, configure
+   refuses. Left: the release run's result (build-4,
+   /root/manannan-216, run.sh and run.log, started before the last edits to
+   CMakeLists.txt, siblings.sh and ci.sh); copy the tree again with
+   rsync --checksum, then the release step again (the prefix must be
+   skipped), package and check; release the claim; commit, push; tell the
+   coordinator, with the suggestion that Dannan raise its project version
+   when a minor opens. LLMS.yaml's build route changes when squashed. The
+   hosted workflows cannot be run before a push to develop, and the macOS
+   job passes only while Homebrew's Boost is the release Dannan pins.
+2. 225, then 226 (Open items). 225 is documentation and a runbook, as far as
+   read: Dannan already has every cluster.* setting it needs (its
+   docs/config.md: listen.advertise and .inbound, domain, path_class, relay,
+   heartbeat_ms, dead_after_ms, upnp, external_ip, connectivity_check), and
+   docs/configuration.md names five. To settle first, with a test: the
+   store's key is derived from the cluster key (node.cpp, storage_key_v1), so
+   a node that ran as a cluster of one and is then given another
+   cluster.key should not open its own store, against the comment there
+   ("Naming a cluster later is a configuration change"). If so, the founder
+   shares the key it made, and it must be the node that holds zones; each
+   joiner starts with empty state and imports its configuration's
+   registries again.
 3. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
