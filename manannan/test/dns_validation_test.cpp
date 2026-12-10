@@ -189,11 +189,11 @@ std::vector<Record> signed_record(const std::string& owner, std::uint16_t type, 
   return {r, record(owner, rr_type::rrsig, 3600, rrsig)};
 }
 
-// An NSEC3 RDATA (RFC 5155 3.2): SHA-1, no salt, no extra iterations, the next hash given.
+// An apex's NSEC3 RDATA (RFC 5155 3.2): SHA-1, no salt, no extra iterations, the next hash given.
 std::vector<std::uint8_t> nsec3_rdata(const std::array<std::uint8_t, 20>& next, bool opt_out) {
   std::vector<std::uint8_t> rdata{1, static_cast<std::uint8_t>(opt_out ? 1 : 0), 0, 0, 0, 20};
   rdata.insert(rdata.end(), next.begin(), next.end());
-  const auto bitmap = type_bitmap({rr_type::ns});
+  const auto bitmap = type_bitmap({rr_type::ns, rr_type::soa});
   rdata.insert(rdata.end(), bitmap.begin(), bitmap.end());
   return rdata;
 }
@@ -502,8 +502,8 @@ TEST(DnsValidation, TakesNoDenialFromTheParentsSideOfACutRfc6840Section4_1) {
 TEST(DnsValidation, TakesNoInsecureDelegationWithoutNsInItsNsecRfc6840Section4_4) {
   Signed s;
   auto forged = std::make_shared<Catalog>();
-  forged->add(zone("host.test.", {record("host.test.", rr_type::ns, 3600, name_rdata("ns.host.test.")), record("host.test.", rr_type::a, 60, a_rdata(66))}, nullptr,
-                   Denial::nsec, s.dnssec.sha1));
+  forged->add(zone("host.test.", {record("host.test.", rr_type::ns, 3600, name_rdata("ns.host.test.")), record("host.test.", rr_type::a, 60, a_rdata(66))},
+                   nullptr, Denial::nsec, s.dnssec.sha1));
   s.servers[key(child_server)] = forged;
   Message txt;
   txt.questions.push_back({dns_name("host.test."), rr_type::txt, rr_class::in});
