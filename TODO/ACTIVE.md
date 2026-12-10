@@ -21,6 +21,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
+| feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (bc4d840, off tag 0.5.2) | 227 ported to 0.5.2's code | local; the tests (c614e5c), then the fixes; not compiled |
 
 Next, in order:
@@ -43,9 +44,9 @@ Next, in order:
    develop, enable both workflows, push, watch the first runs (CodeQL's is
    its only test) and report to the coordinator. The order is
    lir-develop-cluster/build/github-ci-order.md.
-3. 226 first, as it needs no cores (docs/standards.md on a branch off
-   feature/pq-crypto; the sources are being read, nothing is written), then
-   225 (Open items); and the stack on Dannan and Dagda is named
+3. 225 (Open items). 226 is written; its validation rows hold only with
+   227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
+   standards then point to it; and the stack on Dannan and Dagda is named
    the Tir stack wherever the docs name it (the owner, through Dannan).
 4. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
    when told it is, pin that commit and drop sibling-version.cmake's Dannan
