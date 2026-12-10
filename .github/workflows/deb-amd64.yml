@@ -1,0 +1,85 @@
+#
+# Manannan - plugin-based dynamic DNS updater
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# One release's x86-64 Debian packages, built from its tag, with the Dannan and
+# Dagda packages from the tomcully.com apt repository that its debian/control
+# admits. Started by hand, for a version. The tests run inside the build, and
+# lintian fails it on any error or warning. The packages are the run's artifact:
+# manannan-dev is for every architecture and comes from the arm64 build alone.
+name: deb-amd64
+run-name: deb-amd64 ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release to build, x.y.z
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: debian:trixie
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Install packages
+        run: |
+          echo "$VERSION" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+'
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0  # tags, for the package's version
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # apt would take the newest Dannan, past the range debian/control admits:
+      # install the newest inside it first. 0.4 and before link neither library.
+      - name: Install build dependencies
+        run: |
+          if grep -q '^ libdannan-dev ' debian/control; then
+            low=$(sed -nE 's/^ libdannan-dev \(>= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+            high=$(sed -nE 's/^ libdannan-dev \(<< ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+            dagda=$(sed -nE 's/^ libdagda-dev \(= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
+            dannan=$(apt-cache madison libdannan-dev | awk '{print $3}' | while read -r v; do
+              if dpkg --compare-versions "$v" ge "$low" && dpkg --compare-versions "$v" lt "$high"; then echo "$v"; fi
+            done | sort -V | tail -n 1)
+            test -n "$dannan"
+            test -n "$dagda"
+            echo "Dannan $dannan, for >= $low and << $high; Dagda $dagda"
+            apt-get install -y --no-install-recommends "libdannan-dev=$dannan" "libdagda-dev=$dagda"
+          fi
+          apt-get build-dep -y ./
+
+      # The script moved from scripts/ to tools/ in 0.4.0.
+      - name: Build
+        run: if [ -x tools/build-deb.sh ]; then tools/build-deb.sh; else scripts/build-deb.sh; fi
+
+      - name: Lint
+        run: lintian --fail-on error,warning build-deb/*.changes
+
+      - name: Name the packages
+        run: |
+          test -f "build-deb/manannan_${VERSION}_amd64.deb"
+          sha256sum build-deb/*_amd64.deb
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manannan-${{ inputs.version }}-amd64
+          path: build-deb/*_amd64.deb
+          if-no-files-found: error

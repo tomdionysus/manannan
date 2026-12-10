@@ -39,7 +39,10 @@ releases before 0.4.0 also carry the older `vx.y.z` tags.
 2. Build from a clean clone of the tag on Debian trixie arm64 with
    `tools/build-deb.sh`, and check it with
    `lintian --fail-on error,warning build-deb/*.changes`.
-3. Add the packages to the apt repository, which signs them, and upload it.
+3. Build the x86-64 package of the same tag with the `deb-amd64` workflow,
+   started by hand with the version, and take its artifact. `manannan-dev` is
+   for every architecture: only the arm64 build's copy is published.
+4. Add the packages to the apt repository, which signs them, and upload it.
 
 A version, once published, is never rebuilt: any change, however small, is a
 new version.
