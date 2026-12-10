@@ -214,6 +214,15 @@ in presentation form and the store holds at most 64 KiB in one value, which
 escaped TXT octets can pass while the update is well within DNS's own
 limits: an update holding such a set is answered REFUSED and writes nothing.
 
+Records an update writes at an `_acme-challenge` name are kept with TTL 0,
+whatever TTL the client sent, so a CA's resolver never answers one
+certificate's DNS-01 check from a cached copy of another's. Two clients
+proving names under the same challenge name each add their own TXT value
+beside the other's, and each delete removes only its own. One node takes
+its updates one at a time; two nodes taking updates to the same record set
+at the same moment can lose one of them, so point every client for a name
+at the same server.
+
 An administrator makes a key through the admin API, for a zone and
 optionally a subtree of it, with the lifetime its records get (an hour by
 default, from a minute to a week):
