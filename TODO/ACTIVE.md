@@ -20,16 +20,16 @@ MANANNAN_DANNAN_REPOSITORY and MANANNAN_DAGDA_REPOSITORY (copies of the
 local .git stores; build-3 holds them in /root/m220-deps). Done so:
 220 on feature/update-value-limit (eef3ea0, pushed), release build and
 suite 383 of 383 on build-3; it squashes onto develop with the rest.
-In progress: 224 on feature/udp-arrival-address (local, off pq-crypto, no
-code yet). Design: a UdpListener bound to the unspecified address turns on
-IP_PKTINFO or IPV6_RECVPKTINFO, receives by async_wait and recvmsg, and
-sends every reply (direct, update and resolver) by sendmsg from the
-datagram's arrival address (with the interface index only for IPv6
-link-local, and no source for a multicast arrival); a listener on one
-address keeps async_receive_from. Test first in daemon_dns_server_test.cpp
-and see it fail: listen on 0.0.0.0, ask 127.0.0.2, the answer must come
-from 127.0.0.2, on all three reply paths; and [::] answering ::1. Then
-docs/configuration.md's dns.listen row. After 224: 219, 216, 225.
+In progress: 224 on feature/udp-arrival-address (off pq-crypto, uncommitted
+in the working tree: dns_server.cpp, its test, docs/running.md). The test
+failed before the fix on all three reply paths (382 others passed); the run
+with the fix is /root/manannan-224.log on build-3 (tree
+/root/manannan-220, "EXIT n" at the end), under a 2-core claim to release
+when it ends. Green: commit, push to both remotes, record here.
+Then LLMS.yaml (standing order below) on feature/llms-yaml off pq-crypto,
+checked against the schema, linked from README under "More"; its path to
+Lir Development Cluster before 0.6.0 is tagged, and the three answers to
+the LLMS.yaml session after the commit. Then 219, 216, 225.
 Caution (the coordinator): Mimir holds tomcully.com's only live data in
 memory on the three nodes until Mimir 0.3.0; never restart two nodes, or
 two Mimir services, at once.
@@ -289,6 +289,21 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   coordinator and staged in incoming/.
   A test that fails at random is a finding, never a rerun. Pins move only
   at a minor release or for a fix.
+
+## Standing orders
+
+- LLMS.yaml (the owner, 2026-12-10): every project carries an `LLMS.yaml` in
+  its root, following the LLMS.yaml project's specification, committed with
+  its next release (0.6.0 here) and changed in the same commit as anything
+  it describes. Detailed, since Manannan is a core project: every route,
+  interface, standard with honest conformance, package, dependency,
+  component and document, each claim taken from the code or documents. No
+  commands, instructions, secrets, private addresses or host names. Checked
+  against the schema by hand, never in CMake, the suite or the scripts; not
+  installed by the package. Anything the schema could usefully carry goes to
+  the LLMS.yaml session as a suggestion (what, a real example, who would use
+  it); a field of our own begins `x-` until the owner has reviewed it.
+  The full text: lir-develop-cluster/build/llms-yaml-order.md.
 
 ## Decisions
 
