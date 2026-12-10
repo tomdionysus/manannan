@@ -17,9 +17,10 @@ Branches, on origin and the forge unless the state says local:
 | --- | --- | --- |
 | feature/pq-crypto (8f14e91) | 0.6.0 so far, with 216, 220, 224 and 225, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 385/385 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
-| feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
+| feature/llms-yaml (78890ba) | 0.6.0's LLMS.yaml | in feature/merge-0.5.3 by content; delete once that is in develop |
 | feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers |
 | feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
+| feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | local; not yet built: release suite and check |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
@@ -57,11 +58,15 @@ Next, in order:
    The branches order is done (COMPLETED.md). link-siblings,
    udp-arrival-address and update-value-limit go once feature/pq-crypto
    is in develop; from now on each merge backs up and cleans out.
-3. 227 on 0.6.0 has passed its gate: once 0.5.3 is out, squash
-   feature/validation-0.6 onto feature/pq-crypto and push.
-   226 is written; its validation rows hold only with
-   227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
-   standards then point to it. The docs and LLMS.yaml name the Tir stack.
+3. feature/merge-0.5.3 holds the 0.6 line with 227, 226, LLMS.yaml and
+   0.5.3 merged (the 0.6 side of every conflict; git had pasted recursor.cpp's
+   helpers twice, so that file is the 0.6 one whole). Next: the release suite
+   and check on a claimed Pi (clone /root/manannan-val06 on build-4). Once
+   0.5.3 is out, fast-forward feature/pq-crypto to it and push. Its LLMS.yaml
+   still needs, at the repin: how the links between nodes are protected, the
+   dependencies' manifest and provided_by once Dannan and Dagda have files on
+   their main branches, and checked_against at the release. CHANGELOG.md has
+   no 0.6.0 section yet: to write, before the gate.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
    not a release (no full suite yet): build and test against it, never tag
@@ -171,7 +176,7 @@ throws.
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
 | Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
 | The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
-| 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
+| 226: docs/standards.md, with LLMS.yaml pointing to it, in feature/merge-0.5.3 (local) | Manannan | 227 on feature/pq-crypto |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
