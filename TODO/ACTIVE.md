@@ -57,7 +57,8 @@ Next, in order:
    deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
    builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
    Staged: 0.5.1 (run 48635067894) and 0.5.0 (run 48636198265), 372 tests
-   each, and 0.4.2 (run 48637291623, 100 tests). 0.4.1 is building; then 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
+   each, 0.4.2 (run 48637291623) and 0.4.1 (run 48637830128), 100
+   tests each. 0.4.0 is run 48638326584; then 0.3.0; 0.5.2 and 0.5.3 once
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
    The branches order: compared 2026-12-10, both servers hold the same 20
