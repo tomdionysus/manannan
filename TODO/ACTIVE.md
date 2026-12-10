@@ -22,20 +22,23 @@ Branches, on origin and the forge unless the state says local:
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (49e9566, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; suite 383/383; the gate is running |
+| release/0.5.3 (49e9566, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
 
 Next, in order:
 
-1. 0.5.3, on release/0.5.3 (49e9566, the version and changelog set). On the
-   unfixed code nine of the eleven tests of 227 fail and 374 of 383 tests
-   pass; with the fixes 383 of 383. The gate runs on build-4,
-   /root/manannan-053/gate.sh into gate.log: check, release, and 300 s each
-   of the recursor, signature and engine fuzz targets (its claim is
-   Manannan's). Then: merge to main and tag locally, build from a fresh
-   clone there, lintian, stage in the apt tree, and tell the coordinator
-   with sha256s. Pushing main and the tag is the owner's word. Until it is
-   published, its branch, this one and new commits on
-   feature/validation-proofs stay local. Installing it is the owner's word.
+1. 0.5.3, on release/0.5.3 (49e9566, the version and changelog set). Gate
+   passed 2026-12-10: check; release 383/383 (on the unfixed code nine of
+   227's eleven tests fail); 300 s each of the recursor (2.1 M runs),
+   signature (24.4 M) and engine (1.8 M) fuzz targets, clean. Left, in order:
+   LLMS.yaml in this release (standing order below): adapt feature/llms-yaml's
+   file (78890ba) to 0.5.3's code, plugins and Dannan 0.14.1, check it, send
+   the coordinator its path before the tag; merge to main (now ac760fb) and
+   tag locally; build from a fresh clone on a claimed Pi, lintian, stage in
+   the apt tree's incoming/manannan/0.5.3/; tell the coordinator with
+   sha256s. The owner, 2026-12-10: main, develop and the tag are pushed only
+   after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
+   this one and new commits on feature/validation-proofs stay local.
+   Installing it is the owner's word.
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
@@ -50,11 +53,14 @@ Next, in order:
    the packages"; the order is
    lir-develop-cluster/build/intel-packages-order.md): one workflow,
    deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
-   builds its tag. GitHub offers it only once it is on main, so it needs the
-   owner's word to push main; ask that with 0.5.3's push. Then 0.5.1, and one
+   builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
+   0.5.1 is run 48635067894; then one
    at a time 0.5.0, 0.4.2, 0.4.1, 0.4.0 and 0.3.0; 0.5.2 and 0.5.3 once
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
+   Then the branches order (Standing orders): compare both remotes, record
+   and delete what is completely merged, report to the coordinator. And
+   answer the LLMS.yaml session's survey (opinion only, under 200 words).
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it; and the stack on Dannan and Dagda is named
@@ -163,7 +169,7 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | the owner's word to push main; Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 |
+| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
 | 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs and, for 0.5.2, release/0.5.3; not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | Next, step 1; in 0.5.3 and 0.6.0, before 226 states the conformance |
@@ -225,6 +231,16 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   the LLMS.yaml session as a suggestion (what, a real example, who would use
   it); a field of our own begins `x-` until the owner has reviewed it.
   The full text: lir-develop-cluster/build/llms-yaml-order.md.
+
+- Before any release, patch releases included, LLMS.yaml is updated and
+  rationalised; no tag until it is (the owner, 2026-12-10: "Before any
+  release, LLMS.yaml MUST be updated and rationalised"). Steps:
+  lir-develop-cluster/build/llms-yaml-order.md, "Before every release".
+- Every commit on GitHub is also on the forge, and branches completely
+  merged are deleted from both (the owner, 2026-12-10). The old commits in
+  GitHub's pull request refs are not copied back; a 227 branch goes only if
+  completely merged; squash-merged ones are listed to the coordinator, not
+  deleted. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
 
