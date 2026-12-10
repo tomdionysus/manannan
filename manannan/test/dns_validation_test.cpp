@@ -105,7 +105,7 @@ struct Signed {
                  record("shared.test.", rr_type::ns, 3600, name_rdata("ns.test.")),
                  record("shared.test.", rr_type::ds, 3600, ds_rdata(dns_name("shared.test."), shared.dnskey(), dnssec.sha256)),
                  record("open.test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("host.test.", rr_type::a, 60, a_rdata(92)),
-                 record("*.wild.test.", rr_type::a, 60, a_rdata(90))},
+                 record("*.wild.test.", rr_type::a, 60, a_rdata(90)), record("real.wild.test.", rr_type::aaaa, 60, std::vector<std::uint8_t>(16, 1))},
                 &tld, Denial::nsec, dnssec.sha1));
     t->add(zone("shared.test.", {record("shared.test.", rr_type::ns, 3600, name_rdata("ns.test.")), record("www.shared.test.", rr_type::a, 60, a_rdata(93))},
                 &shared, Denial::nsec, dnssec.sha1));
@@ -592,6 +592,83 @@ TEST(DnsValidation, GivesWhatItCannotValidateToAClientThatSetsCDRfc4035Section3_
   EXPECT_FALSE(m.header.ad);
   EXPECT_TRUE(m.header.cd);
   EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+}
+
+// The root has no parent to give a DS: its own denial stands, and an answer forged there is bogus.
+TEST(DnsValidation, AnswersForADsAtTheRoot) {
+  Signed s;
+  auto recursor_ = s.recursor();
+  const Message m = ask(*recursor_, ".", rr_type::ds);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_TRUE(m.header.ad);
+  Signed t;
+  t.intercept = [&](const ServerAddress&, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (asked.questions.front().type != rr_type::ds) return std::nullopt;
+    Message forged = asked;
+    forged.header.qr = true;
+    forged.header.aa = true;
+    forged.answers = {record(".", rr_type::ds, 60, ds_rdata(Name(), t.other.dnskey(), t.dnssec.sha256))};
+    return write_message(forged);
+  };
+  auto misled = t.recursor();
+  EXPECT_EQ(ask(*misled, ".", rr_type::ds).header.rcode, rcode::servfail);
+}
+
+// A parent's server that answers a DS question with a bare referral to the child: the child's word is no proof.
+TEST(DnsValidation, TakesNoDenialOfADsFromTheChild) {
+  Signed s;
+  serve_child(s, "insecure.test.");
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || !asked.questions.front().name.is_subdomain_of(dns_name("insecure.test."))) return std::nullopt;
+    return referral(asked, "insecure.test.", {});
+  };
+  auto recursor_ = s.recursor();
+  EXPECT_EQ(ask(*recursor_, "insecure.test", rr_type::ds).header.rcode, rcode::servfail);
+  EXPECT_EQ(ask(*recursor_, "www.insecure.test").header.rcode, rcode::servfail);
+}
+
+// A wildcard's NSEC verifies under any name it could expand to; it is no word of theirs.
+TEST(DnsValidation, TakesNoNsecExpandedFromAWildcardRfc4035Section5_3_4) {
+  Signed s;
+  auto honest = s.recursor();
+  const Message real = ask(*honest, "real.wild.test", rr_type::aaaa);
+  EXPECT_TRUE(real.header.ad);
+  EXPECT_EQ(count(real.answers, rr_type::aaaa), 1u);
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    if (key(address) != key(tld_server) || asked.questions.front().type != rr_type::aaaa) return std::nullopt;
+    Message wild = asked;
+    wild.questions.front().name = dns_name("*.wild.test.");
+    Message m;
+    if (parse_message(respond(*s.servers.at(key(tld_server)), *write_message(wild), Transport::tcp), m) != ParseError::none) return std::nullopt;
+    EXPECT_GT(count(m.authorities, rr_type::nsec), 0u);
+    m.questions = asked.questions;
+    for (auto& r : m.authorities)
+      if (r.name == dns_name("*.wild.test.")) r.name = dns_name("real.wild.test.");
+    return write_message(m);
+  };
+  auto misled = s.recursor();
+  EXPECT_EQ(ask(*misled, "real.wild.test", rr_type::aaaa).header.rcode, rcode::servfail);
+}
+
+// Under opt-out an unsigned delegation may hide in the span that proves the expansion: answered, without AD.
+TEST(DnsValidation, GivesNoADForAnExpansionProvedByAnOptOutSpanRfc5155Section9_2) {
+  Signed s;
+  std::array<std::uint8_t, 20> last{};
+  last.fill(0xff);
+  const auto span = signed_record(std::string(32, '0') + ".example.test.", rr_type::nsec3, nsec3_rdata(last, true), s.leaf, "example.test.");
+  s.intercept = [&](const ServerAddress& address, const Message& asked) -> std::optional<std::vector<std::uint8_t>> {
+    Message m;
+    if (key(address) != key(leaf_server) || asked.questions.front().type != rr_type::a ||
+        parse_message(respond(*s.servers.at(key(leaf_server)), *write_message(asked), Transport::tcp), m) != ParseError::none || m.answers.empty())
+      return std::nullopt;
+    m.authorities = span;
+    return write_message(m);
+  };
+  auto recursor_ = s.recursor();
+  const Message m = ask(*recursor_, "x.wild.example.test");
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  EXPECT_EQ(count(m.answers, rr_type::a), 1u);
+  EXPECT_FALSE(m.header.ad);
 }
 
 }  // namespace
