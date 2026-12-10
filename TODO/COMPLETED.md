@@ -3,6 +3,16 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 227 on the 0.6 line, 2026-12-10 (feature/validation-0.6 cf04a65, local)
+
+- The recursor's DNSSEC validation, as in 0.5.3: the RRSIG's signer, or the
+  SOA's owner for a denial, names the zone whose keys decide; an unsigned
+  answer is insecure only below a cut proved by NS without DS; the engine
+  gives a DS from the parent.
+- Gate on build-4: on the tests alone (0e41d91) 386 pass and 9 fail, each
+  one of 227's eleven, as on 0.5.2's code; on the tip the release suite passes
+  395/395 and check passes. Not yet on feature/pq-crypto.
+
 ## 0.5.3 tagged and staged for arm64, 2026-12-10 (43dd112, tag 0.5.3, local)
 
 - 227's fixes on 0.5.2's code. Gate on build-4, at 49e9566: check passed;
