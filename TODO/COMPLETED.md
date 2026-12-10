@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 216: Dannan and Dagda linked as installed, 2026-12-10 (feature/link-siblings, f3b0240, pushed)
+
+- CMakeLists.txt finds the installed libraries only and never compiles their
+  sources (Decision 49); tools/siblings.sh installs both at their pins into a
+  prefix until their releases are on apt (Decision 54). With only Dannan
+  0.14.1 installed, configure refuses.
+- On build-4: check passed; release suite 382/382, by name its base's 382;
+  package passed on its second run. The first failed because the installed
+  daemon had no path to the prefix's libraries: tools/ci.sh now names it.
+  The sanitizer, fuzz and coverage steps have not run with the prefix yet;
+  they run in the 0.6.0 matrix.
+- When both are on apt, the -dev packages replace the prefix; sanitizer
+  builds take the sanitized debs once those exist.
+
 ## The history rewritten, 2026-12-10 (the owner: "Push to both")
 
 - Decision 55's names are out of every commit: 322 commits, 233 changed, 116
