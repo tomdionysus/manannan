@@ -103,6 +103,38 @@ std::uint32_t unix_now() {
   return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
+// The zone that signed: the signer of the first of `rrsigs` at or below
+// `zone` and at or above `name`; strictly above it for a DS, the parent's.
+std::optional<Name> signer_of(const std::vector<Record>& rrsigs, const Name& name, const Name& zone, bool ds) {
+  for (const auto& r : rrsigs) {
+    const auto rrsig = parse_rrsig(r.rdata);
+    if (!rrsig || !name.is_subdomain_of(rrsig->signer) || !rrsig->signer.is_subdomain_of(zone)) continue;
+    if (ds && rrsig->signer.lowered() == name.lowered()) continue;
+    return rrsig->signer.lowered();
+  }
+  return std::nullopt;
+}
+
+// Whether a name with this type bitmap is a delegation seen from the parent's side.
+bool is_cut(std::span<const std::uint8_t> bitmap) { return bitmap_has(bitmap, rr_type::ns) && !bitmap_has(bitmap, rr_type::soa); }
+
+// Whether a name with this bitmap may hold names below it in its zone (RFC 6840 4.1, RFC 5155 8.3).
+bool holds_names_below(std::span<const std::uint8_t> bitmap) { return !is_cut(bitmap) && !bitmap_has(bitmap, 39); }  // 39: DNAME
+
+// Whether the NSEC or NSEC3 of a name proves it has no `type`. At a cut the
+// parent speaks for the DS alone, and the child's apex not for it (RFC 6840 4.1, 4.4).
+bool proves_no_type(std::span<const std::uint8_t> bitmap, std::uint16_t type, bool ds_of_child) {
+  if (bitmap_has(bitmap, type) || bitmap_has(bitmap, rr_type::cname)) return false;
+  return ds_of_child ? !bitmap_has(bitmap, rr_type::soa) : !is_cut(bitmap);
+}
+
+// The closest name at or above both.
+Name common_ancestor(const Name& a, const Name& b) {
+  Name at = a;
+  while (!b.is_subdomain_of(at)) at = *at.parent();
+  return at;
+}
+
 std::uint32_t soa_minimum(const std::vector<std::uint8_t>& rdata) {
   if (rdata.size() < 4) return 0;
   const std::size_t at = rdata.size() - 4;
@@ -319,7 +351,8 @@ std::vector<std::uint8_t> Recursor::resolve(std::span<const std::uint8_t> query)
   // Validation (RFC 4035 5): each RRset answered, and a denial's proof. Bogus
   // anywhere is SERVFAIL; insecure anywhere is answered plainly; all secure is AD.
   bool authentic = false;
-  if (_limits.validate && !result.failed && question.klass == rr_class::in) {
+  // A client that sets CD validates for itself: it is given what was found (RFC 4035 3.2.2).
+  if (_limits.validate && !m.header.cd && !result.failed && question.klass == rr_class::in) {
     Security security = Security::secure;
     const auto combine = [&](Security s) {
       if (s == Security::bogus || security == Security::bogus)
@@ -388,7 +421,9 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
   Keys keys;
   const auto done = [&](Keys k) {
     const std::lock_guard lock(_mutex);
-    _keys[key] = {k, std::chrono::steady_clock::now() + std::chrono::hours(1)};
+    if (_keys.size() >= _limits.cache_entries) _keys.clear();
+    // A failure is kept a short while only: it may be one forged or lost response.
+    _keys[key] = {k, std::chrono::steady_clock::now() + (k.security == Security::bogus ? std::chrono::seconds(60) : std::chrono::seconds(3600))};
     return k;
   };
   if (depth > 32) return keys;  // bogus: deeper than any name
@@ -402,17 +437,22 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
     const Result from_parent = resolve_name(zone, rr_type::ds, budget, depth + 1);
     if (from_parent.failed) return keys;  // the chain cannot be built: bogus
     if (from_parent.pieces.empty()) {
-      // No DS: the parent must prove there is none, and then the zone is insecure (RFC 4035 5.2).
-      const Keys parent = keys_for(from_parent.denial_zone, budget, depth + 1);
-      if (parent.security != Security::secure) return done(parent);
-      const auto proven = check_denial(zone, rr_type::ds, rcode::noerror, from_parent.denial, from_parent.denial_zone, budget, depth + 1);
-      keys.security = proven == Security::bogus ? Security::bogus : Security::insecure;
-      return done(keys);
+      // No DS: the parent must prove there is none and that the zone is
+      // delegated, and then it is insecure (RFC 4035 5.2, RFC 6840 4.4).
+      bool delegated = false;
+      const auto proven = check_denial(zone, rr_type::ds, from_parent.rcode, from_parent.denial, from_parent.denial_zone, budget, depth + 1, 0, &delegated);
+      if (proven == Security::insecure || (proven == Security::secure && delegated)) keys.security = Security::insecure;
+      keys.cut = proven != Security::secure || delegated;
+      return keys.cut ? done(keys) : keys;
     }
-    const auto& piece = from_parent.pieces.back();
-    const Keys parent = keys_for(piece.zone, budget, depth + 1);
-    if (parent.security != Security::secure) return done(parent);
-    if (!rrset_verifies(piece.records, piece.rrsigs, parent.dnskeys, piece.zone, now)) return done(keys);  // bogus
+    const auto& piece = from_parent.pieces.front();
+    if (piece.records.front().type != rr_type::ds) {
+      keys.cut = false;  // a CNAME: no zone begins here
+      return keys;
+    }
+    keys.security = check_rrset(piece.records, piece.rrsigs, piece.zone, budget, depth + 1);
+    if (keys.security != Security::secure) return done(keys);
+    keys.security = Security::bogus;
     for (const auto& r : piece.records) ds.push_back(r.rdata);
   }
   // A DS set of nothing this validator speaks: the zone is insecure (RFC 4035 5.2).
@@ -440,17 +480,38 @@ Recursor::Keys Recursor::keys_for(const Name& zone, Budget& budget, std::size_t 
   return done(keys);
 }
 
+Recursor::Security Recursor::check_unsigned(const Name& name, const Name& zone, Budget& budget, std::size_t depth) {
+  std::vector<Name> path{name};
+  // Down from the zone that answered; from the root, when that was no zone above the name (a child asked for its own DS).
+  while (!(path.back().lowered() == zone.lowered()) && !path.back().is_root()) path.push_back(*path.back().parent());
+  for (auto at = path.rbegin(); at != path.rend(); ++at) {
+    const Keys keys = keys_for(*at, budget, depth);
+    if (keys.cut && keys.security != Security::secure) return keys.security;
+  }
+  return Security::bogus;  // signed all the way down, so this should have been
+}
+
 Recursor::Security Recursor::check_rrset(const std::vector<Record>& records, const std::vector<Record>& rrsigs, const Name& zone, Budget& budget,
                                          std::size_t depth) {
-  // The signer is the zone that answered; its keys decide.
-  const Keys keys = keys_for(zone, budget, depth);
+  const Name& owner = records.front().name;
+  const bool ds = records.front().type == rr_type::ds && !owner.is_root();
+  const auto signer = signer_of(rrsigs, owner, zone, ds);
+  if (!signer) return check_unsigned(ds ? *owner.parent() : owner, zone, budget, depth);
+  const Keys keys = keys_for(*signer, budget, depth);
   if (keys.security != Security::secure) return keys.security;
-  return rrset_verifies(records, rrsigs, keys.dnskeys, zone, unix_now()) ? Security::secure : Security::bogus;
+  return rrset_verifies(records, rrsigs, keys.dnskeys, *signer, unix_now()) ? Security::secure : Security::bogus;
 }
 
 Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, std::uint16_t rcode, const std::vector<Record>& denial, const Name& zone,
-                                          Budget& budget, std::size_t depth, std::uint8_t wildcard_labels) {
-  const Keys keys = keys_for(zone, budget, depth);
+                                          Budget& budget, std::size_t depth, std::uint8_t wildcard_labels, bool* delegated) {
+  const bool ds = type == rr_type::ds && !name.is_root();
+  std::vector<Record> rrsigs;
+  for (const std::uint16_t t : {rr_type::nsec, rr_type::nsec3})
+    for (const auto& r : denial)
+      if (r.type == rr_type::rrsig && r.rdata.size() >= 2 && (std::uint16_t{r.rdata[0]} << 8 | r.rdata[1]) == t) rrsigs.push_back(r);
+  const auto signer = signer_of(rrsigs, name, zone, ds);
+  if (!signer) return check_unsigned(ds ? *name.parent() : name, zone, budget, depth);
+  const Keys keys = keys_for(*signer, budget, depth);
   if (keys.security != Security::secure) return keys.security;
   // Each NSEC or NSEC3 counted only when its own RRSIG verifies.
   const auto now = unix_now();
@@ -458,29 +519,68 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
   std::vector<Record> nsec3s;
   for (const auto& r : denial) {
     if (r.type != rr_type::nsec && r.type != rr_type::nsec3) continue;
-    if (!rrset_verifies({r}, sigs_for(denial, r.name, r.type), keys.dnskeys, zone, now)) continue;
+    // One expanded from a wildcard would verify under any name, and is the wildcard's word alone.
+    auto sigs = sigs_for(denial, r.name, r.type);
+    std::erase_if(sigs, [&](const Record& sig) {
+      const auto rrsig = parse_rrsig(sig.rdata);
+      return !rrsig || rrsig->labels != rrsig_labels(r.name);
+    });
+    if (!rrset_verifies({r}, sigs, keys.dnskeys, *signer, now)) continue;
     (r.type == rr_type::nsec ? nsecs : nsec3s).push_back(r);
   }
+  // What a name's own NSEC or NSEC3 proves of `type`.
+  const auto no_type = [&](std::span<const std::uint8_t> bitmap) {
+    if (delegated) *delegated = is_cut(bitmap);
+    return proves_no_type(bitmap, type, ds) ? Security::secure : Security::bogus;
+  };
   if (!nsecs.empty()) {
+    struct Link {
+      Name owner;
+      Name next;
+      std::span<const std::uint8_t> bitmap;
+    };
+    std::vector<Link> chain;
     for (const auto& n : nsecs) {
       // The next owner name, uncompressed (RFC 4034 4.1.1), read label by label.
       std::size_t at = 0;
       while (at < n.rdata.size() && n.rdata[at] != 0) at += 1 + n.rdata[at];
       if (at >= n.rdata.size()) continue;
       const auto next = Name::from_wire(std::span(n.rdata).first(at + 1));
-      if (!next) continue;
-      const auto bitmap = std::span(n.rdata).subspan(at + 1);
-      // NODATA: the name's own NSEC, without the type or a CNAME (RFC 4035 5.4).
-      if (rcode == rcode::noerror && n.name.lowered() == name.lowered() && !bitmap_has(bitmap, type) && !bitmap_has(bitmap, rr_type::cname))
-        return Security::secure;
-      // NXDOMAIN: an NSEC whose span covers the name (RFC 4035 5.4); the last wraps to the apex.
-      const bool covers = canonical_less(n.name, name) && (canonical_less(name, *next) || next->lowered() == zone.lowered());
-      if (rcode == rcode::nxdomain && covers) return Security::secure;
+      if (next) chain.push_back({n.name.lowered(), next->lowered(), std::span(n.rdata).subspan(at + 1)});
     }
-    return Security::bogus;
+    const auto matching_link = [&](const Name& n) -> const Link* {
+      for (const auto& link : chain)
+        if (link.owner == n.lowered()) return &link;
+      return nullptr;
+    };
+    // The link whose span holds `n`; the last wraps to the apex. One at a cut says nothing of what is below it.
+    const auto covering_link = [&](const Name& n) -> const Link* {
+      for (const auto& link : chain)
+        if (canonical_less(link.owner, n) && (canonical_less(n, link.next) || link.next == *signer) &&
+            (!n.is_subdomain_of(link.owner) || holds_names_below(link.bitmap)))
+          return &link;
+      return nullptr;
+    };
+    // NODATA: the name's own NSEC, without the type or a CNAME (RFC 4035 5.4).
+    if (rcode == rcode::noerror)
+      if (const Link* own = matching_link(name)) return no_type(own->bitmap);
+    const Link* span = covering_link(name);
+    if (span == nullptr) return Security::bogus;
+    // A name with names below it and nothing of its own exists: NODATA, and no NXDOMAIN.
+    if (span->next.is_subdomain_of(name)) return rcode == rcode::noerror ? Security::secure : Security::bogus;
+    // The span's ends show the closest name that does exist, and so the one wildcard that could stand in.
+    const Name by_owner = common_ancestor(name, span->owner);
+    const Name by_next = common_ancestor(name, span->next);
+    const Name& encloser = by_owner.is_subdomain_of(by_next) ? by_owner : by_next;
+    if (wildcard_labels > 0) return rrsig_labels(encloser) == wildcard_labels ? Security::secure : Security::bogus;
+    const auto wildcard = encloser.prefixed("*");
+    if (!wildcard) return Security::secure;  // LCOV_EXCL_LINE: too long to be a name, so there is none
+    if (rcode == rcode::nxdomain) return covering_link(*wildcard) ? Security::secure : Security::bogus;
+    const Link* star = matching_link(*wildcard);
+    return star && proves_no_type(star->bitmap, type, ds) ? Security::secure : Security::bogus;  // RFC 4035 3.1.3.4
   }
   if (nsec3s.empty()) return Security::bogus;
-  // NSEC3 (RFC 5155 8): the hash parameters of the records themselves.
+  // NSEC3 (RFC 5155 8): the hash parameters of the records themselves, alike in all that count (8.2).
   const auto& first = nsec3s.front().rdata;
   if (first.size() < 5) return Security::bogus;
   const std::uint16_t iterations = static_cast<std::uint16_t>(first[2] << 8 | first[3]);
@@ -495,9 +595,10 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
   std::vector<Span> spans;
   for (const auto& r : nsec3s) {
     const auto& d = r.rdata;
-    if (d.size() < 6) continue;
+    if (d.size() < 6 || d[0] != 1 || d[1] > 1) continue;  // a hash or a flag not known (RFC 5155 8.1, 8.2)
     const std::size_t salt_length = d[4];
     if (d.size() < 6 + salt_length) continue;
+    if (first.size() < 5 + salt_length || !std::equal(first.begin() + 2, first.begin() + 5 + static_cast<std::ptrdiff_t>(salt_length), d.begin() + 2)) continue;
     const std::size_t hash_length = d[5 + salt_length];
     if (d.size() < 6 + salt_length + hash_length) continue;
     const std::string text = r.name.lowered().to_text();
@@ -517,29 +618,37 @@ Recursor::Security Recursor::check_denial(const Name& name, std::uint16_t type, 
       if (s.owner < s.next ? (s.owner < h && h < s.next) : (h > s.owner || h < s.next)) return &s;
     return nullptr;
   };
-  // A closest encloser matched and the next closer name covered (RFC 5155 8.3): the span that covers it.
-  const auto closest_encloser_proof = [&]() -> const Span* {
-    std::optional<Name> next_closer = name;
-    for (std::optional<Name> at = name.parent(); at && at->is_subdomain_of(zone); next_closer = at, at = at->parent())
-      if (matches(*at)) return covered(*next_closer);
-    return nullptr;
-  };
-  if (rcode == rcode::noerror) {
-    // NODATA (RFC 5155 8.5): the name's own NSEC3, without the type or a CNAME.
-    if (const Span* own = matches(name)) return !bitmap_has(own->bitmap, type) && !bitmap_has(own->bitmap, rr_type::cname) ? Security::secure : Security::bogus;
-    // No DS under an opt-out span (RFC 5155 8.6): an unsigned delegation, so insecure.
-    if (type == rr_type::ds)
-      if (const Span* span = closest_encloser_proof(); span && span->opt_out) return Security::insecure;
-    return Security::bogus;
-  }
+  // NODATA (RFC 5155 8.5): the name's own NSEC3, without the type or a CNAME.
+  if (rcode == rcode::noerror)
+    if (const Span* own = matches(name)) return no_type(own->bitmap);
   if (wildcard_labels > 0) {
     // A wildcard expansion (RFC 5155 8.8): the next closer name, one label below the wildcard's parent, covered.
     std::optional<Name> next_closer = name;
     while (next_closer && rrsig_labels(*next_closer) > wildcard_labels + 1) next_closer = next_closer->parent();
-    return next_closer && covered(*next_closer) ? Security::secure : Security::bogus;
+    const Span* absent = next_closer ? covered(*next_closer) : nullptr;
+    if (absent == nullptr) return Security::bogus;
+    return absent->opt_out ? Security::insecure : Security::secure;  // RFC 5155 9.2
   }
-  // NXDOMAIN (RFC 5155 8.4).
-  return closest_encloser_proof() ? Security::secure : Security::bogus;
+  // The closest encloser matched, not at a cut, and the next closer name covered (RFC 5155 8.3).
+  Name next_closer = name;
+  std::optional<Name> encloser;
+  for (std::optional<Name> at = name.parent(); at && at->is_subdomain_of(*signer); next_closer = *at, at = at->parent())
+    if (const Span* own = matches(*at)) {
+      if (!holds_names_below(own->bitmap)) return Security::bogus;
+      encloser = at;
+      break;
+    }
+  const Span* span = encloser ? covered(next_closer) : nullptr;
+  if (span == nullptr) return Security::bogus;
+  const auto wildcard = encloser->prefixed("*");
+  if (rcode == rcode::noerror) {
+    // No data from a wildcard (RFC 5155 8.7); else, under opt-out, an unsigned delegation there or below (8.6).
+    if (const Span* star = wildcard ? matches(*wildcard) : nullptr) return proves_no_type(star->bitmap, type, ds) ? Security::secure : Security::bogus;
+    return span->opt_out ? Security::insecure : Security::bogus;
+  }
+  // NXDOMAIN (RFC 5155 8.4): no wildcard either; under opt-out an unsigned delegation may hide there (9.2).
+  if (wildcard && !covered(*wildcard)) return Security::bogus;
+  return span->opt_out ? Security::insecure : Security::secure;
 }
 
 }  // namespace manannan::dns
