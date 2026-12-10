@@ -170,7 +170,7 @@ throws.
 | Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
 | 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
 | 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
-| 227: the recursor's validation falls short of its standards (read in recursor.cpp, check_denial and check_rrset, 2026-12-10; not yet proved by a test). Accepts what it should not: NXDOMAIN without proof that no wildcard matches (RFC 4035 5.4, RFC 5155 8.4); an NSEC or NSEC3 from the parent's side of a cut, NS without SOA, used to deny names below it (RFC 6840 4.1). Refuses what is valid: NODATA at an empty non-terminal under NSEC, and NODATA from a wildcard (RFC 4035 3.1.3.4, RFC 5155 8.7); answers where parent and child share servers, since the signer must be the zone asked (check_rrset), as uk and co.uk may; and CD is copied but a bogus answer is still SERVFAIL (RFC 4035 3.2.2). Worst: keys_for takes any proof of no DS as an insecure delegation without NS in the bitmap (RFC 6840 4.4), so a forged referral may downgrade a signed name. And the engine looks to answer a DS from the child when it holds both zones (RFC 4035 3.1.4.1). Tests for each are on feature/validation-proofs and, for 0.5.2, release/0.5.3; not yet run. The fix as written: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | Next, step 1; in 0.5.3 and 0.6.0, before 226 states the conformance |
+| 227 on 0.6.0: the recursor's DNSSEC validation, fixed and proved for 0.5.3 (COMPLETED.md); the same eleven tests and fixes are on feature/validation-proofs, not yet compiled there. The fix: the RRSIG's signer, or the SOA's owner for a denial, names the zone whose keys decide; an unsigned answer is insecure only below a cut proved by NS without DS; the engine gives a DS from the parent | Manannan | cores for the red run on cba0781 and 3b09bdc, then the suite on the tip |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
@@ -203,8 +203,8 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   at once, wait in the background, never poll. Tir ML keeps 1 core on
   every Pi (the maintainer, 2026-12-07); the priority order is Dannan,
   Ilmarinen, Dagda, Manannan. The full matrix runs once per minor
-  release; a branch or patch gets the release build and suite, with no
-  hosted CI and arm64 only (the maintainer, 2026-12-07). A minor or patch
+  release; a branch or patch gets the release build and suite. Hosted CI is
+  never a gate. A minor or patch
   release is tagged as soon as its gate passes, reported to the
   coordinator and staged in incoming/.
   A test that fails at random is a finding, never a rerun. Pins move only
@@ -236,9 +236,10 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   lir-develop-cluster/build/llms-yaml-order.md, "Before every release".
 - Every commit on GitHub is also on the forge, and branches completely
   merged are deleted from both (the owner, 2026-12-10). The old commits in
-  GitHub's pull request refs are not copied back; a 227 branch goes only if
-  completely merged; squash-merged ones are listed to the coordinator, not
-  deleted. Steps: lir-develop-cluster/build/branches-order.md.
+  GitHub's pull request refs are not copied back. A squash-merged branch
+  goes once its work is proved by content to be in develop (the owner:
+  "Delete all ten", 2026-12-10, for the first ten); Manannan asks him before
+  each list. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
 
