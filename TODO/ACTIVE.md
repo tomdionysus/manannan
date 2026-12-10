@@ -18,7 +18,7 @@ Branches, all pushed to origin and the forge:
 | feature/pq-crypto (06f66f1) | 0.6.0 so far, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 382/382 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/update-value-limit (220, eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
-| feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
+| feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 3); then to squash |
 | feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (9b74a79) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run |
@@ -68,7 +68,12 @@ Next, in order:
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
    tools/siblings.sh, bring 216 into the tip branch, fix what the compile
-   finds, and run the suite on a claimed Pi.
+   finds, and run the suite on a claimed Pi. It comes later than planned:
+   Dagda is first finding why a test of 0.8.3's own fix failed in its
+   package build. At this repin, write in LLMS.yaml, from the code, how
+   node-to-node links are protected: its TLS entry covers only the admin API
+   and outgoing requests. Dannan 0.14.1 has X25519 alone; the coordinator
+   says 0.15.0's new wire protocol uses X25519MLKEM768 (to be checked).
 4. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
    the tags, the full matrix once, squash onto develop, release.
 
@@ -203,7 +208,7 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   its root, following the LLMS.yaml project's specification, committed with
   its next release (0.6.0 here) and changed in the same commit as anything
   it describes. It refers, it does not contain (the owner, the same day;
-  a size limit is coming): one interface entry per contract someone builds
+  at most 1 MB, the owner, so nothing more is cut for size): one interface entry per contract someone builds
   against, pointing to the document that lists its members; a conformance
   note is a sentence; major components only. A document it should point to
   and cannot is a gap for this plan, never written out in the file. As a
