@@ -21,7 +21,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers |
 | feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
 | feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | gate passed at a906c2e (COMPLETED.md), docs since; local until 0.5.3 is out |
-| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
+| feature/hosted-ci-053 (0e9b2c7, on 43dd112) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
 
@@ -32,8 +32,8 @@ Next, in order:
    upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
    upload"): push main, develop and the tag to origin and the forge, by
    name. Until then main, the tag, release/0.5.3, this branch and new commits
-   on 227 (feature/validation-0.6) stay local.
-   owner's word, one node at a time (Mimir, Cautions).
+   on 227 (feature/validation-0.6) stay local. The install on the nodes is
+   the owner's word, one node at a time (Mimir, Cautions).
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
@@ -42,8 +42,8 @@ Next, in order:
    causes of the old failures are in its commit message. Its
    commands passed on build-4, 2026-12-10: check, release and package,
    coverage 99.6% of lines, the deb job and lintian, 372/372 tests each
-   time. Left: after 0.5.3 bring the mend onto develop (without
-   82208d4, which main has as ac760fb), enable both workflows, push, watch the first runs (CodeQL's is
+   time. Left: after 0.5.3 fast-forward develop to
+   feature/hosted-ci-053, enable both workflows, push, watch the first runs (CodeQL's is
    its only test) and report to the coordinator. The order is
    lir-develop-cluster/build/github-ci-order.md.
    With it, Intel packages (the owner, 2026-12-10: "all the versions of all
