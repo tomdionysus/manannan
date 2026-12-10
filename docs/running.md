@@ -15,8 +15,8 @@ calls.
 
 ## The node
 
-Manannan is a node of a cluster built on Dannan, the group's network layer,
-with Dagda's store beside it. With no cluster named (no `cluster.key` and no
+Manannan is part of the Tir stack, the projects built on Dannan (the network
+layer) and Dagda (the store), and runs as a node of a cluster. With no cluster named (no `cluster.key` and no
 `cluster.bootstrap`), a node is a cluster of one: at its first start it makes
 its own cluster key in its state directory, readable by it alone, and it
 listens only on loopback, so it opens no port to the network. It then keeps

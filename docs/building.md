@@ -37,8 +37,8 @@ EL line.
 
 ## Dannan and Dagda
 
-Manannan links Dannan (the network layer) and Dagda (the store) as installed
-libraries; its build never compiles their sources. `CMakeLists.txt` names the
+Manannan links Dannan (the network layer) and Dagda (the store), which the
+Tir stack is built on, as installed libraries; its build never compiles their sources. `CMakeLists.txt` names the
 release of each it needs, and any later patch of the same minor does.
 
 On Debian trixie they come from the [apt repository](../README.md#install):
