@@ -61,7 +61,9 @@ Next, in order:
 3. feature/merge-0.5.3 holds the 0.6 line with 227, 226, LLMS.yaml and
    0.5.3 merged, and has passed the release suite and check. Once 0.5.3 is
    out, fast-forward feature/pq-crypto to it and push. Its LLMS.yaml
-   still needs, at the repin: how the links between nodes are protected, the
+   still needs, at the repin: how the links between nodes are protected and
+   whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
+   coordinator clears the file for 0.6.0 once that is in), the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
    their main branches, and checked_against at the release. CHANGELOG.md
    has its 0.6.0 section (560a97d): check it again at the release.
