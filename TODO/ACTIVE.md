@@ -22,18 +22,18 @@ Branches, on origin and the forge unless the state says local:
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands not yet run on a Pi: /root/run-ci.sh on build-4, after the 0.5.3 run |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (49e9566, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
+| release/0.5.3 (0aea390, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
 
 Next, in order:
 
-1. 0.5.3, on release/0.5.3 (49e9566, the version and changelog set). Gate
+1. 0.5.3, on release/0.5.3 (0aea390). Gate
    passed 2026-12-10: check; release 383/383 (on the unfixed code nine of
    227's eleven tests fail); 300 s each of the recursor (2.1 M runs),
-   signature (24.4 M) and engine (1.8 M) fuzz targets, clean. Left, in order:
-   LLMS.yaml in this release (standing order below): adapt feature/llms-yaml's
-   file (78890ba) to 0.5.3's code, plugins and Dannan 0.14.1, check it, send
-   the coordinator its path before the tag; merge to main (now ac760fb) and
-   tag locally; build from a fresh clone on a claimed Pi, lintian, stage in
+   signature (24.4 M) and engine (1.8 M) fuzz targets, clean. LLMS.yaml for
+   this release is written and checked (0aea390: schema, paths, names,
+   links) and its path sent to the coordinator, whose reading comes before
+   the tag. Then, in order: merge to main (now ac760fb) and tag locally;
+   build from a fresh clone on a claimed Pi, lintian, stage in
    the apt tree's incoming/manannan/0.5.3/; tell the coordinator with
    sha256s. The owner, 2026-12-10: main, develop and the tag are pushed only
    after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
@@ -59,8 +59,7 @@ Next, in order:
    Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
    Then the branches order (Standing orders): compare both remotes, record
-   and delete what is completely merged, report to the coordinator. And
-   answer the LLMS.yaml session's survey (opinion only, under 200 words).
+   and delete what is completely merged, report to the coordinator.
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it; and the stack on Dannan and Dagda is named
