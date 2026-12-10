@@ -18,7 +18,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/pq-crypto (baade80) | 0.6.0 so far, with 216, 220 and 224, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 384/384 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
-| feature/cluster-guide-0.6 (off feature/pq-crypto; replaces feature/cluster-guide, 887c908, which is public) | item 225 | local; the probe test, extended for a joining node, not yet run; no documentation yet |
+| feature/cluster-guide-0.6 (off feature/pq-crypto; replaces feature/cluster-guide, 887c908, which is public) | item 225 | local; the probe test, extended for a joining node, not yet run; the guide drafted |
 | feature/validation-0.6 (cf04a65, off feature/pq-crypto) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | local until 0.5.3 is out; red then green run in progress on build-4 |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
@@ -63,20 +63,12 @@ Next, in order:
    on the tip (must pass), then check. Then squash onto feature/pq-crypto,
    local until 0.5.3 is out, and release the claim.
    225: run the probe, TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone),
-   in that clone's build; make its PROBE output an assertion; then write the
-   section "Making a cluster" in docs/running.md, after "The node", and
-   correct node.cpp's comment "Naming a cluster later is a configuration
-   change". What the code says so far: the store is sealed under the cluster
-   key, so the founder names the key it made alone
-   (/var/lib/manannan/cluster.key) as cluster.key; a joiner holds a copy of
-   that file, readable by the service's user alone, names cluster.key and
-   cluster.bootstrap, and sets its own store directory aside first, its
-   custody kept; it imports its config.yaml's records again, but zones, keys
-   and the administrator in the old store are left behind, so the node
-   holding zones founds. Upgrade every node to 0.6 before joining them. Once
-   a cluster is named the loopback default goes, so cluster.listen.address,
-   .port and .advertise are set. To check: NodeConfig's default listen host
-   and port (dannan/node.h).
+   in that clone's build; make its PROBE output an assertion. The guide is
+   drafted on the same branch ("Making a cluster" in docs/running.md, the
+   settings in configuration.md, node.cpp's comment): its statements that a
+   joiner with its old store does not start, and that setting the store
+   aside is enough, rest on that probe. Correct the draft to what it shows,
+   then squash onto feature/pq-crypto and push.
    226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
