@@ -69,9 +69,12 @@ Next, in order:
 3. 225 (Open items). 226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
-4. Dannan sets 0.15.0 on feature/crypto-ports (74c796e, not pushed yet);
-   when told it is, pin that commit and drop sibling-version.cmake's Dannan
-   half.
+4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
+   0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
+   not a release (no full suite yet): build and test against it, never tag
+   on it. Dannan's history rewrite will change its commit ids; the
+   coordinator sends the new ones. The repin itself waits for step 5's
+   Dagda commit.
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
@@ -86,7 +89,7 @@ Next, in order:
 6. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
    the tags, the full matrix once, squash onto develop, release.
 
-Who waits on what: step 4 on Dannan; step 5 on Dagda; step 6 on both tags;
+Who waits on what: steps 4 and 5 on Dagda; step 6 on both tags;
 the coordinator is told when a gate passes and when packages are staged. No question is open with the owner.
 
 Cautions:
