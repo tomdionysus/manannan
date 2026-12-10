@@ -20,6 +20,7 @@ Branches, on origin and the forge unless the state says local:
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
 | feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
+| feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; nothing committed yet |
 | release/0.5.3 (bc4d840, off tag 0.5.2) | 227 ported to 0.5.2's code | local; the tests (c614e5c), then the fixes; not compiled |
 
 Next, in order:
@@ -27,7 +28,7 @@ Next, in order:
 1. 0.5.3, on release/0.5.3, on the Dannan 0.14.1 and Dagda that 0.5.2 uses:
    run the eleven tests on the unfixed code and report which fail, then with
    the fixes. Staged on build-4 in /root/manannan-053: run.sh does the
-   unfixed tree, check, then the fixed tree (claim 2 cores first; not run).
+   unfixed tree, check, then the fixed tree (started 2026-12-10; its log is run.log there).
    Its gate: check, release, and the fuzz targets for recursion and
    signatures. Stage it and tell the coordinator with sha256s. Until it
    is published, its branch, this one and new commits on
@@ -44,8 +45,10 @@ Next, in order:
    MANANNAN_SYSTEM_DEPENDENCIES=ON and libdannan-dev and libdagda-dev at the
    exact pins from apt; the arm64 deb job as it is. Remove the macOS,
    x86-64, sanitizer, tidy and fuzz jobs (the Pis run those); push triggers
-   on develop and main alone, no pull_request. Still to settle: CodeQL,
-   which needs a runner where both libraries install, and coverage on arm64
+   on develop and main alone, no pull_request. Still to settle: CodeQL
+   (the x86-64 package list has libdagda-dev 0.8.0 at the newest, not the
+   0.8.2 develop pins, so a built analysis there waits on the Intel
+   packages), and coverage on arm64
    with an upload that cannot fail the job. Run each job's commands on a
    claimed trixie Pi (not in a container there), then enable, push and watch
    the first run; report to the coordinator. The order is
