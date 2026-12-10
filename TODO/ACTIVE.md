@@ -22,24 +22,17 @@ Branches, on origin and the forge unless the state says local:
 | feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; gate passed |
+| release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
 
 Next, in order:
 
-1. 0.5.3, on release/0.5.3 (7511642). Gate
-   passed 2026-12-10: check; release 383/383 (on the unfixed code nine of
-   227's eleven tests fail); 300 s each of the recursor (2.1 M runs),
-   signature (24.4 M) and engine (1.8 M) fuzz targets, clean. LLMS.yaml for
-   this release is written and checked (0aea390: schema, paths, names,
-   links) and cleared by the coordinator. Merged to main and tagged
-   locally (43dd112, tag 0.5.3). Its packages, built from a fresh
-   clone of the tag (383/383, lintian clean), are staged in the apt tree's
-   incoming/manannan/0.5.3/ and wait for the owner's signature and upload.
-   The owner, 2026-12-10: main, develop and the tag are pushed only
-   after his apt upload, once 0.5.3 is seen on apt. Until then its branch,
-   this one and new commits on feature/validation-proofs stay local. Its
-   dependency entries name the Dannan and Dagda versions it needs (7511642).
-   Installing it is the owner's word.
+1. 0.5.3 is tagged locally (43dd112 on main, not pushed) and staged for
+   arm64; the gate is in COMPLETED.md. It waits for the owner's signature and
+   upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
+   upload"): push main, develop and the tag to origin and the forge, by
+   name. Until then main, the tag, release/0.5.3, this branch and new commits
+   on feature/validation-proofs stay local. Installing it on nodes is the
+   owner's word, one node at a time (Mimir, Cautions).
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
@@ -57,11 +50,9 @@ Next, in order:
    lir-develop-cluster/build/intel-packages-order.md): one workflow,
    deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
    builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
-   Staged: 0.5.1 (run 48635067894) and 0.5.0 (run 48636198265), 372 tests
-   each, 0.4.2 (run 48637291623) and 0.4.1 (run 48637830128), 100
-   tests each, 0.4.0 (run 48638326584), 89, and 0.3.0 (run 48638724415),
-   59. Left: 0.5.2 and 0.5.3 once
-   Dagda 0.8.2 amd64 is on apt (the coordinator says when). Stage only the
+   0.3.0 to 0.5.1 are staged (COMPLETED.md) and wait for the owner's
+   signature. Left: 0.5.2 and 0.5.3, once Dagda 0.8.2 amd64 is on apt (the
+   coordinator says when) and 0.5.3's tag is on GitHub. Stage only the
    *_amd64.deb files and send the coordinator the run and the sha256s.
    The branches order is done (COMPLETED.md). link-siblings,
    udp-arrival-address and update-value-limit go once feature/pq-crypto

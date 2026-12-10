@@ -3,6 +3,23 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.5.3 tagged and staged for arm64, 2026-12-10 (43dd112, tag 0.5.3, local)
+
+- 227's fixes on 0.5.2's code. Gate on build-4, at 49e9566: check passed;
+  release suite 383/383; on the unfixed code nine of 227's eleven tests fail;
+  300 s each of the recursor (2,066,574 runs), signature (24,396,724) and
+  engine (1,827,961) fuzz targets, no finding.
+- LLMS.yaml for the release (0aea390, 7511642), cleared by the coordinator.
+- Packages from a fresh clone of the tag: 383/383, lintian clean, against
+  Dannan 0.14.1 and Dagda 0.8.2. The sha256s went to the coordinator.
+
+## Intel packages of the older versions staged, 2026-12-10
+
+- Built by the deb-amd64 workflow on main (ac760fb) from each tag, tests in
+  the build, lintian clean: 0.5.1 (run 48635067894) and 0.5.0 (48636198265),
+  372 tests each; 0.4.2 (48637291623) and 0.4.1 (48637830128), 100 each;
+  0.4.0 (48638326584), 89; 0.3.0 (48638724415), 59. Nothing failed on x86-64.
+
 ## Branches cleaned out (2026-12-10)
 
 - GitHub and the forge held the same 20 branches and 10 tags, at the same
