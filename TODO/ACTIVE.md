@@ -20,6 +20,8 @@ Branches, all pushed to origin and the forge:
 | feature/update-value-limit (220, eef3ea0), feature/udp-arrival-address (224, 6fa0aac) | done, in COMPLETED | to squash; 384 tests together |
 | feature/llms-yaml (78890ba) | LLMS.yaml | done, to squash; cut again when its size limit has a figure |
 | feature/link-siblings | item 216 | written, not committed; its release build and suite running on a claimed Pi |
+| feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
+| feature/validation-proofs (cba0781) | item 227 | eight failing tests written, not yet run; no fix yet |
 
 Next, in order:
 
@@ -39,7 +41,10 @@ Next, in order:
    when a minor opens. LLMS.yaml's build route changes when squashed. The
    hosted workflows cannot be run before a push to develop, and the macOS
    job passes only while Homebrew's Boost is the release Dannan pins.
-2. 225, then 227, then 226 (Open items). 225 has its worktree on
+2. 227, then 225, then 226 (Open items). Both test branches build like the
+   branch they come from (feature/pq-crypto): run them once 216's prefix is
+   proved, by copying only their test file over the 216 tree on the Pi.
+   225 has its worktree on
    feature/cluster-guide, with a probe test (FoundsAClusterWithTheKeyItMadeAlone,
    committed, not yet run) for the question below. 225 is documentation and a runbook, as far as
    read: Dannan already has every cluster.* setting it needs (its
