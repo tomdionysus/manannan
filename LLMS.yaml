@@ -396,12 +396,14 @@ dependencies:
     kind: project
     relationship: requires
     needed_for: [build, runtime]
+    version: ">= 0.14.1, < 0.15"
     url: https://github.com/tomdionysus/dannan
     description: Cluster membership and transport, key custody, the HTTPS server, configuration and logging.
   - name: Dagda
     kind: project
     relationship: requires
     needed_for: [build, runtime]
+    version: "0.8.2"
     url: https://github.com/tomdionysus/dagda
     description: The replicated store for everything the cluster shares, and its leases.
   - name: OpenSSL
