@@ -18,8 +18,8 @@ Branches, on origin and the forge unless the state says local:
 | feature/pq-crypto (baade80) | 0.6.0 so far, with 216, 220 and 224, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 384/384 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
-| feature/cluster-guide (887c908) | item 225 | one probe test, not yet run; no documentation yet |
-| feature/validation-proofs (50eefd0) | item 227 | eleven tests (cba0781, 3b09bdc) and the fixes (9b74a79, cc55711) written; none compiled or run; later commits stay local |
+| feature/cluster-guide-0.6 (off feature/pq-crypto; replaces feature/cluster-guide, 887c908, which is public) | item 225 | local; the probe test, extended for a joining node, not yet run; no documentation yet |
+| feature/validation-0.6 (cf04a65, off feature/pq-crypto) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | local until 0.5.3 is out; red then green run in progress on build-4 |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
@@ -31,7 +31,7 @@ Next, in order:
    upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
    upload"): push main, develop and the tag to origin and the forge, by
    name. Until then main, the tag, release/0.5.3, this branch and new commits
-   on feature/validation-proofs stay local. Installing it on nodes is the
+   on 227 (feature/validation-0.6) stay local.
    owner's word, one node at a time (Mimir, Cautions).
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
@@ -57,7 +57,27 @@ Next, in order:
    The branches order is done (COMPLETED.md). link-siblings,
    udp-arrival-address and update-value-limit go once feature/pq-crypto
    is in develop; from now on each merge backs up and cleans out.
-3. 225 (Open items). 226 is written; its validation rows hold only with
+3. 227 on 0.6.0: the run on build-4 (/root/run-val06.sh, log
+   /root/manannan-val06.log, ends "EXIT n") builds the siblings, runs the
+   suite on the tests alone (0e41d91, must fail on 227's tests only), then
+   on the tip (must pass), then check. Then squash onto feature/pq-crypto,
+   local until 0.5.3 is out, and release the claim.
+   225: run the probe, TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone),
+   in that clone's build; make its PROBE output an assertion; then write the
+   section "Making a cluster" in docs/running.md, after "The node", and
+   correct node.cpp's comment "Naming a cluster later is a configuration
+   change". What the code says so far: the store is sealed under the cluster
+   key, so the founder names the key it made alone
+   (/var/lib/manannan/cluster.key) as cluster.key; a joiner holds a copy of
+   that file, readable by the service's user alone, names cluster.key and
+   cluster.bootstrap, and sets its own store directory aside first, its
+   custody kept; it imports its config.yaml's records again, but zones, keys
+   and the administrator in the old store are left behind, so the node
+   holding zones founds. Upgrade every node to 0.6 before joining them. Once
+   a cluster is named the loopback default goes, so cluster.listen.address,
+   .port and .advertise are set. To check: NodeConfig's default listen host
+   and port (dannan/node.h).
+   226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
