@@ -3,7 +3,18 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
-## 227 on the 0.6 line, 2026-12-10 (feature/validation-0.6 cf04a65, local)
+## 225: the cluster guide, 2026-12-10 (feature/pq-crypto 8f14e91, pushed)
+
+- docs/running.md, "Making a cluster": the node holding the zones founds,
+  naming the key it made alone; each other node sets its own store aside and
+  joins with a copy of that key. The settings are in docs/configuration.md.
+- TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone) proves it on one host: a
+  store opens under its own key and no other, the refusal leaves it as it
+  was, and a node whose store is set aside imports its records again. Not
+  tried between real sites.
+- Gate on build-4: release suite 385/385, check passed.
+
+## 227 on the 0.6 line, 2026-12-10 (feature/validation-0.6 cf04a65, rebased since to b4692b7, local)
 
 - The recursor's DNSSEC validation, as in 0.5.3: the RRSIG's signer, or the
   SOA's owner for a denial, names the zone whose keys decide; an unsigned
