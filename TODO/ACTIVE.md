@@ -5,8 +5,18 @@ text is in git history.
 
 ## Resume here
 
-RESUMED (2026-12-08, the maintainer to this session directly: "No, you
-can continue, I forgot"; the coordinator told). Next, in order: prepare
+Build cluster back and the pause lifted (2026-12-10, the coordinator
+relaying the maintainer: "Continue with everything"). The pair is asked of
+Dagda exactly (2026-12-10; Dagda takes it after its 0.8.3): Dannan
+crypto-ports 5a52e08 (holds ba71d8a, b4f9240, b0be855) with a Dagda commit
+at or after wrap2 8f429dd plus 0.8.3's fix, its seven headers off
+steady_time_source(); Dagda to send back the hash, the Dannan commit tested
+and its suite count. Dannan's vote-counting partition reading (237b3f2)
+changes nothing here: Manannan never calls Nodes::partition() (answered to
+the coordinator). Meanwhile: the 0.6.0 items that need no pair (Open items),
+each on its own branch off pq-crypto, built against the current pins.
+
+Earlier (2026-12-08, the maintainer: "No, you can continue, I forgot"): prepare
 the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
 crypto-ports' tip (the required clocks of b4f9240, the Ports commit
 b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
@@ -232,6 +242,11 @@ dns1.tomcully.com, TTL 60). TSIG keys
 _acme-challenge.git.tomcully.com, were made again there (new secrets in
 each node's certbot ini; each proved by a signed add and delete). All
 three certbots send to this one node, so no cross-node race arises today.
+tomcully.com (since 2026-12-08, the owner's order to move the site onto the
+nodes): `_acme-challenge.tomcully.com.` and `_acme-challenge.www.tomcully.com.`
+are zones on the same service, delegated from Route 53 (NS dns1.tomcully.com,
+TTL 60), with TSIG keys {a,b,c}.acme.tomcully.com and
+.acme.www.tomcully.com; the same one-node rule holds.
 The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Principles
