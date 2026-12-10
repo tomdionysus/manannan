@@ -15,11 +15,11 @@ Branches, on origin and the forge unless the state says local:
 
 | Branch | Holds | State |
 | --- | --- | --- |
-| feature/pq-crypto (baade80) | 0.6.0 so far, with 216, 220 and 224, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 384/384 |
+| feature/pq-crypto (8f14e91) | 0.6.0 so far, with 216, 220, 224 and 225, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 385/385 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/llms-yaml (78890ba) | LLMS.yaml | accepted by the coordinator for 0.6.0 once it says how the links between nodes are protected (step 5); then to squash |
-| feature/cluster-guide-0.6 (off feature/pq-crypto; replaces feature/cluster-guide, 887c908, which is public) | item 225 | local; the probe test, extended for a joining node, not yet run; the guide drafted |
-| feature/validation-0.6 (cf04a65, off feature/pq-crypto) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
+| feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers |
+| feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
 | feature/hosted-ci (off develop) | step 2, the hosted CI mend | local; written (f6d4ec8), its commands pass on build-4 |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
@@ -59,13 +59,6 @@ Next, in order:
    is in develop; from now on each merge backs up and cleans out.
 3. 227 on 0.6.0 has passed its gate: once 0.5.3 is out, squash
    feature/validation-0.6 onto feature/pq-crypto and push.
-   225: run the probe, TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone),
-   in that clone's build; make its PROBE output an assertion. The guide is
-   drafted on the same branch ("Making a cluster" in docs/running.md, the
-   settings in configuration.md, node.cpp's comment): its statements that a
-   joiner with its old store does not start, and that setting the store
-   aside is enough, rest on that probe. Correct the draft to what it shows,
-   then squash onto feature/pq-crypto and push.
    226 is written; its validation rows hold only with
    227's fixes, so it joins feature/pq-crypto after them, and LLMS.yaml's
    standards then point to it. The docs and LLMS.yaml name the Tir stack.
@@ -78,7 +71,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (baade80) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (8f14e91) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
@@ -177,7 +170,7 @@ throws.
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
 | Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). CLAUDE.md still says arm64 only; the owner changes that rule | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
-| 225: Cluster settings for three sites (Decision 25) and an upgrade runbook | Manannan | nothing; part of 0.6.0 |
+| The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
 | 226: docs/standards.md, written on feature/standards-doc (3d543c9, local); to squash onto feature/pq-crypto, with LLMS.yaml pointing to it | Manannan | 227 on feature/pq-crypto |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
