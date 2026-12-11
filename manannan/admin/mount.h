@@ -71,4 +71,11 @@ void mount_sessions(dannan::http::Router& router, SessionOptions options);
 // {"error":{"code","message"}}, the code named for the status.
 dannan::http::Response error_response(dannan::http::Status status, const std::string& reason);
 
+// ServerOptions::error_body for a node: error_response, with a line to `warn`
+// when the core itself answers 503 (too many requests at once), which reaches
+// no route and would otherwise be seen by the client alone. One line a minute
+// at most, by `now_ns` (wall nanoseconds), counting those since the last.
+std::function<dannan::http::Response(dannan::http::Status, const std::string&)> error_responses(std::function<void(const std::string&)> warn,
+                                                                                                std::function<std::int64_t()> now_ns);
+
 }  // namespace manannan::admin

@@ -814,7 +814,8 @@ class Serving {
     sources.seal = [this](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
       return _sealing ? seal_secret(*_sealing, secret, to, context) : std::nullopt;
     };
-    sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
+    const auto warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
+    sources.warn = warn;
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));
 
     const auto now_ns = [this] { return wall_ns(); };
@@ -853,9 +854,9 @@ class Serving {
     }
     const auto certificates = std::make_shared<dannan::listen::Certificates>(paths);
     dannan::http::ServerOptions server_options;
-    server_options.error_body = admin::error_response;
+    server_options.error_body = admin::error_responses(warn, now_ns);
     server_options.time = &_time;
-    _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router));
+    _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router), nullptr, log);
     for (const auto& text : _admin_settings.listen) {
       const auto [host, port] = parse_listen(text);
       dannan::listen::ListenerConfig config;

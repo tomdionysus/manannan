@@ -23,6 +23,8 @@ Upgrading).
   refused whole.
 - The package is built for arm64 and amd64, and needs Dannan 0.15 and Dagda
   0.9.
+- The admin API's server logs a warning when it answers 503 because it is
+  full, and when it drops a request unanswered.
 - docs/running.md says how to make several nodes one cluster, and
   docs/standards.md which standards are followed, and how far.
 
