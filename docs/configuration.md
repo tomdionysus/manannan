@@ -200,6 +200,25 @@ made again within thirty days of its end. Its SHA-256 fingerprint is logged
 at each start, so a browser's warning can be checked against it. An RSA
 certificate is refused.
 
+### `dnssec`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `dnssec.retire_after` | 24h | How long a holder of the threshold key-signing key may go unheard before the nodes retire it for good: a number with `ms`, `s`, `m` or `h` |
+| `dnssec.resize_key` | false | Whether a key-signing key whose t is not the one for its number of holders is re-shared to it |
+
+A holder unheard for longer than `retire_after` is reported gone by each
+node that has not heard it. It is retired, from the key and from the
+cluster's roster, only when the nodes that see it gone are a majority of
+the roster and more than half of the key's holders have reports naming it,
+counting reports from holders that are present (see docs/running.md). Set
+it alike on every node.
+
+`resize_key` counts on the node that coordinates at the time. Off, a key
+keeps the size it was made with: a two-node key made before 0.5.4 stays 2
+of 2. On, it is re-shared to 1 of 2, with its public key kept. Turn it on,
+on every node, only when that step is wanted.
+
 ### `source.cloudflare_trace`
 
 The packaged source. It reads the public IPv4 address from a trace endpoint

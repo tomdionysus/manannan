@@ -2,6 +2,45 @@
 
 Newest first.
 
+## 0.5.4
+
+- The threshold key-signing key has no special node, and any node may go
+  for good. Its holders are the cluster's agreed members that can take
+  part, present or not, and t is always fewer than the holders (1 of 1 and
+  of 2, then n/2+1), so losing one never stops signing. A ceremony waits
+  until every member is present. A holder unheard for `dnssec.retire_after`
+  (24 hours by default) is retired from the key and from the cluster's
+  roster, but only while the coordinator sees a majority of the roster and
+  more than half of the holders report it gone, and only in a write fenced
+  by the coordinator's lease. A retired node that returns joins as a new
+  member. Shares of a past generation are deleted from every node. A
+  backup of a node's store holds its generation's share and is as
+  sensitive as the key. See docs/running.md.
+- A key already made on two nodes is 2 of 2, and it stays so: installing
+  0.5.4 does not re-size a live key. `dnssec.resize_key` (off by default)
+  re-shares it to 1 of 2, with its public key kept. It counts on the node
+  that coordinates at the time, so set it on every node, and only when
+  that step is wanted.
+- A member keeps the share of the key in use until a re-sharing closes, so
+  a re-sharing abandoned partway keeps the key. No ceremony reuses an
+  earlier one's number, and a ceremony or a signing request brought back
+  by an old store is removed, not taken up.
+- A node whose store refuses a write at start (its zone-signing key, its
+  sealing key, its registries' import or the first administrator password)
+  keeps serving and tries the write again, warning with the store's reason,
+  instead of ending.
+- A change to a zone's settings could be lost when two changes to the
+  zone met. Each change is now written on the zone it was decided from,
+  and decided again when it has been overtaken. The admin API answers 409
+  or 412 when a change sent with an ETag finds the zone changed.
+- Limit: a zone's SOA serial is the second of its latest change, so two
+  changes in the same second share one serial. Only Manannan's own
+  replication carries zones (there are no AXFR secondaries), so nothing
+  relies on the serial to see the second change.
+- Sealing is unchanged from 0.5.3: shares and update keys are sealed with
+  crypto_box to each node's X25519 sealing key. Nothing here weakens 0.5.3.
+- Built on Dannan 0.14.2 and Dagda 0.8.2.
+
 ## 0.5.3
 
 A security release for nodes whose internal resolver recurses (`resolver.listen`
