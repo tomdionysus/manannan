@@ -870,7 +870,6 @@ std::string shown(const std::vector<std::string>& lines) {
 const manannan::frost::Scalar one_scalar{1};
 std::string a_point() { return hex_of(manannan::frost::base_times(one_scalar)); }
 std::string a_scalar() { return hex_of(one_scalar); }
-std::string not_a_scalar() { return std::string(64, 'f'); }
 // 32 octets of zero: y = 0 is of small order, so no element of the group.
 std::string not_a_point() { return std::string(64, '0'); }
 std::vector<std::uint8_t> new_zsk() { return manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key()); }
@@ -1328,6 +1327,6 @@ INSTANTIATE_TEST_SUITE_P(
         Planted{"MemberSideNotAMap", "ceremony", "plain", "the ceremony cannot be used: not a map", true},
         Planted{"MemberSideTZero", "ceremony", "{id: 2, epoch: {EPOCH}, t: 0, members: [{A}], dealers: [{A}], from: 1}", "the ceremony cannot be used: t is 0",
                 true}),
-    [](const auto& info) { return info.param.name; });
+    [](const ::testing::TestParamInfo<Planted>& planted) { return planted.param.name; });
 
 }  // namespace
