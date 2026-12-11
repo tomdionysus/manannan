@@ -109,6 +109,30 @@ Afterwards upgrade and restart one node at a time, the next once the last is
 back in the node list, except where a version's notes say otherwise (below,
 0.5 to 0.6).
 
+## Old stores and backups
+
+The store remembers that an entry was removed for 30 days. Do not start a
+node on a store older than that, whether restored from a backup or left on a
+node that was off so long: what was removed since can come back, on that node
+and, in a cluster, on every other. Nothing in the log says so. A cluster of
+one started on a backup of any age has simply the state of that backup.
+
+If such a node has been started, compare what it holds with what you expect
+and remove again what should not be there:
+
+- Update keys first (`GET /api/v1/zones/<zone>/keys`): a removed key that is
+  back can sign updates again, and the sealings of an old key can return
+  under a new key of the same name, whose secret is then refused. Make a key
+  that replaces another under a new name.
+- Zones and record sets: a removed one is served again.
+- The local administrator's password, on a cluster of one: it is the
+  backup's. Set it again.
+
+The change log (kept 90 days) names the zones and keys removed; on a restored
+node it is the backup's too, so read it on another node where there is one.
+Sessions and the records that updates write keep their own expiry and do not
+outlive it. Do not empty a node's store to avoid this.
+
 ## The registries in the store
 
 With the store open, the registries move into it, shared by every node of
