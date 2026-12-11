@@ -7,8 +7,8 @@
 // The daemon on the stack, run as a process: its version and refusals, a
 // registry with no records, JSON logs, the 0.4 migrate command, a cluster of
 // one that publishes the address against loopback services until its run
-// ends, with key custody, Dagda's store opened beside it, and the DNS
-// listeners only where dns.listen names them.
+// ends, with key custody, Dagda's store opened beside it, the DNS listeners
+// only where dns.listen names them, and a store that refuses writes for a while.
 
 #include <arpa/inet.h>
 #include <gtest/gtest.h>
@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/ssl.hpp>
@@ -26,6 +27,7 @@
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http.hpp>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -662,7 +664,8 @@ TEST(Daemon, ServesTheZonesInItsStore) {
 
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
 // and body, or the failure.
-std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {}) {
+std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {},
+                      const std::string& csrf = {}) {
   namespace asio = boost::asio;
   try {
     asio::io_context io;
@@ -674,6 +677,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     std::string request = method + " " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
     if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
     if (!cookie.empty()) request += "Cookie: " + cookie + "\r\n";
+    if (!csrf.empty()) request += "X-CSRF-Token: " + csrf + "\r\n";
     request += "\r\n" + body;
     asio::write(stream, asio::buffer(request));
     boost::beast::flat_buffer buffer;
@@ -875,5 +879,207 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
       {"--config", config.string(), "--cluster-state", state + "-bare", "--node-seconds", "1", "--admin-listen", "127.0.0.1:" + std::to_string(free_port())});
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "the admin API is not served: it needs the store")) << output;
+}
+
+// How many times `part` stands in `text`.
+int times(const std::string& text, const std::string& part) {
+  int count = 0;
+  for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
+  return count;
+}
+
+// What is done with a running daemon, in order: each act once the output so far shows its sign.
+struct Act {
+  std::function<bool(const std::string&)> sign;
+  std::function<void(pid_t)> act;
+};
+Watch in_turn(std::vector<Act> acts) {
+  return [acts = std::move(acts), next = std::size_t{0}](pid_t child, const std::string& output) mutable {
+    while (next < acts.size() && acts[next].sign(output)) acts[next++].act(child);
+  };
+}
+
+// A node as the daemon's root builds it, serving DNS and the admin API, with
+// node_faults.cpp preloaded into the daemon alone. Every store write first
+// moves the counters file, so while that file cannot be replaced the store
+// refuses every write.
+class FaultyNode {
+ public:
+  explicit FaultyNode(const std::string& name)
+      : _config(configuration(name, _services.config())),
+        _state(_config.parent_path() / "state"),
+        _counters(_state / "identity" / "counters"),
+        _preload("LD_PRELOAD", MANANNAN_TEST_NODE_FAULTS),
+        _watched("MANANNAN_TEST_REFUSE_RENAME", _counters.string()),
+        _asan("ASAN_OPTIONS", asan_options()) {}
+
+  // Its custody, and its administrator's password left for it.
+  std::pair<int, std::string> make() {
+    auto made = run_daemon(arguments({"--init-custody"}));
+    if (made.first != 0) return made;
+    return run_daemon({"admin-password", "admin", "--config", _config.string(), "--cluster-state", _state.string()}, {}, "correct horse battery\n");
+  }
+
+  // Runs until an act ends it, or `seconds` pass.
+  std::pair<int, std::string> run(int seconds, std::vector<Act> acts) {
+    return run_daemon(arguments({"--node-seconds", std::to_string(seconds), "--dns-listen", "127.0.0.1:" + std::to_string(_dns), "--admin-listen",
+                                 "127.0.0.1:" + std::to_string(_admin)}),
+                      in_turn(std::move(acts)));
+  }
+
+  void refuse() const { write_file(_counters.string() + ".refuse", ""); }
+  void accept() const { std::filesystem::remove(_counters.string() + ".refuse"); }
+  // The writes refused so far, as the preloaded library counted them.
+  int refusals() const {
+    std::ifstream input(_counters.string() + ".refused");
+    int count = 0;
+    for (std::string line; std::getline(input, line);) ++count;
+    return count;
+  }
+
+  // The RCODE of the answer for example.com's SOA.
+  int ask() const { return ask_udp(_dns, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1}); }
+
+  // Makes a zone through the admin API, signed in as the administrator: the last answer.
+  std::string make_zone(const std::string& zone, bool dnssec) const {
+    const auto session = ask_https(_admin, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+    const auto between = [&](const std::string& from, char to) {
+      const auto at = session.find(from);
+      if (at == std::string::npos) return std::string();
+      const auto start = at + from.size();
+      return session.substr(start, session.find(to, start) - start);
+    };
+    const auto cookie = between("Set-Cookie: ", ';');
+    if (cookie.empty()) return session;
+    const std::string body = R"({"name":")" + zone + R"(","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,"ns":["ns1.example.com."],)" +
+                             (dnssec ? R"("dnssec":true})" : R"("dnssec":false})");
+    return ask_https(_admin, "/api/v1/zones", "POST", body, cookie, between(R"("csrf_token":")", '"'));
+  }
+
+ private:
+  // The address sanitizer does not start behind another preloaded library unless told to.
+  static std::string asan_options() {
+    const char* set = std::getenv("ASAN_OPTIONS");
+    return (set ? std::string(set) + ":" : std::string()) + "verify_asan_link_order=0";
+  }
+  std::vector<std::string> arguments(const std::vector<std::string>& more) const {
+    std::vector<std::string> all{"--config", _config.string(), "--cluster-state", _state.string(), "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+    all.insert(all.end(), more.begin(), more.end());
+    return all;
+  }
+
+  Quiet _quiet;
+  ScopedEnvironment _passphrase{"MANANNAN_TEST_CUSTODY", "correct horse battery staple"};
+  const Services _services;
+  std::filesystem::path _config;
+  std::filesystem::path _state;
+  std::filesystem::path _counters;
+  ScopedEnvironment _preload;
+  ScopedEnvironment _watched;
+  ScopedEnvironment _asan;
+  int _dns = free_port();
+  int _admin = free_port();
+};
+
+TEST(Daemon, StartsOverAStoreThatRefusesItsFirstWrites) {
+  FaultyNode node("daemon-refused-start");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+
+  const std::string registries = "the configuration's registries cannot be put in the store";
+  const std::vector<std::string> warnings{"this node's sealing key cannot be published", "this node's zone-signing keys cannot be published",
+                                          "the local administrator's password cannot be put in the store", registries};
+  const std::vector<std::string> landings{"this node's zone-signing key is published", "the local administrator is now admin",
+                                          "put 1 records of aws_route53 in the store", "key-signing key: ceremony 1 closed"};
+  std::string while_refused, zone;
+  int refusals = 0, empty = -1, served = -1;
+  node.refuse();
+  std::tie(status, output) = node.run(60, {// Refused at the start, and again when the first service cycle tries it.
+                                           {[&](const std::string& so_far) { return times(so_far, registries) == 2; },
+                                            [&](pid_t child) {
+                                              empty = node.ask();
+                                              refusals = node.refusals();
+                                              node.accept();
+                                              ::kill(child, SIGHUP);
+                                            }},
+                                           {[&](const std::string& so_far) {
+                                              if (while_refused.empty()) while_refused = so_far;
+                                              return std::all_of(landings.begin(), landings.end(), [&](const auto& line) { return contains(so_far, line); });
+                                            },
+                                            [&](pid_t) { zone = node.make_zone("example.com.", true); }},
+                                           {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); },
+                                            [&](pid_t child) {
+                                              served = node.ask();
+                                              ::kill(child, SIGTERM);
+                                            }}});
+  EXPECT_EQ(status, 0) << output;
+  // Up with nothing written: each write warned of, none landed, every query answered REFUSED.
+  EXPECT_GE(refusals, static_cast<int>(warnings.size())) << output;
+  for (const auto& line : warnings) EXPECT_TRUE(contains(while_refused, line)) << line << "\n" << output;
+  for (const auto& line : landings) EXPECT_FALSE(contains(while_refused, line)) << line << "\n" << output;
+  EXPECT_EQ(empty, 5) << output;
+  // Accepted again: every one lands with no restart, and the node serves.
+  for (const auto& line : landings) EXPECT_TRUE(contains(output, line)) << line << "\n" << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
+  EXPECT_EQ(served, 0) << output;
+}
+
+TEST(Daemon, RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites) {
+  FaultyNode node("daemon-refused-rollover");
+  int status = -1;
+  std::string output;
+  {
+    // Ninety-one days ago: a zone signed, with the next key in its DNSKEY set.
+    const ScopedEnvironment back("MANANNAN_TEST_CLOCK_BACK", std::to_string(91 * 86400));
+    std::tie(status, output) = node.make();
+    ASSERT_EQ(status, 0) << output;
+    std::string signed_zone, unsigned_zone;
+    std::tie(status, output) =
+        node.run(60, {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && contains(so_far, "set aws_route53:a.example.com"); },
+                       [&](pid_t) { signed_zone = node.make_zone("example.com.", true); }},
+                      // A cycle records the address, and the zones are loaded again: then the set is signed.
+                      {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
+                      // One more load, for an unsigned zone: the rollover sees the next key in every signed set.
+                      {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
+                       [&](pid_t) { unsigned_zone = node.make_zone("example.net.", false); }},
+                      {[](const std::string& so_far) { return contains(so_far, "serving 2 zones"); }, [](pid_t child) { ::kill(child, SIGTERM); }}});
+    ASSERT_EQ(status, 0) << output;
+    ASSERT_TRUE(contains(signed_zone, "201 ")) << signed_zone << "\n" << output;
+    ASSERT_TRUE(contains(unsigned_zone, "201 ")) << unsigned_zone << "\n" << output;
+    ASSERT_TRUE(contains(output, "serving 2 zones")) << output;
+    ASSERT_EQ(node.refusals(), 0);
+  }
+
+  // Its period is over now. The first load knows no signed set yet; the second, a minute on, rolls.
+  const std::string refused = "this node's zone-signing keys cannot be published, and will be tried again";
+  const std::string rolled = "this node's zone-signing key rolled to generation 1";
+  std::string while_refused;
+  int refusals = 0, before = -1, after = -1;
+  node.refuse();
+  std::tie(status, output) = node.run(150, {{[&](const std::string& so_far) { return times(so_far, refused) == 2; },
+                                             [&](pid_t child) {
+                                               before = node.ask();
+                                               refusals = node.refusals();
+                                               node.accept();
+                                               ::kill(child, SIGHUP);
+                                             }},
+                                            {[&](const std::string& so_far) {
+                                               if (while_refused.empty()) while_refused = so_far;
+                                               return contains(so_far, rolled);
+                                             },
+                                             [&](pid_t child) {
+                                               after = node.ask();
+                                               ::kill(child, SIGTERM);
+                                             }}});
+  EXPECT_EQ(status, 0) << output;
+  // Refused: the process up, the old key kept, the zone answered.
+  EXPECT_GE(refusals, 2) << output;
+  EXPECT_EQ(times(while_refused, refused), 2) << output;
+  EXPECT_FALSE(contains(while_refused, "rolled to generation")) << output;
+  EXPECT_EQ(before, 0) << output;
+  // Accepted: rolled, once, and the zone still answered.
+  EXPECT_TRUE(contains(output, rolled)) << output;
+  EXPECT_EQ(times(output, "rolled to generation"), 1) << output;
+  EXPECT_EQ(after, 0) << output;
 }
 }  // namespace
