@@ -34,6 +34,11 @@ with -fsigned-char, siblings included. Every gate has that step from now on;
 its first run is in the 0.6.0 gate, not before (the coordinator's order: the
 pins change first).
 
+HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
+it (2026-12-11; its nodes are being measured). Push to origin only. On release,
+bring the forge level: feature/pq-crypto and feature/dannan-0.15-tip, and any
+other branch pushed to origin since.
+
 Next, in order:
 
 1. Done on feature/pq-crypto: faults A and B, the serial and the root tests
