@@ -64,20 +64,18 @@ Next, in order:
    package and for the read-only key run (option A: an offline tool on a
    COPY of each node's store, prints kind/name/accepted-or-refused only).
    Done: e260827 version/CHANGELOG/running.md; 70737fe LLMS.yaml; tag 0.5.5
-   (annotated, local, at 70737fe, on feature/bounded-reads-0.5 as 0.5.4 was
-   on its branch; pushing the tag is Tom's). Package build bbppbxtsi on
-   saturn (claim until 01:30Z) from a fresh clone of a bundle of the tag:
-   then lintian, sha256s to the coordinator, stage in tomcully-apt
-   incoming/manannan/0.5.5. RESUME: write the key-check tool (separate
-   executable, not in the tag): configure as run_node (node.cpp 1197-1212:
-   store state <state>/store, StorageKey::derive_v1(cluster key), custody
-   via systemd credential manannan-custody), open_store(), list registers in
-   Threshold::space through the store context, apply the readers, print
-   only kind/name/verdict; run under systemd-run with the credential and
-   PrivateNetwork=yes on a copy of /var/lib/manannan, then shred the copy.
-   Then install inverbeg, then macnessa, one at a time, no ceremony open,
-   backups first; Tom's go for the install is via the coordinator's relay
-   only, so ask Tom here before installing. Step design, from the tests: read_dealing takes the
+   (annotated, local, at 70737fe; pushing it is Tom's). Package from a fresh
+   clone of the tag on saturn: build-deb exit 0, lintian clean, staged in
+   tomcully-apt incoming/manannan/0.5.5 (deb sha256 1002de0c...), the
+   coordinator verified the five sha256s. Key-check tool: b186873
+   (tools/keycheck, MANANNAN_BUILD_KEYCHECK, not installed), run on a copy
+   under systemd-run PrivateNetwork=yes with the unit's credential:
+   inverbeg and macnessa each 5 records (box x2, held x2, ksk), 0 refused,
+   no ceremony; copies shredded, paths gone, services untouched.
+   RESUME: waiting on Tom: the apt upload of 0.5.5, then his go for the
+   install (inverbeg, then macnessa, one at a time: no ceremony open,
+   backup, apt upgrade simulated first, read-back on both incl. key_state).
+   The coordinator's relay is not that go. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
@@ -87,15 +85,7 @@ Next, in order:
    held quarantined at the top of the step, then retaken from the open
    ceremony; the coordinator says nothing of its own unreadable part or
    commit (the member does), so each line is said once a pass.
-2. Step 4: the suite once and -fsigned-char once, counts; a re-read list of
-   every changed file for unchecked input; the coverage table (each step-1
-   case to its reader-table row or step test); say the reader tables and the
-   upgrade gate could not be red first (no readers on 0.5.4); the gate is
-   green by design: list the kinds it saw, and that it proves 0.5.4's writer
-   never writes "public: {}" or an RRSIG under 83 octets.
-3. After "solid": version 0.5.5, CHANGELOG, docs/running.md (the key's
-   records), the read-only reader run on each node (Tom's go), then tag and
-   package on Tom's go.
+2. Steps 4 and 3 above are done; the install waits on Tom.
 4. The 0.6 line (feature/tir-laws, 85eff0a) the same way, tests red first,
    plus Laws.AnAbsentHoldersReportCountsForNothing and running.md's
    retirement wording.
