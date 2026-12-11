@@ -23,6 +23,14 @@ Upgrading).
   refused whole.
 - A re-sharing of the key-signing key that is abandoned, because a node left
   in the middle of it, no longer costs the other nodes the key.
+- The key-signing key no longer needs every node. Its holders are the
+  cluster's agreed members, up or not, and any t of them sign, t always
+  fewer than the holders (1 of 2, 2 of 3, 3 of 5), so losing one node never
+  stops signing. A holder unheard for `dnssec.retire_after` (24 hours) is
+  retired, from the key and the cluster's roster, by the majority's view
+  alone, under the coordinator's lease; one that returns joins as new. A
+  live 2 of 2 key is re-shared to 1 of 2. Shares of a past generation are
+  deleted from every node.
 - A deleted update key, or a key ceremony already closed, is not brought back
   by a node that rejoins with an old store.
 - A node whose store refuses a write while it starts (a clock that will not

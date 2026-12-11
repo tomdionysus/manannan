@@ -201,6 +201,18 @@ names listened on change. Its SHA-256 fingerprint is logged
 at each start, so a browser's warning can be checked against it. An RSA
 certificate is refused.
 
+### `dnssec`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `dnssec.retire_after` | 24h | How long a holder of the threshold key-signing key may go unheard before the nodes retire it for good: a number with `ms`, `s`, `m` or `h` |
+
+A holder unheard for longer is reported gone by each node that has not
+heard it. It is retired, from the key and from the cluster's roster, only
+when the nodes that see it gone are a majority of the roster and more than
+half of the key's holders, counting only those present, report it so (see
+docs/running.md). Set it alike on every node.
+
 ### `relaxations`
 
 Where a standard leaves no post-quantum or modern choice, Manannan relaxes

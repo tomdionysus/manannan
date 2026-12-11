@@ -65,7 +65,7 @@ project:
       - The nodes of a cluster trust one another and hold the same cluster key.
     constraints:
       - Zones, dynamic updates, DNSSEC signing and the admin API need the node's store, which opens only with key custody.
-      - The key-signing key is signed with by any three of five nodes, or by every node where there are fewer than three.
+      - The key-signing key is held by every agreed member of the cluster and signs with any t of them, t always fewer than the holders (1 of 2, 2 of 3, 3 of 5); a holder gone for longer than dnssec.retire_after is retired by the majority.
       - DNSSEC has no post-quantum algorithm, so signed zones use Ed25519. Zones are never signed with RSA.
       - Nodes running 0.5 and 0.6 do not take part in each other's key signing, so a cluster is upgraded together.
       - Two nodes taking dynamic updates to one record set at the same moment can lose one, so a client keeps to one server.
