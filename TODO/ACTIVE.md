@@ -38,9 +38,13 @@ Next, in order:
      zone-signing keys at each load. Tested on a real store whose clock
      refuses to stamp (daemon_owed_writes_test), not through a running
      daemon, which cannot be made to refuse from outside.
-   - The serial: Decision 64.
-   - docs/running.md (what an operator sees; the serial's limits) and
-     CHANGELOG go with each. The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
+   - The serial (Decision 64) is written too, with its tests, docs and
+     changelog entry, uncommitted and not yet compiled: zones.cpp's
+     commit_zone, and zone_serial, which reads the count. The tree on the Pi
+     does not have it; it is sent once A and B have passed and are committed.
+   - docs/running.md and CHANGELOG hold all three; each part goes with its
+     own commit.
+   The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
    0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
    takes Dagda by debian/control's range, tried with stubbed apt and not yet
    run on GitHub; an Intel job always names its libdagda-dev version.
