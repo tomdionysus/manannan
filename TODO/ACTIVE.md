@@ -5,6 +5,40 @@ text is in git history.
 
 ## Resume here
 
+LATEST (supersedes the port-state lines below where they differ):
+- The threshold/node/owed-writes port compiles clean on the build Pi against
+  the installed Dannan 0.14.2 (Release, warnings as errors, all 128 targets).
+  Not yet run.
+- 3d3d74a in the scratch worktree w3d: zones.h, zones.cpp, updates.{h,cpp},
+  routes.cpp, store_backend.{h,cpp} and memory_backend.h are resolved.
+  * No serial counter; RecordSetTooLarge is out.
+  * The key removal stays 0.5.3's register removal: the 0.6 deleted-key
+    tombstone is another fix and is not carried.
+  * The 0.6 crypto goes back to BoxKeys, open_secret(sealed, box) and
+    check_tsig without an HMAC port.
+  * Seam: Updates(zones, node, box, std::function<void()> judged), called
+    once an update is judged and before its commit. node.cpp's root passes
+    [] {}; the tests pass `nothing`.
+  * daemon_updates_test.cpp is rebuilt from 0.5.3's file, plus 3d3d74a's
+    changes and the four OvertakenUpdate tests. AKeysWrite... has no counter
+    check.
+  * node.cpp (in the 0.5.4 worktree) has zone_deadline and zone_warnings and
+    the seam.
+- Next steps, in order:
+  1. Finish the CHANGELOG conflict.
+  2. Check daemon_zones_test (OvertakenChange, CountsBothChangesInTheSerial
+     per ruling 1), admin_test and admin_store_test against 0.5.3.
+  3. Copy w3d's 3d3d74a files into the 0.5.4 worktree.
+  4. Build; run the OvertakenChange and OvertakenUpdate tests red with the
+     version check taken out, then green.
+  5. Run the threshold mutant checks.
+  6. Suite once, plus one -fsigned-char run.
+  7. Notes and docs.
+  8. Commit and push feature/tir-laws-0.5.
+  9. Debs and sha256s to the coordinator.
+- Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
+  step (j) separately.
+
 IN PROGRESS: 0.5.4, the Tir-laws key fix on the released Dannan 0.14.2 and
 Dagda 0.8.2 (the maintainer's choice, relayed by the coordinator, Decision
 68). Branch feature/tir-laws-0.5, worktree ~/devroot/manannan-0.5.4, off the
