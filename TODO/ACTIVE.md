@@ -28,7 +28,27 @@ the coordinator, not dropped), with the same mutant red checks.
 rewrites the zone register with no RegisterExpect; certbot's updates run
 it). Its OvertakenChange tests are seen red on 0.5.3's zones.cpp before the
 port, green after; anything 0.6-only it leans on is reported before working
-round it. 9e09b77 stays out (0.8.2 joins). No other fix goes into 0.5.4.
+round it. 9e09b77 stays out (0.8.2 joins). No other fix goes into 0.5.4. 3d3d74a
+leans on 0.6-only work; the coordinator ruled: (1) no serial counter on 0.5
+(f0d6ef4 stays out; ZoneChange.counted goes; AKeysWrite... drops its counter
+check); CountsBothChangesInTheSerial asserts 0.5.3's promise and forces both
+changes on one stepped-clock instant: if 0.5.3's stamp then gives both one
+serial, that is a 0.5.3 limit, reported to the coordinator and stated in the
+notes (from reading: only Manannan's replication carries zones, no AXFR
+secondaries), not mended. (2) The OvertakenUpdate tests' interruption
+(InterruptedMac, a 0.6 crypto port) becomes a function handed to Updates'
+constructor, called after the zone is read and before the commit, the
+identity wired in node.cpp's root: no static, no global, no default
+argument naming it. Same names, red on 0.5.3. (3) RecordSetTooLarge
+(1976429) stays out.
+Port state: threshold.cpp/h not yet edited in the worktree. 0.5.3 has no
+`past` (5a2b3c0), no previous, no gone/retired; node.cpp step_threshold
+(line ~821) takes holders from active(); no dnssec.retire_after and no
+parse_duration in daemon (manannan.cadence has a parser: reuse it). 0.8.2:
+get_register, RegisterOp::put(name, bytes, objects, expiry, expect),
+leases().standing(), lease::fence(optional<Lease>, epoch) in
+dagda/lease/fence.h; 0.14.2: nodes().members(), retire(id), active(),
+absent_since(id), partition().majority; dannan/net/codec.h Writer/Reader.
 0641371: only the threshold part matters to the fix; say so if its
 owed-writes node.cpp part is left out.
 Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
