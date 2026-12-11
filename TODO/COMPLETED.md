@@ -3,6 +3,21 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Faults A and B: a refused write at the start, and at a rollover, 2026-12-11 (0641371 and 87c417a, feature/pq-crypto)
+
+- A (0641371): a start write the store refuses no longer ends the process.
+  OwedWrites keeps each and tries it again: the zone-signing and sealing keys
+  at each load of the zones, the registries' import and the administrator's
+  password after each cycle of the service.
+- B (87c417a): a rollover's state is saved before its counter moves, and a
+  start takes up a switch left half made, one written by 0.5 too, with no
+  second early roll (Decision 65).
+- Red, the new tests against 0.5's behaviour: 37 run, 31 passed, 6 failed,
+  each for its own reason. Green: 37/37. Whole suite, release build on a
+  claimed Pi: 411/411; `check` clean. The rollover's commit alone was
+  compiled, not run. No sanitizer run: that is the 0.6.0 gate's.
+- The wiring in node.cpp has no test of its own yet: ACTIVE, step 1.
+
 ## 229, 230, 231: what an old store or a lost node can do to keys, 2026-12-11 (6e81641, feature/pq-crypto)
 
 - 229: a ceremony the key is already past is ignored by members and removed
