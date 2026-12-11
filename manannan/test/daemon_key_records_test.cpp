@@ -98,6 +98,8 @@ std::vector<Case> any_kind(const std::string& good) {
           {"NotAMap", "plain", "not a map"},
           {"AList", "[1, 2]", "not a map"},
           {"Empty", "", "not a map"},
+          // Far under 1 MiB, far deeper than any record is written: refused, not followed down.
+          {"NestedTooDeeply", "{a: " + std::string(3000, '[') + std::string(3000, ']') + "}", "nested too deeply"},
           {"OneOctetTooLarge", padded(good, (1u << 20) + 1), "too large"},
           {"ExactlyTheLargest", padded(good, 1u << 20), ""}};
 }
@@ -141,10 +143,11 @@ TEST(KeyRecords, Ceremony) {
               {"TIsOne", "{id: 2, epoch: 1, t: 1, members: [" + N1 + "], dealers: [" + N1 + "], from: 1}", ""},
               {"TIsTheMembers", "{id: 2, epoch: 1, t: 2, members: [" + N1 + ", " + N2 + "], dealers: [" + N1 + ", " + N2 + "], from: 1}", ""},
               {"TheLargestNumbers",
-               "{id: 18446744073709551615, epoch: 18446744073709551615, t: 4294967295, members: [" + names(1024) +
-                   "], dealers: [n0000000], from: 18446744073709551614}",
+               "{id: 18446744073709551614, epoch: 18446744073709551615, t: 4294967295, members: [" + names(1024) +
+                   "], dealers: [n0000000], from: 18446744073709551613}",
                "t is 4294967295, above the 1024 members"},
-              {"LargestIdAndEpoch", "{id: 18446744073709551615, epoch: 18446744073709551615, t: 1, members: [" + N1 + "], dealers: [" + N1 + "], from: 1}", ""},
+              {"LargestIdAndEpoch", "{id: 18446744073709551614, epoch: 18446744073709551615, t: 1, members: [" + N1 + "], dealers: [" + N1 + "], from: 1}", ""},
+              {"IdOutOfRange", "{id: 18446744073709551615, epoch: 1, t: 1, members: [" + N1 + "], dealers: [" + N1 + "], from: 1}", "id is out of range"},
               {"ExactlyTheMostNames", "{id: 2, epoch: 1, t: 1, members: [" + names(1024) + "], dealers: [n0000000], from: 1}", ""},
               {"OneNameTooMany", "{id: 2, epoch: 1, t: 1, members: [" + names(1025) + "], dealers: [n0000000], from: 1}", "members has more than 1024 names"},
               {"ExactlyTheLongestName", "{id: 2, epoch: 1, t: 1, members: [" + std::string(255, 'n') + "], dealers: [" + std::string(255, 'n') + "], from: 1}",
@@ -183,41 +186,44 @@ const std::string key =
     "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + ", " + N2 + "], public: {" + N1 + ": " + P + ", " + N2 + ": " + P + "}}";
 
 TEST(KeyRecords, Key) {
-  check(with(any_kind(key),
-             {
-                 {"AsWritten", key, ""},
-                 {"TIsTheHolders",
-                  "{generation: 3, group_key: " + P + ", t: 2, holders: [" + N1 + ", " + N2 + "], public: {" + N1 + ": " + P + ", " + N2 + ": " + P + "}}", ""},
-                 {"LargestGeneration", "{generation: 18446744073709551615, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  ""},
-                 {"NoGeneration", "{group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "no generation"},
-                 {"GenerationZero", "{generation: 0, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "generation is 0"},
-                 {"NoGroupKey", "{generation: 3, t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "no group_key"},
-                 {"GroupKeyNoPoint", "{generation: 3, group_key: " + NP + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  "group_key is not a point"},
-                 {"GroupKeyShort", "{generation: 3, group_key: " + P.substr(2) + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  "group_key is not a point"},
-                 {"GroupKeyUpperCase", "{generation: 3, group_key: ABCD, t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  "group_key is not a point"},
-                 {"TZero", "{generation: 3, group_key: " + P + ", t: 0, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "t is 0"},
-                 {"TAboveHolders", "{generation: 3, group_key: " + P + ", t: 2, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  "t is 2, above the 1 holders"},
-                 {"HoldersEmpty", "{generation: 3, group_key: " + P + ", t: 1, holders: [], public: {}}", "holders is empty"},
-                 {"AHolderTwice", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + ", " + N1 + "], public: {" + N1 + ": " + P + "}}",
-                  "holders names " + N1 + " twice"},
-                 {"OneNameTooMany", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + names(1025) + "], public: {}}",
-                  "holders has more than 1024 names"},
-                 {"NoPublic", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "]}", "no public"},
-                 {"APublicShareMissing", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + ", " + N2 + "], public: {" + N1 + ": " + P + "}}",
-                  "public has no share of " + N2},
-                 {"APublicShareOfAStranger",
-                  "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + ", " + N2 + ": " + P + "}}",
-                  "public names " + N2 + ", who is no holder"},
-                 {"APublicShareNoPoint", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + NP + "}}",
-                  "the public share of " + N1 + " is not a point"},
-                 {"PublicAList", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: [" + P + "]}", "public is not a map of names"},
-             }),
-        [](const std::string& t) { return read_key(t); });
+  check(
+      with(
+          any_kind(key),
+          {
+              {"AsWritten", key, ""},
+              {"TIsTheHolders",
+               "{generation: 3, group_key: " + P + ", t: 2, holders: [" + N1 + ", " + N2 + "], public: {" + N1 + ": " + P + ", " + N2 + ": " + P + "}}", ""},
+              {"LargestGeneration", "{generation: 18446744073709551614, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               ""},
+              {"GenerationOutOfRange", "{generation: 18446744073709551615, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "generation is out of range"},
+              {"NoGeneration", "{group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "no generation"},
+              {"GenerationZero", "{generation: 0, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "generation is 0"},
+              {"NoGroupKey", "{generation: 3, t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "no group_key"},
+              {"GroupKeyNoPoint", "{generation: 3, group_key: " + NP + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "group_key is not a point"},
+              {"GroupKeyShort", "{generation: 3, group_key: " + P.substr(2) + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "group_key is not a point"},
+              {"GroupKeyUpperCase", "{generation: 3, group_key: ABCD, t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "group_key is not a point"},
+              {"TZero", "{generation: 3, group_key: " + P + ", t: 0, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}", "t is 0"},
+              {"TAboveHolders", "{generation: 3, group_key: " + P + ", t: 2, holders: [" + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "t is 2, above the 1 holders"},
+              {"HoldersEmpty", "{generation: 3, group_key: " + P + ", t: 1, holders: [], public: {}}", "holders is empty"},
+              {"AHolderTwice", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + ", " + N1 + "], public: {" + N1 + ": " + P + "}}",
+               "holders names " + N1 + " twice"},
+              {"OneNameTooMany", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + names(1025) + "], public: {}}", "holders has more than 1024 names"},
+              {"NoPublic", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "]}", "no public"},
+              {"APublicShareMissing", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + ", " + N2 + "], public: {" + N1 + ": " + P + "}}",
+               "public has no share of " + N2},
+              {"APublicShareOfAStranger",
+               "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + P + ", " + N2 + ": " + P + "}}",
+               "public names " + N2 + ", who is no holder"},
+              {"APublicShareNoPoint", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: {" + N1 + ": " + NP + "}}",
+               "the public share of " + N1 + " is not a point"},
+              {"PublicAList", "{generation: 3, group_key: " + P + ", t: 1, holders: [" + N1 + "], public: [" + P + "]}", "public is not a map of names"},
+          }),
+      [](const std::string& t) { return read_key(t); });
 }
 
 const std::string dealing =
@@ -266,6 +272,8 @@ TEST(KeyRecords, HeldShare) {
                  {"WithItsPrevious", "{generation: 4, public: " + P + ", sealed: " + SEALED + ", previous: " + share + "}", ""},
                  {"NoGeneration", "{public: " + P + ", sealed: " + SEALED + "}", "no generation"},
                  {"GenerationZero", "{generation: 0, public: " + P + ", sealed: " + SEALED + "}", "generation is 0"},
+                 {"LargestGeneration", "{generation: 18446744073709551614, public: " + P + ", sealed: " + SEALED + "}", ""},
+                 {"GenerationOutOfRange", "{generation: 18446744073709551615, public: " + P + ", sealed: " + SEALED + "}", "generation is out of range"},
                  {"NoPublic", "{generation: 3, sealed: " + SEALED + "}", "no public"},
                  {"PublicNoPoint", "{generation: 3, public: " + NP + ", sealed: " + SEALED + "}", "public is not a point"},
                  {"NoSealed", "{generation: 3, public: " + P + "}", "no sealed"},
@@ -384,6 +392,53 @@ TEST(KeyRecords, SealingKey) {
                           {"UpperCase", std::string(64, 'A'), "not 32 octets in hex"},
                           {"Empty", "", "not 32 octets in hex"}},
         [](const std::string& t) { return read_box(t); });
+}
+
+TEST(KeyRecords, CeremonyId) {
+  check(std::vector<Case>{{"AsWritten", "7", ""},
+                          {"Zero", "0", ""},
+                          {"TheLargest", "18446744073709551614", ""},
+                          {"OutOfRange", "18446744073709551615", "out of range"},
+                          {"AboveU64", "18446744073709551616", "not a number"},
+                          {"Empty", "", "not a number"},
+                          {"YAML", "{id: 7}", "not a number"},
+                          {"LeadingZero", "07", "not a number"},
+                          {"Negative", "-1", "not a number"}},
+        [](const std::string& t) { return read_id(t); });
+}
+
+const std::string gone = "{gone: [" + N1 + ", " + N2 + "]}";
+
+TEST(KeyRecords, GoneReport) {
+  check(with(any_kind(gone),
+             {
+                 {"AsWritten", gone, ""},
+                 {"NoGone", "{went: [" + N1 + "]}", "no gone"},
+                 {"GoneEmpty", "{gone: []}", "gone is empty"},
+                 {"GoneAMap", "{gone: {a: 1}}", "gone is not a list of names"},
+                 {"GoneOfLists", "{gone: [[a]]}", "gone is not a list of names"},
+                 {"ANameTwice", "{gone: [" + N1 + ", " + N1 + "]}", "gone names " + N1 + " twice"},
+                 {"AnEmptyName", "{gone: ['']}", "a name is empty"},
+                 {"ANameOneOctetTooLong", "{gone: [" + std::string(256, 'n') + "]}", "a name is longer than 255 octets"},
+                 {"ExactlyTheMostNames", "{gone: [" + names(1024) + "]}", ""},
+                 {"OneNameTooMany", "{gone: [" + names(1025) + "]}", "gone has more than 1024 names"},
+             }),
+        [](const std::string& t) { return read_gone(t); });
+}
+
+const std::string retirement = "{epoch: 4}";
+
+TEST(KeyRecords, Retirement) {
+  check(with(any_kind(retirement),
+             {
+                 {"AsWritten", retirement, ""},
+                 {"TheLargest", "{epoch: 18446744073709551615}", ""},
+                 {"NoEpoch", "{era: 4}", "no epoch"},
+                 {"AboveU64", "{epoch: 18446744073709551616}", "epoch is not a number"},
+                 {"Negative", "{epoch: -1}", "epoch is not a number"},
+                 {"AList", "{epoch: [4]}", "epoch is not a number"},
+             }),
+        [](const std::string& t) { return read_retired(t); });
 }
 
 // ---- On a cluster ----
