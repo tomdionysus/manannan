@@ -154,7 +154,6 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Upload the Intel (amd64) packages of 0.5.2 and 0.5.3 | the owner | nothing |
 | The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
