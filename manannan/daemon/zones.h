@@ -14,6 +14,11 @@
 // HLC stamp, so two administrators editing different record sets never
 // conflict. Every write of a record set writes its zone's register again,
 // so the zone's newest stamp moves with each change, removals included.
+// What is written to a zone is decided from what was read of it, so its
+// register is written only on the version that was read (Zones::change): a
+// change made meanwhile on this node is never lost under an older one. Two
+// nodes writing at the same moment are not held apart by it: the later stamp
+// wins.
 //
 // Two valid edits can merge into an invalid zone, so the catalog is built
 // with a fixed, deterministic repair that every node applies alike, and
@@ -38,6 +43,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -218,6 +224,34 @@ struct ZoneState {
 // Throws std::invalid_argument for a set the zone cannot hold on its own.
 StoredRegister stored_record_set(const std::string& origin, const RecordSet& set);
 
+// The zone a write is for is not there.
+class NoZone : public std::invalid_argument {
+ public:
+  explicit NoZone(const std::string& zone) : std::invalid_argument("no zone " + zone) {}
+};
+
+// The zone has changed since its caller read it: nothing was written.
+class ZoneChanged : public std::runtime_error {
+ public:
+  explicit ZoneChanged(const std::string& zone) : std::runtime_error("the zone " + zone + " has changed since it was read") {}
+};
+
+// What was to be made is there already: nothing was written.
+class AlreadyExists : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// What one change writes, with its zone's register, in one commit.
+struct ZoneChange {
+  std::vector<dagda::heads::RegisterOp> ops{};
+  std::optional<ZoneSettings> settings{};  // none: those the zone has, as they are
+  bool remove = false;                     // the zone's register is removed
+};
+
+// The registers an update's changes write in the zone `origin`: each record
+// set put to expire at `expires_ns` (wall nanoseconds), or removed.
+std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
 // What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
 // with `puts` written and `removes` removed, later than every register, that
 // it does not need now. An empty answer: the batch keeps the zone whole.
@@ -253,7 +287,15 @@ class Zones {
  public:
   static constexpr const char* space = "manannan/zones";
 
-  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  // How often a change is decided before it is given up.
+  static constexpr int most_tries = 8;
+  // Decides a change from the zone's register as it is now, none when there is
+  // no such zone; none: nothing is to be written. What else it goes by it reads
+  // itself, after that register, each time it is called.
+  using Decide = std::function<std::optional<ZoneChange>(const std::optional<StoredRegister>& zone)>;
+
+  // `warn` is told, as one line, of a change given up.
+  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {});
   ~Zones();
   Zones(const Zones&) = delete;
   Zones& operator=(const Zones&) = delete;
@@ -273,10 +315,19 @@ class Zones {
   // A zone's record sets that hold records of their own (not those bound
   // to nodes or a service), as an update reads them.
   dns::RecordSets record_sets(const std::string& origin);
-  // An update's changes written: each record set put to expire at
-  // `expires_ns` (wall nanoseconds), or removed.
-  void apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
-  // Every register under `prefix`, key to value; and one written.
+  // Every change to a zone, its record sets or its update keys goes through
+  // this. What `decide` gives is committed with the zone's register, on that
+  // register being the one `decide` was given; when it is another by then,
+  // nothing is written, and the whole is decided again from a new read, with
+  // this node's other changes held off. `decide` writes nothing itself. What
+  // `decide` throws is thrown on, with nothing written. Throws
+  // std::runtime_error, naming `what`, with nothing written, when most_tries
+  // of them have each been overtaken.
+  void change(const std::string& origin, const std::string& what, const Decide& decide);
+  // The register `key` as it is now: its value and its version.
+  std::optional<dagda::heads::Register> held(const std::string& key);
+  // Every register under `prefix`, key to value; and one written. Not for a
+  // zone's own, which change() writes.
   std::map<std::string, std::string> values(const std::string& prefix);
   void put_value(const std::string& key, const std::string& value);
   // Registers written and removed (a value of none) in one commit.
@@ -284,10 +335,19 @@ class Zones {
   // A node's rollover state as it last saved it, and saving it.
   std::optional<std::string> rollover(const std::string& node);
   void save_rollover(const std::string& node, const std::string& state);
-  // Writes a zone's settings, creating it when it is new.
-  void put_zone(const std::string& origin, const ZoneSettings& zone);
-  // Removes a zone and every record set and change batch it holds.
-  void remove_zone(const std::string& origin);
+  // Makes a zone; throws AlreadyExists when there is one of its name.
+  void create_zone(const std::string& origin, const ZoneSettings& zone);
+  // In the three below, `read` is the stamp of the zone the caller decided
+  // from (ZoneState::stamp): ZoneChanged is thrown when it has another by now,
+  // or is gone. Without one, the change goes on the zone as it is.
+  //
+  // Writes a zone's settings, creating it when it is new and `read` is none.
+  void put_zone(const std::string& origin, const ZoneSettings& zone, std::optional<std::uint64_t> read = std::nullopt);
+  // Removes a zone, every record set and change batch it holds, and what
+  // `also` gives, read with them. With no such zone and no `read`, does
+  // nothing.
+  void remove_zone(const std::string& origin, std::optional<std::uint64_t> read = std::nullopt,
+                   const std::function<std::vector<dagda::heads::RegisterOp>()>& also = {});
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
   void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
@@ -301,7 +361,7 @@ class Zones {
   // stored or the zone would need a repair it does not need now
   // (batch_repairs).
   void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
-                   const std::optional<BatchRecord>& record = std::nullopt, std::int64_t now_ns = 0);
+                   const std::optional<BatchRecord>& record = std::nullopt, std::int64_t now_ns = 0, std::optional<std::uint64_t> read = std::nullopt);
   // A batch's record and its acknowledgements, by key; empty when there is no
   // such batch (or it has expired).
   std::map<std::string, std::string> batch(const std::string& origin, const std::string& id);
@@ -318,13 +378,19 @@ class Zones {
   std::vector<StoredRegister> list(const std::string& prefix);
   // The register of the zone keyed `zone`, if there is one.
   std::optional<StoredRegister> zone_register(const std::string& zone);
-  // Commits `ops` with the zone's register written again, so its stamp moves.
-  void commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
+  // Commits `change` with the zone's register, on that being `read` still;
+  // false, with nothing written, when a condition does not hold.
+  bool commit_zone(const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what);
+  // Commits `ops` as a change to a zone that is there.
+  void commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what);
 
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;
+  std::function<void(const std::string&)> _warn;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
+  // Held by a change that was overtaken, from its next read to its commit.
+  std::mutex _change_mutex;
 };
 
 // A name as the space keys it: lowercase, absolute. Throws

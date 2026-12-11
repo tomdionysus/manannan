@@ -8,10 +8,12 @@
 // replication. One call at a time.
 #pragma once
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "manannan/admin/routes.h"
@@ -31,15 +33,22 @@ class MemoryBackend : public admin::Backend {
     if (found == zones.end()) return std::nullopt;
     return found->second;
   }
-  void put_zone(const std::string& origin, const daemon::ZoneSettings& settings) override {
-    if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
-    auto& zone = zones[origin];
-    zone.settings = settings;
-    zone.stamp = ++clock;
+  void create_zone(const std::string& origin, const daemon::ZoneSettings& settings) override {
+    meanwhile();
+    if (zones.contains(origin)) throw daemon::AlreadyExists("the zone " + origin + " exists");
+    store_zone(origin, settings);
   }
-  void remove_zone(const std::string& origin) override { zones.erase(origin); }
-  void submit(const admin::Batch& batch, const admin::Resolved& resolved) override {
-    auto& zone = zones.at(batch.zone);
+  void put_zone(const std::string& origin, const daemon::ZoneSettings& settings, std::uint64_t read) override {
+    held_as_read(origin, read);
+    store_zone(origin, settings);
+  }
+  void remove_zone(const std::string& origin, std::uint64_t read) override {
+    held_as_read(origin, read);
+    zones.erase(origin);
+    std::erase_if(keys, [&](const auto& entry) { return entry.second.zone == origin; });
+  }
+  void submit(const admin::Batch& batch, const admin::Resolved& resolved, std::uint64_t read) override {
+    auto& zone = held_as_read(batch.zone, read);
     const auto same = [](const daemon::RecordSet& set, const std::string& owner, const std::string& type, const std::string& view) {
       return set.owner == owner && set.type == type && set.view == view;
     };
@@ -79,11 +88,32 @@ class MemoryBackend : public admin::Backend {
   }
 
   std::map<std::string, daemon::UpdateKey> update_keys() override { return keys; }
-  void put_update_key(const daemon::UpdateKey& key) override { keys[key.name] = key; }
-  void remove_update_key(const std::string& name) override { keys.erase(name); }
+  void create_update_key(const daemon::UpdateKey& key) override {
+    meanwhile();
+    const auto zone = zones.find(key.zone);
+    if (zone == zones.end()) throw daemon::NoZone(key.zone);
+    if (!keys.emplace(key.name, key).second) throw daemon::AlreadyExists("the update key " + key.name + " exists");
+    zone->second.stamp = ++clock;
+  }
+  void remove_update_key(const std::string& origin, const std::string& name) override {
+    meanwhile();
+    const auto zone = zones.find(origin);
+    if (zone == zones.end()) throw daemon::NoZone(origin);
+    const auto key = keys.find(name);
+    if (key == keys.end() || key->second.zone != origin) return;
+    keys.erase(key);
+    zone->second.stamp = ++clock;
+  }
   std::map<std::string, std::array<std::uint8_t, 32>> sealing_keys() override { return sealers; }
   std::vector<std::uint8_t> random_octets(std::size_t size) override { return std::vector<std::uint8_t>(size, 0x5a); }
 
+  // Writes a zone's settings as they are given, with no condition.
+  void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {
+    if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
+    auto& zone = zones[origin];
+    zone.settings = settings;
+    zone.stamp = ++clock;
+  }
   std::map<std::string, daemon::UpdateKey> keys;
   std::map<std::string, std::array<std::uint8_t, 32>> sealers;
   std::vector<admin::NodeInfo> roster;
@@ -93,6 +123,19 @@ class MemoryBackend : public admin::Backend {
   std::uint64_t clock = 0;
   int ids = 0;
   bool unreachable = false;
+  // What happens between a route's read and its write: run once, before the next write.
+  std::function<void()> before_write;
+
+ private:
+  void meanwhile() {
+    if (const auto run = std::exchange(before_write, nullptr)) run();
+  }
+  daemon::ZoneState& held_as_read(const std::string& origin, std::uint64_t read) {
+    meanwhile();
+    const auto found = zones.find(origin);
+    if (found == zones.end() || found->second.stamp != read) throw daemon::ZoneChanged(origin);
+    return found->second;
+  }
 };
 
 }  // namespace manannan::test
