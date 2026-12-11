@@ -247,10 +247,10 @@ TEST(KeyRecords, Dealing) {
                  {"ASealedShareNotHex",
                   "{dealer: 1, commitments: [" + P + "], r: " + P + ", z: " + S + ", shares: {" + N1 + ": " + std::string(SEALED.size(), 'z') + "}}",
                   "the share sealed to " + N1 + " is not a sealed share"},
-                 {"OneCommitmentTooMany", "", "commitments has more than 1024 entries"},
+                 {"OneCommitmentTooMany", "many", "commitments has more than 1024 entries"},
              }),
         [](const std::string& t) {
-          if (!t.empty()) return read_dealing(t);
+          if (t != "many") return read_dealing(t);
           std::string many;
           for (int i = 0; i < 1025; ++i) many += (i ? ", " : "") + P;
           return read_dealing("{dealer: 1, commitments: [" + many + "], r: " + P + ", z: " + S + ", shares: {}}");
