@@ -5,6 +5,15 @@ text is in git history.
 
 ## Resume here
 
+STOPPED (2026-12-11), on the maintainer's order through the coordinator: "stop
+all agents except tomcully.com". Nothing was running: no build, no claim, no
+wait. Cut off: a question to the maintainer (an answer the coordinator asked
+for), not answered; the threshold-key design, not started. Notes for both are
+local to this session, not in the plan. Next, once the maintainer or the
+coordinator says to go on: the coordinator's two open points, then the design
+to it. A DNS request from the tomcully.com session (cv.tomcully.com A records,
+_acme-challenge.cv.tomcully.com) waits for the maintainer's own go.
+
 State (2026-12-11). The maintainer, through the coordinator: "Continue with
 everything". 0.5.3 is released: on apt for arm64, main and the tag
 on both servers. The three nodes run 0.5.2, each a cluster of one, and go to
