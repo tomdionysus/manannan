@@ -68,6 +68,16 @@ struct ThresholdKey {
   std::vector<std::uint8_t> dnskey() const;
 };
 
+// The key-signing key's record: none yet, one that reads, or one that does
+// not, with why. An unreadable key is kept as it is: nothing is signed with
+// it and no ceremony replaces it.
+struct KeyRecord {
+  enum class State { absent, readable, unreadable };
+  State state = State::absent;
+  std::optional<ThresholdKey> key;  // when readable
+  std::string why;                  // when unreadable
+};
+
 // A DNSKEY set signed by the threshold key.
 struct SignedKeySet {
   std::vector<std::vector<std::uint8_t>> dnskeys;
@@ -129,10 +139,13 @@ class Threshold {
   // The nodes retired under an epoch the lease record admits.
   std::set<std::string> retired();
 
+  // The key's record, in its three states.
+  KeyRecord key_record();
+  // The key, when its record is there and reads.
   std::optional<ThresholdKey> key();
-  // The signed DNSKEY set of `zone`, when there is one.
+  // The signed DNSKEY set of `zone`, when there is one that reads.
   std::optional<SignedKeySet> signed_set(const std::string& zone);
-  // Whether this node holds a share of the current key.
+  // Whether this node holds a share of the current key, which reads.
   bool holds_share();
   // The nodes that have published a sealing key.
   std::vector<std::string> sealers();

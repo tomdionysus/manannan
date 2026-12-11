@@ -17,6 +17,7 @@
 
 #include "dagda/lease/fence.h"
 #include "dannan/net/codec.h"
+#include "manannan/daemon/key_records.h"
 
 namespace manannan::daemon {
 namespace {
@@ -59,9 +60,6 @@ YAML::Node load(const std::string& value) {
   return node;
 }
 
-frost::Scalar scalar_of(const std::string& hex) { return frost::read_scalar(from_hex(hex)); }
-frost::Element element_of(const std::string& hex) { return frost::read_element(from_hex(hex)); }
-
 // A share sealed to a node's box key, and opened.
 std::vector<std::uint8_t> seal(std::span<const std::uint8_t> message, const std::array<std::uint8_t, 32>& to) {
   std::vector<std::uint8_t> out(message.size() + crypto_box_SEALBYTES);
@@ -80,15 +78,6 @@ std::optional<frost::Scalar> unseal(std::span<const std::uint8_t> sealed, const 
   }
 }
 
-struct Ceremony {
-  std::uint64_t id = 0;
-  std::uint64_t epoch = 0;
-  std::uint32_t t = 0;
-  std::vector<std::string> members;
-  std::vector<std::string> dealers;
-  std::uint64_t from_generation = 0;  // a re-sharing's old key; 0 for a generation
-};
-
 std::string encode(const Ceremony& c) {
   YAML::Node n;
   n["id"] = c.id;
@@ -100,16 +89,6 @@ std::string encode(const Ceremony& c) {
   return emit(n);
 }
 
-Ceremony decode_ceremony(const std::string& value) {
-  const YAML::Node n = load(value);
-  return {n["id"].as<std::uint64_t>(),
-          n["epoch"].as<std::uint64_t>(),
-          n["t"].as<std::uint32_t>(),
-          n["members"].as<std::vector<std::string>>(),
-          n["dealers"].as<std::vector<std::string>>(),
-          n["from"].as<std::uint64_t>()};
-}
-
 std::string encode(const ThresholdKey& k) {
   YAML::Node n;
   n["generation"] = k.generation;
@@ -119,29 +98,6 @@ std::string encode(const ThresholdKey& k) {
   for (const auto& [node, share] : k.public_shares) n["public"][node] = to_hex(share);
   return emit(n);
 }
-
-ThresholdKey decode_key(const std::string& value) {
-  const YAML::Node n = load(value);
-  ThresholdKey k;
-  k.generation = n["generation"].as<std::uint64_t>();
-  k.group_key = element_of(n["group_key"].as<std::string>());
-  k.t = n["t"].as<std::uint32_t>();
-  k.holders = n["holders"].as<std::vector<std::string>>();
-  for (const auto& entry : n["public"]) k.public_shares[entry.first.as<std::string>()] = element_of(entry.second.as<std::string>());
-  return k;
-}
-
-struct Request {
-  std::string id;
-  std::uint64_t epoch = 0;
-  std::uint64_t generation = 0;
-  std::vector<std::vector<std::uint8_t>> dnskeys;
-  std::uint32_t inception = 0;
-  std::uint32_t expiration = 0;
-  std::uint32_t ttl = 0;
-  std::vector<std::string> set;  // the signers chosen, once chosen
-  std::uint32_t asked = 0;       // unix seconds
-};
 
 // How long the chosen signers have to answer before a request is asked again.
 constexpr std::uint32_t answer_within = 600;
@@ -160,36 +116,12 @@ std::string encode(const Request& r) {
   return emit(n);
 }
 
-Request decode_request(const std::string& value) {
-  const YAML::Node n = load(value);
-  Request r;
-  r.id = n["id"].as<std::string>();
-  r.epoch = n["epoch"].as<std::uint64_t>();
-  r.generation = n["generation"].as<std::uint64_t>();
-  for (const auto& k : n["dnskeys"]) r.dnskeys.push_back(from_hex(k.as<std::string>()));
-  r.inception = n["inception"].as<std::uint32_t>();
-  r.expiration = n["expiration"].as<std::uint32_t>();
-  r.ttl = n["ttl"].as<std::uint32_t>();
-  r.set = n["set"].as<std::vector<std::string>>(std::vector<std::string>{});
-  r.asked = n["asked"].as<std::uint32_t>(0);
-  return r;
-}
-
 std::string encode(const SignedKeySet& s) {
   YAML::Node n;
   for (const auto& k : s.dnskeys) n["dnskeys"].push_back(to_hex(k));
   n["rrsig"] = to_hex(s.rrsig);
   n["expiration"] = s.expiration;
   return emit(n);
-}
-
-SignedKeySet decode_signed(const std::string& value) {
-  const YAML::Node n = load(value);
-  SignedKeySet s;
-  for (const auto& k : n["dnskeys"]) s.dnskeys.push_back(from_hex(k.as<std::string>()));
-  s.rrsig = from_hex(n["rrsig"].as<std::string>());
-  s.expiration = n["expiration"].as<std::uint32_t>();
-  return s;
 }
 
 // The FROST identifier of `node` among `nodes`: its place, from 1.
@@ -275,37 +207,82 @@ void Threshold::write(std::vector<dagda::heads::RegisterOp> ops, const std::stri
 
 namespace {
 
-// The shares a node's register holds: the one it took last and, until the ceremony that gave it closes, the one before.
-std::vector<YAML::Node> shares_in(const YAML::Node& held) {
-  std::vector<YAML::Node> shares{held};
-  if (held["previous"]) shares.push_back(held["previous"]);
-  return shares;
-}
-
-// The share of `generation` among them.
-std::optional<YAML::Node> share_of(const std::string& held, std::uint64_t generation) {
-  for (const auto& share : shares_in(load(held)))
-    if (share["generation"].as<std::uint64_t>() == generation) return share;
-  return std::nullopt;
-}
-
 // One share as it is written, without what is kept beside it.
-YAML::Node alone(const YAML::Node& share) {
+YAML::Node share_node(const Share& share) {
   YAML::Node n;
-  for (const char* field : {"generation", "public", "sealed"})
-    if (share[field]) n[field] = share[field].as<std::string>();
+  n["generation"] = share.generation;
+  n["public"] = to_hex(share.public_share);
+  n["sealed"] = to_hex(share.sealed);
   return n;
 }
 
+// The share of `generation` that a node's register holds: the one it took last or, until the ceremony that gave it closes, the one before.
+const Share* share_of(const HeldShares& held, std::uint64_t generation) {
+  if (held.generation == generation) return &held;
+  if (held.previous && held.previous->generation == generation) return &*held.previous;
+  return nullptr;
+}
+
+// The key's record, in its three states.
+template <typename Stored>
+KeyRecord record_of(const std::map<std::string, Stored>& all) {
+  const auto found = all.find("ksk");
+  if (found == all.end()) return {};
+  auto read = read_key(found->second.value);
+  if (!read.value) return {KeyRecord::State::unreadable, std::nullopt, read.why};
+  return {KeyRecord::State::readable, std::move(read.value), {}};
+}
+
+bool among(const std::vector<std::string>& list, const std::string& name) { return std::find(list.begin(), list.end(), name) != list.end(); }
+
+// Why a ceremony that reads cannot be used with the key there is (none when it can): a re-sharing of
+// that key, dealt by t of its holders. One the key is already past is no concern of this.
+std::optional<std::string> ceremony_fault(const Ceremony& c, const std::optional<ThresholdKey>& key) {
+  if (!key) {
+    if (c.from_generation != 0) return "from is " + std::to_string(c.from_generation) + ", and there is no key";
+    return std::nullopt;
+  }
+  if (c.from_generation != key->generation)
+    return "from is " + std::to_string(c.from_generation) + ", not the key's generation " + std::to_string(key->generation);
+  if (c.dealers.size() != key->t) return std::to_string(c.dealers.size()) + " dealers, not the key's " + std::to_string(key->t);
+  for (const auto& d : c.dealers)
+    if (!among(key->holders, d)) return "dealer " + d + " is no holder of generation " + std::to_string(key->generation);
+  return std::nullopt;
+}
+
+// Why a dealing that reads, of the commitments the ceremony's t asks, cannot be used in `c` (none when it can):
+// its dealer field is the dealer's identifier, and it seals a share to every member and to no one else.
+std::optional<std::string> dealing_fault(const Ceremony& c, const std::optional<ThresholdKey>& key, const std::string& dealer, const DealingRecord& d) {
+  const auto& by = c.from_generation != 0 && key ? key->holders : c.dealers;
+  const auto at = std::find(by.begin(), by.end(), dealer);
+  const auto id = static_cast<std::uint32_t>(at - by.begin() + 1);
+  if (at == by.end() || d.dealer != id) return "dealer is " + std::to_string(d.dealer) + ", not its identifier " + std::to_string(id);
+  for (const auto& [member, sealed] : d.shares)
+    if (!among(c.members, member)) return "a share is sealed to " + member + ", who is no member";
+  for (const auto& member : c.members)
+    if (!d.shares.count(member)) return "no share is sealed to " + member;
+  return std::nullopt;
+}
+
+// Why a signing request that reads cannot be used with the key (none when it can): its chosen signers are t of the key's holders.
+std::optional<std::string> request_fault(const Request& r, const ThresholdKey& key) {
+  if (r.generation != key.generation) return std::nullopt;
+  for (const auto& signer : r.set)
+    if (!among(key.holders, signer)) return "the set names " + signer + ", who is no holder";
+  if (!r.set.empty() && r.set.size() != key.t) return "the set names " + std::to_string(r.set.size()) + " signers, not the key's " + std::to_string(key.t);
+  return std::nullopt;
+}
+
 // An id for a ceremony that none before it had, closed or abandoned, as far as the registers tell: the key's
-// generation, the shares held and the dealings left are all below it.
+// generation, the last ceremony abandoned, the shares held and the dealings left are all below it.
 template <typename Stored>
 std::uint64_t next_ceremony(const std::map<std::string, Stored>& all, std::uint64_t generation) {
   std::uint64_t last = generation;
   for (const auto& [register_key, stored] : all) {
-    if (register_key.starts_with("held/")) {
-      const YAML::Node n = load(stored.value);
-      if (n.IsMap()) last = std::max(last, n["generation"].as<std::uint64_t>(0));
+    if (register_key == "abandoned") {
+      if (const auto id = read_u64(stored.value)) last = std::max(last, *id);
+    } else if (register_key.starts_with("held/")) {
+      if (const auto read = read_held(stored.value); read.value) last = std::max(last, read.value->generation);
     } else if (register_key.starts_with("dkg/")) {
       std::uint64_t id = 0;
       std::from_chars(register_key.data() + 4, register_key.data() + register_key.size(), id);
@@ -325,32 +302,37 @@ std::vector<dagda::heads::RegisterOp> ending(const std::map<std::string, Stored>
   return ops;
 }
 
+// What ends a ceremony that read and opened, without a key: its id is kept, so the next is never given it again.
+template <typename Stored>
+std::vector<dagda::heads::RegisterOp> abandoning(const std::map<std::string, Stored>& all, std::uint64_t id) {
+  auto ops = ending(all, id);
+  const auto found = all.find("abandoned");
+  const auto before = found != all.end() ? read_u64(found->second.value) : std::nullopt;
+  const auto last = std::to_string(std::max(id, before.value_or(0)));
+  ops.push_back(dagda::heads::RegisterOp::put("abandoned", dagda::store::Bytes(last.begin(), last.end())));
+  return ops;
+}
+
 }  // namespace
 
 std::optional<frost::Scalar> Threshold::my_share(const std::map<std::string, Stored>& all, std::uint64_t generation) {
   const auto held = all.find("held/" + _node);
   if (held == all.end()) return std::nullopt;
-  try {
-    const auto n = share_of(held->second.value, generation);
-    if (!n) return std::nullopt;
-    return unseal(from_hex((*n)["sealed"].as<std::string>()), _box);
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
+  const auto read = read_held(held->second.value);
+  const Share* share = read.value ? share_of(*read.value, generation) : nullptr;
+  if (share == nullptr) return std::nullopt;
+  return unseal(share->sealed, _box);
 }
 
-std::optional<ThresholdKey> Threshold::key() {
-  const auto all = read_all();
-  const auto found = all.find("ksk");
-  if (found == all.end()) return std::nullopt;
-  return decode_key(found->second.value);
-}
+KeyRecord Threshold::key_record() { return record_of(read_all()); }
+
+std::optional<ThresholdKey> Threshold::key() { return key_record().key; }
 
 std::optional<SignedKeySet> Threshold::signed_set(const std::string& zone) {
   const auto all = read_all();
   const auto found = all.find("rrsig/" + zone);
   if (found == all.end()) return std::nullopt;
-  return decode_signed(found->second.value);
+  return read_signed(found->second.value).value;
 }
 
 Threshold::~Threshold() { unwatch(); }
@@ -378,11 +360,7 @@ std::map<std::string, std::array<std::uint8_t, 32>> Threshold::sealing_keys() {
   std::map<std::string, std::array<std::uint8_t, 32>> keys;
   for (const auto& [key, stored] : read_all()) {
     if (!key.starts_with("box/")) continue;
-    // Each node writes its own as publish_sealing_key() does: 64 hex digits.
-    const auto octets = stored.value.size() == 64 && stored.value.find_first_not_of("0123456789abcdef") == std::string::npos ? from_hex(stored.value)
-                                                                                                                             : std::vector<std::uint8_t>{};
-    if (octets.size() != 32) continue;
-    std::copy(octets.begin(), octets.end(), keys[key.substr(4)].begin());
+    if (const auto read = read_box(stored.value); read.value) keys[key.substr(4)] = *read.value;
   }
   return keys;
 }
@@ -391,19 +369,16 @@ std::map<std::string, SignedKeySet> Threshold::signed_sets() {
   std::map<std::string, SignedKeySet> sets;
   for (const auto& [key, stored] : read_all()) {
     if (!key.starts_with("rrsig/")) continue;
-    try {
-      sets[key.substr(6)] = decode_signed(stored.value);
-    } catch (const std::exception&) {
-      // One that cannot be read is no signature.
-    }
+    // One that cannot be read is no signature.
+    if (const auto read = read_signed(stored.value); read.value) sets[key.substr(6)] = *read.value;
   }
   return sets;
 }
 
 bool Threshold::holds_share() {
   const auto all = read_all();
-  const auto found = all.find("ksk");
-  return found != all.end() && my_share(all, decode_key(found->second.value).generation).has_value();
+  const auto record = record_of(all);
+  return record.key && my_share(all, record.key->generation).has_value();
 }
 
 namespace {
@@ -477,16 +452,61 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     const auto found = all.find(key);
     return found == all.end() ? nullptr : &found->second.value;
   };
-  std::optional<ThresholdKey> key;
-  if (const auto* k = value("ksk")) key = decode_key(*k);
-  // A ceremony the key is already past was closed before, and an old store brought it back: none.
-  const auto past = [&](const Ceremony& c) { return key && (c.id <= key->generation || c.from_generation < key->generation); };
-  std::optional<Ceremony> ceremony;
-  std::optional<Ceremony> closed_before;
-  if (const auto* c = value("ceremony")) {
-    ceremony = decode_ceremony(*c);
-    if (past(*ceremony)) std::swap(ceremony, closed_before);
+  // This node's own records that cannot be read: its sealing key is written again, and its share set aside, its bytes
+  // kept, never overwritten; a share is taken again only from the open ceremony's dealings.
+  if (const auto* b = value("box/" + _node)) {
+    if (const auto read = read_box(*b); !read.value) {
+      write({dagda::heads::RegisterOp::put("box/" + _node, bytes(to_hex(_box.public_key)))}, "this node's sealing key");
+      lines.push_back("this node's sealing key cannot be read, and is written again: " + read.why);
+      all = read_all();
+    }
   }
+  if (const auto* h = value("held/" + _node)) {
+    if (const auto read = read_held(*h); !read.value || !read.value->previous_why.empty()) {
+      std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::put("quarantine/held/" + _node + "/" + random_id(), bytes(*h))};
+      ops.push_back(read.value ? dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(share_node(*read.value))))
+                               : dagda::heads::RegisterOp::remove("held/" + _node));
+      write(std::move(ops), "this node's share, set aside");
+      lines.push_back(read.value ? "this node's previous share cannot be read, and is set aside: " + read.value->previous_why
+                                 : "this node's share cannot be read, and is set aside: " + read.why);
+      all = read_all();
+    }
+  }
+  // A key that cannot be read is kept as it is: nothing is signed with it, and no ceremony opens, closes or deals over it.
+  const KeyRecord record = record_of(all);
+  if (record.state == KeyRecord::State::unreadable) {
+    lines.push_back("the key-signing key cannot be read: " + record.why + "; it is kept as it is, and nothing is signed with it");
+    return lines;
+  }
+  std::optional<ThresholdKey> key = record.key;
+  // The ceremony: one that reads and can be used with the key; one the key is already past, closed before and brought
+  // back by an old store; or one that cannot be used, and why.
+  struct Open {
+    std::optional<Ceremony> ceremony;
+    std::optional<Ceremony> closed_before;
+    std::string refused;
+    std::optional<std::uint64_t> refused_id;
+  };
+  const auto open_ceremony = [&] {
+    Open found;
+    const auto* c = value("ceremony");
+    if (c == nullptr) return found;
+    auto read = read_ceremony(*c);
+    if (!read.value) {
+      found.refused = read.why;
+    } else if (key && (read.value->id <= key->generation || read.value->from_generation < key->generation)) {
+      found.closed_before = std::move(read.value);
+    } else if (const auto fault = ceremony_fault(*read.value, key)) {
+      found.refused = *fault;
+      found.refused_id = read.value->id;
+    } else {
+      found.ceremony = std::move(read.value);
+    }
+    return found;
+  };
+  Open opened = open_ceremony();
+  std::optional<Ceremony> ceremony = opened.ceremony;
+  const std::optional<Ceremony> closed_before = opened.closed_before;
   // This node's report of the holders gone for longer than the window, when it changes.
   {
     const auto* reported = value("gone/" + _node);
@@ -567,15 +587,6 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   std::vector<std::string> holders;
   for (const auto& h : wanted_holders)
     if (!retired_now.count(h)) holders.push_back(h);
-  const auto box_of = [&](const std::string& node) -> std::optional<std::array<std::uint8_t, 32>> {
-    const auto* b = value("box/" + node);
-    if (b == nullptr) return std::nullopt;
-    const auto octets = from_hex(*b);
-    if (octets.size() != 32) return std::nullopt;
-    std::array<std::uint8_t, 32> out{};
-    std::copy(octets.begin(), octets.end(), out.begin());
-    return out;
-  };
 
   // The coordinator: opens and closes ceremonies, and asks for signatures.
   if (wanted.coordinator_epoch) {
@@ -583,16 +594,22 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     // A key of the holders wanted whose t is not the one for their number is re-shared to it only when
     // the operator allows it (dnssec.resize_key): installing this version does not re-size a live key.
     const bool resized = key && key->t != threshold_for(holders.size());
+    if (!opened.refused.empty()) {
+      write(opened.refused_id ? ending(all, *opened.refused_id) : std::vector<dagda::heads::RegisterOp>{dagda::heads::RegisterOp::remove("ceremony")},
+            "a ceremony that cannot be used");
+      lines.push_back("the ceremony cannot be used: " + opened.refused);
+      all = read_all();
+    }
     if (closed_before) {
       write(ending(all, closed_before->id), "a closed ceremony's removal");
       lines.push_back("ceremony " + std::to_string(closed_before->id) + " removed: the key is past it, at generation " + std::to_string(key->generation));
     }
     if (ceremony && std::any_of(ceremony->members.begin(), ceremony->members.end(),
                                 [&](const std::string& m) { return std::find(holders.begin(), holders.end(), m) == holders.end(); })) {
-      write(ending(all, ceremony->id), "the ceremony's end");
+      write(abandoning(all, ceremony->id), "the ceremony's end");
       lines.push_back("ceremony " + std::to_string(ceremony->id) + " abandoned: a member is no longer here");
       ceremony.reset();
-    } else if (!ceremony && !holders.empty() && (!key || key->holders != holders || (resized && wanted.resize_key))) {
+    } else if (!ceremony && opened.refused.empty() && !holders.empty() && (!key || key->holders != holders || (resized && wanted.resize_key))) {
       Ceremony fresh{next_ceremony(all, key ? key->generation : 0), epoch, threshold_for(holders.size()), holders, holders, 0};
       bool open = true;
       std::string away;
@@ -627,29 +644,41 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       lines.push_back("the key is " + std::to_string(key->t) + " of " + std::to_string(key->holders.size()) + ", not " +
                       std::to_string(threshold_for(holders.size())) + ": it is re-shared once dnssec.resize_key allows it");
     } else if (ceremony) {
-      // Closed once every dealing is there and every member's share checks.
+      // Closed once every dealing is there and every member's share checks; abandoned on a dealing that cannot be used.
       std::vector<std::vector<frost::Element>> commitments;
       std::vector<std::string> missing;
+      std::optional<std::string> unusable;
       for (const auto& dealer : ceremony->dealers) {
         const auto* d = value("dkg/" + std::to_string(ceremony->id) + "/" + dealer);
         if (d == nullptr) {
           missing.push_back("a dealing from " + dealer);
           continue;
         }
-        std::vector<frost::Element> c;
-        for (const auto& e : load(*d)["commitments"]) c.push_back(element_of(e.as<std::string>()));
-        commitments.push_back(std::move(c));
+        const auto read = read_dealing(*d, ceremony->t);
+        if (const auto fault = read.value ? dealing_fault(*ceremony, key, dealer, *read.value) : std::optional(read.why)) {
+          unusable = "the dealing of " + dealer + " cannot be used: " + *fault;
+          break;
+        }
+        commitments.push_back(read.value->commitments);
       }
       ThresholdKey made{ceremony->id, {}, ceremony->t, ceremony->members, {}};
       for (const auto& member : ceremony->members) {
         const auto* h = value("held/" + member);
-        if (h == nullptr || load(*h)["generation"].as<std::uint64_t>() != ceremony->id) {
+        const auto read = h != nullptr ? read_held(*h) : Read<HeldShares>{};
+        if (h != nullptr && !read.value) {
+          missing.push_back("the share of " + member + ", unreadable: " + read.why);
+        } else if (!read.value || read.value->generation != ceremony->id) {
           missing.push_back("the share of " + member);
-          continue;
+        } else {
+          made.public_shares[member] = read.value->public_share;
         }
-        made.public_shares[member] = element_of(load(*h)["public"].as<std::string>());
       }
-      if (!missing.empty()) {
+      if (unusable) {
+        write(abandoning(all, ceremony->id), "the ceremony's end");
+        lines.push_back("ceremony " + std::to_string(ceremony->id) + " abandoned: " + *unusable);
+        ceremony.reset();
+        all = read_all();
+      } else if (!missing.empty()) {
         std::string list;
         for (const auto& m : missing) list += (list.empty() ? "" : ", ") + m;
         lines.push_back("ceremony " + std::to_string(ceremony->id) + " waits for " + list);
@@ -660,7 +689,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         bool sound = !key || ceremony->from_generation == 0 || made.group_key == key->group_key;
         for (const auto& member : ceremony->members)
           sound = sound && frost::public_share(*frost_id(ceremony->members, member), commitments) == made.public_shares[member];
-        auto ops = ending(all, ceremony->id);
+        auto ops = sound ? ending(all, ceremony->id) : abandoning(all, ceremony->id);
         if (sound) {
           ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
           // No share of a past generation is left with a node that is not a holder now (Decision 67).
@@ -693,14 +722,27 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         std::vector<std::vector<std::uint8_t>> desired;
         for (const auto& k : ordered) desired.push_back(from_hex(k));
         const auto* s = value("rrsig/" + zone);
-        const std::optional<SignedKeySet> current = s ? std::optional(decode_signed(*s)) : std::nullopt;
+        std::optional<SignedKeySet> current;
+        if (s != nullptr) {
+          auto read = read_signed(*s);
+          if (!read.value) lines.push_back("the signed DNSKEY set of " + zone + " cannot be used: " + read.why);
+          current = std::move(read.value);
+        }
         const std::uint32_t half = (wanted.window.expiration - wanted.window.inception) / 2;
         const auto lasts = [&](std::uint32_t expiration) { return expiration >= wanted.window.inception + half; };
         const bool needed = !current || current->dnskeys != desired || !lasts(current->expiration);
         const auto* r = value("sign/" + zone);
-        std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
+        std::optional<Request> request;
+        if (r != nullptr) {
+          auto read = read_request(*r);
+          if (const auto fault = read.value ? request_fault(*read.value, *key) : std::optional(read.why))
+            lines.push_back("the signing request for " + zone + " cannot be used: " + *fault);
+          else
+            request = std::move(read.value);
+        }
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
-        const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
+        const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked &&
+                             wanted.now - request->asked > answer_within;
         if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || !lasts(request->expiration) || stalled)) {
           request = Request{random_id(), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
@@ -708,6 +750,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
                                   : "asked the key's holders to sign the DNSKEY set of " + zone);
           continue;
         }
+        // One that cannot be used, and nothing needs: it goes.
+        if (!request && r != nullptr) write({dagda::heads::RegisterOp::remove("sign/" + zone)}, "a signing request's removal");
         if (!request) continue;
         // One nothing needs, brought back by an old store: answered, it would put an older signature over a good one.
         if (!needed) {
@@ -717,11 +761,11 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         // Round one's commitments; the first t chosen.
         std::vector<frost::Commitment> commitments;
         for (const auto& holder : key->holders) {
+          // One that cannot be read is its holder's to make again.
           const auto* c = value("commit/" + zone + "/" + holder);
-          if (c == nullptr) continue;
-          const YAML::Node n = load(*c);
-          if (n["request"].as<std::string>() != request->id) continue;
-          commitments.push_back({*frost_id(key->holders, holder), element_of(n["hiding"].as<std::string>()), element_of(n["binding"].as<std::string>())});
+          const auto read = c != nullptr ? read_commit(*c) : Read<CommitRecord>{};
+          if (!read.value || read.value->request != request->id) continue;
+          commitments.push_back({*frost_id(key->holders, holder), read.value->hiding, read.value->binding});
         }
         if (request->set.empty()) {
           if (commitments.size() < key->t) {
@@ -743,12 +787,15 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           const auto id = *frost_id(key->holders, signer);
           const auto c = std::find_if(commitments.begin(), commitments.end(), [id](const auto& x) { return x.id == id; });
           const auto* p = value("part/" + zone + "/" + signer);
-          if (c == commitments.end() || p == nullptr || load(*p)["request"].as<std::string>() != request->id) {
+          const auto part = p != nullptr ? read_part(*p) : Read<PartRecord>{};
+          // This node's own is its member's step to sign again, and to say so.
+          if (p != nullptr && !part.value && signer != _node) lines.push_back("the part of " + signer + " for " + zone + " cannot be used: " + part.why);
+          if (c == commitments.end() || !part.value || part.value->request != request->id) {
             complete = false;
             continue;
           }
           chosen.push_back(*c);
-          parts[id] = scalar_of(load(*p)["share"].as<std::string>());
+          parts[id] = part.value->share;
         }
         if (!complete) continue;
         bool sound = true;
@@ -774,10 +821,11 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       }
     }
     all = read_all();
-    if (const auto* c = value("ceremony")) {
-      ceremony = decode_ceremony(*c);
-      if (past(*ceremony)) ceremony.reset();
-    }
+    opened = open_ceremony();
+    ceremony = opened.ceremony;
+  } else if (!opened.refused.empty()) {
+    // The coordinator removes it; a member says why it acts on none of it.
+    lines.push_back("the ceremony cannot be used: " + opened.refused);
   }
 
   // A member: deals, takes its share, and signs what it is asked to.
@@ -803,8 +851,22 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       }
       std::vector<std::uint32_t> recipients;
       for (std::size_t i = 0; i < ceremony->members.size(); ++i) recipients.push_back(static_cast<std::uint32_t>(i + 1));
-      for (const auto& member : ceremony->members)
-        if (!box_of(member)) can_deal = false;
+      // A member's sealing key that is not there is waited for; one that cannot be read is its owner's to write again.
+      std::map<std::string, std::array<std::uint8_t, 32>> boxes;
+      for (const auto& member : ceremony->members) {
+        const auto* b = value("box/" + member);
+        if (b == nullptr) {
+          can_deal = false;
+          continue;
+        }
+        const auto read = read_box(*b);
+        if (!read.value) {
+          if (can_deal) lines.push_back("ceremony " + id + ": the sealing key of " + member + " cannot be used: " + read.why);
+          can_deal = false;
+          continue;
+        }
+        boxes[member] = *read.value;
+      }
       if (can_deal) {
         const frost::Dealing dealing = frost::deal(dealer_id, ceremony->t, recipients, ceremony_context(ceremony->id), constant);
         YAML::Node n;
@@ -814,7 +876,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         n["z"] = to_hex(dealing.proof_z);
         for (const auto& [recipient, share] : dealing.shares) {
           const auto& member = ceremony->members[recipient - 1];
-          n["shares"][member] = to_hex(seal(share, *box_of(member)));
+          n["shares"][member] = to_hex(seal(share, boxes.at(member)));
         }
         write({dagda::heads::RegisterOp::put("dkg/" + id + "/" + _node, bytes(emit(n)))}, "this node's dealing");
         lines.push_back("ceremony " + id + ": this node dealt");
@@ -823,7 +885,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     }
     const auto my_id = frost_id(ceremony->members, _node);
     const auto* held = value("held/" + _node);
-    const bool have = held != nullptr && load(*held)["generation"].as<std::uint64_t>() == ceremony->id;
+    const auto held_read = held != nullptr ? read_held(*held) : Read<HeldShares>{};
+    const bool have = held_read.value && held_read.value->generation == ceremony->id;
     if (my_id && !have) {
       std::vector<frost::Scalar> received;
       bool complete = true;
@@ -834,13 +897,19 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           complete = false;
           break;
         }
-        const YAML::Node n = load(*d);
+        const auto read = read_dealing(*d, ceremony->t);
+        if (const auto fault = read.value ? dealing_fault(*ceremony, key, dealer, *read.value) : std::optional(read.why)) {
+          sound = false;
+          lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold: " + *fault);
+          continue;
+        }
         frost::Dealing dealing;
-        dealing.dealer = n["dealer"].as<std::uint32_t>();
-        for (const auto& c : n["commitments"]) dealing.commitments.push_back(element_of(c.as<std::string>()));
-        dealing.proof_r = element_of(n["r"].as<std::string>());
-        dealing.proof_z = scalar_of(n["z"].as<std::string>());
-        const auto share = n["shares"][_node] ? unseal(from_hex(n["shares"][_node].as<std::string>()), _box) : std::nullopt;
+        dealing.dealer = read.value->dealer;
+        dealing.commitments = read.value->commitments;
+        dealing.proof_r = read.value->r;
+        dealing.proof_z = read.value->z;
+        const auto sealed = read.value->shares.find(_node);
+        const auto share = sealed != read.value->shares.end() ? unseal(sealed->second, _box) : std::nullopt;
         if (!share || !frost::check_proof(dealing, ceremony_context(ceremony->id)) || !frost::check_share(*my_id, *share, dealing.commitments)) {
           sound = false;
           lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold");
@@ -855,8 +924,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         n["public"] = to_hex(frost::base_times(share));
         n["sealed"] = to_hex(seal(share, _box.public_key));
         // The share of the key in use stays beside it: should the ceremony be abandoned, that one still signs and re-shares.
-        if (key && held != nullptr)
-          if (const auto in_use = share_of(*held, key->generation)) n["previous"] = alone(*in_use);
+        if (key && held_read.value)
+          if (const auto* in_use = share_of(*held_read.value, key->generation)) n["previous"] = share_node(*in_use);
         write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
         lines.push_back("ceremony " + id + ": this node holds its share");
       }
@@ -874,20 +943,33 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   if (key) {
     // The ceremony closed: the share before it goes.
     if (const auto* held = value("held/" + _node)) {
-      const YAML::Node n = load(*held);
-      if (n.IsMap() && n["previous"] && n["generation"].as<std::uint64_t>(0) == key->generation)
-        write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(alone(n))))}, "this node's share");
+      const auto read = read_held(*held);
+      if (read.value && read.value->previous && read.value->generation == key->generation)
+        write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(share_node(*read.value))))}, "this node's share");
     }
     const auto my_id = frost_id(key->holders, _node);
     const auto share = my_id ? my_share(all, key->generation) : std::nullopt;
     for (const auto& [register_key, stored] : all) {
       if (!share || !register_key.starts_with("sign/")) continue;
       const std::string zone = register_key.substr(5);
-      const Request request = decode_request(stored.value);
+      const auto request_read = read_request(stored.value);
+      if (const auto fault = request_read.value ? request_fault(*request_read.value, *key) : std::optional(request_read.why)) {
+        lines.push_back("the signing request for " + zone + " cannot be used: " + *fault);
+        continue;
+      }
+      const Request& request = *request_read.value;
       if (request.epoch < floor || request.generation != key->generation) continue;
       const auto* c = value("commit/" + zone + "/" + _node);
+      const auto commit = c != nullptr ? read_commit(*c) : Read<CommitRecord>{};
+      const auto* p = value("part/" + zone + "/" + _node);
+      const auto own_part = p != nullptr ? read_part(*p) : Read<PartRecord>{};
       // Committed to this request already, from this process: its nonces are here, or spent.
-      const bool committed = c != nullptr && load(*c)["request"].as<std::string>() == request.id && _nonces.count(zone) && _nonces.at(zone).first == request.id;
+      bool committed = commit.value && commit.value->request == request.id && _nonces.count(zone) && _nonces.at(zone).first == request.id;
+      // A part of its own that cannot be read is signed again, while its nonces last; once spent, the commitment is made again.
+      if (p != nullptr && !own_part.value) {
+        lines.push_back("the part of " + _node + " for " + zone + " cannot be used: " + own_part.why);
+        if (committed && !_nonces.at(zone).second) committed = false;
+      }
       if (!committed) {
         const frost::RoundOne round = frost::commit(*my_id, *share);
         _nonces[zone] = {request.id, round.nonces};
@@ -895,18 +977,21 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         n["request"] = request.id;
         n["hiding"] = to_hex(round.commitment.hiding);
         n["binding"] = to_hex(round.commitment.binding);
-        write({dagda::heads::RegisterOp::put("commit/" + zone + "/" + _node, bytes(emit(n)))}, "this node's commitment");
+        // A part made from the nonces now replaced goes in the same write, never paired with the new commitment.
+        std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::put("commit/" + zone + "/" + _node, bytes(emit(n)))};
+        if (p != nullptr) ops.push_back(dagda::heads::RegisterOp::remove("part/" + zone + "/" + _node));
+        write(std::move(ops), "this node's commitment");
+        if (c != nullptr && !commit.value) lines.push_back("this node's commitment for " + zone + " cannot be read, and is made again: " + commit.why);
         continue;
       }
       if (std::find(request.set.begin(), request.set.end(), _node) == request.set.end()) continue;
-      const auto* p = value("part/" + zone + "/" + _node);
-      if (p != nullptr && load(*p)["request"].as<std::string>() == request.id) continue;
+      if (own_part.value && own_part.value->request == request.id) continue;
       std::vector<frost::Commitment> chosen;
       for (const auto& signer : request.set) {
         const auto* sc = value("commit/" + zone + "/" + signer);
-        if (sc == nullptr) break;
-        const YAML::Node n = load(*sc);
-        chosen.push_back({*frost_id(key->holders, signer), element_of(n["hiding"].as<std::string>()), element_of(n["binding"].as<std::string>())});
+        const auto read = sc != nullptr ? read_commit(*sc) : Read<CommitRecord>{};
+        if (!read.value || read.value->request != request.id) break;
+        chosen.push_back({*frost_id(key->holders, signer), read.value->hiding, read.value->binding});
       }
       const auto origin = dns::Name::from_text(zone);
       auto& nonces = _nonces.at(zone).second;
