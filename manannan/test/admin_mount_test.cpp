@@ -273,6 +273,8 @@ TEST(AdminMount, RefusesWhoIsNotKnownAndWhatIsNotJson) {
   EXPECT_EQ(code_of(form), "unsupported_media_type");
   EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/zones", zone_body, "Authorization: Bearer admin\r\n", "text/plain")), "unsupported_media_type");
   EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/zones", zone_body, "Authorization: Bearer admin\r\n", "application/jsonp")), "unsupported_media_type");
+  // As long as application/json, and not ASCII.
+  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/zones", zone_body, "Authorization: Bearer admin\r\n", "\xc1pplication/json")), "unsupported_media_type");
   EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/zones", "{not json")), "invalid_json");
   EXPECT_EQ(mounted.ask("POST", "/api/v1/zones", zone_body, "Authorization: Bearer admin\r\n", "Application/JSON").result_int(), 201);
   EXPECT_TRUE(mounted.backend.zones.count("example.com."));

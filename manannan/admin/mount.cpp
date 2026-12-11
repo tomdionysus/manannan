@@ -56,7 +56,7 @@ bool is_json(std::string_view type) {
   const auto end = type.find(';');
   type = type.substr(0, end);
   while (!type.empty() && type.back() == ' ') type.remove_suffix(1);
-  return type.size() == 16 && std::equal(type.begin(), type.end(), "application/json", [](char a, char b) { return std::tolower(a) == b; });
+  return type.size() == 16 && std::equal(type.begin(), type.end(), "application/json", [](unsigned char a, char b) { return std::tolower(a) == b; });
 }
 
 // A change: what needs the CSRF token from a session.
