@@ -67,7 +67,8 @@ Next, in order:
    check that 0.15.0's changelog names both of Dannan's HTTP server fixes (it says
    both are in).
 
-7. Items 229 and 230 (below), tests first: they wait on nothing but cores.
+7. In progress on feature/pq-crypto, tests first: items 229 and 230
+   (below), then the suite.
    They need not hold 0.6.0; they hold the first join (Decision 61).
 
 Who waits on what: steps 4 and 5 on Dagda; step 6 on both tags;
@@ -162,8 +163,8 @@ throws.
 | --- | --- | --- |
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
-| 229: Threshold::step takes up any ceremony it finds at or above its epoch floor. One that returned from an old store, founding (from_generation 0) or of a generation already closed, could make a new key-signing key over the one the parent's DS names, or hold up re-sharing. Refuse and remove a ceremony whose id is not above the key's generation. Found by reading, not reproduced; needs a store saved in the middle of a ceremony | Manannan | cores on the cluster |
-| 230: A deleted update key is kept as a live register saying "deleted", never only a tombstone, and a key made again under the same name wins over any older sealing (a sealing names the key it was made for). Today a tsig/ or tsig-seal/ register returning from an old store makes a deleted key sign again, or stands over the new key's secret | Manannan | cores on the cluster; before the first join |
+| 229: Threshold::step takes up any ceremony it finds at or above its epoch floor. One that returned from an old store, founding (from_generation 0) or of a generation already closed, could make a new key-signing key over the one the parent's DS names, or hold up re-sharing. Refuse a ceremony whose id is not above the key's generation, in every member, and have the coordinator remove it; the coordinator also removes a signing request left for a set that needs no signature. Found by reading, not reproduced; needs a store saved in the middle of a ceremony | Manannan | cores on the cluster |
+| 230: A deleted update key is kept as a live register saying "deleted", never only a tombstone, and a key made again under the same name wins over any older sealing (each making of a key gets a random id, held in the key and in front of each added sealing; a key with no id, 0.5's, takes only sealings with none). Today a tsig/ or tsig-seal/ register returning from an old store makes a deleted key sign again, or stands over the new key's secret | Manannan | cores on the cluster; before the first join |
 | Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
 | Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share. Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
