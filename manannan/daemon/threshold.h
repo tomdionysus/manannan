@@ -30,6 +30,7 @@
 // Nonces live in memory only: a restarted member answers the next request.
 #pragma once
 #include <dagda/context.h>
+#include <dagda/lease/lease.h>
 
 #include <array>
 #include <boost/asio/any_io_executor.hpp>
@@ -38,6 +39,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -73,8 +75,9 @@ struct SignedKeySet {
   std::uint32_t expiration = 0;
 };
 
-// How large the key is: 3 of 5 by default; every node where there are fewer
-// than three (spec section 6).
+// How large the key is (Decision 67): one holder on one or two nodes, so a
+// holder lost for good never strands the key; a majority from three, so
+// neither a lost holder nor a single compromised one is the key.
 std::uint32_t threshold_for(std::size_t nodes);
 
 class Threshold {
@@ -85,16 +88,29 @@ class Threshold {
 
   Threshold(dagda::Context& store, std::string node, BoxKeys box, std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
-  // Opens the space and publishes this node's sealing key.
+  // Opens the space; it writes nothing.
   void open();
+  // Publishes this node's sealing key, unless the store holds it already.
+  void publish_sealing_key();
 
   // What one step should know: whether this node coordinates and under
-  // which epoch, the nodes that should hold the key (active, with a
-  // sealing key published), and the DNSKEY set each signed zone should
-  // have, with the RRSIG window wanted.
+  // which epoch, the nodes that should hold the key (the agreed roster's,
+  // with a sealing key published, present or not), and the DNSKEY set each
+  // signed zone should have, with the RRSIG window wanted.
   struct Wanted {
     std::optional<std::uint64_t> coordinator_epoch;
+    // The coordinator's lease itself, for a retirement's fenced write; none: nothing is retired.
+    std::optional<dagda::lease::Lease> lease;
     std::vector<std::string> holders;
+    // The holders not reachable now: a ceremony waits for them, and none of them deals.
+    std::set<std::string> absent;
+    // The holders this node has not heard from for longer than the retirement window: its report.
+    std::set<std::string> gone;
+    // Whether this node is on the majority side of the agreed roster.
+    bool majority = false;
+    // Whether a key whose t is not the one for its holders' number is re-shared to it
+    // (dnssec.resize_key, the coordinator's own setting): off, a live key keeps its size.
+    bool resize_key = false;
     std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;  // zone origin -> zone-signing DNSKEYs
     dns::SignatureWindow window;
     std::uint32_t ttl = 3600;
@@ -106,6 +122,12 @@ class Threshold {
   // One step of this node's part, as coordinator and as member. Returns
   // what it did and what it waits for, a line each, for the log.
   std::vector<std::string> step(const Wanted& wanted);
+
+  // Retires `nodes` under the coordinator's lease `mine`: written only if
+  // the lease still stands and the fence holds no later epoch. Whether it was.
+  bool retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes);
+  // The nodes retired under an epoch the lease record admits.
+  std::set<std::string> retired();
 
   std::optional<ThresholdKey> key();
   // The signed DNSKEY set of `zone`, when there is one.
@@ -142,5 +164,21 @@ class Threshold {
   std::map<std::string, std::pair<std::string, std::optional<frost::Nonces>>> _nonces;
   std::optional<std::uint64_t> _watch;
 };
+
+// What a node sees of the cluster, for the holders a step wants: the agreed
+// roster, who is reachable, who has published a sealing key, and how long
+// each member not reachable has been gone.
+struct RosterView {
+  std::vector<std::string> members;
+  std::vector<std::string> active;
+  std::vector<std::string> sealers;
+  std::map<std::string, std::chrono::milliseconds> absent_for;
+  std::chrono::milliseconds retire_after{std::chrono::hours(24)};
+};
+
+// The holders are the roster's members with a sealing key, present or not
+// (Decision 67); the absent are those not reachable, and gone those absent
+// for longer than retire_after.
+Threshold::Wanted wanted_from(const RosterView& view);
 
 }  // namespace manannan::daemon
