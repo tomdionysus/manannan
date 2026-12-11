@@ -362,8 +362,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   };
   std::optional<ThresholdKey> key;
   if (const auto* k = value("ksk")) key = decode_key(*k);
+  // A ceremony the key is already past was closed before, and an old store brought it back: none.
+  const auto past = [&](const Ceremony& c) { return key && (c.id <= key->generation || c.from_generation < key->generation); };
   std::optional<Ceremony> ceremony;
-  if (const auto* c = value("ceremony")) ceremony = decode_ceremony(*c);
+  std::optional<Ceremony> closed_before;
+  if (const auto* c = value("ceremony")) {
+    ceremony = decode_ceremony(*c);
+    if (past(*ceremony)) std::swap(ceremony, closed_before);
+  }
   std::vector<std::string> holders = wanted.holders;
   std::sort(holders.begin(), holders.end());
   holders.erase(std::unique(holders.begin(), holders.end()), holders.end());
@@ -381,6 +387,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   // The coordinator: opens and closes ceremonies, and asks for signatures.
   if (wanted.coordinator_epoch) {
     const std::uint64_t epoch = *wanted.coordinator_epoch;
+    if (closed_before) {
+      std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
+      const std::string dealings = "deal/" + std::to_string(closed_before->id) + "/";
+      for (const auto& [register_key, stored] : all)
+        if (register_key.starts_with(dealings)) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
+      write(std::move(ops), "a closed ceremony's removal");
+      lines.push_back("ceremony " + std::to_string(closed_before->id) + " removed: the key is past it, at generation " + std::to_string(key->generation));
+    }
     if (ceremony && std::any_of(ceremony->members.begin(), ceremony->members.end(),
                                 [&](const std::string& m) { return std::find(holders.begin(), holders.end(), m) == holders.end(); })) {
       write({dagda::heads::RegisterOp::remove("ceremony")}, "the ceremony's end");
@@ -473,12 +487,13 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         const auto* s = value("rrsig/" + zone);
         const std::optional<SignedKeySet> current = s ? std::optional(decode_signed(*s)) : std::nullopt;
         const std::uint32_t half = (wanted.window.expiration - wanted.window.inception) / 2;
-        const bool needed = !current || current->dnskeys != desired || current->expiration < wanted.window.inception + half;
+        const auto lasts = [&](std::uint32_t expiration) { return expiration >= wanted.window.inception + half; };
+        const bool needed = !current || current->dnskeys != desired || !lasts(current->expiration);
         const auto* r = value("sign/" + zone);
         std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
         const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
-        if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || stalled)) {
+        if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || !lasts(request->expiration) || stalled)) {
           request =
               Request{random_id(_entropy), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
@@ -487,7 +502,11 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           continue;
         }
         if (!request) continue;
-        // Round one's commitments; the first t chosen.
+        // One nothing needs, brought back by an old store: answered, it would put an older signature over a good one.
+        if (!needed) {
+          write({dagda::heads::RegisterOp::remove("sign/" + zone)}, "a signing request's removal");
+          continue;
+        }
         // Round one's commitments, by identifier; the first t chosen.
         std::map<std::uint32_t, Octets> commitments;
         for (const auto& holder : key->holders) {
@@ -548,7 +567,10 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       }
     }
     all = read_all();
-    if (const auto* c = value("ceremony")) ceremony = decode_ceremony(*c);
+    if (const auto* c = value("ceremony")) {
+      ceremony = decode_ceremony(*c);
+      if (past(*ceremony)) ceremony.reset();
+    }
   }
 
   // A member: deals, takes its share, and signs what it is asked to.
