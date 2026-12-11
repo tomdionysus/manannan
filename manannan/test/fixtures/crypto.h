@@ -50,6 +50,31 @@ struct Sha256Ports {
   dannan::crypto::openssl::EvpHmac hmac_sha256{dannan::crypto::algorithm::sha256};
 };
 
+// HMAC-SHA256 that calls `before` ahead of each tag it computes: what happens
+// while a message is being checked or signed. A call made by `before` itself
+// calls nothing.
+class InterruptedMac final : public dannan::crypto::Mac {
+ public:
+  explicit InterruptedMac(std::function<void()> before) : _before(std::move(before)) {}
+  dannan::crypto::AlgorithmId id() const noexcept override { return _mac.id(); }
+  std::size_t size() const noexcept override { return _mac.size(); }
+  dannan::crypto::Bytes compute(std::span<const std::uint8_t> key, std::span<const std::uint8_t> data) const override {
+    if (!std::exchange(_running, true)) {
+      _before();
+      _running = false;
+    }
+    return _mac.compute(key, data);
+  }
+  bool verify(std::span<const std::uint8_t> key, std::span<const std::uint8_t> data, std::span<const std::uint8_t> tag) const noexcept override {
+    return _mac.verify(key, data, tag);
+  }
+
+ private:
+  dannan::crypto::openssl::EvpHmac _mac{dannan::crypto::algorithm::sha256};
+  std::function<void()> _before;
+  mutable bool _running = false;
+};
+
 // Argon2id over the system's entropy, for the local administrator's password.
 struct PasswordPorts {
   dannan::crypto::openssl::SystemEntropy entropy;

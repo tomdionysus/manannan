@@ -650,6 +650,98 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
 
 }  // namespace
 
+// A change is committed on the zone it was decided from. What is written in
+// between, here by a second Zones over the same store from inside the
+// decision, has the change decided again from the zone as it is then.
+class OvertakenChange : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    auto& a = cluster.add("a");
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    zones.emplace(a.api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
+    other.emplace(a.api());
+    zones->open();
+    other->open();
+    zones->create_zone("example.com", example);
+  }
+  void TearDown() override {
+    zones.reset();
+    other.reset();
+  }
+  // The change that puts www's A, `meanwhile` happening after it is decided: every time, or the first alone.
+  Zones::Decide putting_www(std::function<void()> meanwhile, bool each = false) {
+    return [this, meanwhile = std::move(meanwhile), each](const std::optional<StoredRegister>& zone) {
+      ++decided;
+      if (!zone) throw manannan::daemon::NoZone("example.com.");
+      if (each || decided == 1) meanwhile();
+      const auto set = manannan::daemon::stored_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}});
+      manannan::daemon::ZoneChange change;
+      change.ops.push_back(dagda::heads::RegisterOp::put(set.key, dagda::store::Bytes(set.value.begin(), set.value.end())));
+      return std::optional(std::move(change));
+    };
+  }
+
+  dagda::test::Cluster cluster;
+  std::vector<std::string> warnings;
+  std::optional<Zones> zones, other;
+  int decided = 0;
+};
+
+TEST_F(OvertakenChange, KeepsTheSettingsWrittenMeanwhile) {
+  ZoneSettings changed = example;
+  changed.ttl = 77;
+  zones->change("example.com", "a record set", putting_www([&] { other->put_zone("example.com", changed); }));
+  EXPECT_EQ(decided, 2);
+  const auto held = zones->zone("example.com");
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->settings, changed);
+  EXPECT_EQ(held->sets.size(), 1u);
+  EXPECT_TRUE(warnings.empty());
+}
+
+TEST_F(OvertakenChange, DoesNotBringBackAZoneRemovedMeanwhile) {
+  EXPECT_THROW(zones->change("example.com", "a record set", putting_www([&] { other->remove_zone("example.com"); })), manannan::daemon::NoZone);
+  EXPECT_EQ(decided, 2);
+  EXPECT_FALSE(zones->zone("example.com"));
+  EXPECT_TRUE(zones->values("rrset/").empty());
+}
+
+// A zone removed and made again under its name is another zone to who read the first.
+TEST_F(OvertakenChange, TellsAZoneMadeAgainFromTheOneRead) {
+  const auto read = zones->zone("example.com")->stamp;
+  other->remove_zone("example.com");
+  other->create_zone("example.com", example);
+  EXPECT_THROW(zones->put_zone("example.com", example, read), manannan::daemon::ZoneChanged);
+  EXPECT_THROW(zones->remove_zone("example.com", read), manannan::daemon::ZoneChanged);
+  EXPECT_THROW(zones->apply_batch("example.com", {}, {}, std::nullopt, 0, read), manannan::daemon::ZoneChanged);
+  EXPECT_TRUE(zones->zone("example.com"));
+}
+
+// Two changes, one inside the other, each raise the serial: none is lost and none is counted twice.
+TEST_F(OvertakenChange, CountsBothChangesInTheSerial) {
+  zones->put_value("serial/example.com.", "4000000000");
+  zones->change("example.com", "a record set", putting_www([&] { other->put_record_set("example.com", {"mail.example.com", "A", 60, {"192.0.2.25"}}); }));
+  EXPECT_EQ(decided, 2);
+  EXPECT_EQ(zones->zone("example.com")->sets.size(), 2u);
+  EXPECT_EQ(serial_of(zones->load(), "example.com."), 4000000002u);
+}
+
+TEST_F(OvertakenChange, IsGivenUpAndSaidWhenEveryTryIsOvertaken) {
+  std::uint32_t ttl = 100;
+  const auto meanwhile = [&] {
+    ZoneSettings changed = example;
+    changed.ttl = ++ttl;
+    other->put_zone("example.com", changed);
+  };
+  EXPECT_THROW(zones->change("example.com", "a record set", putting_www(meanwhile, true)), std::runtime_error);
+  EXPECT_EQ(decided, Zones::most_tries);
+  EXPECT_EQ(zones->zone("example.com")->settings.ttl, ttl);
+  EXPECT_TRUE(zones->zone("example.com")->sets.empty());
+  ASSERT_EQ(warnings.size(), 1u);
+  EXPECT_NE(warnings.front().find("example.com."), std::string::npos) << warnings.front();
+}
+
 // A batch is checked on the zone as it would be (spec 9.1, 11.1): one the
 // repair would cut is refused, though each set alone could be held.
 TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
@@ -746,7 +838,10 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
   ASSERT_EQ(held->sets.size(), 1u);
   EXPECT_EQ(held->sets[0].set.owner, "www.example.com.");
 
-  zones.apply_changes("example.com", {manannan::dns::UpdateChange{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt}}, 0);
+  const manannan::dns::UpdateChange removal{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt};
+  zones.change("example.com", "an update", [&](const std::optional<StoredRegister>&) {
+    return std::optional(manannan::daemon::ZoneChange{.ops = manannan::daemon::update_writes("example.com.", {removal}, 0)});
+  });
   EXPECT_TRUE(zones.record_sets("example.com").empty());
   EXPECT_TRUE(zones.zone("example.com")->sets.empty());
 }

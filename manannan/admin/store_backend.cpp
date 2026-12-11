@@ -208,16 +208,20 @@ std::vector<std::string> StoreBackend::origins() { return _zones.origins(); }
 
 std::optional<daemon::ZoneState> StoreBackend::zone(const std::string& origin) { return _zones.zone(origin); }
 
-void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSettings& zone) { _zones.put_zone(origin, zone); }
+void StoreBackend::create_zone(const std::string& origin, const daemon::ZoneSettings& zone) { _zones.create_zone(origin, zone); }
 
-void StoreBackend::remove_zone(const std::string& origin) { _zones.remove_zone(origin); }
+void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) { _zones.put_zone(origin, zone, read); }
 
-void StoreBackend::submit(const Batch& batch, const Resolved& resolved) {
+void StoreBackend::remove_zone(const std::string& origin, std::uint64_t read) {
+  _zones.remove_zone(origin, read, [&] { return daemon::update_key_removals(_zones, origin); });
+}
+
+void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) {
   std::string record = encode_batch_record(batch, resolved, _sha256);
   if (record.size() > most_batch_record)
     throw ApiError(400, "too_large",
                    "the change batch's record would be " + std::to_string(record.size()) + " bytes, past " + std::to_string(most_batch_record) + ": split it");
-  _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns);
+  _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns, read);
 }
 
 std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::string& id) {
@@ -316,9 +320,9 @@ std::vector<AuditEntry> StoreBackend::audit(const std::optional<std::string>& be
 
 std::map<std::string, daemon::UpdateKey> StoreBackend::update_keys() { return daemon::read_update_keys(_zones); }
 
-void StoreBackend::put_update_key(const daemon::UpdateKey& key) { daemon::put_update_key(_zones, key); }
+void StoreBackend::create_update_key(const daemon::UpdateKey& key) { daemon::create_update_key(_zones, key); }
 
-void StoreBackend::remove_update_key(const std::string& name) { daemon::remove_update_key(_zones, name); }
+void StoreBackend::remove_update_key(const std::string& origin, const std::string& name) { daemon::remove_update_key(_zones, origin, name); }
 
 std::map<std::string, daemon::Sealer::Octets> StoreBackend::sealing_keys() { return _sources.sealing_keys(); }
 
