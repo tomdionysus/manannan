@@ -11,6 +11,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -26,6 +27,7 @@ constexpr const char* set_prefix = "rrset/";
 constexpr const char* key_prefix = "dnskey/";
 constexpr const char* view_prefix = "view/";
 constexpr const char* batch_prefix = "batch/";
+constexpr const char* serial_prefix = "serial/";
 constexpr const char* ack_part = "/ack/";
 
 std::string to_hex(std::span<const std::uint8_t> octets) {
@@ -301,6 +303,16 @@ ZoneSettings decode_zone(const std::string& value) {
   return zone;
 }
 
+std::uint64_t zone_serial(std::uint64_t newest_stamp, const std::optional<std::string>& counted) {
+  const std::uint64_t seconds = (newest_stamp >> 16) / 1000;
+  if (!counted) return seconds;
+  std::uint64_t count = 0;
+  const char* const end = counted->data() + counted->size();
+  const auto read = std::from_chars(counted->data(), end, count);
+  if (read.ec != std::errc() || read.ptr != end) throw std::runtime_error("not a serial: " + *counted);
+  return std::max(seconds, count);
+}
+
 std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key) {
   return dns::dnskey_rdata(dns::dnskey_zone_key, dns::algorithm_ed25519, key.public_key());
 }
@@ -396,19 +408,28 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
     zones[holder].sets.push_back(stored);
   }
 
+  std::map<std::string, std::string> counted;
+  for (const auto& stored : registers)
+    if (stored.key.starts_with(serial_prefix)) counted[stored.key.substr(std::char_traits<char>::length(serial_prefix))] = stored.value;
+
   for (const auto& [origin_key, parts] : zones) {
     if (!parts.settings) continue;
     const auto origin = dns::Name::from_text(origin_key);
-    // The serial: the zone's newest stamp in Unix seconds, never edited by hand.
+    // The serial, never edited by hand; a count that cannot be read leaves the newest stamp's seconds.
     std::uint64_t newest = parts.settings->stamp;
     for (const auto& set : parts.sets) newest = std::max(newest, set.stamp);
-    const auto serial = static_cast<std::uint32_t>((newest >> 16) / 1000);
+    std::uint64_t serial = zone_serial(newest, std::nullopt);
+    try {
+      if (const auto held = counted.find(origin_key); held != counted.end()) serial = zone_serial(newest, held->second);
+    } catch (const std::exception& error) {
+      snapshot.repairs.push_back(origin_key + ": its serial register dropped: " + error.what());
+    }
     std::vector<dns::Record> apex;
     ZoneSettings settings;
     try {
       if (!origin) throw std::invalid_argument("not a name");
       settings = decode_zone(parts.settings->value);
-      apex = apex_records(*origin, settings, serial);
+      apex = apex_records(*origin, settings, static_cast<std::uint32_t>(serial));
       dns::Zone check(*origin, apex, nullptr);  // unsigned: no NSEC3 to hash
     } catch (const std::exception& error) {
       snapshot.repairs.push_back("zone " + origin_key + " not served: " + error.what());
@@ -763,8 +784,7 @@ void Zones::put_zone(const std::string& origin, const ZoneSettings& zone) {
   const std::string key = key_name(origin);
   // Validation on write: the zone must hold with its apex alone.
   dns::Zone check(*dns::Name::from_text(origin), apex_records(*dns::Name::from_text(origin), zone, 1), nullptr);
-  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(zone_prefix + key, bytes(encode_zone(zone)))}, _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + key + ": " + written.mutation.why);
+  commit_zone(key, bytes(encode_zone(zone)), {}, "the zone " + key);
 }
 
 void Zones::remove_zone(const std::string& origin) {
@@ -772,6 +792,8 @@ void Zones::remove_zone(const std::string& origin) {
   std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(zone_prefix + key)};
   for (const auto& stored : list(set_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
   for (const auto& stored : list(batch_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
+  const std::lock_guard lock(_serial_mutex);
+  if (const auto serial = serial_now(key)) ops.push_back(dagda::heads::RegisterOp::put(serial_prefix + key, bytes(std::to_string(serial))));
   const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot remove the zone " + key + ": " + written.mutation.why);
 }
@@ -858,7 +880,28 @@ void Zones::commit_with_zone(const std::string& origin, std::vector<dagda::heads
   const auto held = _store.registers().get(_space, zone_prefix + origin, _deadline);
   if (!held.finished) throw std::runtime_error("cannot read the zone " + origin + ": " + held.why);
   if (!held.value) throw std::invalid_argument("no zone " + origin);
-  ops.push_back(dagda::heads::RegisterOp::put(zone_prefix + origin, held.value->value));
+  commit_zone(origin, held.value->value, std::move(ops), what);
+}
+
+std::uint64_t Zones::serial_now(const std::string& zone) {
+  const auto held = _store.registers().get(_space, zone_prefix + zone, _deadline);
+  if (!held.finished) throw std::runtime_error("cannot read the zone " + zone + ": " + held.why);
+  // The zone's register is written last in every commit, so no record set of it has a newer stamp.
+  const std::uint64_t stamp = held.value ? held.value->stamp : 0;
+  const auto counted = _store.registers().get(_space, serial_prefix + zone, _deadline);
+  if (!counted.finished) throw std::runtime_error("cannot read the serial of " + zone + ": " + counted.why);
+  if (!counted.value) return zone_serial(stamp, std::nullopt);
+  try {
+    return zone_serial(stamp, text(counted.value->value));
+  } catch (const std::runtime_error&) {
+    return zone_serial(stamp, std::nullopt);  // as the build serves it, and says
+  }
+}
+
+void Zones::commit_zone(const std::string& zone, const dagda::store::Bytes& settings, std::vector<dagda::heads::RegisterOp> ops, const std::string& what) {
+  const std::lock_guard lock(_serial_mutex);
+  ops.push_back(dagda::heads::RegisterOp::put(serial_prefix + zone, bytes(std::to_string(serial_now(zone) + 1))));
+  ops.push_back(dagda::heads::RegisterOp::put(zone_prefix + zone, settings));
   const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
 }

@@ -212,8 +212,22 @@ Each node applies the same repair to what the cluster's merged edits left:
 a record set that cannot be read or held is dropped, the apex SOA and NS
 come only from the zone's own settings, and a CNAME loses to other data at
 its name unless it is the later change. Each drop is logged as a warning
-beginning `zone repair:`. The SOA serial is the time of the zone's latest
-change, so it never goes backwards.
+beginning `zone repair:`.
+
+The SOA serial is the time of the zone's latest change, in Unix seconds, or
+one more than the serial before it where that is larger: every change written
+to a zone raises it, two in one second too, and every node gives the same
+one. A zone removed and made again goes on from its last serial. Past 2^32 it
+wraps, as RFC 1982 orders serials. Three limits:
+
+- Answers that change with no write to the zone do not raise it: the
+  addresses of record sets bound to nodes, a service's members, renewed
+  signatures, and a self-registered record that expires. There are no zone
+  transfers, so nothing compares serials to fetch a zone.
+- Two nodes changing one zone at the same moment, before either has the
+  other's change, may give both changes the same serial.
+- After more changes than seconds, two such changes may leave the serial a
+  little lower than one of those nodes had already served.
 
 An A or AAAA record set may be bound to nodes instead of holding addresses:
 it answers with the addresses those nodes last recorded. A node leaves the

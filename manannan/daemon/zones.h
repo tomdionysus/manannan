@@ -13,7 +13,8 @@
 // The record set is the unit of change: the later write of a key wins, by
 // HLC stamp, so two administrators editing different record sets never
 // conflict. Every write of a record set writes its zone's register again,
-// so the zone's newest stamp moves with each change, removals included.
+// so the zone's newest stamp moves with each change, removals included; and,
+// in the same commit, "serial/<origin>", the count its SOA serial comes from.
 //
 // Two valid edits can merge into an invalid zone, so the catalog is built
 // with a fixed, deterministic repair that every node applies alike, and
@@ -24,8 +25,9 @@
 //   never be removed: a record set for either at the apex is dropped;
 // - a CNAME loses to other data at its name unless it is the later change,
 //   when the other data loses to it.
-// The SOA serial is the zone's newest stamp in Unix seconds: it never goes
-// backwards, and it is never edited by hand (spec 5.4).
+// The SOA serial is the larger of the zone's count and its newest stamp in
+// Unix seconds (zone_serial): each change written to the zone raises it, two
+// in one second too, and it is never edited by hand (spec 5.4).
 //
 // A node serves from its own replica: reading never waits for the cluster,
 // so a restarted node serves its saved zones at once (spec 5.4).
@@ -38,6 +40,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -153,6 +156,12 @@ std::string encode_zone(const ZoneSettings& zone);
 ZoneSettings decode_zone(const std::string& text);
 std::string encode_record_set(const RecordSet& set);
 RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& text);
+
+// A zone's serial, from the newest stamp of its registers and the value of its
+// "serial/" register (none: one 0.5 wrote, or never changed). In 64 bits, so
+// it only grows; the SOA holds its low 32, which RFC 1982 section 3.2 orders
+// across the wrap. Throws std::runtime_error for a value that is not a count.
+std::uint64_t zone_serial(std::uint64_t newest_stamp, const std::optional<std::string>& counted);
 
 // A register as read from the space.
 struct StoredRegister {
@@ -311,7 +320,8 @@ class Zones {
   void save_rollover(const std::string& node, const std::string& state);
   // Writes a zone's settings, creating it when it is new.
   void put_zone(const std::string& origin, const ZoneSettings& zone);
-  // Removes a zone and every record set and change batch it holds.
+  // Removes a zone and every record set and change batch it holds. Its serial
+  // is kept, so the zone made again goes on from it.
   void remove_zone(const std::string& origin);
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
@@ -343,13 +353,19 @@ class Zones {
   std::vector<StoredRegister> list(const std::string& prefix);
   // The register of the zone keyed `zone`, if there is one.
   std::optional<StoredRegister> zone_register(const std::string& zone);
-  // Commits `ops` with the zone's register written again, so its stamp moves.
+  // The zone's serial as a load would serve it now; 0 for one never written.
+  std::uint64_t serial_now(const std::string& zone);
+  // Commits `ops` with the zone's register written as `settings`, so its stamp
+  // moves, and its serial one past the last.
+  void commit_zone(const std::string& zone, const dagda::store::Bytes& settings, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
+  // commit_zone with the settings the zone has.
   void commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what);
 
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
+  std::mutex _serial_mutex;  // held from reading a zone's serial to committing the next
 };
 
 // A name as the space keys it: lowercase, absolute. Throws

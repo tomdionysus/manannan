@@ -14,11 +14,13 @@
 
 #include <algorithm>
 #include <boost/asio/io_context.hpp>
+#include <functional>
 #include <map>
 #include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "dagda/test/fixtures/cluster.h"
@@ -114,6 +116,85 @@ TEST(Zones, BuildsTheCatalogWithTheNewestStampAsItsSerial) {
   EXPECT_EQ(serial_of(snapshot, "example.com."), 1700000100u);
   // A name in no zone served: REFUSED.
   EXPECT_EQ(ask(snapshot, "www.example.org.", rr_type::a).header.rcode, rcode::refused);
+}
+
+TEST(Zones, CountsItsSerialPastTheNewestStampAndAcrossTheWrapRfc1982Section3_2) {
+  using manannan::daemon::zone_serial;
+  // 0.5's zones have no count: the stamp's seconds, as they served.
+  EXPECT_EQ(zone_serial(stamp_at(1700000100, 9), std::nullopt), 1700000100u);
+  EXPECT_EQ(zone_serial(stamp_at(1700000100), "1700000105"), 1700000105u);
+  EXPECT_EQ(zone_serial(stamp_at(1700000200), "1700000105"), 1700000200u);
+  for (const char* text : {"", "x", "12x", "-1", "99999999999999999999"}) EXPECT_THROW(zone_serial(0, text), std::runtime_error) << text;
+
+  const auto served = [](const std::string& count) {
+    return build_snapshot({zone_register("example.com.", example, stamp_at(1700000000)), {"serial/example.com.", count, stamp_at(1700000000), ""}});
+  };
+  EXPECT_EQ(serial_of(served("1700000007"), "example.com."), 1700000007u);
+  // Past 2^32 the low 32 bits are served: 0 follows 4294967295, and RFC 1982
+  // counts it the greater, the difference modulo 2^32 being under 2^31.
+  const std::uint32_t before = serial_of(served("4294967295"), "example.com.");
+  const std::uint32_t after = serial_of(served("4294967296"), "example.com.");
+  EXPECT_EQ(before, 4294967295u);
+  EXPECT_EQ(after, 0u);
+  EXPECT_LT(static_cast<std::uint32_t>(after - before), std::uint32_t{1} << 31);
+  // A count that cannot be read is dropped, and said.
+  const auto unread = served("soon");
+  EXPECT_EQ(serial_of(unread, "example.com."), 1700000000u);
+  EXPECT_TRUE(mentions(unread.repairs, "its serial register dropped: not a serial: soon"));
+}
+
+TEST(Zones, RaisesTheSerialAtEveryChangeAlikeOnEveryNode) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones on_a(a.api());
+  Zones on_b(b.api());
+  on_a.open();
+  on_b.open();
+  const auto serial = [](Zones& zones) { return serial_of(zones.load(), "example.com."); };
+
+  // A zone as 0.5.x wrote it, with no count: served as 0.5.x served it, and the first change is past that.
+  on_a.put_value("zone/example.com.", encode_zone(example));
+  const std::uint32_t old = serial(on_a);
+  EXPECT_EQ(old, static_cast<std::uint32_t>((on_a.zone("example.com")->stamp >> 16) / 1000));
+  on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}});
+  std::uint32_t last = serial(on_a);
+  EXPECT_GT(last, old);
+
+  // More changes than seconds, of every kind that writes the zone.
+  const auto raises = [&](const std::function<void()>& change) {
+    change();
+    const auto now = serial(on_a);
+    EXPECT_GT(now, last);
+    last = now;
+  };
+  for (int i = 1; i <= 5; ++i) raises([&] { on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2." + std::to_string(i)}}); });
+  raises([&] { on_a.remove_record_set("example.com", "www.example.com", "A"); });
+  raises([&] { on_a.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.9"}}}, {}); });
+  raises([&] { on_a.put_zone("example.com", example); });
+
+  // The last serial far ahead of the clock: each change is still one past it.
+  on_a.put_value("serial/example.com.", "4000000000");
+  EXPECT_EQ(serial(on_a), 4000000000u);
+  on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.10"}});
+  EXPECT_EQ(serial(on_a), 4000000001u);
+  // Every node gives the same, and a change at another goes on from it.
+  EXPECT_TRUE(dagda::test::wait_until([&] { return !on_b.load().origins.empty() && serial(on_b) == 4000000001u; }));
+  on_b.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.11"}});
+  EXPECT_TRUE(dagda::test::wait_until([&] { return serial(on_a) == 4000000002u && serial(on_b) == 4000000002u; }));
+  // Removed and made again, it goes on from its last.
+  on_a.remove_zone("example.com");
+  on_a.put_zone("example.com", example);
+  EXPECT_EQ(serial(on_a), 4000000003u);
+
+  // Changes made at once through one node each have a serial of their own.
+  std::vector<std::thread> writers;
+  for (int i = 0; i < 4; ++i)
+    writers.emplace_back([&, i] { on_a.put_record_set("example.com", {"w" + std::to_string(i) + ".example.com", "A", 60, {"192.0.2.1"}}); });
+  for (auto& writer : writers) writer.join();
+  EXPECT_EQ(serial(on_a), 4000000007u);
 }
 
 TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
