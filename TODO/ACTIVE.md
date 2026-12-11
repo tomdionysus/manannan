@@ -41,16 +41,22 @@ constructor, called after the zone is read and before the commit, the
 identity wired in node.cpp's root: no static, no global, no default
 argument naming it. Same names, red on 0.5.3. (3) RecordSetTooLarge
 (1976429) stays out.
-Port state: threshold.cpp/h not yet edited in the worktree. 0.5.3 has no
-`past` (5a2b3c0), no previous, no gone/retired; node.cpp step_threshold
-(line ~821) takes holders from active(); no dnssec.retire_after and no
-parse_duration in daemon (manannan.cadence has a parser: reuse it). 0.8.2:
-get_register, RegisterOp::put(name, bytes, objects, expiry, expect),
-leases().standing(), lease::fence(optional<Lease>, epoch) in
-dagda/lease/fence.h; 0.14.2: nodes().members(), retire(id), active(),
-absent_since(id), partition().majority; dannan/net/codec.h Writer/Reader.
-0641371: only the threshold part matters to the fix; say so if its
-owed-writes node.cpp part is left out.
+Port state (uncommitted in the worktree): threshold.cpp and threshold.h are
+ported. They keep 0.5.3's crypto (crypto_box, direct frost::) and its register
+names; step() is 0.6's logic line for line, except for the crypto and the
+resize_key gate; retire/retired/fence/wanted_from/RosterView match 0.6;
+box_of and next_ceremony are left as 0.5.3/0.6 had them (no extra fix).
+Next: node.cpp. Add KeySettings{retire_after, resize_key} with
+dnssec.retire_after (daemon/duration.h parse_duration) and dnssec.resize_key
+(toggle), passed into Serving like AdminSettings. step_threshold as 0.6's,
+with now from _program.context().time().source().now() (absent_since is on
+the steady contract clock) and wall seconds as 0.5.3 has them. 0641371's
+owed writes are ported whole: owed_writes.{h,cpp} and their test;
+_zone_writes (sealing key; roll_zone_signing split into its own try in
+load_zones) and _start_writes (import_once(own_targets()), the local
+administrator under _administrator_mutex, retried in on_cycle). Its test
+needs hlc().set_out_of_bounds, which Dannan 0.14.2's contract/hlc.h has.
+Then the tests, then 3d3d74a.
 Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
 off by default (accepted). Red check: guard out, the new test
 ATwoOfTwoKeyStaysUntilTheResizeIsAllowed fails. Notes say whose setting
