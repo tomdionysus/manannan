@@ -23,13 +23,19 @@ Sealing stays 0.5.3's crypto_box to the X25519 box key; the 0.5.4 notes
 say so and that nothing weakens 0.5.3. Every 0.6-line threshold test is
 carried under its own name (a test that cannot be carried is reported to
 the coordinator, not dropped), with the same mutant red checks.
-OvertakenChange.ASecondOpenOutlivesTheFirst: owed to the coordinator, in
-two lines, whether 3d3d74a's zone-write fault is present and reachable in
-0.5.3 as deployed; if not, carry the test in a minimal fixture of that name,
-green from the start because 0.8.2 joins. No other fix goes into 0.5.4.
-Step (j): on 0.5.4 the t-mismatch re-share must not start by itself when a
-0.5.4 node takes the lease; it is gated by a setting, off by default, set
-only at the maintainer's go once both nodes run 0.5.4.
+3d3d74a (zone writes on the version read) IS carried (coordinator,
+2026-12-11): the fault is present and reachable in 0.5.3 (commit_with_zone
+rewrites the zone register with no RegisterExpect; certbot's updates run
+it). Its OvertakenChange tests are seen red on 0.5.3's zones.cpp before the
+port, green after; anything 0.6-only it leans on is reported before working
+round it. 9e09b77 stays out (0.8.2 joins). No other fix goes into 0.5.4.
+0641371: only the threshold part matters to the fix; say so if its
+owed-writes node.cpp part is left out.
+Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
+off by default (accepted). Red check: guard out, the new test
+ATwoOfTwoKeyStaysUntilTheResizeIsAllowed fails. Notes say whose setting
+counts (the coordinator's own config at that step) and that it is turned on,
+on both nodes, only at the maintainer's go.
 Then: suite once plus one -fsigned-char run on a claimed Pi; tag 0.5.4;
 build-deb from a fresh clone; debs and sha256s to the coordinator (not the
 apt tree until the maintainer signs); install inverbeg then macnessa only on
