@@ -311,4 +311,32 @@ http::Response error_response(http::Status status, const std::string& reason) {
   return json_response(static_cast<int>(status), error_body(code, reason));
 }
 
+std::function<http::Response(http::Status, const std::string&)> error_responses(std::function<void(const std::string&)> warn,
+                                                                                std::function<std::int64_t()> now_ns) {
+  struct Refusals {
+    std::mutex mutex;
+    std::optional<std::int64_t> logged_ns;
+    std::uint64_t unlogged = 0;
+  };
+  return [refusals = std::make_shared<Refusals>(), warn = std::move(warn), now_ns = std::move(now_ns)](http::Status status, const std::string& reason) {
+    if (status == http::Status::service_unavailable) {
+      constexpr std::int64_t minute = std::int64_t{60} * 1'000'000'000;
+      const auto now = now_ns();
+      std::optional<std::uint64_t> before;
+      {
+        std::lock_guard lock(refusals->mutex);
+        // A wall clock set back starts the minute again.
+        if (!refusals->logged_ns || now < *refusals->logged_ns || now - *refusals->logged_ns >= minute) {
+          refusals->logged_ns = now;
+          before = std::exchange(refusals->unlogged, 0);
+        } else {
+          ++refusals->unlogged;
+        }
+      }
+      if (before) warn("answered 503: " + reason + (*before ? " (and " + std::to_string(*before) + " more since the last such line)" : ""));
+    }
+    return error_response(status, reason);
+  };
+}
+
 }  // namespace manannan::admin

@@ -311,6 +311,12 @@ one address are refused for 15 minutes, and each is logged.
 Each change through the API is recorded, with who made it, in the change
 log (`GET /api/v1/audit`), kept 90 days.
 
+Past 256 requests at once the server answers 503 with `Retry-After: 1`, and
+the node logs `admin API: answered 503: the server is busy`, once a minute
+at most, with how many more there were since the last such line. A request
+dropped with no answer, or before its answer ended, is logged as a warning
+with its method and path.
+
 ## Changing the source
 
 An upgrade keeps the configuration, and with it the source in use. To move

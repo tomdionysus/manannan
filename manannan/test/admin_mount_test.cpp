@@ -23,6 +23,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -68,13 +69,17 @@ dannan::listen::ListenerConfig plain() {
 struct Mounted {
   manannan::test::MemoryBackend backend;
   std::atomic<bool> full{false};
+  std::atomic<std::int64_t> now{42};
+  std::mutex warnings_mutex;
+  std::vector<std::string> warnings;
   asio::thread_pool workers{2};
   dannan::contract::SteadyTimeSource time;
   Io io;
   dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
-  Mounted() {
+  // `in_flight`: the requests the server takes at once.
+  explicit Mounted(std::size_t in_flight = 256) {
     http::Router router;
     MountOptions options;
     // "Bearer admin" is the administrator; "Bearer broken", a plugin that fails; anything else, nobody.
@@ -94,7 +99,13 @@ struct Mounted {
     options.now_ns = [] { return std::int64_t{42}; };
     mount(router, backend, std::move(options));
     http::ServerOptions server_options;
-    server_options.error_body = error_response;
+    server_options.error_body = error_responses(
+        [this](const std::string& line) {
+          std::lock_guard lock(warnings_mutex);
+          warnings.push_back(line);
+        },
+        [this] { return now.load(); });
+    server_options.in_flight = in_flight;
     server_options.time = &time;
     server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router));
     server->serve(listener);
@@ -105,6 +116,11 @@ struct Mounted {
     stopped.get_future().wait_for(10s);
     listener.stop();
     workers.join();
+  }
+
+  std::vector<std::string> warned() {
+    std::lock_guard lock(warnings_mutex);
+    return warnings;
   }
 
   // One request on a connection of its own.
@@ -374,6 +390,39 @@ TEST(AdminMount, GivesTheCoresOwnAnswersTheApisErrorBody) {
     EXPECT_EQ(response.status, status);
     EXPECT_EQ(response.body, R"({"error":{"code":")" + code + R"(","message":"why"}})");
   }
+}
+
+TEST(AdminMount, LogsTheServersOwnRefusalsOnceAMinute) {
+  // A server with room for no request at all.
+  Mounted mounted(0);
+  for (int i = 0; i < 3; ++i) {
+    const auto busy = mounted.ask("GET", "/api/v1/zones");
+    ASSERT_EQ(busy.result_int(), 503);
+    EXPECT_EQ(code_of(busy), "unavailable");
+    EXPECT_EQ(busy[bhttp::field::retry_after], "1");
+  }
+  EXPECT_EQ(mounted.warned(), std::vector<std::string>{"answered 503: the server is busy"});
+
+  // The next line counts what the last minute held back; then the count starts again.
+  mounted.now += std::int64_t{60} * 1'000'000'000;
+  mounted.ask("GET", "/api/v1/zones");
+  ASSERT_EQ(mounted.warned().size(), 2u);
+  EXPECT_EQ(mounted.warned()[1], "answered 503: the server is busy (and 2 more since the last such line)");
+  mounted.now += std::int64_t{60} * 1'000'000'000;
+  mounted.ask("GET", "/api/v1/zones");
+  ASSERT_EQ(mounted.warned().size(), 3u);
+  EXPECT_EQ(mounted.warned()[2], "answered 503: the server is busy");
+
+  // A wall clock set back does not silence it.
+  mounted.now = 1;
+  mounted.ask("GET", "/api/v1/zones");
+  EXPECT_EQ(mounted.warned().size(), 4u);
+
+  // The core's other answers are the client's doing: no line.
+  Mounted open;
+  EXPECT_EQ(open.ask("GET", "/api/v1/nothing").result_int(), 404);
+  EXPECT_EQ(open.ask("GET", "/api/v1/zones").result_int(), 200);
+  EXPECT_TRUE(open.warned().empty());
 }
 
 }  // namespace
