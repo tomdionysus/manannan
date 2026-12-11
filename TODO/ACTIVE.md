@@ -25,10 +25,15 @@ Next, in order:
 
 1. In hand, on feature/pq-crypto: faults A and B, then the serial (Decision
    64), all before 0.6.0's full gate.
-   - A and B are written with their tests, uncommitted in the main checkout;
-     the first build and whole suite run on corvus-neptune
-     (/root/manannan-faults, log in /root/manannan-faults.in/run.log), then
-     the red runs, a commit for each, and the counts to the coordinator.
+   - A and B are written with their tests, uncommitted in the main checkout.
+     First whole suite on corvus-neptune (2026-12-11, 411 tests): 409 passed,
+     and two new tests failed by their own fault (one expected no save at a
+     step that must save; the other's refusal was lifted by Dannan's clock
+     check at each heartbeat); both mended. Running now in
+     /root/manannan-faults: the new tests against 0.5's behaviour (red), then
+     green, then the whole suite and `check`; result in
+     /root/manannan-faults.in/redgreen.log. Then a commit for each, and the
+     counts to the coordinator.
      B: rollover.h's `turn` saves the state and then moves the counter,
      through the function port RolloverKeeping; `take_up` goes on from
      whichever landed; node.cpp switches by the generation it signs with.
