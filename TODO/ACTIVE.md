@@ -27,33 +27,27 @@ Next, in order:
    B are done (see COMPLETED).
    - The serial (Decision 64): green (zones tests 17/17, whole suite
      413/413, `check` clean), uncommitted in the main checkout (zones.h,
-     zones.cpp, daemon_zones_test.cpp, the serial's parts of docs/running.md
-     and CHANGELOG). Its red run, the new tests on the old zones.cpp, is on
-     corvus-neptune: /root/manannan-faults.in/serialred.log. Then commit,
-     push, report.
-   - The root test, accepted by the coordinator: the node as run_node builds
-     it, over a store that refuses and then accepts. manannan/test/preload/
-     node_faults.cpp (written, uncommitted) is preloaded into the daemon by
-     daemon_node_test.cpp: it refuses renames onto `<state>/identity/counters`
-     while `counters.refuse` exists, adds a line to `counters.refused` for
-     each, and sets the wall clock back (MANANNAN_TEST_CLOCK_BACK). Tried by
-     hand (trial.py, /root/manannan-faults.in/trial): works. Still to write:
-     the CMake module (with the tests only, no sanitizer flags, never
-     installed) and two tests, driven by the log's lines, ended by SIGTERM:
-     (a) Refused from a fresh start: wait for the registries' warning twice
-     (the start and the first cycle), ask DNS, lift, SIGHUP; the password,
-     registries and keys land; make a zone through the admin API and see it
-     answered.
-     (b) First run 91 days back: make a signed zone, then one more change, so
-     that a load sees the set signed (next_in_set). Second run at the true
-     time, refused: the roll is tried at the second load, a minute after the
-     start; warned of, the old key still answers; lifted, it rolls.
-     Each asserts that refusals were counted. Red with the retries, and the
-     catch round roll_zone_signing, taken out of node.cpp.
-     The coordinator's conditions: not in the package's file list (check
-     once); how it runs under ASan (verify_asan_link_order=0) and TSan is
-     settled before the full gate, a skip named in the record; both run again
-     after the repin, and that result counts.
+     zones.cpp, daemon_zones_test.cpp, docs/running.md, CHANGELOG). The new
+     tests do not compile on the old zones.cpp, so its red is made in the new
+     code instead: zone_serial gives the stamp's seconds alone, as 0.5 did.
+   - The root tests, accepted by the coordinator, written and uncommitted:
+     StartsOverAStoreThatRefusesItsFirstWrites and
+     RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites in daemon_node_test.cpp,
+     with test/preload/node_faults.cpp, a module built with the tests, with no
+     sanitizer flags, and preloaded into the daemon alone. It refuses renames
+     onto `<state>/identity/counters` while `counters.refuse` exists and
+     counts them in `counters.refused`; each test asserts the count.
+   - Both run on corvus-neptune: /root/manannan-faults.in/root.sh, results in
+     root.log. Green; red 1 (both retries and the serial taken out); red 2
+     (the catch round roll_zone_signing taken out); the sources put back; the
+     whole suite; then "EXIT 0". Send nothing to that tree before it ends.
+     Then two commits (the serial, the root tests), push, report counts and
+     ids to the coordinator, release the claim.
+   - The coordinator's conditions on the root tests: the module is in no
+     package (check the file list once); how they run under ASan
+     (verify_asan_link_order=0 is set by the test) and TSan is settled before
+     the full gate, a skip named in the record; both run again after the
+     repin, and that result counts.
    - Found by it: a restart's first load knows no key sets, so roll() sets
      next_in_set back and the two-TTL wait begins again: a rollover comes at
      least two hours after a restart. Harmless; not changed.
@@ -187,13 +181,12 @@ throws.
 
 | Item | Owner | Waits on |
 | --- | --- | --- |
-| Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
+| Site B as dns2 (on 0.5.2 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
-| Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
+| Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. Dagda (2026-12-11): the author-chain fault needs a store first written by 0.5.0; ours began on 0.6.1, so are not exposed, and the order in which spaces are opened need not change. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
 | Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share, a node leaving in the middle of its join included. Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
-| A store write refused while starting must not fail the start: the key publication (node.cpp, serve_zones), the sealing key (Threshold::open), the import (import_once) and a waiting admin password (serve_admin). Dannan 0.15.0 refuses to stamp when its stamps are over 5 s past the wall; the start then fails, systemd restarts every 10 s and the node answers no DNS. Each is to WARN and be tried again by the minute's step | Manannan | nothing; before 0.6.0 |
-| Rollover: the sealed counter moves before the state is saved, in 0.5.0 to 0.5.3 too. A lost save withdraws the old key at once and rolls a second time early. Fixed in 0.6.0; no 0.5.4 unless 0.6.0 is late. No rollover state is older than the code (f413fbe, 2026-12-01 19:06Z), so none is due before 2027-03-01 A second 0.5.x case (read in the code, not tried): the counter's own write fails. The log then says once, at that moment, `the key-signing key's ceremony could not take its step:` and the disk's reason; after it that node's signed answers fail validation while the other nodes' pass, since it signs with the old key but no longer publishes it, until it rolls again early. The cure as read, not tried: free the disk, then restart that node, which goes back to the old key from its counter. Not before 2027-03-01 19:06Z, as the first; a 0.5.4, if made, covers both. | Manannan | nothing; before 0.6.0 |
-| The SOA serial kept in the zone's register (Decision 64). Tests: two changes in one second; a last serial far ahead, then a change; every node the same; the first serial after an upgrade from 0.5.x never below the one before; RFC 1982 comparison and wrap | Manannan | nothing; before 0.6.0 |
+| Rollover: the sealed counter moves before the state is saved, in 0.5.0 to 0.5.3 too. A lost save withdraws the old key at once and rolls a second time early. Fixed in 0.6.0; no 0.5.4 unless 0.6.0 is late. No rollover state is older than the code (f413fbe, 2026-12-01 19:06Z), so none is due before 2027-03-01. A second 0.5.x case (read in the code, not tried): the counter's own write fails. The log then says once, at that moment, `the key-signing key's ceremony could not take its step:` and the disk's reason; after it that node's signed answers fail validation while the other nodes' pass, since it signs with the old key but no longer publishes it, until it rolls again early. The cure as read, not tried: free the disk, then restart that node, which goes back to the old key from its counter. Not before 2027-03-01 19:06Z, as the first; a 0.5.4, if made, covers both. | Manannan | 0.6.0 on the nodes; by mid February without it, raise a 0.5.4 with the coordinator |
+| The SOA serial kept in the zone's register (Decision 64). Tests: two changes in one second; a last serial far ahead, then a change; every node the same; the first serial after an upgrade from 0.5.x never below the one before; RFC 1982 comparison and wrap | Manannan | its red run, then the commit; before 0.6.0 |
 | Condition for 0.6.0 on a live node (the coordinator's): on each node, before the first is touched, the stored stamps and the kept clock ceiling are read and neither is ahead of the clock | Manannan | Dannan 0.15.0's docs for how to read them, then the owner's go |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
