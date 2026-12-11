@@ -47,15 +47,30 @@ the 0.6.0 gate, each once (the coordinator: no cores earlier):
   compared deciding;
   DnsRateLimit.LosesNoCountToAnotherThreadsBetweenItsReadAndItsWrite with a
   store in place of count_response's exchange.
-- The four writers of the Zones serial test stay as they are (the
-  coordinator's condition). The seam proposed, node b holding its answer to
-  node a's commit (Interpose in Dagda's cluster.h), does not exist: read at
-  our pin, a register commit waits on no peer. Space::commit_path claims and
-  accepts on this node alone and answers from there, the peers' share owed;
-  only a space with SpaceSpec::majority waits, and a register space does not
-  set it. So the test forces nothing, and may pass with
-  _serial_mutex lost. Dagda's
-  answer may change at 0.9.0: read commit_path again at the repin.
+- The four writers of the Zones serial test stay as they are; they force
+  nothing and may pass with _serial_mutex lost. Two seams were read for and
+  set aside: Dagda's Interpose (a register commit waits on no peer:
+  Space::commit_path accepts here and owes the peers), and a commit handed in
+  to Zones, which names dagda::Context directly (seven commits, five gets, and
+  every construction in the tests), and whose green run could only wait a
+  set time for a second writer that never comes. The seam to use is the
+  condition in the fault below.
+
+FAULT, found by reading 2026-12-11, not yet shown by a test; in 0.5.3 too.
+Zones::commit_with_zone reads the zone's settings, then writes them back with
+the record set, and nothing covers the two together: _serial_mutex is taken
+only after the read. DNS updates run on their own thread and the admin API on
+its workers, so a settings change between the two is undone without a word,
+and a zone removed between them is made again. A merge from another node
+between them does the same, which no lock here can stop. The window is a read
+and a commit long.
+Mend: commit on condition (RegisterExpect::Kind::version or absent, in Dagda
+at our pin) that the zone's register is the one read; every zone write writes
+that register, so it covers the settings, the removal, the serial and a
+batch's check. On RegisterEvidence::conflict read again and retry, a set number
+of times. No constructor changes. Tests, one call each with a stale version:
+refused and nothing written; red with the condition out. Waits on: the
+coordinator's word whether it goes in 0.6.0 (recommended) or after.
 
 HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
 it (2026-12-11; its nodes are being measured). Push to origin only. On release,
