@@ -17,7 +17,7 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop (98f8b86) and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both ; develop also pins libdannan0.14 in ci.yml, without which apt takes 0.14.2 and the install fails: main has it at its next move, and its CI would fail if run before |
-| feature/pq-crypto (5e33f2e) | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan fef4d9a and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 |
+| feature/pq-crypto | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan fef4d9a and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 at 5e33f2e; the commits since are not built |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
@@ -28,8 +28,11 @@ names holding a byte of 0x80 or more when a slot moves between replica sets;
 neither Manannan nor Dagda uses the agreement it is in, and by reading our own
 code has no such comparison. Dannan 0.15.0 is held for the mend.
 
-Left of it, on feature/pq-crypto and NOT YET BUILT OR RUN: the unsigned cast in
-admin/mount.cpp with its test case, and `tools/ci.sh signed-char`, the suite
+On feature/pq-crypto and NOT YET BUILT OR RUN: the two tests rewritten to force
+their case (DnsServer.SwapsTheCatalogWhileAnswering, which steps the io context
+itself, and the reversed order in Zones.RepairsWhatAMergeLeftInvalidAlikeOnEveryNode;
+the first is still to be shown red with the refresh broken); the unsigned cast in
+admin/mount.cpp with its test case; and `tools/ci.sh signed-char`, the suite
 with -fsigned-char, siblings included. Every gate has that step from now on;
 its first run is in the 0.6.0 gate, not before (the coordinator's order: the
 pins change first).
@@ -228,7 +231,13 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   never a gate. A minor or patch
   release is tagged as soon as its gate passes, reported to the
   coordinator and staged in incoming/.
-  A test that fails at random is a finding, never a rerun. Pins move only
+  A test that fails at random is a finding, never a rerun. A test runs
+  once (the owner, 2026-12-11: "bullshit brute force 1000 run testing is
+  poor engineering and will not be tolerated"): a race or fault is found by
+  reading and shown by a test that forces it, red without the mend and green
+  with it; if it cannot be forced, the missing seam is the work. No loops
+  over seeds, no --gtest_repeat, no soak to gain confidence. Whether the
+  timed fuzz step counts is asked of the coordinator. Pins move only
   at a minor release or for a fix.
 
 ## Standing orders
