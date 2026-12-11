@@ -59,9 +59,25 @@ Next, in order:
    b734b5f zones test wall at a second's start, reasoned not forced;
    a3-gate commit: the upgrade gate now runs a member gone for good before it
    deals, then back, and sees 13 kinds incl. abandoned, gone, retired, fence
-   and a share with its previous). Step 4 SENT (head 073d87e): release
-   476/476 and -fsigned-char 476/476, re-read, coverage table, gate proof,
-   mixed-version note. Waiting for the coordinator's "solid"; then item 3. Step design, from the tests: read_dealing takes the
+   and a share with its previous). Step 4 accepted: coordinator wrote
+   "solid" at 073d87e. Tom's go (in this session, AskUserQuestion) for tag +
+   package and for the read-only key run (option A: an offline tool on a
+   COPY of each node's store, prints kind/name/accepted-or-refused only).
+   Done: e260827 version/CHANGELOG/running.md; 70737fe LLMS.yaml; tag 0.5.5
+   (annotated, local, at 70737fe, on feature/bounded-reads-0.5 as 0.5.4 was
+   on its branch; pushing the tag is Tom's). Package build bbppbxtsi on
+   saturn (claim until 01:30Z) from a fresh clone of a bundle of the tag:
+   then lintian, sha256s to the coordinator, stage in tomcully-apt
+   incoming/manannan/0.5.5. RESUME: write the key-check tool (separate
+   executable, not in the tag): configure as run_node (node.cpp 1197-1212:
+   store state <state>/store, StorageKey::derive_v1(cluster key), custody
+   via systemd credential manannan-custody), open_store(), list registers in
+   Threshold::space through the store context, apply the readers, print
+   only kind/name/verdict; run under systemd-run with the credential and
+   PrivateNetwork=yes on a copy of /var/lib/manannan, then shred the copy.
+   Then install inverbeg, then macnessa, one at a time, no ceremony open,
+   backups first; Tom's go for the install is via the coordinator's relay
+   only, so ask Tom here before installing. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
