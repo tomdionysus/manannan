@@ -31,6 +31,8 @@ Upgrading).
 - A rollover of a node's zone-signing key that is interrupted, or whose state
   cannot be saved, no longer withdraws the old key early, nor rolls a second
   time early.
+- A zone's SOA serial rises with every change written to the zone, two in one
+  second too; it was the time of the latest change alone.
 - The package is built for arm64 and amd64, and needs Dannan 0.15 and Dagda
   0.9.
 - The admin API's server logs a warning when it answers 503 because it is
