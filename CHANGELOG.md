@@ -21,6 +21,10 @@ Upgrading).
   asked.
 - A dynamic update that would make a record set too large for the store is
   refused whole.
+- A re-sharing of the key-signing key that is abandoned, because a node left
+  in the middle of it, no longer costs the other nodes the key.
+- A deleted update key, or a key ceremony already closed, is not brought back
+  by a node that rejoins with an old store.
 - The package is built for arm64 and amd64, and needs Dannan 0.15 and Dagda
   0.9.
 - The admin API's server logs a warning when it answers 503 because it is
