@@ -95,9 +95,26 @@ of tries; then nothing is written, a line is logged and the caller told:
   id), write_values, save_rollover, publish_keys, acknowledge, the threshold
   space. The zone-signing keys are not kept in the zone's register.
 
+The rules of it (the coordinator, 2026-12-11):
+
+- A write of a key writes its zone's register in the same commit and on the
+  version read. A key has one zone, so one commit always holds it. It does not
+  raise the zone's count, since nothing the zone answers changed; the serial served can
+  still move, because it is the larger of the count and the newest stamp's
+  seconds (Decision 64). There are no transfers, so nothing fetches for it.
+- A zone's change or removal through the API with no If-Match is refused, 428.
+  A create is made on there being no zone, 409. A key's create or delete takes
+  no If-Match: it is made on the version read and tried again on a conflict;
+  tries used up is 503 and nothing written. No zone write is without a condition.
+- What else decides an update and is in no register: the node's own
+  configuration (its relaxations) and the clock. Read once for a request, not
+  in the condition, and named here as not covered.
+
 Tests, each forced and red once with its condition out: a stale settings write
-beside a record set; a removed zone that must not come back; an update whose
-zone or key changed after its read, decided again; the serial; tries used up.
+beside a record set; a removed zone that must not come back; an update whose key
+changed between its check and its commit, decided again (red with the zone write
+taken out of the key's); a settings change between the read and the commit of a
+key's write; the serial; tries used up.
 Until 0.6.0 is on the nodes: after a settings change or a removal on a live
 zone, read it back.
 
@@ -554,7 +571,7 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     and goes into 0.6.0, with no 0.5.4 (the coordinator, 2026-12-11). Reason: a
     write lost without a word; a lock could not cover the request's own
     decision. A write of an update key writes its zone's register too, so one
-    condition covers every change; the zone's ETag and serial then move with its
-    keys. The API does not retry: If-Match already names the version. A commit
+    condition covers every change; the zone's ETag then moves with its keys, its
+    count does not. The API does not retry: If-Match already names the version. A commit
     handed in to Zones as a test seam was refused: its green run would only
     wait a set time. _serial_mutex stays.
