@@ -3,6 +3,21 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 229, 230, 231: what an old store or a lost node can do to keys, 2026-12-11 (6e81641, feature/pq-crypto)
+
+- 229: a ceremony the key is already past is ignored by members and removed
+  by the coordinator with its dealings; a signing request nothing needs is
+  removed, not answered.
+- 230: a deleted update key is kept as deleted; a sealing carries the id of
+  the key it was made for (Decision 62).
+- 231, found while doing 229: a re-sharing abandoned after the holders had
+  taken their new shares lost the key-signing key, since each new share
+  replaced the old one. 0.5 has the same fault; it needs a second node, and
+  every production node is a cluster of one. Decision 63.
+- Each test failed first, for the reason named. Release build and suite on a
+  claimed Pi: 400/400 (three tests new). No sanitizer run: that is the 0.6.0
+  gate's.
+
 ## 228: the admin server's own 503s are logged, 2026-12-11 (50dfb6b, feature/pq-crypto)
 
 - admin::error_responses, through Dannan's error_body hook: a WARN when the
