@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/lease/lease.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/dns/dnssec.h"
@@ -96,12 +97,16 @@ bool verifies(const manannan::daemon::SignedKeySet& signed_set, const std::strin
   return manannan::dns::verify_rrsig(rrset, signed_set.rrsig, ksk, ed25519);
 }
 
+// One or two nodes: one holder signs, so a holder lost for good never strands
+// the key; from three, a majority (Decision 67).
 TEST(Threshold, SizesTheKey) {
   EXPECT_EQ(threshold_for(1), 1u);
-  EXPECT_EQ(threshold_for(2), 2u);
-  EXPECT_EQ(threshold_for(3), 3u);
+  EXPECT_EQ(threshold_for(2), 1u);
+  EXPECT_EQ(threshold_for(3), 2u);
+  EXPECT_EQ(threshold_for(4), 3u);
   EXPECT_EQ(threshold_for(5), 3u);
-  EXPECT_EQ(threshold_for(9), 3u);
+  EXPECT_EQ(threshold_for(9), 5u);
+  for (std::size_t n = 2; n < 12; ++n) EXPECT_LT(threshold_for(n), n) << n;
 }
 
 TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
@@ -126,7 +131,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   for (const auto& m : members) wanted.holders.push_back(m.node);
   ASSERT_TRUE(run(members, wanted, epoch, [&] { return members[0].threshold->key().has_value(); })) << "no key was made";
   const auto key = *members[0].threshold->key();
-  EXPECT_EQ(key.t, 3u);
+  EXPECT_EQ(key.t, 2u);
   EXPECT_EQ(key.holders.size(), 3u);
   for (const auto& m : members) EXPECT_TRUE(m.threshold->holds_share()) << m.node;
   // Each member's sealing key, as it published it, for the update keys.
@@ -510,6 +515,319 @@ TEST(Threshold, KeepsTheKeyWhenAResharingIsAbandoned) {
     return held.value && std::string(held.value->value.begin(), held.value->value.end()).find("previous") == std::string::npos;
   }));
   for (const auto& m : members) EXPECT_TRUE(m.threshold->holds_share()) << m.node;
+}
+
+// The Tir laws (Decision 67): no special nodes, no special roles; nodes may
+// drop in and out at any time and may never come back.
+
+// The wanted holders come from the agreed roster, not from who is heard now.
+TEST(Threshold, HoldersFollowTheRosterNotLiveness) {
+  using std::chrono::hours;
+  manannan::daemon::RosterView view;
+  view.members = {"a", "b", "c", "x"};
+  view.active = {"a", "b"};
+  view.sealers = {"a", "b", "c", "s"};
+  view.absent_for = {{"c", hours(2)}, {"x", hours(30)}};
+  view.retire_after = hours(24);
+  const auto wanted = manannan::daemon::wanted_from(view);
+  // c is silent, and a holder still; x never published a sealing key; s is not on the roster.
+  EXPECT_EQ(wanted.holders, (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(wanted.absent, (std::set<std::string>{"c"}));
+  // Gone only past the window: c is not.
+  EXPECT_TRUE(wanted.gone.empty());
+  view.absent_for["c"] = hours(25);
+  EXPECT_EQ(manannan::daemon::wanted_from(view).gone, (std::set<std::string>{"c"}));
+}
+
+// A cluster of members on loopback, the first coordinating under the lease.
+class Laws : public ::testing::Test {
+ protected:
+  void start(std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) nodes.push_back(&cluster.add(std::string(1, static_cast<char>('a' + i))));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    for (std::size_t i = 0; i < count; ++i) members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i), frost, entropy));
+    const auto acquired = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
+    ASSERT_TRUE(acquired.lease);
+    lease = *acquired.lease;
+  }
+  static std::string name(std::size_t i) { return std::string(32, static_cast<char>('a' + i)); }
+  // Every member a holder, present, none gone, on the majority side.
+  Threshold::Wanted whole() const {
+    Threshold::Wanted wanted;
+    for (const auto& m : members) wanted.holders.push_back(m.node);
+    wanted.majority = true;
+    return wanted;
+  }
+  // Steps the members named, each with its own view; the first, when named, coordinates under the lease.
+  template <typename View, typename Done>
+  bool run_views(const std::set<std::size_t>& which, View view_of, Done done, int rounds = 14) {
+    for (int round = 0; round < rounds; ++round) {
+      for (const auto i : which) {
+        Threshold::Wanted mine = view_of(i);
+        if (i == 0) {
+          mine.coordinator_epoch = lease.epoch;
+          mine.lease = lease;
+        }
+        members[i].threshold->step(mine);
+      }
+      if (done()) return true;
+    }
+    return false;
+  }
+  // A key made by every member.
+  void make_key() {
+    std::set<std::size_t> all;
+    for (std::size_t i = 0; i < members.size(); ++i) all.insert(i);
+    ASSERT_TRUE(run_views(all, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key().has_value(); }));
+  }
+  std::optional<std::string> held(std::size_t on, const std::string& node) {
+    const auto got = nodes[on]->api().registers().get(nodes[on]->api().heads().id_of(Threshold::space), "held/" + node, std::chrono::seconds(10));
+    EXPECT_TRUE(got.finished) << got.why;
+    if (!got.value) return std::nullopt;
+    return std::string(got.value->value.begin(), got.value->value.end());
+  }
+
+  dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
+  const manannan::frost::FrostEd25519 frost{entropy};
+  const manannan::test::SealingAdapters adapters;
+  std::vector<dagda::test::ClusterNode*> nodes;
+  std::vector<Member> members;
+  dagda::lease::Lease lease;
+};
+
+// A holder that joins the roster but is not here: no ceremony opens until it is.
+TEST_F(Laws, ACeremonyWaitsForAnAbsentMember) {
+  start(3);
+  std::vector<Member> first;
+  // a and b make the key; c is on the roster, sealing key published, but silent.
+  ASSERT_TRUE(run_views(
+      {0, 1},
+      [&](std::size_t) {
+        Threshold::Wanted w;
+        w.holders = {members[0].node, members[1].node};
+        w.majority = true;
+        return w;
+      },
+      [&] { return members[0].threshold->key().has_value(); }));
+  const auto key = *members[0].threshold->key();
+  Threshold::Wanted wanted = whole();
+  wanted.absent = {members[2].node};
+  wanted.coordinator_epoch = lease.epoch;
+  const auto lines = members[0].threshold->step(wanted);
+  EXPECT_TRUE(says(lines, "waits for " + members[2].node + " to be here")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), "ceremony", std::chrono::seconds(10)).value);
+  // It comes: the key is re-shared to all three, 2 of 3, its group key kept.
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key()->holders.size() == 3; }));
+  EXPECT_EQ(members[0].threshold->key()->t, 2u);
+  EXPECT_EQ(members[0].threshold->key()->group_key, key.group_key);
+}
+
+// c is gone for good: a and b, the majority, both report it; it is retired,
+// the key re-shared to them without it, and it still signs.
+TEST_F(Laws, AGoneHolderIsRetiredAndTheKeyStillSigns) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  ASSERT_EQ(key.t, 2u);
+  const auto gone_c = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2; })) << "c was never retired";
+  EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
+  const auto now = *members[0].threshold->key();
+  EXPECT_EQ(now.group_key, key.group_key);
+  EXPECT_EQ(now.t, 1u);
+  // a alone signs.
+  const std::string zone = "example.net.";
+  const manannan::test::DnssecAdapters dnssec;
+  auto signing = gone_c(0);
+  signing.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  signing.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run_views({0}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+}
+
+// After the re-sharing that retired c, no register holds a past generation's
+// share: not c's, and not the one each holder kept beside its new one.
+TEST_F(Laws, NoNodeHoldsAPastGenerationsShare) {
+  start(3);
+  make_key();
+  const auto gone_c = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] {
+    const auto k = members[0].threshold->key();
+    return k->holders.size() == 2 && !held(0, members[2].node) && held(0, members[0].node)->find("previous") == std::string::npos &&
+           held(0, members[1].node)->find("previous") == std::string::npos;
+  })) << "a past generation's share was left";
+  const auto generation = members[0].threshold->key()->generation;
+  for (std::size_t i = 0; i < 2; ++i) EXPECT_NE(held(0, members[i].node)->find("generation: " + std::to_string(generation)), std::string::npos);
+}
+
+// c comes back after its retirement: its old share is gone, and it is a holder
+// again by a re-sharing, as a new one.
+TEST_F(Laws, ARetiredNodeRejoinsAsNewHoldingNoOldShare) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  const auto gone_c = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2; }));
+  const auto retired_at = members[0].threshold->key()->generation;
+  // c steps again before the roster has it back: it holds nothing.
+  Threshold::Wanted outside;
+  outside.holders = {members[0].node, members[1].node};
+  members[2].threshold->step(outside);
+  EXPECT_FALSE(members[2].threshold->holds_share());
+  EXPECT_FALSE(held(2, members[2].node));
+  // The roster has it again: no longer retired, and re-shared to it.
+  ASSERT_TRUE(run_views(
+      {0, 1, 2}, [&](std::size_t) { return whole(); },
+      [&] {
+        const auto k = members[0].threshold->key();
+        return k->holders.size() == 3 && k->generation > retired_at;
+      }))
+      << "c never came back";
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->group_key, key.group_key);
+  EXPECT_TRUE(members[2].threshold->holds_share());
+}
+
+// A split of four, two and two: neither side has a majority, so nobody is
+// retired, whatever each side's reports say.
+TEST_F(Laws, EvenSplitRetiresNobody) {
+  start(4);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  const auto side = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node, members[3].node};
+    w.majority = false;
+    return w;
+  };
+  run_views({0, 1}, side, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+  // Even read as a majority (a partition reading wrong), two reports of four are not more than half.
+  const auto misread = [&](std::size_t i) {
+    Threshold::Wanted w = side(i);
+    w.majority = true;
+    return w;
+  };
+  run_views({0, 1}, misread, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+}
+
+// A split of three, two and one: the two retire the one, and the one, whose
+// reports name the two, retires nobody.
+TEST_F(Laws, MajoritySideRetiresOnlyTheOther) {
+  start(3);
+  make_key();
+  const auto view = [&](std::size_t i) {
+    Threshold::Wanted w = whole();
+    if (i == 2) {
+      w.absent = w.gone = {members[0].node, members[1].node};
+      w.majority = false;
+    } else {
+      w.absent = w.gone = {members[2].node};
+    }
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1, 2}, view, [&] { return members[0].threshold->key()->holders.size() == 2; }));
+  EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
+  EXPECT_EQ(members[0].threshold->key()->holders, (std::vector<std::string>{members[0].node, members[1].node}));
+}
+
+// Reports enough to retire c, but Dannan does not put the coordinator on the
+// majority's side: nobody is retired until it does.
+TEST_F(Laws, WithoutTheMajorityNobodyIsRetired) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  bool majority = false;
+  const auto view = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    w.majority = majority;
+    return w;
+  };
+  run_views({0, 1}, view, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+  majority = true;
+  ASSERT_TRUE(run_views({0, 1}, view, [&] { return members[0].threshold->key()->holders.size() == 2; }));
+  EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
+}
+
+// Only the coordinator cannot hear c; b and c hear each other. c is not
+// retired: one node's view is not the majority's.
+TEST_F(Laws, OneNodesViewRetiresNobody) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  const auto view = [&](std::size_t i) {
+    Threshold::Wanted w = whole();
+    if (i == 0) w.gone = {members[2].node};
+    return w;
+  };
+  run_views({0, 1, 2}, view, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+}
+
+// The coordinator loses its lease between deciding and writing: nothing is
+// written. And a retirement written under an epoch the lease is past is not read.
+TEST_F(Laws, ALostLeaseRetiresNobody) {
+  start(2);
+  // The second node takes over only once it holds the first's lease, so its claim is past it.
+  ASSERT_TRUE(dagda::test::wait_until(
+      [&] {
+        const auto seen = nodes[1]->api().leases().read(Threshold::lease_scope, Threshold::lease_name);
+        return seen.has_value() && seen->epoch == lease.epoch;
+      },
+      std::chrono::seconds(30)));
+  const auto taken = nodes[1]->api().leases().take_over(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
+  ASSERT_TRUE(taken.lease) << taken.why;
+  ASSERT_EQ(taken.outcome, dagda::lease::Acquisition::Outcome::taken) << taken.why;
+  ASSERT_GT(taken.lease->epoch, lease.epoch) << taken.why;
+  ASSERT_TRUE(dagda::test::wait_until(
+      [&] {
+        const auto seen = nodes[0]->api().leases().read(Threshold::lease_scope, Threshold::lease_name);
+        return seen.has_value() && seen->epoch == taken.lease->epoch;
+      },
+      std::chrono::seconds(30)));
+  EXPECT_FALSE(members[0].threshold->retire(lease, {members[1].node}));
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  // Under the new lease it is written, and read.
+  EXPECT_TRUE(members[1].threshold->retire(*taken.lease, {members[0].node}));
+  EXPECT_EQ(members[1].threshold->retired(), (std::set<std::string>{members[0].node}));
+  // One that says an older epoch is not.
+  put_raw(*nodes[1], {{"retired/" + std::string(32, 'z'), "{epoch: " + std::to_string(lease.epoch) + "}"}});
+  EXPECT_EQ(members[1].threshold->retired(), (std::set<std::string>{members[0].node}));
+}
+
+// The live key made before Decision 67, 2 of 2, is re-shared to 1 of 2, its
+// group key kept: the upgrade step.
+TEST_F(Laws, ATwoOfTwoKeyIsResharedToOneOfTwo) {
+  start(2);
+  put_raw(*nodes[0], {{"ceremony", "{id: 1, epoch: " + std::to_string(lease.epoch) + ", t: 2, members: [" + members[0].node + ", " + members[1].node +
+                                       "], dealers: [" + members[0].node + ", " + members[1].node + "], from: 0}"}});
+  ASSERT_TRUE(run_views({0, 1}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key().has_value(); }));
+  const auto before = *members[0].threshold->key();
+  ASSERT_EQ(before.t, 2u);
+  ASSERT_TRUE(run_views({0, 1}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key()->t == 1; })) << "never re-shared";
+  EXPECT_EQ(members[0].threshold->key()->group_key, before.group_key);
+  EXPECT_EQ(members[0].threshold->key()->holders.size(), 2u);
 }
 
 }  // namespace

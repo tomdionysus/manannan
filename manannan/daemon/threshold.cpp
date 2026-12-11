@@ -14,6 +14,9 @@
 #include <stdexcept>
 #include <utility>
 
+#include "dagda/lease/fence.h"
+#include "dannan/net/codec.h"
+
 namespace manannan::daemon {
 namespace {
 
@@ -199,7 +202,24 @@ std::string random_id(dannan::crypto::Entropy& entropy) {
 
 std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, algorithm, group_key); }
 
-std::uint32_t threshold_for(std::size_t nodes) { return nodes < 3 ? static_cast<std::uint32_t>(nodes) : 3; }
+std::uint32_t threshold_for(std::size_t nodes) { return nodes < 3 ? (nodes == 0 ? 0 : 1) : static_cast<std::uint32_t>(nodes / 2 + 1); }
+
+Threshold::Wanted wanted_from(const RosterView& view) {
+  Threshold::Wanted wanted;
+  const std::set<std::string> sealers(view.sealers.begin(), view.sealers.end());
+  const std::set<std::string> active(view.active.begin(), view.active.end());
+  std::set<std::string> holders;
+  for (const auto& m : view.members)
+    if (sealers.count(m)) holders.insert(m);
+  wanted.holders.assign(holders.begin(), holders.end());
+  for (const auto& h : holders) {
+    if (active.count(h)) continue;
+    wanted.absent.insert(h);
+    const auto gone_for = view.absent_for.find(h);
+    if (gone_for != view.absent_for.end() && gone_for->second > view.retire_after) wanted.gone.insert(h);
+  }
+  return wanted;
+}
 
 Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
                      std::chrono::milliseconds deadline)
@@ -409,6 +429,67 @@ bool Threshold::holds_share() {
   return found != all.end() && my_share(all, decode_key(found->second.value).generation).has_value();
 }
 
+namespace {
+
+constexpr const char* fence_key = "fence/retire";
+
+dagda::store::Bytes encode_lease(const dagda::lease::Lease& lease) {
+  dannan::net::Writer out;
+  dagda::lease::encode(out, lease);
+  return out.take();
+}
+
+std::optional<dagda::lease::Lease> fence_lease(const std::optional<dagda::heads::Register>& fence) {
+  if (!fence || fence->tombstone) return std::nullopt;
+  try {
+    dannan::net::Reader in(fence->value);
+    auto lease = dagda::lease::decode_lease(in);
+    in.finish();
+    return lease;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// The epoch a retirement was written under; none when it cannot be read.
+std::optional<std::uint64_t> retired_epoch(const std::string& value) {
+  try {
+    return load(value)["epoch"].as<std::uint64_t>();
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+}  // namespace
+
+bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes) {
+  if (nodes.empty()) return false;
+  // Dagda's fenced write: the lease still stands, the fence holds no later epoch, and the fence and the retirements go in one commit.
+  if (!_store.leases().standing(lease_scope, lease_name, mine).holds) return false;
+  const auto read = _store.registers().get_register(_space, fence_key, _deadline);
+  if (!read.finished) return false;
+  if (!dagda::lease::fence(fence_lease(read.value), mine.epoch).admitted) return false;
+  const auto expect = read.value ? dagda::heads::RegisterExpect::at(read.value->version()) : dagda::heads::RegisterExpect::absent();
+  std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::put(fence_key, encode_lease(mine), {}, {}, expect)};
+  for (const auto& node : nodes) {
+    YAML::Node n;
+    n["epoch"] = mine.epoch;
+    ops.push_back(dagda::heads::RegisterOp::put("retired/" + node, bytes(emit(n))));
+  }
+  return _store.registers().commit(_space, std::move(ops), _deadline).mutation.finished;
+}
+
+std::set<std::string> Threshold::retired() {
+  const auto lease = _store.leases().read(lease_scope, lease_name);
+  std::set<std::string> nodes;
+  for (const auto& [key, stored] : read_all()) {
+    if (!key.starts_with("retired/")) continue;
+    const auto epoch = retired_epoch(stored.value);
+    if (epoch && dagda::lease::fence(lease, *epoch).admitted) nodes.insert(key.substr(8));
+  }
+  return nodes;
+}
+
 std::vector<std::string> Threshold::step(const Wanted& wanted) {
   std::vector<std::string> lines;
   auto all = read_all();
@@ -433,9 +514,84 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     ceremony = decode_ceremony(*c);
     if (past(*ceremony)) std::swap(ceremony, closed_before);
   }
-  std::vector<std::string> holders = wanted.holders;
-  std::sort(holders.begin(), holders.end());
-  holders.erase(std::unique(holders.begin(), holders.end()), holders.end());
+  // This node's report of the holders gone for longer than the window, when it changes.
+  {
+    const auto* reported = value("gone/" + _node);
+    std::vector<std::string> mine(wanted.gone.begin(), wanted.gone.end());
+    std::optional<std::vector<std::string>> before;
+    if (reported != nullptr) try {
+        before = load(*reported)["gone"].as<std::vector<std::string>>();
+      } catch (const std::exception&) {
+        before = std::vector<std::string>{"?"};
+      }
+    if (mine.empty() && reported != nullptr) {
+      write({dagda::heads::RegisterOp::remove("gone/" + _node)}, "this node's report");
+      all = read_all();
+    } else if (!mine.empty() && before != mine) {
+      YAML::Node n;
+      n["gone"] = mine;
+      write({dagda::heads::RegisterOp::put("gone/" + _node, bytes(emit(n)))}, "this node's report");
+      all = read_all();
+    }
+  }
+  std::vector<std::string> wanted_holders = wanted.holders;
+  std::sort(wanted_holders.begin(), wanted_holders.end());
+  wanted_holders.erase(std::unique(wanted_holders.begin(), wanted_holders.end()), wanted_holders.end());
+  const auto present = [&](const std::string& node) { return !wanted.absent.count(node); };
+
+  // The coordinator retires a holder gone for good, on the majority's view
+  // (Decision 67): this node on the majority side, the holder absent here,
+  // and more than half the holders, each present, reporting it gone.
+  // Retirements written under an older lease are weighed again, as new.
+  if (wanted.coordinator_epoch && wanted.lease) {
+    std::map<std::string, std::size_t> reports;
+    for (const auto& reporter : wanted_holders) {
+      const auto* r = value("gone/" + reporter);
+      if (r == nullptr || !present(reporter)) continue;
+      try {
+        for (const auto& g : load(*r)["gone"].as<std::vector<std::string>>()) ++reports[g];
+      } catch (const std::exception&) {
+        // A report that cannot be read counts for nothing.
+      }
+    }
+    std::set<std::string> standing;
+    std::vector<dagda::heads::RegisterOp> lifted;
+    for (const auto& [register_key, stored] : all) {
+      if (!register_key.starts_with("retired/")) continue;
+      const std::string node = register_key.substr(8);
+      const auto epoch = retired_epoch(stored.value);
+      const bool admitted = epoch && *epoch >= wanted.lease->epoch;
+      const bool back = std::binary_search(wanted_holders.begin(), wanted_holders.end(), node) && present(node);
+      if (admitted && !back)
+        standing.insert(node);
+      else
+        lifted.push_back(dagda::heads::RegisterOp::remove(register_key));
+    }
+    if (!lifted.empty()) {
+      write(std::move(lifted), "a retirement's end");
+      lines.push_back("retirements lifted: a node retired is back, or its retirement is weighed again under this lease");
+    }
+    std::vector<std::string> retiring;
+    if (wanted.majority)
+      for (const auto& node : wanted_holders)
+        if (!present(node) && !standing.count(node) && reports[node] * 2 > wanted_holders.size()) retiring.push_back(node);
+    if (!retiring.empty()) {
+      std::string list;
+      for (const auto& r : retiring) list += (list.empty() ? "" : ", ") + r;
+      lines.push_back(retire(*wanted.lease, retiring) ? "retired for good, on the majority's view: " + list
+                                                      : "not retired, the lease no longer standing: " + list);
+    }
+    all = read_all();
+  }
+  std::set<std::string> retired_now;
+  for (const auto& [register_key, stored] : all) {
+    if (!register_key.starts_with("retired/")) continue;
+    const auto epoch = retired_epoch(stored.value);
+    if (epoch && *epoch >= floor) retired_now.insert(register_key.substr(8));
+  }
+  std::vector<std::string> holders;
+  for (const auto& h : wanted_holders)
+    if (!retired_now.count(h)) holders.push_back(h);
   // A node's published sealing key; whether the sealer takes it is the sealer's to say.
   const auto kem_of = [&](const std::string& node) -> std::optional<Sealer::Octets> {
     const auto* k = value("kem/" + node);
@@ -459,21 +615,28 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       write(ending(all, ceremony->id), "the ceremony's end");
       lines.push_back("ceremony " + std::to_string(ceremony->id) + " abandoned: a member is no longer here");
       ceremony.reset();
-    } else if (!ceremony && !holders.empty() && (!key || key->holders != holders)) {
+    } else if (!ceremony && !holders.empty() && (!key || key->holders != holders || key->t != threshold_for(holders.size()))) {
       Ceremony fresh{next_ceremony(all, key ? key->generation : 0), epoch, threshold_for(holders.size()), holders, holders, 0};
       bool open = true;
-      if (key) {
+      std::string away;
+      for (const auto& h : holders)
+        if (!present(h)) away += (away.empty() ? "" : ", ") + h;
+      if (!away.empty()) {
+        // Every member takes its share before the key is closed: none is opened while one is away.
+        lines.push_back((key ? "the key's holders are to change, and that waits for " : "the key waits for ") + away + " to be here");
+        open = false;
+      } else if (key) {
         // A re-sharing: t of the old holders deal what they hold, so the key stays.
-        std::vector<std::string> present;
+        std::vector<std::string> dealers;
         for (const auto& h : key->holders)
-          if (std::find(holders.begin(), holders.end(), h) != holders.end()) present.push_back(h);
-        if (present.size() < key->t) {
-          lines.push_back("the key's holders are to change, and that waits for " + std::to_string(key->t) + " of them; " + std::to_string(present.size()) +
+          if (std::find(holders.begin(), holders.end(), h) != holders.end()) dealers.push_back(h);
+        if (dealers.size() < key->t) {
+          lines.push_back("the key's holders are to change, and that waits for " + std::to_string(key->t) + " of them; " + std::to_string(dealers.size()) +
                           " are here");
           open = false;
         } else {
-          present.resize(key->t);
-          fresh.dealers = present;
+          dealers.resize(key->t);
+          fresh.dealers = dealers;
           fresh.from_generation = key->generation;
         }
       }
@@ -520,7 +683,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
             sound = sound && closed->public_shares.at(*member_id(ceremony->members, member)) == made.public_shares[member];
         }
         auto ops = ending(all, ceremony->id);
-        if (sound) ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
+        if (sound) {
+          ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
+          // No share of a past generation is left with a node that is not a holder now (Decision 67).
+          for (const auto& [register_key, stored] : all) {
+            const bool held = register_key.starts_with("held/");
+            if (!held && !register_key.starts_with("gone/")) continue;
+            const std::string node = register_key.substr(5);
+            if (std::find(made.holders.begin(), made.holders.end(), node) == made.holders.end()) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
+          }
+        }
         write(std::move(ops), "the ceremony's close");
         lines.push_back(sound ? "ceremony " + std::to_string(ceremony->id) + " closed: the key-signing key, generation " + std::to_string(made.generation) +
                                     ", " + std::to_string(made.t) + " of " + std::to_string(made.holders.size())
@@ -718,6 +890,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         lines.push_back("ceremony " + id + ": this node holds its share");
       }
     }
+  }
+
+  // A node that holds no part of the key and is no member of a ceremony keeps no share: a retired node come back holds none.
+  if (const auto* held = value("held/" + _node);
+      held != nullptr && !(key && member_id(key->holders, _node)) && !(ceremony && member_id(ceremony->members, _node))) {
+    write({dagda::heads::RegisterOp::remove("held/" + _node)}, "this node's past share");
+    lines.push_back("this node is no holder of the key, and its past share is removed");
+    all = read_all();
   }
 
   if (key) {
