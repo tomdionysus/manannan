@@ -49,14 +49,26 @@ box_of and next_ceremony are left as 0.5.3/0.6 had them (no extra fix).
 node.cpp is ported too (uncommitted): KeySettings{retire_after,
 resize_key} with dnssec.retire_after and dnssec.resize_key, passed into
 Serving; step_threshold as 0.6's on the contract clock; 0641371's owed writes
-(owed_writes.{h,cpp} and their test copied, CMake entries, _zone_writes,
-_start_writes, own_targets/import_once(own), _administrator_mutex, the
-zone-signing roll in its own try at start and in load_zones). Not compiled.
-Next: adapt daemon_owed_writes_test.cpp to BoxKeys; carry the threshold
-tests by name (0.5.3's five plus TakesUpNothingAlreadyClosed,
-KeepsTheKeyWhenAResharingIsAbandoned, HoldersFollowTheRosterNotLiveness and
-the Laws fixture's eleven, plus the new ATwoOfTwoKeyStaysUntilTheResizeIsAllowed);
-then 3d3d74a; CHANGELOG, configuration.md, running.md.
+whole. daemon_owed_writes_test.cpp adapted to BoxKeys. The threshold tests
+are carried by name (all twenty: 0.5.3's five, TakesUpNothingAlreadyClosed,
+KeepsTheKeyWhenAResharingIsAbandoned, HoldersFollowTheRosterNotLiveness, the
+Laws fixture's eleven, and the new ATwoOfTwoKeyStaysUntilTheResizeIsAllowed),
+on a member() helper with BoxKeys. Not carried, to report to the coordinator:
+cb0653f's two "sealed again" assertions in PassesOverWhatItCannotUse (0.5
+has no resealing; the reading of the share in use beside a later one is
+carried). VERSION 0.5.4, pin 0.14.2, debian/control libdannan-dev >= 0.14.2.
+corvus-saturn has libdannan0.14 and -dev 0.14.2 installed from the apt
+tree's incoming (sha256 checked); the worktree is synced to saturn
+/root/m054 and the first compile runs there (log /root/m054-build.log).
+3d3d74a: being resolved by hand in the scratch worktree $S/w3d (43dd112 with
+the patch applied --3way, crypto.h excluded): zones.h is resolved (no
+counter, no RecordSetTooLarge, _change_mutex in place of _serial_mutex; it
+needs #include <mutex>); left: zones.cpp (5), updates.{h,cpp} (5),
+routes.cpp, store_backend.{h,cpp}, memory_backend.h, daemon_updates_test.cpp
+(5), CHANGELOG; the Updates seam (a function in the constructor, identity
+wired in node.cpp). Then copy into the 0.5.4 worktree, see the OvertakenChange
+and OvertakenUpdate tests red with the version check taken out, then green.
+Then the CHANGELOG, configuration.md and running.md.
 Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
 off by default (accepted). Red check: guard out, the new test
 ATwoOfTwoKeyStaysUntilTheResizeIsAllowed fails. Notes say whose setting
