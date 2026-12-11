@@ -120,18 +120,25 @@ back on every node. Nothing in the log says so.
 A cluster of one has no other node to learn from: started on a backup of any
 age, it has the state of that backup, entries removed since included.
 
-In a cluster, a node restored from a backup of any age can also lose writes:
-it numbers its changes on from the backup's count, and the others drop those
-whose numbers they have already seen from it. A restart on the node's own
-store does not do this. Before the restored node first starts, with the
-service stopped, mark each space so that the node writes under a new id. This
-step follows from the store's code and has not been tested yet:
+In a cluster, a node restored from a backup or a disk snapshot of any age can
+also lose writes on every node, the others' copies included: it numbers its
+changes on from the copy's count, so two different changes can carry one
+number, and only one of them is kept. The one lost may be from before the
+restore or since. A restart on the node's own store does not do this. Before
+the restored node first starts, with the service stopped, mark each space so
+that the node writes under a new id, which prevents it:
 
 ```sh
 for space in /var/lib/manannan/store/heads/*/; do
   sudo -u manannan touch "${space}author-chain-broken"
 done
 ```
+
+A node of a cluster that has lost its store needs no backup: it joins empty.
+With the other nodes running, and its custody, cluster key and configuration
+as they were, start it with no `/var/lib/manannan/store`, as a joining node
+starts (above); it takes the cluster's state from the others. A cluster of
+one has no others, so there a lost store comes back only from a backup.
 
 After starting a node on an old store or a backup, compare what it holds with
 what you expect and remove again what should not be there:
@@ -148,8 +155,8 @@ what you expect and remove again what should not be there:
 
 The change log (kept 90 days) names the zones and keys removed; on a restored
 cluster of one it is the backup's too. Sessions and the records that updates
-write keep their own expiry and do not outlive it. Do not empty a node's
-store to avoid any of this.
+write keep their own expiry and do not outlive it. Do not empty a store
+that is still there to avoid any of this.
 
 ## The registries in the store
 
