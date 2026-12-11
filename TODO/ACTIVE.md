@@ -54,6 +54,17 @@ Next, in order:
    (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
    Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
    /root/build/mn055).
+   State: key_records.h/.cpp written (uncommitted, unbuilt); next is step()
+   and the admin. Step design, from the tests: read_dealing takes the
+   ceremony's t, so a count fault reads "N commitments, not t" before
+   "commitments is empty" (C1's line); key-relative checks in step on both
+   sides (from is the key's generation, dealers count is the key's t,
+   dealers are holders, the dealer field is its FROST id, shares name exactly
+   the members; a request's set names holders only); with an unreadable ksk
+   the step does nothing but its own box and held, and says so once; own
+   held quarantined at the top of the step, then retaken from the open
+   ceremony; the coordinator says nothing of its own unreadable part or
+   commit (the member does), so each line is said once a pass.
 2. Step 4: the suite once and -fsigned-char once, counts; a re-read list of
    every changed file for unchecked input; the coverage table (each step-1
    case to its reader-table row or step test); say the reader tables and the
