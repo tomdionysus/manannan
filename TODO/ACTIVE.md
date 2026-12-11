@@ -37,20 +37,23 @@ with -fsigned-char, siblings included. Every gate has that step from now on;
 its first run is in the 0.6.0 gate, not before (the coordinator's order: the
 pins change first).
 
-In hand, after the order that a test runs once (see Principles):
-two tests start threads and hope that they collide. Each is to force it.
+A test runs once (see Principles): the search is done and answered. Owed in
+the 0.6.0 gate, each once (the coordinator: no cores earlier):
 
-- Zones, the serial test's four writers (daemon_zones_test.cpp, "Changes made at
-  once through one node"): guards _serial_mutex in Zones::commit_zone. Wrap
-  the store's registers so the first writer is held between its read of the
-  serial and its commit while a second starts: without the lock the second
-  reads the same serial (red); with it, it cannot.
-- DnsRateLimit.CountsExactlyFromManyThreads (dns_rate_limit_test.cpp:68, 2000
-  decisions on four threads): guards the limiter's atomic count. Needs a seam
-  between its read and its exchange, or the exchange made a function of its
-  own that a test can call with a stale value.
-
-The coordinator has been told of the first, not yet of the second.
+- Built and green, and seen red: DnsServer.SwapsTheCatalogWhileAnswering with
+  refreshing() taken out of the listener's refresh;
+  Zones.RepairsWhatAMergeLeftInvalidAlikeOnEveryNode with build_snapshot's
+  sort by key taken out, and its CNAME between two sets with the last set
+  compared deciding;
+  DnsRateLimit.LosesNoCountToAnotherThreadsBetweenItsReadAndItsWrite with a
+  store in place of count_response's exchange.
+- To write there, since it needs a run to settle: the four writers of the
+  Zones serial test, which start together and force nothing. The seam is
+  Dagda's test fixture, cluster.h's Interpose: node b holds its answer to
+  node a's commit, so the first writer has read the serial and not written
+  it; the second starts; b is released. Without _serial_mutex both write one
+  serial. To find: which request the commit waits on, and that it waits on b.
+  The test stays as it is until then.
 
 HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
 it (2026-12-11; its nodes are being measured). Push to origin only. On release,
@@ -251,8 +254,9 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   poor engineering and will not be tolerated"): a race or fault is found by
   reading and shown by a test that forces it, red without the mend and green
   with it; if it cannot be forced, the missing seam is the work. No loops
-  over seeds, no --gtest_repeat, no soak to gain confidence. Whether the
-  timed fuzz step counts is asked of the coordinator. Pins move only
+  over seeds, no --gtest_repeat, no soak to gain confidence. The
+  timed fuzz step stays: it looks for new inputs, once per minor release
+  (the coordinator, 2026-12-11). Pins move only
   at a minor release or for a fix.
 
 ## Standing orders
