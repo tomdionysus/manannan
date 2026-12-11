@@ -8,8 +8,8 @@ text is in git history.
 RESUMED (2026-12-08, the maintainer to this session directly: "No, you
 can continue, I forgot"; the coordinator told). Next, in order: prepare
 the 0.15.0 adoption ungated on a branch off pq-crypto against Dannan
-crypto-ports' tip (the required clocks of b4f9240, the Ports commit
-b0be855, the TLS Relaxations ba71d8a); repin to Dagda's next pair (0.8.3's
+crypto-ports' tip (the required clocks of 05d2a0f, the Ports commit
+6d8b2ca, the TLS Relaxations 9d4d2c3); repin to Dagda's next pair (0.8.3's
 post-heal fix in wrap2) when it lands. Node installs: pin every package
 not meant to move and simulate with apt-get -s first (the 0.5.2 install
 moved dannan-tools 0.12.4 to 0.14.1 on all three nodes; reported to the
@@ -37,10 +37,10 @@ against its branch with no gate runs.
 
 In progress: 0.6.0, the P0 post-quantum work (Decision 37) with the C++20
 plugins built in (Decision 38). Pins: Dannan's feature/crypto-ports
-at ea4a465 and Dagda's feature/wrap2 at 8f429dd, Dagda's tested pair, committed:
+at fef4d9a and Dagda's feature/wrap2 at 8f429dd, Dagda's tested pair, committed:
 release build and suite 382/382 on build-4 (a check, not a gate). The earlier repin to wrap2 3049ffb is 814e192, one
 commit, built clean on build-1 (release,
-Ninja, deps at ea4a465 and 3049ffb), suite 382/382. It holds: the
+Ninja, deps at fef4d9a and 3049ffb), suite 382/382. It holds: the
 pins; the Suite wiring (StandardSuite in run_node, Serving seals through its
 KEM, KDF and AEAD); the sealing re-seal (Decision 51); RolloverState::
 sha384_from and derived_key choosing the derivation by it; the root opening
@@ -58,9 +58,9 @@ Next, in order:
 
 1. The TLS relaxations aws.checkip, aws.route53, cloudflare.trace and
    admin.browser (Decision 39). Dannan's step 3 landed on crypto-ports at
-   ba71d8a, after the ea4a465 the tested pair uses, so this is prepared
-   only: it lands when wrap2 moves past ea4a465 (Dagda 0.9.0 work, Dagda
-   2026-12-08). Crypto-ports' tip is now b0be855 (the Ports commit: Node's
+   9d4d2c3, after the fef4d9a the tested pair uses, so this is prepared
+   only: it lands when wrap2 moves past fef4d9a (Dagda 0.9.0 work, Dagda
+   2026-12-08). Crypto-ports' tip is now 6d8b2ca (the Ports commit: Node's
    constructor changes and posix_file_system() goes; node.cpp and the
    admin-certificate code use it). TlsTuning's groups and signature_algorithms are required (from
    suite.tls; empty is refused); classical uses go under
@@ -74,7 +74,7 @@ Next, in order:
    libsha1dc-dev) come in Dannan 0.16.0, and Dagda's (prefixes
    /opt/dagda/{asan,tsan}) in its first release on Dannan 0.16.0, so not
    for 0.6.0: its matrix builds the sanitized siblings from source. Dannan's
-   OpenSSL floor is 3.5 from crypto-ports 5f3ee35 (breaking; trixie
+   OpenSSL floor is 3.5 from crypto-ports 6517862 (breaking; trixie
    carries 3.5). Today Dannan has only crypto::Relaxation and RelaxedVerifier;
    Dannan confirms step 3 covers both ends: TlsTuning (carried by
    ClientTls) gains `ClassicalTls classical { optional<ScopedLogger>
@@ -88,10 +88,10 @@ Next, in order:
    Relaxation (and a groups one where the service offers no hybrid), with
    the logger set; admin.browser a groups/certificate one on the listener.
 2. Dannan 0.15.0 and Dagda 0.9.0 adoption (Decision 47). Prepared,
-   without gate runs, against Dannan ea4a465 (crypto-ports) and Dagda
+   without gate runs, against Dannan fef4d9a (crypto-ports) and Dagda
    3049ffb (wrap2), read from exports. Dagda's tested pair is wrap2
    8f429dd (0.8.1 and 0.8.2 merged in, the collector's classes exported)
-   with Dannan ea4a465 by commit, gated by Dagda on build-1; the pin takes
+   with Dannan fef4d9a by commit, gated by Dagda on build-1; the pin takes
    it. A post-heal convergence fix comes as Dagda 0.8.3, then into wrap2,
    and Dagda sends the next pair. Manannan's own gate on it waits on the
    coordinator lifting "ungated". Dagda 0.8.2 (0.8.1 with a test
@@ -110,8 +110,8 @@ Next, in order:
    keeps no Dagda ids; the Dannan node ids it keeps (dnskey/<node>, bound
    records, FROST holder lists) do not change at 0.15.0.
    - The root builds the default `crypto::openssl::StandardSuite()` once
-     (ML-DSA-65: Dannan's handshake v3 landed on crypto-ports, c69a8bc and
-     a5c38b2, so there is no ES256 interim) and passes `suite()` to
+     (ML-DSA-65: Dannan's handshake v3 landed on crypto-ports, d268c57 and
+     01385f4, so there is no ES256 interim) and passes `suite()` to
      run_node_program. Dannan confirms the rest of 0.15.0 as planned: the
      TLS Relaxations (step 3), KeyCustody::upgrade with CustodyV1,
      derive(kdf, label, size), and NSEC3 through the Hash port with
@@ -142,7 +142,7 @@ Next, in order:
      one, SHA-384. The boundary is kept in the rollover state, so the move
      is an ordinary pre-published roll and no DNSKEY set changes under a
      signature.
-   - Dannan b4f9240 (crypto-ports, step 4, unreleased; recorded only,
+   - Dannan 05d2a0f (crypto-ports, step 4, unreleased; recorded only,
      under the pause): contract::steady_time_source(), system_wall_clock()
      and every default falling back to them are gone. A constructor clock
      is required, after the last required parameter; options clocks

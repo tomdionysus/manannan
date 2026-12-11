@@ -24,7 +24,7 @@ set -eu
 
 # Until Dannan 0.15.0 and Dagda 0.9.0 are tagged: Dannan's feature/crypto-ports (the Suite,
 # ML-DSA-65 identities, custody v2, the cluster key v2) and Dagda's feature/wrap2 on it.
-DANNAN_PIN=ea4a4656fd8837b0472acc22ae46f3989eedae4e
+DANNAN_PIN=fef4d9a3c76d7b89edf9e993682b2e2a87aed0ba
 DAGDA_PIN=8f429dd39585e7453ef36db6f2a5f1587d932832
 
 if [ $# -lt 1 ]; then
