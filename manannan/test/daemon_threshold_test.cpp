@@ -1192,6 +1192,22 @@ TEST_F(Records, AShareThatCannotBeReadIsWaitedFor) {
   EXPECT_TRUE(signs()) << shown(seen);
 }
 
+// A sealing key that cannot be read: no dealing is made to its node, sealed to
+// nothing; the dealer says why, once; the owner writes its key again, and the
+// ceremony goes on to make the key, which signs.
+TEST_F(Records, AnUnreadableSealingKeyIsWrittenAgainByItsOwner) {
+  start(2);
+  put_raw(*nodes[0], {{"box/" + B(), "zz"}});
+  const auto dealer_lines = pass({0});  // ceremony 1 opens, 1 of 2; a cannot seal to b
+  EXPECT_EQ(count(dealer_lines, "ceremony 1: the sealing key of " + B() + " cannot be used: not 32 octets in hex"), 1u) << shown(dealer_lines);
+  EXPECT_FALSE(get("dkg/1/" + A())) << "a dealing made with no key to seal to " + B();
+  const auto owner_lines = pass({1});
+  EXPECT_EQ(count(owner_lines, "this node's sealing key cannot be read, and is written again: not 32 octets in hex"), 1u) << shown(owner_lines);
+  EXPECT_EQ(get("box/" + B()), hex_of(box(41).public_key));
+  zsks.push_back(new_zsk());
+  EXPECT_TRUE(signs()) << shown(seen);
+}
+
 // A commitment made again after its part was signed: the part, made from the
 // nonces now discarded, goes with the old commitment in the same write, so it
 // is never paired with the new one; no aggregate ever fails for it.
