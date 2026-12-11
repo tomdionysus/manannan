@@ -6,7 +6,8 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 ## Hosted CI works, 2026-12-11 (7229d39, develop and main)
 
 - CI run 48683268451: check, release, package, coverage and deb pass,
-  383/383 tests, 99.6% of lines. CodeQL run 48683268533 passes. Both
+  383/383 tests, 99.6% of lines. CodeQL run 48683268533 passes. On main, CI
+  48685046152 and CodeQL 48685046104 pass. Both
   workflows are enabled, for pushes to develop and main alone.
 
 ## Intel packages of 0.5.2 and 0.5.3 staged, 2026-12-11
