@@ -23,8 +23,11 @@ Branches, all on origin and the forge:
 
 Next, in order:
 
-1. Nothing is building and no cores are held: what is left of 0.6.0 waits on
-   Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
+1. In hand, on feature/pq-crypto: the three clock items under "Open items"
+   (a refused write while starting, the rollover's order, the serial), found
+   on 2026-12-11 by answering the coordinator's question on Dannan's hybrid
+   clock. Tests first, then the suite on a claimed Pi. Nothing is building
+   and no cores are held. The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
    0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
    takes Dagda by debian/control's range, tried with stubbed apt and not yet
    run on GitHub; an Intel job always names its libdagda-dev version.
@@ -158,6 +161,10 @@ throws.
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
 | Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share, a node leaving in the middle of its join included. Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
+| A store write refused while starting must not fail the start: the key publication (node.cpp, serve_zones), the sealing key (Threshold::open), the import (import_once) and a waiting admin password (serve_admin). Dannan 0.15.0 refuses to stamp when its stamps are over 5 s past the wall; the start then fails, systemd restarts every 10 s and the node answers no DNS. Each is to WARN and be tried again by the minute's step | Manannan | nothing; before 0.6.0 |
+| Rollover: roll_zone_signing advances the sealed counter before the state is saved. If the save is refused, the old key is withdrawn at once, not after two days, and cached signatures by it can fail. The state must be safe to lose at every point | Manannan | nothing; before 0.6.0 |
+| The SOA serial is the zone's newest stamp in seconds. With a stored stamp far ahead it stands still while the zone changes, since Dagda then only adds one to the stamp. No zone transfer reads it (AXFR and IXFR are REFUSED); decide whether to change it or only document it | Manannan | nothing |
+| Before 0.6.0 goes on a live node: see that its stamps are not ahead of its clock (a read; how to read it, from Dannan 0.15.0's docs) | Manannan | Dannan 0.15.0, then the owner's go for the install |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
