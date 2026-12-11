@@ -663,3 +663,14 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     count does not. The API does not retry: If-Match already names the version. A commit
     handed in to Zones as a test seam was refused: its green run would only
     wait a set time. _serial_mutex stays.
+67. The key-signing key obeys the Tir laws (the maintainer, 2026-12-11: no
+   special nodes, no special roles; nodes may drop in and out at any time
+   and may never come back). Its holders follow the agreed roster, not
+   liveness. t is 1 on one or two nodes and a majority from three, so a lost
+   holder never strands the key and, from three nodes, a single compromised
+   one is not the key. A holder gone for good is retired only on a majority's
+   view and with a lease-fenced write, so a split cannot give one key two
+   holder sets. Shares of past generations are removed. Why: the laws are
+   requirements, and 0.5's 2 of 2 on holders-by-liveness would strand the
+   key on one permanent loss. Agreed with the coordinator, (a) to (j) under
+   "Resume here".
