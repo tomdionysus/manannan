@@ -332,12 +332,49 @@ A zone whose settings ask for DNSSEC is signed with Ed25519 by each node
 with its own zone-signing key, derived from the node's key custody and
 never stored or sent; its public half is published for the zone's DNSKEY
 set. The key-signing key, the one the parent's DS names, is a threshold
-key: the nodes make it together, any three of five (every node, where
-there are fewer than three) sign the DNSKEY set with it, and no node ever
-holds it. One node at a time coordinates (a Dagda lease); every node logs
-its part, each line beginning `key-signing key:`, including what a step
-waits for. When the nodes change, the key is re-shared among them with its
-public key kept, which needs the old threshold of its holders present.
+key: the nodes make it together, any t of its holders sign the DNSKEY set
+with it, and no node ever holds it. One node at a time coordinates (a
+Dagda lease); every node logs its part, each line beginning
+`key-signing key:`, including what a step waits for.
+
+No node is special. The key's holders are the cluster's agreed members
+that can take part, whether or not each is up at the moment, and t is
+always less than their number, so a holder can be lost and the key still
+signs:
+
+| Holders | t |
+| --- | --- |
+| 1 | 1 |
+| 2 | 1 |
+| 3 | 2 |
+| 4 | 3 |
+| 5 | 3 |
+| n, from 3 | n/2 + 1, rounded down |
+
+When the members change, the key is re-shared among them with its public
+key kept: this needs t of the old holders present, and waits until every
+member is present, so that no share is dealt to a node that cannot take
+it. A member that goes and does not return is retired after
+`dnssec.retire_after` (default 24 hours): each node reports the holders it
+has not heard from for that long, and the coordinator retires one only
+while it sees a majority of the roster and more than half of the present
+holders report it gone. The retirement is written under the coordinator's
+lease, so a coordinator that lost its lease cannot retire anyone. A
+retired node leaves the key and the cluster's roster; if it comes back, it
+joins as a new member and is dealt a new share, never its old one. Neither
+side of an even split retires the other.
+
+With two holders and t of 1, either node signs alone. A cluster of two that
+loses one has no majority, so it neither coordinates nor retires: the node
+left keeps serving the DNSKEY sets already signed, whose signatures last
+thirty days, and new ones are signed once the other node is back or a
+third has joined. Give each node a bootstrap list that names every other
+node, so that any one of them can bring the cluster back.
+
+Once the key is re-shared, the shares of the previous generation are
+deleted from every node. A backup of a node's store holds the share of its
+own generation: keep it as carefully as the key itself, and destroy it once
+the key has moved on.
 
 A node serves a signed zone only once its own key is in the DNSKEY set the
 threshold key has signed; until then it leaves that zone to the others.
