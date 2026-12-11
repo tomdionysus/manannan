@@ -17,7 +17,7 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop (98f8b86) and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both ; develop also pins libdannan0.14 in ci.yml, without which apt takes 0.14.2 and the install fails: main has it at its next move, and its CI would fail if run before |
-| feature/pq-crypto (b4ded57) | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 |
+| feature/pq-crypto (5e33f2e) | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan fef4d9a and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
@@ -50,13 +50,14 @@ Next, in order:
    their main branches, and version (format 0.8.0) and checked_against at
    the release. CHANGELOG.md has its 0.6.0 section: check it again at the
    release.
-4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
+4. Dannan's feature/crypto-ports is pushed at dfa19eb and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
    not a release (no full suite yet): build and test against it, never tag
-   on it. Dannan's history rewrite will change its commit ids; the
-   coordinator sends the new ones. The repin itself waits for step 5's
-   Dagda commit.
-5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
+   on it. Dannan's history was rewritten on 2026-12-11 and every id in this
+   plan and in tools/siblings.sh is the new one; a clone from before it is
+   fetched again with `--force --tags`, never merged or pushed. The repin
+   itself waits for step 5's Dagda commit.
+5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports a729bb1
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
    tools/siblings.sh, bring pq-crypto into the tip branch, fix what the compile
@@ -115,7 +116,7 @@ the root; the four TLS relaxations (aws.checkip, aws.route53,
 cloudflare.trace, admin.browser) with tls.relaxations.<name>.refuse.
 
 Facts the adoption rests on:
-- Dannan's clocks are required from b4f9240: options clocks left null throw
+- Dannan's clocks are required from 05d2a0f: options clocks left null throw
   std::invalid_argument; Membership is (self, dead_after, time, wall,
   known, ...); Readiness takes wall first. Dagda's wrap2 headers still
   default to steady_time_source(), which is why the tip waits on its pair.
