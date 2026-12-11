@@ -23,7 +23,9 @@
 #
 # Every step but check links the Dannan and Dagda tools/siblings.sh installs at
 # their pins, under build-ci/siblings: one prefix for the plain builds, and one
-# for each step whose flags they must share.
+# for each step whose flags they must share. CI_SYSTEM_DEPENDENCIES=ON links the
+# plain builds with the installed libdannan-dev and libdagda-dev instead, as
+# hosted CI does.
 #
 # Builds go under build-ci/ (CI_OUT to move it); CI_JOBS sets the parallel
 # jobs (default: every core). Needs g++ cmake git pkg-config libgtest-dev
@@ -41,13 +43,19 @@ top=$(cd "$(dirname "$0")/.." && pwd)
 out=${CI_OUT:-$top/build-ci}
 jobs=${CI_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 step=${1:-}
+system=${CI_SYSTEM_DEPENDENCIES:-OFF}
 tests=${PROJECT}_tests
 generator=
 if command -v ninja >/dev/null 2>&1; then generator="-G Ninja"; fi
 
 # Dannan and Dagda in a prefix of their own, for the builds that follow: the
-# prefix's name, then the flags they are built with.
+# prefix's name, then the flags they are built with. The packages serve only the
+# plain builds: a sanitizer needs the whole stack built with its flags.
 siblings() {
+  if [ "$1" = plain ] && [ "$system" = ON ]; then
+    prefix=/usr
+    return
+  fi
   prefix="$out/siblings/$1"
   shift
   "$top/tools/siblings.sh" "$prefix" "$@"

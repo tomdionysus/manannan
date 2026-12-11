@@ -167,6 +167,7 @@ source install has to go first.
 | `MANANNAN_BUILD_TESTING` | `OFF` | Build `manannan_tests` (GoogleTest) |
 | `MANANNAN_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `MANANNAN_BUILD_FUZZING` | `OFF` | Build each fuzz target (clang and libFuzzer) |
+| `MANANNAN_SYSTEM_DEPENDENCIES` | `OFF` | Build against the installed `libdannan-dev` and `libdagda-dev`, not their sources |
 
 `tools/ci.sh <step>` runs one CI step on Debian trixie, the same in GitHub's
 runner as on a build machine:
@@ -183,9 +184,14 @@ runner as on a build machine:
 | `coverage` | the tests in a coverage build, with an lcov report |
 | `fuzz` | each fuzz target for `FUZZ_SECONDS` (default 60) |
 
+Hosted CI runs `check`, `release`, `package` and `coverage`; the others run on
+a build machine.
+
 Builds go under `build-ci/`, and every step but `check` first installs Dannan
 and Dagda there with `tools/siblings.sh`: one prefix for the plain builds, and
-one each for `asan`, `tsan` and `fuzz`, built with their flags. `tools/build-deb.sh` builds the Debian packages;
+one each for `asan`, `tsan` and `fuzz`, built with their flags. With
+`CI_SYSTEM_DEPENDENCIES=ON` the plain builds link the installed `libdannan-dev`
+and `libdagda-dev` instead, as hosted CI does. `tools/build-deb.sh` builds the Debian packages;
 see [packaging.md](packaging.md).
 
 `.clang-format` is authoritative: run `clang-format -i` on the files you
