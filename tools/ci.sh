@@ -11,6 +11,8 @@
 #   tools/ci.sh check      the header block on every source, and clang-format
 #   tools/ci.sh release    g++ release build, warnings as errors, and the tests
 #   tools/ci.sh clang      the same with clang++ (and -Wthread-safety)
+#   tools/ci.sh signed-char  the release build and the tests with `char` signed,
+#                          as on x86-64, the siblings too; arm64 has it unsigned
 #   tools/ci.sh tidy       clang-tidy bugprone-use-after-move over every source
 #   tools/ci.sh asan       AddressSanitizer and UndefinedBehaviorSanitizer
 #   tools/ci.sh tsan       ThreadSanitizer
@@ -102,6 +104,12 @@ case "$step" in
     CXX=${CLANGXX:-clang++} configure clang -DCMAKE_BUILD_TYPE=Release
     "$out/clang/$tests"
     ;;
+  signed-char)
+    flags=-fsigned-char
+    siblings signed-char -DCMAKE_CXX_FLAGS="$flags"
+    configure signed-char -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="$flags"
+    "$out/signed-char/$tests"
+    ;;
   tidy)
     siblings plain
     # shellcheck disable=SC2086
@@ -177,7 +185,7 @@ case "$step" in
     done
     ;;
   *)
-    echo "usage: tools/ci.sh check|release|clang|tidy|asan|tsan|package|coverage|fuzz" >&2
+    echo "usage: tools/ci.sh check|release|clang|signed-char|tidy|asan|tsan|package|coverage|fuzz" >&2
     exit 2
     ;;
 esac
