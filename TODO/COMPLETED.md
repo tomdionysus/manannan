@@ -3,6 +3,25 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.5.4, the Tir laws on the released Dannan 0.14.2 and Dagda 0.8.2, 2026-12-11 (e04e9c7, feature/tir-laws-0.5; tag 0.5.4)
+
+- No special node, no special role, any node may go for good: threshold_for,
+  holders from the roster, gone reports, fenced retirement, re-sharing on a
+  t mismatch gated by dnssec.resize_key (off). Also carried: 3d3d74a (zone
+  writes on the version read), 9e09b77, 0641371's owed writes. Sealing stays
+  crypto_box.
+- Gates on corvus-saturn from a fresh clone: release 412/412,
+  -fsigned-char 412/412, each once. Each threshold guard taken out alone,
+  its named test red. Package lintian clean; signed and on apt (Tom).
+- Installed on both nodes on Tom's go, one at a time, backups
+  /root/manannan-backup-pre-0.5.4-*.tgz; read-backs match the baseline; key
+  stays generation 2, 2 of 2.
+- The 0.6 line's version (feature/tir-laws, 85eff0a): review closed by the
+  coordinator, 438/438; waits on Dannan 0.15.0.
+- Also on Tom's go: cv.tomcully.com and its _acme-challenge zone; inverbeg
+  joined macnessa as dns2; a failover test passed both ways; certbot
+  pre-hooks pick the first DNS node answering.
+
 ## The SOA serial, and a node over a store that refuses its writes, 2026-12-11 (f0d6ef4 and 5c49e57, feature/pq-crypto)
 
 - The serial (f0d6ef4, Decision 64): every change written to a zone raises it,

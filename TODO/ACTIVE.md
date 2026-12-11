@@ -5,288 +5,77 @@ text is in git history.
 
 ## Resume here
 
-LATEST (supersedes the port-state lines below where they differ):
-- 0.5.4 is committed on feature/tir-laws-0.5 (pushed; a582c19 owed writes,
-  35e1892 zone writes from 3d3d74a, c80594f the 9e09b77 join, 80d81ac the
-  Tir laws with node.cpp, de7d5c4 docs and changelog, e04e9c7 version) and
-  tagged 0.5.4 locally (not pushed: tags are Tom's).
-- Gates on corvus-saturn, from a fresh clone, system Dannan 0.14.2 and Dagda
-  0.8.2: release 412/412, -fsigned-char 412/412, each once. Package built
-  from the tag (nocheck: the suite had run on that commit), lintian clean,
-  Depends libdannan0.14 (>= 0.14.2). Staged in the apt tree's
-  incoming/manannan/0.5.4/. sha256: manannan 3e968457...af3b, dbgsym
-  9cfb02d5...2cf, -dev 2867ca48...ea0d.
-- Red checks: each threshold guard removed one at a time, its named test
-  red. A new test, Laws.AnAbsentHoldersReportCountsForNothing, covers the
-  absent-reporter guard (red without, green with); the 0.6 line needs it
-  too. Found by reading: a dealing with no commitments on a live ceremony
-  crashes the closing coordinator (c.front() on empty, threshold.cpp:658):
-  outside 0.5.4's scope, for the coordinator and the 0.6 line.
-- Install (Tom's go, 2026-12-11, both nodes, one at a time): inverbeg done.
-  Backup /root/manannan-backup-pre-0.5.4-20261211T215139.tgz (mode 600).
-  libdannan0.14 and dannan-tools moved to 0.14.2 with it. Only manannan
-  restarted (other PIDs unchanged). Read-back matches the baseline on both
-  nodes: 4 zones, SOAs, git.tomcully.com's three A records, the macha.network
-  names; ldd clean for macha, mimir-node, manannan, and ilmarinend (its own
-  /opt lib). Key stays 2 of 2, generation 2: "re-shared once
-  dnssec.resize_key allows it".
-- macnessa installed too (backup /root/manannan-backup-pre-0.5.4-20261211T215311.tgz),
-  same read-back, all alike. Reported; the coordinator accepted 0.5.4, checked
-  the sha256s and outside answers, and asks Tom to sign. A live TSIG write
-  test (TXT under _acme-challenge.tomcully.com from macnessa) waits on Tom's
-  approval in this session.
-- 0.5.4 is signed and on the apt repo (Tom, 2026-12-11); nodes run those debs.
-  Live TSIG write test still awaits Tom's approval.
-- IN PROGRESS: 0.5.5 bounded reads, branch feature/bounded-reads-0.5 (worktree
-  /Users/tom/devroot/manannan-0.5.4, from e04e9c7). Coordinator's scope
-  (Decision 70): one bounded reader per record kind (dealing, held share,
-  part, commit, request, ceremony, key, sign/rrsig), refusing with a reason and
-  never throwing; a bad record costs only itself, logged once, the step goes
-  on and still signs. Crashes: C1 threshold.cpp:658 c.front() on a dealing of
-  no commitments (also via a ceremony of t 0); C2 :743 and member :909
-  *frost_id on a request set naming a non-holder (request dropped / not
-  signed); C3 :799-800 a re-sharing naming a dealer with no old share
-  (ceremony abandoned / cannot deal). Count: a dealing of other than t
-  commitments refused on both sides (the threshold-raising case).
-  Tests written first, red on 0.5.4 in one run, then the mend, green in one:
-  Threshold.AClosingCoordinatorRefusesADealingWithNoCommitments,
-  ACeremonyOfNoThresholdIsAbandoned, ARequestNamingANonHolderIsRefused,
-  AResharingNamingANonHolderAsDealerIsAbandoned,
-  AShareThatCannotBeReadIsWaitedFor; Laws.ADealingOfAnotherCountIsRefused,
-  ARecordThatCannotBeReadCostsOnlyItself (with a bad ksk: no key, none made
-  over it). A ksk that cannot be read stops signing and opens no ceremony
-  (never a new key over it): reported to the coordinator as a judgement.
-- 0.5.5 PROCESS (coordinator, Tom: "Check its work, as it does it, allow no
-  release unless it's solid"): four steps, each sent to the coordinator and
-  its answer awaited: (1) definitions + test list [ACCEPTED with changes];
-  (2) tests committed alone + red run on 0.5.4 (failing tests and messages);
-  (3) mend, one commit per record kind/reader, pushed; (4) suite once and
-  -fsigned-char once, counts, plus a re-read list of unchecked input. No tag,
-  package or apt until the coordinator writes "solid", then Tom's go.
-- Step 1 rulings: bounds 1 MiB/value, 1024 names, 255 octets/name. ksk hold
-  accepted, but absent and unreadable are distinct states in the type (not
-  both nullopt); every caller of key()/holds_share() checked (only admin
-  dnssec_state via node.cpp:681 sources.key, plus tests); S5 covers dnssec
-  configured and no ceremony open; the state shown in the admin API status
-  and the log. Never destroy key material: an unreadable held/<node> (or ksk)
-  is moved to quarantine/held/<node>/<n> in the same commit, never
-  overwritten in place; a malformed `previous` alone is set aside, current
-  kept; a node retakes its share only from the open ceremony's dealings, else
-  says it holds no readable share (never invents one). Tests
-  QuarantinesAnUnreadableShareInsteadOfOverwritingIt,
-  AMalformedPreviousKeepsTheCurrentShare. Each table also has valid edges that
-  must be ACCEPTED (t=1, t=|members|, 1024 names, 255-octet name, exactly
-  1 MiB, u64 max, expiration=inception+1). Upgrade gate: 0.5.4-written records
-  read with zero refusals (0.5.3/0.5.4 write lowercase even hex, plain
-  decimal); before any install a read-only run of 0.5.5's readers over live
-  manannan/keys ON each node printing kind, key, accepted/refused+reason only;
-  notes say no write format changes, so a mixed pair works. A persistently bad
-  dealer abandons every ceremony: known limit in the notes, line once; test
-  that the next ceremony opens. Nonces: a fresh commitment discards the old
-  nonce; a part made from old nonces is never counted (verify_share binds it);
-  test that. Integers also refuse "+", whitespace, leading zeros.
-- Test design (step 2): behavioural tests appended to
-  daemon_threshold_test.cpp (compile on 0.5.4, steps caught so a throw is a
-  failure with its message; each new test run once in its own process for the
-  red run, as a crash would end the binary); reader-unit and key-state tests
-  in a new daemon_key_records_test.cpp against a new header
-  manannan/daemon/key_records.h (red on 0.5.4 = does not compile; added to
-  CMake in the mend). Existing tests that plant records now invalid
-  (PassesOverWhatItCannotUse: ksk with public {}, held without public, rrsig
-  of 2 octets) are corrected and reported.
-- Step 2 tests committed b530395 on feature/bounded-reads-0.5 (worktree
-  ~/devroot/manannan-0.5.4), pushed. Fixture `Records` (Laws subclass) in
-  daemon_threshold_test.cpp: scenarios (C1, C2 both sides, C3 with 4 nodes,
-  higher-degree dealer, unreadable ksk kept, quarantine, malformed previous,
-  share waited for, part from replaced nonces removed, next ceremony after
-  abandon, one bad record of each kind) and the OneBadRecord/ByKind table.
-  New file daemon_key_records_test.cpp (NOT yet in test CMake; added in the
-  mend) defines the API: key_records.h with read_u64, read_ceremony,
-  read_key, read_dealing, read_held (previous, previous_why), read_request,
-  read_commit, read_part, read_signed, read_box returning {value, why};
-  Threshold::key_record() -> KeyRecord{State absent|readable|unreadable, key,
-  why}; admin dnssec_state takes KeyRecord, DnssecState.key_state ("none",
-  "readable", "unreadable: <why>") in dnssec_json. Line texts the mend must
-  say are the test strings.
-- Next steps, in order:
-  1. Red run DONE at 4f744c6 (saturn, Release, -Werror): 48 run, the 47 new
-     red (2 SIGSEGV = C1; 26 throw; 13 no line; 6 scenario counts),
-     PassesOverWhatItCannotUse green. Coordinator ACCEPTED step 2 and ruled:
-     (a) add a box step test, red on 0.5.4, own test commit before the mend:
-         Records.AnUnreadableSealingKeyIsWrittenAgainByItsOwner (written,
-         uncommitted; start(2), box/B "zz"; lines "ceremony 1: the sealing
-         key of B cannot be used: not 32 octets in hex" from a's member part,
-         no dkg/1/A; b's own pass says "this node's sealing key cannot be
-         read, and is written again: not 32 octets in hex" and rewrites box/B
-         = hex of box(41); then signs()). Build + run it alone on a Pi (red),
-         commit, push.
-     (b) final report: table step-1 case -> test holding it (reader row or
-         step test); say the reader tables and the upgrade gate cannot be red
-         first (readers absent); gate is green by design: list the kinds it
-         saw (box ceremony commit dkg held ksk part rrsig sign).
-     (c) the gate must prove 0.5.4's writer never writes "public: {}" or a
-         short rrsig (read_key needs a public share per holder, read_signed
-         an RRSIG of 83+ octets: the gate holds it; say so).
-     (d) labels: ADealerOfAHigherDegree... is the COUNT fault (commitments
-         count != t), not C2. C2 = *frost_id on a set naming a non-holder
-         (:743 coordinator, :909 member). C1 = c.front() :658. C3 = :799.
-  2. Step 3, the mend, one commit per reader/kind, pushed: key_records.h/.cpp
-     (read_u64, Read<T>, readers, Ceremony/Request moved out of threshold.cpp's
-     anonymous namespace, KeyRecord), step() using them with the exact line
-     texts in the tests, the admin key_state, the CMake entries (key_records.cpp
-     in the daemon lib, daemon_key_records_test.cpp in test/CMakeLists.txt).
-     Step also republishes its own box if unreadable. Then step 4: suite once
-     + -fsigned-char once with counts, the re-read list, the coverage table.
-  3. Then: version 0.5.5, docs (running.md records section, CHANGELOG), wait for "solid" and Tom's go.
-  2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
-     plus AnAbsentHoldersReportCountsForNothing and running.md's retirement
-     wording.
-  3. Owed writes: guard checks, one deliberate edit and one run each.
-  4. amd64 0.5.4: the hand-started workflow once Tom pushes the tag.
-  5. 0.5.5 and the 0.6 mend go nowhere without Tom's go.
-- Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
-  step (j) separately.
+IN PROGRESS: 0.5.5, bounded reads of the key records (Decision 70). Branch
+feature/bounded-reads-0.5, worktree ~/devroot/manannan-0.5.4, from the 0.5.4
+tag e04e9c7. Nodes run 0.5.4 (signed and on apt; both nodes installed on
+Tom's go). The coordinator checks every step; no tag, package or apt staging
+until it writes "solid", then Tom's go.
 
-IN PROGRESS: 0.5.4, the Tir-laws key fix on the released Dannan 0.14.2 and
-Dagda 0.8.2 (the maintainer's choice, relayed by the coordinator, Decision
-68). Branch feature/tir-laws-0.5, worktree ~/devroot/manannan-0.5.4, off the
-0.5.3 tag. Nothing of fef4d9a or 8f429dd is ever packaged; build only against
-the installed apt -dev packages (MANANNAN_SYSTEM_DEPENDENCIES=ON; pin 0.14.1
-moves to 0.14.2; the Pis hold libdannan-dev 0.14.1, so 0.14.2 is installed
-on the build Pi first). API read: everything (a) to (j) uses exists in
-0.14.2/0.8.2; 0.8.2's registers().open was read as joining, but it refuses a second open, so 9e09b77 IS carried (ruling A).
-Port by hand into 0.5.3's threshold.cpp, keeping its store format (box/,
-dkg/, commit/, part/; fields only added): the cherry-picks conflict and the
-live nodes hold 0.5.2-format registers. Carry, without the crypto ports:
-5a2b3c0 (unique ceremony ids, ending() removes dkg/<id>/, a request not
-needed removed, !lasts), cb0653f ("previous" share until close), 0641371
-(keep serving when a write at start is refused), then 0315b27 and 85eff0a.
-Sealing stays 0.5.3's crypto_box to the X25519 box key; the 0.5.4 notes
-say so and that nothing weakens 0.5.3. Every 0.6-line threshold test is
-carried under its own name (a test that cannot be carried is reported to
-the coordinator, not dropped), with the same mutant red checks.
-3d3d74a (zone writes on the version read) IS carried (coordinator,
-2026-12-11): the fault is present and reachable in 0.5.3 (commit_with_zone
-rewrites the zone register with no RegisterExpect; certbot's updates run
-it). Its OvertakenChange tests are seen red on 0.5.3's zones.cpp before the
-port, green after; anything 0.6-only it leans on is reported before working
-round it. 9e09b77 is carried (ruling A; test-only reach). No other fix goes into 0.5.4. 3d3d74a
-leans on 0.6-only work; the coordinator ruled: (1) no serial counter on 0.5
-(f0d6ef4 stays out; ZoneChange.counted goes; AKeysWrite... drops its counter
-check); CountsBothChangesInTheSerial asserts 0.5.3's promise and forces both
-changes on one stepped-clock instant: if 0.5.3's stamp then gives both one
-serial, that is a 0.5.3 limit, reported to the coordinator and stated in the
-notes (from reading: only Manannan's replication carries zones, no AXFR
-secondaries), not mended. (2) The OvertakenUpdate tests' interruption
-(InterruptedMac, a 0.6 crypto port) becomes a function handed to Updates'
-constructor, called after the zone is read and before the commit, the
-identity wired in node.cpp's root: no static, no global, no default
-argument naming it. Same names, red on 0.5.3. (3) RecordSetTooLarge
-(1976429) stays out.
-Port state (uncommitted in the worktree): threshold.cpp and threshold.h are
-ported. They keep 0.5.3's crypto (crypto_box, direct frost::) and its register
-names; step() is 0.6's logic line for line, except for the crypto and the
-resize_key gate; retire/retired/fence/wanted_from/RosterView match 0.6;
-box_of and next_ceremony are left as 0.5.3/0.6 had them (no extra fix).
-node.cpp is ported too (uncommitted): KeySettings{retire_after,
-resize_key} with dnssec.retire_after and dnssec.resize_key, passed into
-Serving; step_threshold as 0.6's on the contract clock; 0641371's owed writes
-whole. daemon_owed_writes_test.cpp adapted to BoxKeys. The threshold tests
-are carried by name (all twenty: 0.5.3's five, TakesUpNothingAlreadyClosed,
-KeepsTheKeyWhenAResharingIsAbandoned, HoldersFollowTheRosterNotLiveness, the
-Laws fixture's eleven, and the new ATwoOfTwoKeyStaysUntilTheResizeIsAllowed),
-on a member() helper with BoxKeys. Not carried, to report to the coordinator:
-cb0653f's two "sealed again" assertions in PassesOverWhatItCannotUse (0.5
-has no resealing; the reading of the share in use beside a later one is
-carried). VERSION 0.5.4, pin 0.14.2, debian/control libdannan-dev >= 0.14.2.
-corvus-saturn has libdannan0.14 and -dev 0.14.2 installed from the apt
-tree's incoming (sha256 checked); the worktree is synced to saturn
-/root/m054 and the first compile runs there (log /root/m054-build.log).
-3d3d74a: being resolved by hand in the scratch worktree $S/w3d (43dd112 with
-the patch applied --3way, crypto.h excluded): zones.h is resolved (no
-counter, no RecordSetTooLarge, _change_mutex in place of _serial_mutex; it
-needs #include <mutex>); left: zones.cpp (5), updates.{h,cpp} (5),
-routes.cpp, store_backend.{h,cpp}, memory_backend.h, daemon_updates_test.cpp
-(5), CHANGELOG; the Updates seam (a function in the constructor, identity
-wired in node.cpp). Then copy into the 0.5.4 worktree, see the OvertakenChange
-and OvertakenUpdate tests red with the version check taken out, then green.
-Then the CHANGELOG, configuration.md and running.md.
-Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
-off by default (accepted). Red check: guard out, the new test
-ATwoOfTwoKeyStaysUntilTheResizeIsAllowed fails. Notes say whose setting
-counts (the coordinator's own config at that step) and that it is turned on,
-on both nodes, only at the maintainer's go.
-Then: suite once plus one -fsigned-char run on a claimed Pi; tag 0.5.4;
-build-deb from a fresh clone; debs and sha256s to the coordinator (not the
-apt tree until the maintainer signs); install inverbeg then macnessa only on
-the maintainer's own go in this session, one at a time, with backups and
-read-backs, reporting at each node.
+The faults (keep the labels straight in commits): C1 c.front() on a dealing
+of no commitments (threshold.cpp:658, also via a ceremony of t 0); C2
+*frost_id on a request set naming a non-holder (:743 coordinator, :909
+member); C3 *frost_id on a re-sharing dealer list naming a non-holder
+(:799); the count fault, a dealing whose commitments count is not the
+ceremony's t (ADealerOfAHigherDegreeCannotRaiseTheThreshold); a u32
+overflow at :703; and every decoder throws on a bad value (box_of's from_hex
+included), ending the step.
 
-feature/tir-laws 85eff0a (the 0.6 line): review closed by the coordinator,
-438/438. It waits on Dannan 0.15.0 for 0.6.0; merge into feature/pq-crypto
-then.
+Step 1 rulings (accepted with changes): bounds 1 MiB per value, 1024 names
+or entries per list, 255 octets per name; valid edges accepted (t=1,
+t=|members|, 1024 names, a 255-octet name, exactly 1 MiB, u64 max,
+expiration = inception + 1). Integers refuse "+", whitespace, leading zeros.
+A ksk that cannot be read is kept: nothing signed, no ceremony; absent and
+unreadable are distinct states (KeyRecord), shown in the admin API
+(key_state) and the log. Never destroy key material: an unreadable
+held/<node> moves to quarantine/held/<node>/<n> in the same commit; a
+malformed previous alone is set aside; a share is retaken only from the open
+ceremony's dealings. Unreadable commit: made again, its old part removed in
+the same write; part: signed again; box: written again by its owner; sign:
+asked again; rrsig: treated as absent; ceremony: removed by the coordinator.
+Before any install, a read-only run of the readers over each node's live
+manannan/keys (kind, key, accepted or refused and why). Notes: no write
+format change, so a mixed 0.5.4/0.5.5 pair works; a persistently bad dealer
+abandons every ceremony (a known limit; the next ceremony still opens).
 
-The design (requirements (a) to (j); every test red before its code, forced, no
-loops):
-- threshold_for(n): 1 for n of 1 or 2, n/2+1 from 3 up (a, f). Test
-  SizesTheKey, rewritten.
-- Wanted gains absent (holders not active now), gone (holders this node has
-  not heard from for longer than dnssec.retire_after, default 24h), majority
-  (nodes().partition().majority), lease (the coordinator Lease). node.cpp
-  sets holders to nodes().members() intersected with sealers, not active()
-  (b).
-- Every node writes its report gone/<self> (sorted, only when it changes).
-  The coordinator retires X only when wanted.majority holds and more than
-  half of the holders, counting only those present, report X gone (c, e, h).
-  The write is fenced (Dagda docs/guide/leases.md, examples/fenced_write.cpp):
-  standing() checked, a fence register fence/retire holding the Lease, put
-  on RegisterExpect of the version read, and retired/<X> carrying {epoch} in
-  the same commit (i). A reader admits retired/<X> only if
-  dagda::lease::fence(the lease record, epoch) admits it. node.cpp calls
-  nodes().retire(id) for each admitted retired node that is not active. The
-  coordinator removes retired/<X> once X is a holder and present again.
-  Public Threshold::retire(lease, nodes) for the lost-lease test.
-- Holders are wanted.holders minus the retired. A ceremony opens only when
-  every member is present (otherwise "waits for X to be here"). Its dealers
-  are t old holders that are present. It is abandoned only when a member
-  leaves the holders.
-- Re-share also when key->t != threshold_for(holders): the named upgrade step
-  from the live 2 of 2 to 1 of 2 (j), run on the nodes only at the
-  maintainer's go. Test: a raw ceremony with t 2 makes 2 of 2, then re-shared
-  to 1 of 2 with the group key kept.
-- Old shares (g): at a ceremony's close the coordinator removes held/<x> and
-  gone/<x> of every node that is not a new holder; a member that is not a
-  holder removes its own held/; "previous" goes once the key closes (already
-  so). Docs: a backup holds its generation's share and is as sensitive as the
-  key. macnessa's pre-join backup (1 of 1) stays, root only, until 0.6.0 is
-  live; then the maintainer decides.
-- Tests: SizesTheKey; HoldersFollowTheRosterNotLiveness;
-  ACeremonyWaitsForAnAbsentMember; AGoneHolderIsRetiredAndTheKeyStillSigns
-  (3 nodes, then t=1 of 2); EvenSplitRetiresNobody (2|2); MajoritySideRetiresOnlyTheOther
-  (2|1); OneNodesViewRetiresNobody (the coordinator alone cannot hear X);
-  ALostLeaseRetiresNobody; ARetiredNodeRejoinsAsNewHoldingNoOldShare;
-  NoNodeHoldsAPastGenerationsShare; ATwoOfTwoKeyIsResharedToOneOfTwo.
-- Docs: configuration.md (dnssec.retire_after), running.md and the spec: t
-  per size and why (two nodes: either one is the whole key; add a third
-  back after a loss), the two-node limit (one of two gone: no lease, nothing
-  signs or retires, RRSIGs lapse within 30 days), no founder (each
-  bootstrap list names every other node), backups' sensitivity.
-Next: write the tests and code, then the docs, then the suite on a claimed
-Pi (nice 19, CI_JOBS = cores claimed). Then the coordinator's 0.5.4 points
-and the maintainer's 0.5.4 question, still unasked. Live: macnessa and
-inverbeg are one cluster with key generation 2, 2 of 2; nobody turns DNSSEC
-on and no third node joins until 0.6.0 is live.
+Done:
+- Step 2: tests b530395 and 4f744c6 (test-only fixes), red run on 0.5.4 at
+  4f744c6 (48 run: 2 SIGSEGV for C1, 26 throws, 13 no line, 6 scenario
+  counts; PassesOverWhatItCannotUse green, its plants corrected). ACCEPTED.
+- Ruling (a): the box step test,
+  Records.AnUnreadableSealingKeyIsWrittenAgainByItsOwner, red on 0.5.4 (both
+  steps threw "not hex"), committed 014466e, pushed.
 
-Done on the maintainer's go (2026-12-11): cv.tomcully.com A records and its
-_acme-challenge zone with three update keys; inverbeg joined as dns2
-(31.108.8.20, cluster port 7449 forwarded at both sites, each node's
-bootstrap naming the other); every tomcully.com delegation names dns1 and
-dns2. A failover test, each node stopped alone, passed both ways. Each
-node's certbot pre-hook (renewal-hooks/pre/rfc2136-server.sh, candidates in
-/etc/letsencrypt/rfc2136-servers) points its rfc2136 files at the first DNS
-node answering on TCP 53, itself first where it is one; old files in
-/root/ini-bak-20261211. Backups of the join are on both nodes (pre-join, and
-inverbeg's joined generation 2).
+Next, in order:
+1. Step 3, the mend, one commit per reader/kind, pushed: key_records.h/.cpp
+   (read_u64, Read<T>, the readers, Ceremony and Request out of threshold.cpp's
+   anonymous namespace, KeyRecord), step() on them with the test's exact line
+   texts, step republishes its own unreadable box, the admin key_state and
+   dnssec_state(KeyRecord), node.cpp's sources.key, the CMake entries
+   (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
+   Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
+   /root/build/mn055).
+2. Step 4: the suite once and -fsigned-char once, counts; a re-read list of
+   every changed file for unchecked input; the coverage table (each step-1
+   case to its reader-table row or step test); say the reader tables and the
+   upgrade gate could not be red first (no readers on 0.5.4); the gate is
+   green by design: list the kinds it saw, and that it proves 0.5.4's writer
+   never writes "public: {}" or an RRSIG under 83 octets.
+3. After "solid": version 0.5.5, CHANGELOG, docs/running.md (the key's
+   records), the read-only reader run on each node (Tom's go), then tag and
+   package on Tom's go.
+4. The 0.6 line (feature/tir-laws, 85eff0a) the same way, tests red first,
+   plus Laws.AnAbsentHoldersReportCountsForNothing and running.md's
+   retirement wording.
+5. Owed writes: guard checks, one deliberate edit and one run each.
+6. amd64 0.5.4: the hand-started workflow once Tom pushes the tag.
+
+Waiting on Tom: the live TSIG write test (TXT under
+_acme-challenge.tomcully.com from macnessa); pushing the 0.5.4 tag and
+branches; step (j) (dnssec.resize_key on both nodes, re-sharing the live 2 of
+2 to 1 of 2). No third DNS node and no DNSSEC on these zones until 0.6.0 is
+live; macnessa's pre-join backup stays.
+
+### The 0.6 line
 
 State (2026-12-11). The maintainer, through the coordinator: "Continue with
 everything". 0.5.3 is released: on apt for arm64, main and the tag
@@ -908,3 +697,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     breaks the bounded-reader rule, and a dealing of more commitments than t
     raises the key's real threshold. Mended as 0.5.5 and on the 0.6 line;
     released only at Tom's go.
+71. 0.5.5 is done in four checked steps (definitions, tests red alone,
+    the mend one commit per reader, the suite and a re-read), and its
+    rulings are those under "Resume here": bounds, quarantine of key
+    material, the ksk kept when unreadable, absent and unreadable distinct
+    in the type and shown in the admin API (the coordinator, 2026-12-11,
+    Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
+    stay live, so it has to be right first time; no key material is ever
+    destroyed by a reader's refusal.
