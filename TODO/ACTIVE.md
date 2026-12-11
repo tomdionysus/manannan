@@ -21,30 +21,17 @@ Branches, all on origin and the forge:
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
-In hand: the signed `char` check the coordinator asked for (an answer is
-owed). Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS),
-loses every name holding a byte of 0x80 or more when it moves a slot between
-replica sets. arm64 Linux, so the three nodes, is not affected. The four
-questions:
+In hand: one run of the suite with -fsigned-char on a Pi, which every gate has
+from now on (the coordinator's order; a hosted x86-64 job whose failures are
+read also counts). It waits for 2 cores. Dannan and Dagda are built with the
+flag too. With it goes a one-line mend on feature/pq-crypto: admin/mount.cpp
+gave a plain `char` of the Content-Type header to std::tolower.
 
-1. Names we hand to Dannan's agreement. Read so far: zone and owner names are
-   ASCII in every register key (Name::to_text escapes the rest), and node ids
-   and batch ids are hex. Open: a view's name refuses only `/` and `@`
-   (zones.cpp, stored_record_set); whether an update key's name is canonical
-   by the time it is stored; the certificate and share names; which names
-   Dagda itself hands to the agreement; and whether 0.3.0 to 0.5.3 differ.
-   The staged amd64 packages of those versions are not signed until this is
-   answered.
-2. Nodes on x86-64 or a Mac: none known. Until Dannan's mend, none adds,
-   replaces or removes a member.
-3. The same mistake in our code: none in dns/name.cpp, dns/zone_file.cpp,
-   daemon/zones.cpp, daemon/updates.cpp or admin/store_backend.cpp. Still to
-   read: the rest of dns (DER in validator.cpp, writer, dnssec, tsig, cookie),
-   daemon, admin, frost, the plugins, and base64.
-4. The gate gains one run of the suite with -fsigned-char on a Pi, or a hosted
-   x86-64 job whose failures are read. Not yet run.
-
-Dannan 0.15.0 is held for the mend, so 0.6.0 waits for it too.
+Why: Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS),
+loses names holding a byte of 0x80 or more when a slot moves between replica
+sets. Neither Manannan nor Dagda uses the agreement it is in, and by reading
+our own code has no such comparison (answered to the coordinator on
+2026-12-11). Dannan 0.15.0 is held for the mend, so 0.6.0 waits for it too.
 
 Next, in order:
 
