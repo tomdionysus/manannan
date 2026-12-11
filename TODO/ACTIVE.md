@@ -24,10 +24,14 @@ LATEST (supersedes the port-state lines below where they differ):
     check.
   * node.cpp (in the 0.5.4 worktree) has zone_deadline and zone_warnings and
     the seam.
+  * The CHANGELOG conflict is resolved as ours (the 0.5.4 notes are written
+    fresh). OvertakenChange runs on a SteppedTime node clock.
+    CountsBothChangesInTheSerial asserts 0.5.3's promise (the serial is the
+    zone's latest change in Unix seconds and never goes back) and pins the
+    limit: two changes in one second get one serial. Report this to the
+    coordinator and put it in the notes. No 0.6-only names remain in the
+    cleanly applied files.
 - Next steps, in order:
-  1. Finish the CHANGELOG conflict.
-  2. Check daemon_zones_test (OvertakenChange, CountsBothChangesInTheSerial
-     per ruling 1), admin_test and admin_store_test against 0.5.3.
   3. Copy w3d's 3d3d74a files into the 0.5.4 worktree.
   4. Build; run the OvertakenChange and OvertakenUpdate tests red with the
      version check taken out, then green.
