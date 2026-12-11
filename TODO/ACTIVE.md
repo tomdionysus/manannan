@@ -6,48 +6,38 @@ text is in git history.
 ## Resume here
 
 LATEST (supersedes the port-state lines below where they differ):
-- The 0.5.4 worktree (~/devroot/manannan-0.5.4, uncommitted) holds the
-  threshold, node and owed-writes port and 3d3d74a, ported from the scratch
-  worktree $S/w3d. It also has 9e09b77 and ASecondOpenOutlivesTheFirst
-  (coordinator ruling A, 2026-12-11). Dagda 0.8.2 refuses a second open
-  ("open already") despite its header's "Opens or joins". The coordinator
-  passes that to Dagda as a finding. 9e09b77 is reached only by tests on
-  0.5.4: node.cpp:665 keeps one Zones per node. Say so in its commit.
-- Built on corvus-saturn (/root/m054, build/release, warnings as errors).
-  All 10 OvertakenChange and OvertakenUpdate tests are green.
-  * Red without 9e09b77: all of them fail in SetUp.
-  * Red with RegisterExpect taken out of commit_zone: 8 of them.
-  * Red with check_read made a no-op: TellsAZoneMadeAgainFromTheOneRead.
-  * Removing each guard stands in for "red on 0.5.3", since the tests need
-    Zones::change. The coordinator accepted this; the notes say so.
-- Serial: OvertakenChange runs on a SteppedWall (ClusterNodeOptions::wall).
-  CountsBothChangesInTheSerial pins the 0.5.3 limit: two changes in one
-  second get one serial. The coordinator was told; the notes state it.
-- Port fixes: .counted is gone from updates.cpp, and check_settings uses
-  0.5's two-argument dns::Zone.
-- Running: $S/port/mutants.py on saturn (log /root/mutants.log), 14
-  threshold mutants M1 to M14, each with its expected red test. It restores
-  the green threshold.cpp at the end. The saturn claim is held; release it
-  when the run ends.
+- 0.5.4 is committed on feature/tir-laws-0.5 (pushed; a582c19 owed writes,
+  35e1892 zone writes from 3d3d74a, c80594f the 9e09b77 join, 80d81ac the
+  Tir laws with node.cpp, de7d5c4 docs and changelog, e04e9c7 version) and
+  tagged 0.5.4 locally (not pushed: tags are Tom's).
+- Gates on corvus-saturn, from a fresh clone, system Dannan 0.14.2 and Dagda
+  0.8.2: release 412/412, -fsigned-char 412/412, each once. Package built
+  from the tag (nocheck: the suite had run on that commit), lintian clean,
+  Depends libdannan0.14 (>= 0.14.2). Staged in the apt tree's
+  incoming/manannan/0.5.4/. sha256: manannan 3e968457...af3b, dbgsym
+  9cfb02d5...2cf, -dev 2867ca48...ea0d.
+- Red checks: each threshold guard removed one at a time, its named test
+  red. A new test, Laws.AnAbsentHoldersReportCountsForNothing, covers the
+  absent-reporter guard (red without, green with); the 0.6 line needs it
+  too. Found by reading: a dealing with no commitments on a live ceremony
+  crashes the closing coordinator (c.front() on empty, threshold.cpp:658):
+  outside 0.5.4's scope, for the coordinator and the 0.6 line.
+- Install (Tom's go, 2026-12-11, both nodes, one at a time): inverbeg done.
+  Backup /root/manannan-backup-pre-0.5.4-20261211T215139.tgz (mode 600).
+  libdannan0.14 and dannan-tools moved to 0.14.2 with it. Only manannan
+  restarted (other PIDs unchanged). Read-back matches the baseline on both
+  nodes: 4 zones, SOAs, git.tomcully.com's three A records, the macha.network
+  names; ldd clean for macha, mimir-node, manannan, and ilmarinend (its own
+  /opt lib). Key stays 2 of 2, generation 2: "re-shared once
+  dnssec.resize_key allows it".
 - Next steps, in order:
-  1. Read the mutant results. Report any mutant that stays green, and the
-     uncarried items: cb0653f's two reseal assertions, and the 0.6-only tests
-     ADeletedKeyStaysDeleted..., KeysSealedInABoxAreSealedAgain and
-     RefusesARecordSetPastTheStoresBound. Also mutate owed_writes.
-  2. Suite once, plus one -fsigned-char run.
-  3. CHANGELOG 0.5.4:
-     - sealing is crypto_box X25519, unchanged, and nothing weakens 0.5.3;
-     - resize_key: whose setting counts, and that it is turned on at Tom's go;
-     - the serial limit;
-     - lost-settings-change wording only;
-     - removing guards stands in for the 0.5.3 reds;
-     - Dannan 0.14.2.
-     Docs: configuration.md (dnssec.retire_after, dnssec.resize_key) and
-     running.md, DNSSEC section near line 195 (t per size, backups as
-     sensitive as the key).
-  4. Commit (one concern each) and push feature/tir-laws-0.5.
-  5. Ask the coordinator about the tag; build-deb from a fresh clone;
-     lintian; debs and sha256s to the coordinator.
+  1. macnessa: backup, the same install, the same read-back on both nodes.
+  2. Report to the coordinator: debs and sha256s, the gates, the new test,
+     the crash finding, the uncarried items (cb0653f's two reseal
+     assertions; the 0.6-only tests ADeletedKeyStaysDeleted...,
+     KeysSealedInABoxAreSealedAgain, RefusesARecordSetPastTheStoresBound).
+  3. Tom: sign and upload the apt repo (the staged debs are the installed
+     ones), push the 0.5.4 tag, step (j) when he chooses.
 - Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
   step (j) separately.
 
@@ -525,6 +515,7 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Standing orders
 
+- No mutant sweeps, rebuild loops or reruns to diagnose (the maintainer, 2026-12-11). A guard is read, the test that must fail without it named, and shown with one deliberate edit and one run each way.
 - LLMS.yaml (the owner, 2026-12-10): every project carries an `LLMS.yaml` in
   its root, following the LLMS.yaml project's specification, committed with
   its next release (0.6.0 here) and changed in the same commit as anything
