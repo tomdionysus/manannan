@@ -17,7 +17,7 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (50dfb6b) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, 7229d39 merged at 9b65a92, 396/396; 397/397 at 50dfb6b |
+| feature/pq-crypto (50dfb6b) | the 0.6 line with 216, 220, 224 to 228, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 397/397 at 50dfb6b |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
@@ -28,15 +28,22 @@ Next, in order:
    and libdagda-dev 0.9.0, so hosted CI can pass only once both are
    published. clang-format was run on the changed files; ci.sh check was not
    run on build-1 (no clang-format there).
-2. Develop's codeql.yml can analyse with a build: Decision 58's condition, an
-   amd64 libdagda-dev of the pinned version, is met for 0.8.2.
-3. feature/pq-crypto's LLMS.yaml still needs, at the repin: how the links between nodes are protected and
-   whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
+   In hand, read-only: the coordinator asks (2026-12-11, not urgent) what
+   extent size Manannan sets in Dagda, its largest stored object, and any
+   repair limit. So far: node.cpp sets only NodeOptions::state, so Dagda's
+   defaults hold, and everything kept goes in registers. Still to read in
+   Dagda 0.8.2: the default extent, the bound on a register's value, and how
+   large an object a space's registers are folded into. Answer it by message.
+2. At the repin, let codeql.yml analyse with a build: Decision 58's
+   condition, an amd64 libdagda-dev of the pinned version, is met for 0.8.2.
+   It passes without one, so develop gets no push for this alone.
+3. feature/pq-crypto's LLMS.yaml still needs, at the repin: how the links
+   between nodes are protected and whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
    coordinator clears the file for 0.6.0 once that is in), the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
    their main branches, and version (format 0.8.0) and checked_against at
-   the release. CHANGELOG.md has its 0.6.0 section (560a97d): check it again
-   at the release.
+   the release. CHANGELOG.md has its 0.6.0 section: check it again at the
+   release.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
    not a release (no full suite yet): build and test against it, never tag
@@ -55,12 +62,13 @@ Next, in order:
    and outgoing requests. Dannan 0.14.1 has X25519 alone; the coordinator
    says 0.15.0's new wire protocol uses X25519MLKEM768 (to be checked).
 6. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
-   the tags, the full matrix once, squash onto develop, release. Before the gate, check
-   that 0.15.0's changelog names both of Dannan's HTTP server fixes (it says
+   the tags, the full matrix once, squash onto develop, release. Before it,
+   check that 0.15.0's changelog names both of Dannan's HTTP server fixes (it says
    both are in).
 
 Who waits on what: steps 4 and 5 on Dagda; step 6 on both tags;
-the coordinator is told when a gate passes and when packages are staged. No question is open with the owner.
+the coordinator is told when a gate passes and when packages are staged. No
+question is open with the owner.
 
 Cautions:
 - If the admin API on a node answers 503, tell the coordinator before
