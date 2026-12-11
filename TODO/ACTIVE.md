@@ -110,10 +110,34 @@ LATEST (supersedes the port-state lines below where they differ):
   say are the test strings.
 - Next steps, in order:
   1. Red run DONE at 4f744c6 (saturn, Release, -Werror): 48 run, the 47 new
-     red (2 SIGSEGV = C1; 26 throw out of step; 13 no refusal line; 6
-     scenario counts), PassesOverWhatItCannotUse green. Reported to the
-     coordinator; WAITING for its answer before step 3 (the mend).
-  2. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
+     red (2 SIGSEGV = C1; 26 throw; 13 no line; 6 scenario counts),
+     PassesOverWhatItCannotUse green. Coordinator ACCEPTED step 2 and ruled:
+     (a) add a box step test, red on 0.5.4, own test commit before the mend:
+         Records.AnUnreadableSealingKeyIsWrittenAgainByItsOwner (written,
+         uncommitted; start(2), box/B "zz"; lines "ceremony 1: the sealing
+         key of B cannot be used: not 32 octets in hex" from a's member part,
+         no dkg/1/A; b's own pass says "this node's sealing key cannot be
+         read, and is written again: not 32 octets in hex" and rewrites box/B
+         = hex of box(41); then signs()). Build + run it alone on a Pi (red),
+         commit, push.
+     (b) final report: table step-1 case -> test holding it (reader row or
+         step test); say the reader tables and the upgrade gate cannot be red
+         first (readers absent); gate is green by design: list the kinds it
+         saw (box ceremony commit dkg held ksk part rrsig sign).
+     (c) the gate must prove 0.5.4's writer never writes "public: {}" or a
+         short rrsig (read_key needs a public share per holder, read_signed
+         an RRSIG of 83+ octets: the gate holds it; say so).
+     (d) labels: ADealerOfAHigherDegree... is the COUNT fault (commitments
+         count != t), not C2. C2 = *frost_id on a set naming a non-holder
+         (:743 coordinator, :909 member). C1 = c.front() :658. C3 = :799.
+  2. Step 3, the mend, one commit per reader/kind, pushed: key_records.h/.cpp
+     (read_u64, Read<T>, readers, Ceremony/Request moved out of threshold.cpp's
+     anonymous namespace, KeyRecord), step() using them with the exact line
+     texts in the tests, the admin key_state, the CMake entries (key_records.cpp
+     in the daemon lib, daemon_key_records_test.cpp in test/CMakeLists.txt).
+     Step also republishes its own box if unreadable. Then step 4: suite once
+     + -fsigned-char once with counts, the re-read list, the coverage table.
+  3. Then: version 0.5.5, docs (running.md records section, CHANGELOG), wait for "solid" and Tom's go.
   2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
      plus AnAbsentHoldersReportCountsForNothing and running.md's retirement
      wording.
