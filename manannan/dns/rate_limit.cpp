@@ -12,6 +12,15 @@
 
 namespace manannan::dns {
 
+std::uint32_t count_response(std::atomic<std::uint64_t>& bucket, std::uint32_t second, std::uint64_t seen) {
+  while (true) {
+    const bool same_second = static_cast<std::uint32_t>(seen >> 32) == second;
+    std::uint32_t count = same_second ? static_cast<std::uint32_t>(seen) : 0;
+    if (count != UINT32_MAX) ++count;
+    if (bucket.compare_exchange_weak(seen, (std::uint64_t{second} << 32) | count, std::memory_order_relaxed)) return count;
+  }
+}
+
 RateLimiter::RateLimiter(const RateLimitSettings& settings, const CookieSecret& key)
     : _settings(settings),
       _key(key),
@@ -37,16 +46,7 @@ RateVerdict RateLimiter::decide(std::span<const std::uint8_t> address, std::uint
   for (const auto octet : hash) index = (index << 8) | octet;
   auto& bucket = _buckets[index & _mask];
 
-  const auto now = static_cast<std::uint32_t>(second);
-  std::uint64_t state = bucket.load(std::memory_order_relaxed);
-  std::uint32_t count = 0;
-  while (true) {
-    const bool same_second = static_cast<std::uint32_t>(state >> 32) == now;
-    count = same_second ? static_cast<std::uint32_t>(state) : 0;
-    if (count != UINT32_MAX) ++count;
-    const std::uint64_t next = (std::uint64_t{now} << 32) | count;
-    if (bucket.compare_exchange_weak(state, next, std::memory_order_relaxed)) break;
-  }
+  const std::uint32_t count = count_response(bucket, static_cast<std::uint32_t>(second), bucket.load(std::memory_order_relaxed));
   if (count <= _settings.responses_per_second) return RateVerdict::answer;
   if (_settings.slip != 0 && (count - _settings.responses_per_second) % _settings.slip == 0) return RateVerdict::slip;
   return RateVerdict::drop;

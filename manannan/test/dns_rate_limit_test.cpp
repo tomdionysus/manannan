@@ -11,7 +11,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <thread>
 #include <vector>
 
 #include "manannan/dns/rate_limit.h"
@@ -65,19 +64,15 @@ TEST(DnsRateLimit, NoLimitAnswersEverything) {
   for (const auto verdict : run(limiter, client, 1000, 1)) EXPECT_EQ(verdict, RateVerdict::answer);
 }
 
-TEST(DnsRateLimit, CountsExactlyFromManyThreads) {
-  // One bucket, so every thread counts into it: exactly the limit is answered.
-  RateLimiter limiter({.responses_per_second = 1000, .slip = 0, .buckets = 1}, key);
-  std::atomic<int> answered{0};
-  std::vector<std::thread> threads;
-  for (std::uint8_t t = 0; t < 4; ++t)
-    threads.emplace_back([&, t] {
-      const std::array<std::uint8_t, 4> client{10, t, 0, 1};
-      for (int i = 0; i < 500; ++i)
-        if (limiter.decide(client, 7) == RateVerdict::answer) ++answered;
-    });
-  for (auto& thread : threads) thread.join();
-  EXPECT_EQ(answered.load(), 1000);
+TEST(DnsRateLimit, LosesNoCountToAnotherThreadsBetweenItsReadAndItsWrite) {
+  const auto state = [](std::uint64_t second, std::uint64_t count) { return (second << 32) | count; };
+  // Seen at three; another thread has made it five since.
+  std::atomic<std::uint64_t> bucket{state(7, 5)};
+  EXPECT_EQ(manannan::dns::count_response(bucket, 7, state(7, 3)), 6u);
+  EXPECT_EQ(bucket.load(), state(7, 6));
+  // Seen in the second before; another thread has begun this one since.
+  EXPECT_EQ(manannan::dns::count_response(bucket, 7, state(6, 900)), 7u);
+  EXPECT_EQ(bucket.load(), state(7, 7));
 }
 
 }  // namespace
