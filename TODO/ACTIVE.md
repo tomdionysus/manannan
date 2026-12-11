@@ -17,14 +17,17 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (50dfb6b) | the 0.6 line with 216, 220, 224 to 228, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 397/397 at 50dfb6b |
+| feature/pq-crypto (7fcffcd) | the 0.6 line with 216, 220, 224 to 228, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 397/397 at 50dfb6b; only workflows changed since |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. Nothing is building. feature/pq-crypto is at 50dfb6b: develop's CI mend
-   merged (9b65a92) and item 228 done. Its ci.yml names libdannan-dev 0.15.0
+1. Nothing is building. feature/pq-crypto is at 7fcffcd: develop's CI mend
+   merged (9b65a92), item 228 done, and deb-amd64.yml taking Dagda by
+   debian/control's range (tried with stubbed apt against the control files
+   of 0.4.2 to 0.6; not yet run on GitHub). An Intel job always names its
+   libdagda-dev version. ci.yml names libdannan-dev 0.15.0
    and libdagda-dev 0.9.0, so hosted CI can pass only once both are
    published. clang-format was run on the changed files; ci.sh check was not
    run on build-1 (no clang-format there).
@@ -51,7 +54,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (50dfb6b) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (7fcffcd) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
@@ -133,6 +136,12 @@ After 0.6.0:
   not move to Dannan 0.16, where derive_local_v1 goes, before that.
 - After Dagda 0.11.0, when Dagda names the releases: the registrar plugins
   (its lease-bound secret) and the version-checked write (219).
+- CORS on the admin API (the owner, 2026-12-11: "Every API needs to do
+  CORS"): from Dannan's HTTP core in 0.16.0, never our own, so after Step D;
+  each API needs its own scope in the token.
+- The dashboard, when it is taken up: built from the start as a plugin of
+  the group's shared admin shell that also runs standalone (the owner's
+  order, 2026-12-11). Manannan has no admin UI today.
 - After every node is on 0.6: remove the box/ registers and box sealings
   (sealing.x25519).
 
