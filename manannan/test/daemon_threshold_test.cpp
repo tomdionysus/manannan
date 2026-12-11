@@ -374,4 +374,72 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   EXPECT_FALSE(says(lines, "ceremony 9: this node dealt"));
 }
 
+// A register removed long ago can come back from an old store: a ceremony
+// already closed is taken up by no member and removed by the coordinator,
+// the key and the share as they were; so is a request for a signature that
+// nothing needs.
+TEST(Threshold, TakesUpNothingAlreadyClosed) {
+  dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
+  const manannan::frost::FrostEd25519 frost(entropy);
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string node(32, 'a');
+  const manannan::test::SealingAdapters adapters;
+  std::vector<Member> members;
+  members.push_back(member(adapters, a, node, 1, frost, entropy));
+  auto& threshold = *members.front().threshold;
+  const auto lease = a.api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
+  ASSERT_TRUE(lease.lease);
+  const std::uint64_t epoch = lease.lease->epoch;
+  Threshold::Wanted wanted;
+  wanted.holders = {node};
+  ASSERT_TRUE(run(members, wanted, epoch, [&] { return threshold.key().has_value(); }));
+  const auto key = *threshold.key();
+  ASSERT_EQ(key.generation, 1u);
+  const auto held = [&](const std::string& register_key) {
+    const auto got = a.api().registers().get(a.api().heads().id_of(Threshold::space), register_key, std::chrono::seconds(10));
+    EXPECT_TRUE(got.finished) << got.why;
+    return got.value.has_value();
+  };
+
+  // The founding ceremony, back without its dealing.
+  put_raw(a, {{"ceremony", "{id: 1, epoch: " + std::to_string(epoch) + ", t: 1, members: [" + node + "], dealers: [" + node + "], from: 0}"}});
+  auto lines = threshold.step(wanted);
+  EXPECT_FALSE(says(lines, "this node dealt"));
+  EXPECT_FALSE(held("deal/1/" + node));
+  Threshold::Wanted coordinating = wanted;
+  coordinating.coordinator_epoch = epoch;
+  put_raw(a, {{"deal/1/" + node, "{published: 00, shares: {}}"}});
+  lines = threshold.step(coordinating);
+  EXPECT_TRUE(says(lines, "ceremony 1 removed: the key is past it, at generation 1")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(held("ceremony"));
+  EXPECT_FALSE(held("deal/1/" + node));
+  for (int round = 0; round < 4; ++round) threshold.step(coordinating);
+  EXPECT_EQ(threshold.key()->group_key, key.group_key);
+  EXPECT_EQ(threshold.key()->generation, 1u);
+  EXPECT_TRUE(threshold.holds_share());
+
+  // A zone's set signed, then an older request for the same set back.
+  const std::string zone = "example.com.";
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zsk = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key());
+  wanted.key_sets[zone] = {zsk};
+  wanted.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run(members, wanted, epoch, [&] { return threshold.signed_set(zone).has_value(); }));
+  const auto good = *threshold.signed_set(zone);
+  std::string dnskeys;
+  for (const auto& k : good.dnskeys) dnskeys += (dnskeys.empty() ? "" : ", ") + hex_of(k);
+  put_raw(a, {{"sign/" + zone, "{id: old, epoch: " + std::to_string(epoch) + ", generation: 1, dnskeys: [" + dnskeys +
+                                   "], inception: 10, expiration: 20, ttl: 3600, set: [], asked: 0}"}});
+  coordinating = wanted;
+  coordinating.coordinator_epoch = epoch;
+  for (int round = 0; round < 6; ++round) {
+    threshold.step(coordinating);
+    ASSERT_EQ(threshold.signed_set(zone)->expiration, good.expiration);
+  }
+  EXPECT_FALSE(held("sign/" + zone));
+}
+
 }  // namespace
