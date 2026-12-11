@@ -12,7 +12,7 @@ on both servers. The three nodes run 0.5.2, each a cluster of one, and go to
 plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
 and what is paused are under "Scope of 0.6.0".
 
-Branches, all on origin and the forge:
+Branches, all on origin (the forge is behind: see HOLD):
 
 | Branch | Holds | State |
 | --- | --- | --- |
@@ -21,7 +21,8 @@ Branches, all on origin and the forge:
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
-In hand: nothing that can go on without Dannan 0.15.0 and Dagda 0.9.0. The
+In hand: the conditional zone write on feature/pq-crypto (the fault below); it
+needs no cores until the gate. The rest waits on Dannan 0.15.0 and Dagda 0.9.0. The
 signed `char` check is answered and closed by the coordinator (2026-12-11):
 Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS), loses
 names holding a byte of 0x80 or more when a slot moves between replica sets;
@@ -56,21 +57,49 @@ the 0.6.0 gate, each once (the coordinator: no cores earlier):
   set time for a second writer that never comes. The seam to use is the
   condition in the fault below.
 
-FAULT, found by reading 2026-12-11, not yet shown by a test; in 0.5.3 too.
-Zones::commit_with_zone reads the zone's settings, then writes them back with
-the record set, and nothing covers the two together: _serial_mutex is taken
-only after the read. DNS updates run on their own thread and the admin API on
-its workers, so a settings change between the two is undone without a word,
-and a zone removed between them is made again. A merge from another node
-between them does the same, which no lock here can stop. The window is a read
-and a commit long.
-Mend: commit on condition (RegisterExpect::Kind::version or absent, in Dagda
-at our pin) that the zone's register is the one read; every zone write writes
-that register, so it covers the settings, the removal, the serial and a
-batch's check. On RegisterEvidence::conflict read again and retry, a set number
-of times. No constructor changes. Tests, one call each with a stale version:
-refused and nothing written; red with the condition out. Waits on: the
-coordinator's word whether it goes in 0.6.0 (recommended) or after.
+FAULT, found by reading 2026-12-11; in 0.5.3 and on the nodes too. A zone write
+reads the zone's settings, then writes them back with the change, and nothing
+covers the two together: _serial_mutex is taken only after the read. DNS
+updates run on their own thread and the admin API on its workers, so a settings
+change between the two is lost without a word, and a zone removed between them
+is made again. The mend goes into 0.6.0 (Decision 66), and is the first thing
+built in its gate, red then green.
+
+Read in Dagda at the pin, and to be read again at 0.9.0: Space::commit_path
+holds one lock from picking the commit's parent to accepting the commit, and
+RegisterMutation::edit compares every register of the commit with that parent
+before any is written; one that fails writes none. A version is a stamp and a
+node, and a stamp is always above every one the space has carried, so a zone
+removed and made again has another version. Two nodes committing at the same
+moment can both pass; the later then wins at the merge. That stays with 219, and
+the 0.6.0 notes say so.
+
+The paths that read a zone and write it back, all to go through one
+conditional write in Zones, which reads, decides, commits on the version read,
+and on a conflict reads and decides the whole request again, up to a set number
+of tries; then nothing is written, a line is logged and the caller told:
+
+- zones.cpp: commit_with_zone, under put_record_set, remove_record_set and
+  apply_changes (record sets, the serial); put_zone (create, on absent; settings);
+  remove_zone (also the sets found by its list: one added meanwhile is orphaned);
+  apply_batch.
+- updates.cpp: Updates::handle (prerequisites, limits and checks decided on
+  each new read; tries used up is SERVFAIL); put_update_key and
+  remove_update_key, which write nothing of the zone today and are to write its
+  register, so that one condition covers every change to a zone.
+- admin: create_zone, patch_zone_route, delete_zone, submit_changes,
+  create_update_key, delete_update_key. A change carries If-Match, so the
+  commit is made on that version and a conflict is 412, with no retry; a
+  create that finds the zone there is 409. A PATCH sets only the fields sent.
+- Not of this kind, left alone: reseal_update_keys (a seal carries its key's
+  id), write_values, save_rollover, publish_keys, acknowledge, the threshold
+  space. The zone-signing keys are not kept in the zone's register.
+
+Tests, each forced and red once with its condition out: a stale settings write
+beside a record set; a removed zone that must not come back; an update whose
+zone or key changed after its read, decided again; the serial; tries used up.
+Until 0.6.0 is on the nodes: after a settings change or a removal on a live
+zone, read it back.
 
 HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
 it (2026-12-11; its nodes are being measured). Push to origin only. On release,
@@ -521,3 +550,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     configuration that cannot be read still does. Reason: a lost half must
     not withdraw a key whose signatures are cached, and a node that can serve
     its replica must.
+66. Every write of a zone is made on condition that the zone is the one read,
+    and goes into 0.6.0, with no 0.5.4 (the coordinator, 2026-12-11). Reason: a
+    write lost without a word; a lock could not cover the request's own
+    decision. A write of an update key writes its zone's register too, so one
+    condition covers every change; the zone's ETag and serial then move with its
+    keys. The API does not retry: If-Match already names the version. A commit
+    handed in to Zones as a test seam was refused: its green run would only
+    wait a set time. _serial_mutex stays.
