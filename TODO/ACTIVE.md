@@ -18,10 +18,21 @@ holds the 1-of-1 share of generation 1. For 0.6.0: 2 of 2 cannot lose a node
 and still sign, so before any zone turns DNSSEC on, the holders and threshold
 go to the ceremony design; until then nobody turns DNSSEC on for these zones.
 
-No third node joins the DNS cluster before 0.6.0 (the coordinator's rule,
-2026-12-11). 0.6.0's ceremony design makes the wanted holders follow the
-agreed roster, never liveness alone, with a forced test: a holder silent past
-the window is not re-shared out.
+The Tir laws (the maintainer, 2026-12-11): no special nodes, no special
+roles; nodes may drop in and out at any time, for any reason, and may never
+come back. They are requirements of 0.6.0's key-signing key design:
+(a) t at most holders minus one, so a permanent loss never strands the key
+(t = 1 on two nodes); (b) holders follow the agreed roster, so a short
+absence changes nothing; (c) the nodes present retire one gone for good,
+without it; (d) no founder and no fixed bootstrap target. Forced tests: a
+holder silent past the window is kept; a holder gone for good is retired
+and the key still signs; a node back after retirement rejoins as new. Two
+nodes cannot agree once one is gone (the coordinator lease needs both), so
+a key that survives a permanent loss needs three or more nodes after 0.6.0.
+Until 0.6.0: no third DNS node (a 0.5.x fence only, not a design: four or
+more holders re-share out a node silent past 30 s; three wait), and DNSSEC
+stays off: today's key is 2 of 2, recoverable only from macnessa's pre-join
+backup if either node is lost.
 
 Done on the maintainer's go (2026-12-11): cv.tomcully.com A records and its
 _acme-challenge zone with three update keys; inverbeg joined as dns2
