@@ -65,6 +65,7 @@
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
 #include "manannan/daemon/dns_server.h"
+#include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
@@ -111,6 +112,8 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
   add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
   add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
+  add(reader, "dnssec.retire_after", Kind::value,
+      "how long a key-signing key holder goes unheard before the majority retires it for good: a number with ms, s, m or h (default 24h)");
   add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
   // Each relaxation of external security for compatibility (Decision 39) can be refused.
   add(reader, "relaxations.dnssec.nsec3.refuse", Kind::toggle,
@@ -156,6 +159,24 @@ struct AdminSettings {
   std::filesystem::path state;  // where a made certificate is kept
   bool local = true;            // the local administrator's sign-in
 };
+
+// The key-signing key's settings (Decision 67).
+struct KeySettings {
+  std::chrono::milliseconds retire_after{std::chrono::hours(24)};
+};
+
+KeySettings key_settings(const dannan::config::Settings& settings) {
+  KeySettings keys;
+  if (const auto text = settings.text("dnssec.retire_after")) {
+    try {
+      keys.retire_after = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dnssec.retire_after", "a number with ms, s, m or h");
+    }
+    if (keys.retire_after <= std::chrono::milliseconds(0)) throw settings.refuse("dnssec.retire_after", "more than nothing");
+  }
+  return keys;
+}
 
 AdminSettings admin_settings(const dannan::config::Settings& settings) {
   AdminSettings admin;
@@ -514,14 +535,15 @@ class Serving {
   // `suite` and `derive_v1` outlive this; `derive_v1` is set whenever the
   // node has custody.
   Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
-          std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations)
+          std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys)
       : _program(program),
         _suite(suite),
         _derive_v1(std::move(derive_v1)),
         _store(store),
         _dns_settings(std::move(dns)),
         _resolver_settings(std::move(resolver)),
-        _admin_settings(std::move(admin)) {
+        _admin_settings(std::move(admin)),
+        _key_settings(keys) {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
     _validate = std::move(relaxations.dnssec_validate);
     _sign = std::move(relaxations.dnssec_sign);
@@ -1040,26 +1062,48 @@ class Serving {
 
   // One step of this node's part in the threshold key's ceremony: as the
   // coordinator when it holds the lease, and as a member. The key's holders
-  // are the active nodes that have published a sealing key; each signed
-  // zone's DNSKEY set is every published zone-signing key and the key's own,
-  // signed for thirty days and asked again at half that. A node refusing
-  // "dnssec.sign" holds no zone-signing key and takes no part.
+  // are the agreed roster's members that have published a sealing key,
+  // present or not (Decision 67); one unheard for longer than
+  // dnssec.retire_after is reported gone, and retired for good on the
+  // majority's view, here and in Dannan's roster. Each signed zone's DNSKEY
+  // set is every published zone-signing key and the key's own, signed for
+  // thirty days and asked again at half that. A node refusing "dnssec.sign"
+  // holds no zone-signing key and takes no part.
   void step_threshold() {
     if (!_threshold || !_zone_signing) return;
     const auto log = _program.logger("manannan");
-    Threshold::Wanted wanted;
+    auto& nodes = _program.context().nodes();
+    RosterView view;
+    view.retire_after = _key_settings.retire_after;
+    std::map<std::string, dannan::identity::NodeId> ids;
+    const auto now = _time.now();
+    for (const auto& id : nodes.members()) {
+      const auto name = dannan::identity::to_string(id);
+      ids.emplace(name, id);
+      view.members.push_back(name);
+      if (const auto since = nodes.absent_since(id)) view.absent_for[name] = std::chrono::duration_cast<std::chrono::milliseconds>(now - *since);
+    }
+    for (const auto& record : nodes.active()) view.active.push_back(dannan::identity::to_string(record.id));
+    view.sealers = _threshold->sealers();
+    Threshold::Wanted wanted = wanted_from(view);
+    wanted.majority = nodes.partition().majority;
     const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
     if (lease.lease && dannan::identity::to_string(lease.lease->holder) == _node_id &&
-        (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken))
+        (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken)) {
       wanted.coordinator_epoch = lease.lease->epoch;
-    std::set<std::string> active;
-    for (const auto& record : _program.context().nodes().active()) active.insert(dannan::identity::to_string(record.id));
-    for (const auto& node : _threshold->sealers())
-      if (active.count(node)) wanted.holders.push_back(node);
+      wanted.lease = lease.lease;
+    }
     wanted.key_sets = _key_sets;
     wanted.window = window_of(30);
     wanted.now = static_cast<std::uint32_t>(wall_seconds());
-    const auto lines = _threshold->step(wanted);
+    auto lines = _threshold->step(wanted);
+    // A holder the majority retired leaves Dannan's agreed roster too, so the partition reading no
+    // longer counts it; seen to join again, it is a member again.
+    for (const auto& gone : _threshold->retired()) {
+      const auto id = ids.find(gone);
+      if (id == ids.end() || gone == _node_id || std::find(view.active.begin(), view.active.end(), gone) != view.active.end()) continue;
+      if (nodes.retire(id->second)) lines.push_back("retired " + gone + " from the agreed roster");
+    }
     if (lines != _threshold_lines)
       for (const auto& line : lines) log.info("key-signing key: " + line);
     _threshold_lines = lines;
@@ -1402,6 +1446,7 @@ class Serving {
   std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
+  KeySettings _key_settings;
   std::unique_ptr<Zones> _admin_zones;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
@@ -1451,6 +1496,7 @@ int run_node(int argc, char** argv) {
   std::optional<ResolverSettings> resolver;
   AdminSettings admin;
   RelaxationSettings relaxations;
+  KeySettings keys;
   // The node's custody, opened again here (Program and Context do not hand
   // it out) for 0.5's derivation, HKDF-SHA256 (Decision 47): a passphrase
   // source is asked a second time.
@@ -1459,6 +1505,7 @@ int run_node(int argc, char** argv) {
   std::optional<dannan::identity::KeyCustody> custody;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     relaxations = relaxation_settings(settings);
+    keys = key_settings(settings);
     dns = dns_settings(settings);
     resolver = resolver_settings(settings, dns);
     admin = admin_settings(settings);
@@ -1494,7 +1541,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations);
+    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys);
     program.on_reload([&] {
       if (serving) serving->reload();
     });
