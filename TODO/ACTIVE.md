@@ -18,6 +18,11 @@ holds the 1-of-1 share of generation 1. For 0.6.0: 2 of 2 cannot lose a node
 and still sign, so before any zone turns DNSSEC on, the holders and threshold
 go to the ceremony design; until then nobody turns DNSSEC on for these zones.
 
+No third node joins the DNS cluster before 0.6.0 (the coordinator's rule,
+2026-12-11). 0.6.0's ceremony design makes the wanted holders follow the
+agreed roster, never liveness alone, with a forced test: a holder silent past
+the window is not re-shared out.
+
 A DNS request from the tomcully.com session (cv.tomcully.com A records,
 _acme-challenge.cv.tomcully.com) waits for the maintainer's own go.
 
