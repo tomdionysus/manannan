@@ -150,10 +150,12 @@ Batch read_batch_record(const std::string& origin, const std::string& id, const 
 }
 
 DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
-                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set) {
+                         const daemon::KeyRecord& record, const std::optional<daemon::SignedKeySet>& signed_set) {
   const auto owner = dns::Name::from_text(daemon::key_name(origin));
   DnssecState state{settings.dnssec, settings.nsec};
-  if (key) {
+  if (record.state == daemon::KeyRecord::State::unreadable) state.key_state = "unreadable: " + record.why;
+  if (const auto& key = record.key) {
+    state.key_state = "readable";
     const auto dnskey = key->dnskey();
     state.keys.push_back({"KSK", dns::key_tag(dnskey), dnskey[3], "", dnskey_text(dnskey)});
     state.ds.push_back(ds_text(dns::ds_rdata(*owner, dnskey)));

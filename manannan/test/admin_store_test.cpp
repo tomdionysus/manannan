@@ -52,7 +52,7 @@ NodeSources sources(std::vector<NodeInfo>& roster, std::vector<std::string>& war
   NodeSources out;
   out.nodes = [&roster] { return roster; };
   out.status = [] { return ClusterStatus{node_a, "0.5.0", {}, 0, {"a repair"}}; };
-  out.key = [] { return std::nullopt; };
+  out.key = [] { return manannan::daemon::KeyRecord{}; };
   out.signed_set = [](const std::string&) { return std::nullopt; };
   out.warn = [&warnings](const std::string& line) { warnings.push_back(line); };
   return out;
@@ -244,7 +244,7 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   std::vector<std::string> warnings;
   auto node_side = sources(roster, warnings);
   std::optional<manannan::daemon::ThresholdKey> key;
-  node_side.key = [&key] { return key; };
+  node_side.key = [&key] { return key ? manannan::daemon::KeyRecord{manannan::daemon::KeyRecord::State::readable, key, ""} : manannan::daemon::KeyRecord{}; };
   std::string asked;
   node_side.signed_set = [&asked](const std::string& origin) {
     asked = origin;

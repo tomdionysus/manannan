@@ -38,7 +38,7 @@ namespace manannan::admin {
 // zone's signed DNSKEY set where there are any. A published key that is not
 // an Ed25519 DNSKEY is left out, as the zone's build leaves it out.
 DnssecState dnssec_state(const std::string& origin, const daemon::ZoneSettings& settings, const std::map<std::string, std::string>& published,
-                         const std::optional<daemon::ThresholdKey>& key, const std::optional<daemon::SignedKeySet>& signed_set);
+                         const daemon::KeyRecord& record, const std::optional<daemon::SignedKeySet>& signed_set);
 
 // A change log entry as stored, and read back; read_audit_entry throws
 // std::runtime_error for a value that is not one.
@@ -53,8 +53,8 @@ struct NodeSources {
   // The answering node, its version and the last build's repairs; the
   // backend fills in the nodes and the number of zones.
   std::function<ClusterStatus()> status;
-  // The threshold key, and a zone's signed DNSKEY set; none where there is none.
-  std::function<std::optional<daemon::ThresholdKey>()> key;
+  // The threshold key's record (absent, readable or not), and a zone's signed DNSKEY set; none where there is none.
+  std::function<daemon::KeyRecord()> key;
   std::function<std::optional<daemon::SignedKeySet>(const std::string& origin)> signed_set;
   // Each node's published sealing key, by node id; none where there is none.
   std::function<std::map<std::string, std::array<std::uint8_t, 32>>()> sealing_keys;

@@ -285,6 +285,7 @@ json::object dnssec_json(const DnssecState& state) {
   json::object out{{"signing", state.signing}, {"nsec", state.nsec}, {"keys", std::move(keys)}, {"ds", strings_json(state.ds)}};
   if (state.signed_until != 0) out["signed_until"] = state.signed_until;
   if (state.threshold != 0) out["threshold"] = json::object{{"t", state.threshold}, {"holders", strings_json(state.holders)}};
+  out["key_state"] = state.key_state;
   return out;
 }
 
