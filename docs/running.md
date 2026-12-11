@@ -407,6 +407,20 @@ sudo systemctl reload manannan
 
 A record that succeeds again logs that it recovered.
 
+When the store refuses a write (a full disk, or a clock too far from the
+other nodes'), the node goes on serving what it holds and tries again; it
+does not stop. Each refused try is a warning that ends with the store's
+reason:
+
+```
+this node's zone-signing keys cannot be published, and will be tried again: ...
+```
+
+The node's sealing key, the import of its configured registries and the
+administrator's first password are tried again in the same way. Free the disk
+or put the clock right, and nothing else is needed. Until the zone-signing
+keys are taken, a key due to roll goes on signing.
+
 For a full trace without editing the configuration:
 
 ```sh

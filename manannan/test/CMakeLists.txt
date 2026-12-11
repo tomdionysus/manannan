@@ -19,6 +19,7 @@ add_executable(manannan_tests
   daemon_forwarder_test.cpp
   daemon_migrate_test.cpp
   daemon_node_test.cpp
+  daemon_owed_writes_test.cpp
   daemon_rollover_test.cpp
   daemon_sealing_test.cpp
   daemon_service_test.cpp

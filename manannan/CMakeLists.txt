@@ -23,6 +23,7 @@ add_library(manannan_core STATIC
   daemon/forwarder.cpp
   daemon/forwarder_network.cpp
   daemon/migrate.cpp
+  daemon/owed_writes.cpp
   daemon/rollover.cpp
   daemon/sealing.cpp
   daemon/service.cpp

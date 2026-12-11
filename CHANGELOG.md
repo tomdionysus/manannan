@@ -25,6 +25,9 @@ Upgrading).
   in the middle of it, no longer costs the other nodes the key.
 - A deleted update key, or a key ceremony already closed, is not brought back
   by a node that rejoins with an old store.
+- A node whose store refuses a write while it starts (a clock that will not
+  stamp, a full disk) no longer ends: it serves what it has, warns, and tries
+  the write again.
 - A rollover of a node's zone-signing key that is interrupted, or whose state
   cannot be saved, no longer withdraws the old key early, nor rolls a second
   time early.

@@ -70,6 +70,7 @@ Member member(const manannan::test::SealingAdapters& adapters, dagda::test::Clus
   Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), nullptr};
   m.threshold = std::make_unique<Threshold>(on.api(), id, *m.sealer, frost, entropy);
   m.threshold->open();
+  m.threshold->publish_sealing_key();
   return m;
 }
 
@@ -264,6 +265,7 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
 
   Threshold threshold(a.api(), node, sealing, frost, entropy);
   threshold.open();
+  threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
   put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
   EXPECT_FALSE(threshold.holds_share());
@@ -349,6 +351,7 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   const auto sealer = adapters.hybrid(1);
   Threshold threshold(a.api(), node, sealer, frost, entropy);
   threshold.open();
+  threshold.publish_sealing_key();
   Threshold::Wanted wanted;
   wanted.holders = {node};
 
