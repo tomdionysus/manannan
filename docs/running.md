@@ -111,27 +111,44 @@ back in the node list, except where a version's notes say otherwise (below,
 
 ## Old stores and backups
 
-The store remembers that an entry was removed for 30 days. Do not start a
-node on a store older than that, whether restored from a backup or left on a
-node that was off so long: what was removed since can come back, on that node
-and, in a cluster, on every other. Nothing in the log says so. A cluster of
-one started on a backup of any age has simply the state of that backup.
+Do not start a node on a store older than 30 days, whether restored from a
+backup or left on a node that was off so long. The other nodes forget a
+removal after 30 days, so a write that only the old store holds, or that the
+node makes before it has heard from the others, can bring removed entries
+back on every node. Nothing in the log says so.
 
-If such a node has been started, compare what it holds with what you expect
-and remove again what should not be there:
+A cluster of one has no other node to learn from: started on a backup of any
+age, it has the state of that backup, entries removed since included.
 
-- Update keys first (`GET /api/v1/zones/<zone>/keys`): a removed key that is
-  back can sign updates again, and the sealings of an old key can return
-  under a new key of the same name, whose secret is then refused. Make a key
-  that replaces another under a new name.
+In a cluster, a node restored from a backup of any age can also lose writes:
+it numbers its changes on from the backup's count, and the others drop those
+whose numbers they have already seen from it. A restart on the node's own
+store does not do this. Before the restored node first starts, with the
+service stopped, mark each space so that the node writes under a new id. This
+step follows from the store's code and has not been tested yet:
+
+```sh
+for space in /var/lib/manannan/store/heads/*/; do
+  sudo -u manannan touch "${space}author-chain-broken"
+done
+```
+
+After starting a node on an old store or a backup, compare what it holds with
+what you expect and remove again what should not be there:
+
+- Update keys first (`GET /api/v1/zones/<zone>/keys`): a deleted key that is
+  back can sign updates again. Delete it, and make any key that replaces one
+  under a new name: the sealings of an old key can return under a new key of
+  the same name, whose secret is then refused. Check the records in the
+  deleted key's subtree too.
 - Zones and record sets: a removed one is served again.
 - The local administrator's password, on a cluster of one: it is the
   backup's. Set it again.
 
 The change log (kept 90 days) names the zones and keys removed; on a restored
-node it is the backup's too, so read it on another node where there is one.
-Sessions and the records that updates write keep their own expiry and do not
-outlive it. Do not empty a node's store to avoid this.
+cluster of one it is the backup's too. Sessions and the records that updates
+write keep their own expiry and do not outlive it. Do not empty a node's
+store to avoid any of this.
 
 ## The registries in the store
 
