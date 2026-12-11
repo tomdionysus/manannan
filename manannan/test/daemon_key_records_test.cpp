@@ -467,6 +467,10 @@ class OnACluster : public ::testing::Test {
     w.key_sets["example.net."] = {manannan::dns::dnskey_rdata(256, 15, std::vector<std::uint8_t>(32, 9))};
     w.window = {1000, 0x7fffffff};
     w.now = 2000;
+    for (const auto m : away) {
+      w.absent.insert(std::string(32, static_cast<char>('a' + m)));
+      w.gone.insert(std::string(32, static_cast<char>('a' + m)));
+    }
     if (i == 0) {
       w.coordinator_epoch = lease.epoch;
       w.lease = lease;
@@ -498,15 +502,19 @@ class OnACluster : public ::testing::Test {
   std::vector<dagda::test::ClusterNode*> nodes;
   std::vector<std::unique_ptr<Threshold>> members;
   dagda::lease::Lease lease;
+  std::set<std::size_t> away;  // members absent, and gone longer than the window, in every node's view
 };
 
-// The upgrade gate: every record the writer makes, through a whole key's life
-// (ceremony, dealings, shares with their previous, a signing request,
-// commitments, parts, the signed set and the sealing keys), is read with no
-// refusal. 0.5.5 changes no writer: this is what 0.5.4 writes.
+// The upgrade gate: every record the writer makes, through a key's life, is
+// read with no refusal: a ceremony abandoned when a member is gone for good,
+// the gone reports and the retirement, the key of the two left, its signing
+// (request, commitments, parts, signed set), the one gone coming back and the
+// key dealt again to three (shares with their previous), and the sealing
+// keys. 0.5.5 changes no writer: this is what 0.5.4 writes, and "abandoned".
 TEST_F(OnACluster, EveryRecordTheWriterMakesIsRead) {
   start(3);
   std::set<std::string> kinds;
+  bool previous = false;
   const auto read_every = [&] {
     for (const auto& [k, v] : registers()) {
       const std::string kind = k.substr(0, k.find('/'));
@@ -514,24 +522,46 @@ TEST_F(OnACluster, EveryRecordTheWriterMakesIsRead) {
       if (kind == "ceremony") why = read_ceremony(v).why;
       if (kind == "ksk") why = read_key(v).why;
       if (kind == "dkg") why = read_dealing(v).why;
-      if (kind == "held") why = read_held(v).why;
       if (kind == "sign") why = read_request(v).why;
       if (kind == "commit") why = read_commit(v).why;
       if (kind == "part") why = read_part(v).why;
       if (kind == "rrsig") why = read_signed(v).why;
       if (kind == "box") why = read_box(v).why;
-      if (kind == "gone" || kind == "retired" || kind == "fence") why = "";
-      EXPECT_EQ(why, "") << k << " refused";
+      if (kind == "gone") why = read_gone(v).why;
+      if (kind == "retired") why = read_retired(v).why;
+      if (kind == "abandoned") why = read_id(v).why;
+      if (kind == "fence") why = "";  // Dagda's lease, encoded and read by Dagda
+      if (kind == "held") {
+        const auto held = read_held(v);
+        why = held.value && !held.value->previous_why.empty() ? "previous: " + held.value->previous_why : held.why;
+        if (held.value && held.value->previous) previous = true;
+      }
+      EXPECT_EQ(why, "") << k << " refused: " << v;
       kinds.insert(kind);
     }
   };
   // Stepped one node at a time, the registers read after every step: each kind is seen as it is written.
-  for (int round = 0; round < 16; ++round)
-    for (std::size_t i = 0; i < members.size(); ++i) {
-      members[i]->step(wanted(i));
-      read_every();
-    }
-  EXPECT_EQ(kinds, (std::set<std::string>{"box", "ceremony", "commit", "dkg", "held", "ksk", "part", "rrsig", "sign"}));
+  const auto rounds = [&](int count) {
+    for (int round = 0; round < count; ++round)
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        if (away.count(i)) continue;
+        members[i]->step(wanted(i));
+        read_every();
+      }
+  };
+  members[0]->step(wanted(0));  // ceremony 1 opened for a, b and c
+  read_every();
+  away = {2};  // c gone for good before it deals
+  rounds(16);
+  ASSERT_TRUE(registers().count("abandoned")) << "ceremony 1 was not abandoned";
+  away.clear();  // c back
+  rounds(16);
+  EXPECT_EQ(kinds,
+            (std::set<std::string>{"abandoned", "box", "ceremony", "commit", "dkg", "fence", "gone", "held", "ksk", "part", "retired", "rrsig", "sign"}));
+  EXPECT_TRUE(previous) << "no share was read with its previous";
+  const auto made = read_key(registers()["ksk"]);
+  ASSERT_TRUE(made.value) << made.why;
+  EXPECT_EQ(made.value->holders.size(), 3u) << "the key was not dealt again to the three";
 }
 
 // The key's three states, kept apart: none yet, one that reads, and one that does not, with why.
