@@ -569,7 +569,9 @@ class OvertakenChange : public ::testing::Test {
     };
   }
 
-  dannan::test::SteppedWall wall{dannan::contract::system_wall_clock().unix_ms()};
+  // Standing at the start of a second: the HLC moves its physical part on by a millisecond each time its
+  // 16-bit counter overflows, so a wall standing at a second's last millisecond put stamps in the next.
+  dannan::test::SteppedWall wall{dannan::contract::system_wall_clock().unix_ms() / 1000 * 1000};
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode* node = nullptr;
   std::vector<std::string> warnings;
