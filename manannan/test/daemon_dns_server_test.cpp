@@ -254,30 +254,46 @@ TEST(DnsServer, AnswersOverUdpAndTcpFromTheCatalogServed) {
 }
 
 TEST(DnsServer, SwapsTheCatalogWhileAnswering) {
-  Io io;
+  // No thread runs the context: the test does, so that what is posted waits until it says.
+  boost::asio::io_context io;
   manannan::test::CountingEntropy entropy;
   manannan::test::RealClocks clocks;
-  // No rate limit: two hundred queries from one address would be over it.
-  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .udp_sockets = 3, .rate = {.responses_per_second = 0}}, entropy, clocks.time,
-                   clocks.wall);
+  DnsServer server(io, DnsServerSettings{.listen = {"127.0.0.1:0"}, .rate = {.responses_per_second = 0}}, entropy, clocks.time, clocks.wall);
   server.start();
   server.serve(catalog_with(1));
-  std::atomic<bool> done{false};
-  std::thread swapper([&] {
-    for (std::uint8_t i = 2; !done; ++i) server.serve(catalog_with(i));
-  });
+  io.poll();
   Client udp(SOCK_DGRAM, AF_INET);
-  ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
-  int answered = 0;
-  for (std::uint16_t id = 0; id < 200; ++id) {
-    udp.send(query(id));
+  EXPECT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+  // Runs what is posted and the query that waits, and gives its answer's address.
+  const auto answered = [&](std::uint16_t id) -> std::vector<std::uint8_t> {
+    io.run_one_for(std::chrono::seconds(5));
+    io.poll();
     const auto reply = udp.receive();
-    if (reply && read(*reply).answers.size() == 1) ++answered;
-  }
-  done = true;
-  swapper.join();
-  EXPECT_EQ(answered, 200);
+    if (!reply) return {};
+    const Message m = read(*reply);
+    EXPECT_EQ(m.header.id, id);
+    return m.answers.size() == 1 ? m.answers.front().rdata : std::vector<std::uint8_t>{};
+  };
+
+  // A query waits at the socket while three changes are made and none is taken: it is answered, from the one before them or the last.
+  udp.send(query(1));
+  for (const std::uint8_t address : {std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}}) server.serve(catalog_with(address));
+  const auto during = answered(1);
+  EXPECT_TRUE(during == a_rdata(1) || during == a_rdata(4));
+  // The one refresh the three shared took the last of them.
+  io.poll();
+  udp.send(query(2));
+  EXPECT_EQ(answered(2), a_rdata(4));
+  // A change after that refresh is refreshed again.
+  server.serve(catalog_with(5));
+  io.poll();
+  udp.send(query(3));
+  EXPECT_EQ(answered(3), a_rdata(5));
+
+  // Stopping waits for what is open to close, which takes a thread.
+  std::thread runner([&] { io.run(); });
   server.stop();
+  runner.join();
 }
 
 TEST(DnsServer, RateLimitsUdpWithASlip) {

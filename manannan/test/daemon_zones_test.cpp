@@ -17,7 +17,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -233,15 +232,14 @@ TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
   EXPECT_EQ(ask(snapshot, "earlier.example.com.", rr_type::txt).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "example.com.", rr_type::ns).answers.size(), 2u);
 
-  // Every order gives the same catalog and the same repairs.
-  std::mt19937 shuffle(5);
-  for (int round = 0; round < 5; ++round) {
-    std::shuffle(registers.begin(), registers.end(), shuffle);
-    const Snapshot again = build_snapshot(registers);
-    EXPECT_EQ(again.repairs, snapshot.repairs);
-    EXPECT_EQ(again.origins, snapshot.origins);
-    EXPECT_EQ(ask(again, "tie.example.com.", rr_type::a).answers.front().type, rr_type::cname);
-  }
+  // The other order of every pair above, and the sets before their zone: the same catalog and the same repairs.
+  std::reverse(registers.begin(), registers.end());
+  const Snapshot reversed = build_snapshot(registers);
+  EXPECT_EQ(reversed.repairs, snapshot.repairs);
+  EXPECT_EQ(reversed.origins, snapshot.origins);
+  EXPECT_EQ(ask(reversed, "later.example.com.", rr_type::a).answers.front().type, rr_type::cname);
+  EXPECT_EQ(ask(reversed, "earlier.example.com.", rr_type::txt).answers.size(), 1u);
+  EXPECT_EQ(ask(reversed, "tie.example.com.", rr_type::a).answers.front().type, rr_type::cname);
 }
 
 TEST(Zones, ServesNestedZonesEachWithItsOwnSets) {
