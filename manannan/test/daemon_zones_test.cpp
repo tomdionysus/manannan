@@ -213,6 +213,10 @@ TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
       // Equal stamps: the writer's id decides.
       set_register("example.com.", {"tie.example.com.", "CNAME", 60, {"www.example.com."}}, stamp_at(130), 'b'),
       set_register("example.com.", {"tie.example.com.", "A", 60, {"192.0.2.7"}}, stamp_at(130), 'a'),
+      // A CNAME later than one set beside it and earlier than another: it is not the later change, and both stay.
+      set_register("example.com.", {"between.example.com.", "A", 60, {"192.0.2.8"}}, stamp_at(137)),
+      set_register("example.com.", {"between.example.com.", "CNAME", 60, {"www.example.com."}}, stamp_at(136)),
+      set_register("example.com.", {"between.example.com.", "TXT", 60, {"\"older\""}}, stamp_at(135)),
       // A record set left behind by a zone removed meanwhile.
       set_register("gone.example.", {"www.gone.example.", "A", 60, {"192.0.2.1"}}, stamp_at(140)),
       // A zone whose settings cannot be served.
@@ -232,7 +236,18 @@ TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
   EXPECT_EQ(ask(snapshot, "earlier.example.com.", rr_type::txt).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "example.com.", rr_type::ns).answers.size(), 2u);
 
-  // The other order of every pair above, and the sets before their zone: the same catalog and the same repairs.
+  const auto between_stands = [](const Snapshot& built) {
+    EXPECT_TRUE(mentions(built.repairs, "between.example.com. CNAME dropped: a CNAME and other data at one name, and the CNAME is not the later change"));
+    EXPECT_FALSE(mentions(built.repairs, "between.example.com. A dropped"));
+    EXPECT_FALSE(mentions(built.repairs, "between.example.com. TXT dropped"));
+    EXPECT_EQ(ask(built, "between.example.com.", rr_type::a).answers.front().type, rr_type::a);
+    EXPECT_EQ(ask(built, "between.example.com.", rr_type::txt).answers.size(), 1u);
+  };
+  between_stands(snapshot);
+
+  // The other order of everything above, the sets before their zone: the same catalog and the same repairs.
+  // One other order is enough: the registers are sorted by key, each key once, before any is looked at, and
+  // without that the repairs come out in the order given.
   std::reverse(registers.begin(), registers.end());
   const Snapshot reversed = build_snapshot(registers);
   EXPECT_EQ(reversed.repairs, snapshot.repairs);
@@ -240,6 +255,7 @@ TEST(Zones, RepairsWhatAMergeLeftInvalidAlikeOnEveryNode) {
   EXPECT_EQ(ask(reversed, "later.example.com.", rr_type::a).answers.front().type, rr_type::cname);
   EXPECT_EQ(ask(reversed, "earlier.example.com.", rr_type::txt).answers.size(), 1u);
   EXPECT_EQ(ask(reversed, "tie.example.com.", rr_type::a).answers.front().type, rr_type::cname);
+  between_stands(reversed);
 }
 
 TEST(Zones, ServesNestedZonesEachWithItsOwnSets) {
