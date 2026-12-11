@@ -30,14 +30,24 @@ LATEST (supersedes the port-state lines below where they differ):
   names; ldd clean for macha, mimir-node, manannan, and ilmarinend (its own
   /opt lib). Key stays 2 of 2, generation 2: "re-shared once
   dnssec.resize_key allows it".
-- Next steps, in order:
-  1. macnessa: backup, the same install, the same read-back on both nodes.
-  2. Report to the coordinator: debs and sha256s, the gates, the new test,
-     the crash finding, the uncarried items (cb0653f's two reseal
-     assertions; the 0.6-only tests ADeletedKeyStaysDeleted...,
-     KeysSealedInABoxAreSealedAgain, RefusesARecordSetPastTheStoresBound).
-  3. Tom: sign and upload the apt repo (the staged debs are the installed
-     ones), push the 0.5.4 tag, step (j) when he chooses.
+- macnessa installed too (backup /root/manannan-backup-pre-0.5.4-20261211T215311.tgz),
+  same read-back, all alike. Reported; the coordinator accepted 0.5.4, checked
+  the sha256s and outside answers, and asks Tom to sign. A live TSIG write
+  test (TXT under _acme-challenge.tomcully.com from macnessa) waits on Tom's
+  approval in this session.
+- Next steps, in order (coordinator follow-ups; no node, no tag without Tom):
+  1. 0.5.5 and the 0.6 line (feature/pq-crypto): a malformed dealing (no
+     commitments, or a count other than t) is refused with a reason and the
+     ceremony goes on or is abandoned, never a crash (c.front() at 0.5.4
+     threshold.cpp:658). Test first, red on both lines, then the mend. Audit
+     by reading every field of a dealing and a share read from the store.
+  2. Owed writes: guard-removal checks, once each.
+  3. AnAbsentHoldersReportCountsForNothing to the 0.6 line; its running.md
+     retirement wording to match the code.
+  4. amd64 0.5.4 debs: the hand-started workflow on the tag once Tom pushes
+     it; say what it needs until then.
+  5. Tom: sign and upload the apt repo (staged debs = installed ones), push
+     the 0.5.4 tag, step (j) when he chooses.
 - Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
   step (j) separately.
 
