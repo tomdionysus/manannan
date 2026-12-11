@@ -22,8 +22,10 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   48685046152 and CodeQL 48685046104 pass. Both workflows
   are enabled, for pushes to develop and main alone.
 
-## Intel packages of 0.5.2 and 0.5.3 staged, 2026-12-11
+## Intel packages of 0.5.2 and 0.5.3 published, 2026-12-11
 
+- On apt for amd64 beside arm64: the coordinator reports the files match the
+  staged sha256s and download.
 - deb-amd64 runs 48683267524 (372/372) and 48683271276 (383/383), lintian
   clean, on Dannan 0.14.1 and Dagda 0.8.2; sha256s match the runs' own.
   0.3.0 to 0.5.1 are on apt.
