@@ -9,14 +9,16 @@ IN HAND (2026-12-11): the Tir laws fix, on the maintainer's word ("You need to
 fix all of it, right now"); the coordinator agreed the design below. Branch
 feature/tir-laws off feature/pq-crypto 3d3d74a, in the main checkout:
 threshold.h, threshold.cpp and the eleven tests are written (WIP commit
-on the branch, not built yet). Left: node.cpp step_threshold builds a
-RosterView (nodes().members() as strings, active(), sealers(), absent_since
-against the steady clock, setting dnssec.retire_after, default 24h) and
-calls wanted_from; sets wanted.lease, wanted.majority from
-nodes().partition(); after the step calls nodes().retire(id) for each of
-threshold.retired() not active (ids from members(), no parser needed).
-Dannan API read at fef4d9a in scratchpad worktree dannan-fef
-(dannan/context.h 128-222). Then build and run on a claimed Pi, the docs. The certbot fix is done and
+on the branch), and node.cpp is wired (uncommitted): step_threshold builds a
+RosterView from nodes().members(), active(), sealers() and absent_since,
+the setting dnssec.retire_after (KeySettings, default 24h, parse_duration),
+sets wanted.lease and wanted.majority, and after the step retires each
+admitted retired/ node that is not active from Dannan's roster. Nothing
+compiled yet. Next, in order: clang-format; build on a claimed Pi; the new
+tests red against 3d3d74a's threshold.cpp, then green with the full suite;
+the docs (configuration.md, running.md, the spec); squash the WIP into
+proper commits and push feature/tir-laws; report to the coordinator and the
+maintainer. The certbot fix is done and
 checked (each node's hook picks the first live server; inverbeg's renewal
 dry run passed on its own address). Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
 agreed with the coordinator because the 0.6 line needs Dannan's crypto ports,
