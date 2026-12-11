@@ -306,6 +306,14 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   EXPECT_FALSE(says(threshold.step({}), "sealed again"));
   EXPECT_TRUE(admitted.empty());
 
+  // Two kept, the one in use beside a later ceremony's: both are sealed again, and the one in use is read.
+  const auto old_form = [&] { return hex_of(*hybrid.seal(previous.public_key(), one, "held/" + node)); };
+  put_raw(a, {{"held/" + node, "{generation: 2, sealed: " + old_form() + ", previous: {generation: 1, sealed: " + old_form() + "}}"}});
+  EXPECT_TRUE(threshold.holds_share());
+  EXPECT_TRUE(says(threshold.step({}), "sealed again in the current one"));
+  EXPECT_FALSE(says(threshold.step({}), "sealed again"));
+  EXPECT_TRUE(threshold.holds_share());
+
   // A signature that cannot be read is no signature.
   put_raw(a, {{"rrsig/good.", "{dnskeys: [00ff], rrsig: abcd, expiration: 5}"}, {"rrsig/bad.", "plain"}});
   const auto sets = threshold.signed_sets();
@@ -440,6 +448,65 @@ TEST(Threshold, TakesUpNothingAlreadyClosed) {
     ASSERT_EQ(threshold.signed_set(zone)->expiration, good.expiration);
   }
   EXPECT_FALSE(held("sign/" + zone));
+}
+
+// A node that joins and leaves before the re-sharing closes: the share each
+// holder already took of the new generation must not cost it the old one,
+// and the next ceremony takes nothing of the abandoned one for its own.
+TEST(Threshold, KeepsTheKeyWhenAResharingIsAbandoned) {
+  dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
+  const manannan::frost::FrostEd25519 frost(entropy);
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const manannan::test::SealingAdapters adapters;
+  std::vector<Member> members;
+  members.push_back(member(adapters, a, std::string(32, 'a'), 1, frost, entropy));
+  const auto lease = a.api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
+  ASSERT_TRUE(lease.lease);
+  const std::uint64_t epoch = lease.lease->epoch;
+  auto& threshold = *members.front().threshold;
+  Threshold::Wanted alone;
+  alone.holders = {members.front().node};
+  ASSERT_TRUE(run(members, alone, epoch, [&] { return threshold.key().has_value(); }));
+  const auto key = *threshold.key();
+
+  // The second node joins; the first deals and takes its new share, the second does nothing yet.
+  members.push_back(member(adapters, b, std::string(32, 'b'), 2, frost, entropy));
+  Threshold::Wanted both = alone;
+  both.holders.push_back(members.back().node);
+  Threshold::Wanted coordinating = both;
+  coordinating.coordinator_epoch = epoch;
+  bool took = false;
+  for (int round = 0; round < 6 && !took; ++round) took = says(threshold.step(coordinating), "this node holds its share");
+  ASSERT_TRUE(took);
+  EXPECT_TRUE(threshold.holds_share()) << "the share of the key in use went with the new one";
+
+  // It leaves: abandoned, and the key still signs.
+  coordinating = alone;
+  coordinating.coordinator_epoch = epoch;
+  EXPECT_TRUE(says(threshold.step(coordinating), "abandoned: a member is no longer here"));
+  EXPECT_TRUE(threshold.holds_share());
+  const std::string zone = "example.com.";
+  const manannan::test::DnssecAdapters dnssec;
+  std::vector<Member> first;
+  first.push_back(std::move(members.front()));
+  alone.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  alone.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run(first, alone, epoch, [&] { return threshold.signed_set(zone).has_value(); })) << "the key was lost";
+  EXPECT_TRUE(verifies(*threshold.signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+  members.front() = std::move(first.front());
+
+  // It comes back: the key is re-shared to both, and the shares before are gone.
+  ASSERT_TRUE(run(members, both, epoch, [&] { return threshold.key()->holders.size() == 2; })) << "never re-shared";
+  EXPECT_EQ(threshold.key()->group_key, key.group_key);
+  ASSERT_TRUE(run(members, both, epoch, [&] {
+    const auto held = a.api().registers().get(a.api().heads().id_of(Threshold::space), "held/" + members.front().node, std::chrono::seconds(10));
+    return held.value && std::string(held.value->value.begin(), held.value->value.end()).find("previous") == std::string::npos;
+  }));
+  for (const auto& m : members) EXPECT_TRUE(m.threshold->holds_share()) << m.node;
 }
 
 }  // namespace

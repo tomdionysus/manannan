@@ -15,12 +15,15 @@
 // - ceremony: a key generation, or a re-sharing when the holders change,
 //   opened by the coordinator: its id, the coordinator's lease epoch, the
 //   members (the scheme's identifiers 1..n in node id order), t and the
-//   dealers.
+//   dealers. No id is used twice. One the key is already past came back from
+//   an old store: no member takes it up, and the coordinator removes it.
 // - deal/<ceremony>/<node>: a dealer's published part, and what it sends
 //   each member, sealed to that member.
 // - held/<node>: a member's share, sealed to itself, and its public share;
 //   one sealed in an older form is sealed again in the current one at the
-//   member's next step.
+//   member's next step. Until the ceremony that gave it closes, the share of
+//   the key in use is kept beside it ("previous"): an abandoned ceremony
+//   costs no holder its share.
 // - ksk: the key once every member's share checks: its generation, group
 //   key, t, and each holder's public share.
 // - sign/<zone>: the coordinator's request to sign a DNSKEY set, with the

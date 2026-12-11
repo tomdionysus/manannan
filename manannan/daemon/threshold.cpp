@@ -9,6 +9,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <charconv>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -245,13 +246,67 @@ void Threshold::write(std::vector<dagda::heads::RegisterOp> ops, const std::stri
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
 }
 
+namespace {
+
+// The shares a node's register holds: the one it took last and, until the ceremony that gave it closes, the one before.
+std::vector<YAML::Node> shares_in(const YAML::Node& held) {
+  std::vector<YAML::Node> shares{held};
+  if (held["previous"]) shares.push_back(held["previous"]);
+  return shares;
+}
+
+// The share of `generation` among them.
+std::optional<YAML::Node> share_of(const std::string& held, std::uint64_t generation) {
+  for (const auto& share : shares_in(load(held)))
+    if (share["generation"].as<std::uint64_t>() == generation) return share;
+  return std::nullopt;
+}
+
+// One share as it is written, without what is kept beside it.
+YAML::Node alone(const YAML::Node& share) {
+  YAML::Node n;
+  for (const char* field : {"generation", "public", "sealed"})
+    if (share[field]) n[field] = share[field].as<std::string>();
+  return n;
+}
+
+// An id for a ceremony that none before it had, closed or abandoned, as far as the registers tell: the key's
+// generation, the shares held and the dealings left are all below it.
+template <typename Stored>
+std::uint64_t next_ceremony(const std::map<std::string, Stored>& all, std::uint64_t generation) {
+  std::uint64_t last = generation;
+  for (const auto& [register_key, stored] : all) {
+    if (register_key.starts_with("held/")) {
+      const YAML::Node n = load(stored.value);
+      if (n.IsMap()) last = std::max(last, n["generation"].as<std::uint64_t>(0));
+    } else if (register_key.starts_with("deal/")) {
+      std::uint64_t id = 0;
+      std::from_chars(register_key.data() + 5, register_key.data() + register_key.size(), id);
+      last = std::max(last, id);
+    }
+  }
+  return last + 1;
+}
+
+// What ends a ceremony: its register and every dealing made in it.
+template <typename Stored>
+std::vector<dagda::heads::RegisterOp> ending(const std::map<std::string, Stored>& all, std::uint64_t id) {
+  std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
+  const std::string dealings = "deal/" + std::to_string(id) + "/";
+  for (const auto& [register_key, stored] : all)
+    if (register_key.starts_with(dealings)) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
+  return ops;
+}
+
+}  // namespace
+
 std::optional<Secret> Threshold::my_share(const std::map<std::string, Stored>& all, std::uint64_t generation) {
   const auto held = all.find("held/" + _node);
   if (held == all.end()) return std::nullopt;
   try {
-    const YAML::Node n = load(held->second.value);
-    if (n["generation"].as<std::uint64_t>() != generation) return std::nullopt;
-    auto share = _sealer.open(from_hex(n["sealed"].as<std::string>()), held_context(_node));
+    const auto n = share_of(held->second.value, generation);
+    if (!n) return std::nullopt;
+    auto share = _sealer.open(from_hex((*n)["sealed"].as<std::string>()), held_context(_node));
     // Opened, but to something that is not a share: none.
     if (!share || !_scheme.public_share(*share)) return std::nullopt;
     return share;
@@ -264,14 +319,19 @@ bool Threshold::reseal_held(const std::map<std::string, Stored>& all) {
   const auto held = all.find("held/" + _node);
   if (held == all.end()) return false;
   try {
-    YAML::Node n = load(held->second.value);
-    const auto sealed = from_hex(n["sealed"].as<std::string>());
-    if (_sealer.fresh(sealed, held_context(_node))) return false;
-    const auto share = _sealer.open(sealed, held_context(_node));
-    if (!share || !_scheme.public_share(*share)) return false;
-    const auto again = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));
-    if (!again) return false;  // LCOV_EXCL_LINE: this node's own key is one
-    n["sealed"] = to_hex(*again);
+    const YAML::Node n = load(held->second.value);
+    bool changed = false;
+    for (YAML::Node kept : shares_in(n)) {  // a node refers to what it was read from: `n` changes with it
+      const auto sealed = from_hex(kept["sealed"].as<std::string>());
+      if (_sealer.fresh(sealed, held_context(_node))) continue;
+      const auto share = _sealer.open(sealed, held_context(_node));
+      if (!share || !_scheme.public_share(*share)) continue;
+      const auto again = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));
+      if (!again) continue;  // LCOV_EXCL_LINE: this node's own key is one
+      kept["sealed"] = to_hex(*again);
+      changed = true;
+    }
+    if (!changed) return false;
     write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
     return true;
   } catch (const YAML::Exception&) {
@@ -388,20 +448,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   if (wanted.coordinator_epoch) {
     const std::uint64_t epoch = *wanted.coordinator_epoch;
     if (closed_before) {
-      std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
-      const std::string dealings = "deal/" + std::to_string(closed_before->id) + "/";
-      for (const auto& [register_key, stored] : all)
-        if (register_key.starts_with(dealings)) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
-      write(std::move(ops), "a closed ceremony's removal");
+      write(ending(all, closed_before->id), "a closed ceremony's removal");
       lines.push_back("ceremony " + std::to_string(closed_before->id) + " removed: the key is past it, at generation " + std::to_string(key->generation));
     }
     if (ceremony && std::any_of(ceremony->members.begin(), ceremony->members.end(),
                                 [&](const std::string& m) { return std::find(holders.begin(), holders.end(), m) == holders.end(); })) {
-      write({dagda::heads::RegisterOp::remove("ceremony")}, "the ceremony's end");
+      write(ending(all, ceremony->id), "the ceremony's end");
       lines.push_back("ceremony " + std::to_string(ceremony->id) + " abandoned: a member is no longer here");
       ceremony.reset();
     } else if (!ceremony && !holders.empty() && (!key || key->holders != holders)) {
-      Ceremony fresh{key ? key->generation + 1 : 1, epoch, threshold_for(holders.size()), holders, holders, 0};
+      Ceremony fresh{next_ceremony(all, key ? key->generation : 0), epoch, threshold_for(holders.size()), holders, holders, 0};
       bool open = true;
       if (key) {
         // A re-sharing: t of the old holders deal what they hold, so the key stays.
@@ -460,8 +516,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           for (const auto& member : ceremony->members)
             sound = sound && closed->public_shares.at(*member_id(ceremony->members, member)) == made.public_shares[member];
         }
-        std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
-        for (const auto& dealer : ceremony->dealers) ops.push_back(dagda::heads::RegisterOp::remove("deal/" + std::to_string(ceremony->id) + "/" + dealer));
+        auto ops = ending(all, ceremony->id);
         if (sound) ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
         write(std::move(ops), "the ceremony's close");
         lines.push_back(sound ? "ceremony " + std::to_string(ceremony->id) + " closed: the key-signing key, generation " + std::to_string(made.generation) +
@@ -653,6 +708,9 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         const auto sealed = _sealer.seal(_sealer.public_key(), share->reveal(), held_context(_node));
         if (!sealed) throw std::logic_error("this node cannot seal to its own key");  // LCOV_EXCL_LINE
         n["sealed"] = to_hex(*sealed);
+        // The share of the key in use stays beside it: should the ceremony be abandoned, that one still signs and re-shares.
+        if (key && held != nullptr)
+          if (const auto in_use = share_of(*held, key->generation)) n["previous"] = alone(*in_use);
         write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(n)))}, "this node's share");
         lines.push_back("ceremony " + id + ": this node holds its share");
       }
@@ -660,6 +718,12 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   }
 
   if (key) {
+    // The ceremony closed: the share before it goes.
+    if (const auto* held = value("held/" + _node)) {
+      const YAML::Node n = load(*held);
+      if (n.IsMap() && n["previous"] && n["generation"].as<std::uint64_t>(0) == key->generation)
+        write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(alone(n))))}, "this node's share");
+    }
     const auto my_id = member_id(key->holders, _node);
     const auto share = my_id ? my_share(all, key->generation) : std::nullopt;
     for (const auto& [register_key, stored] : all) {
