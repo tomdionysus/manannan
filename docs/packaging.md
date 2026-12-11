@@ -21,7 +21,7 @@ tools/build-deb.sh
 ```
 
 The packages are written to `build-deb/`. The tests run inside the build;
-`DEB_BUILD_OPTIONS=nocheck` skips them. CI builds the packages on x86-64 and
+`DEB_BUILD_OPTIONS=nocheck` skips them. CI builds the packages on
 arm64 and fails on any lintian error or warning.
 
 ## Versions
