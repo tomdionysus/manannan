@@ -24,25 +24,18 @@ Branches, all on origin and the forge:
 Next, in order:
 
 1. In hand, on feature/pq-crypto: faults A and B, then the serial (Decision
-   64), all before 0.6.0's full gate. Nothing is building and no cores are
-   held.
-   - B, written but not built, uncommitted in the main checkout: rollover.h
-     and .cpp gain `resume(saved, counter, now)`, node.cpp saves the state
-     before it moves the counter, three new tests in daemon_rollover_test.
-     Still to do: switch the key by the generation signed with, held in
-     memory, not by `counter < generation` (Dannan's SealedCounters keeps the
-     new value in memory though its write failed, so the switch would be
-     missed until a restart); tests from states as 0.5.x wrote them, a
-     refusal and a crash between the steps, and no second early rollover.
-   - A, designed: drop the roll_zone_signing call in serve_zones (load_zones
-     makes it at once); Threshold::open only opens, and a new
-     publish_sealing_key is tried by load_zones until it succeeds; import_once
-     checks the settings (still fatal) and then tries the store's import, again
-     from the service's on_cycle; the waiting admin password likewise, which
-     needs stop() to join the service thread before stop_admin. Each WARNs.
-     Tests refuse writes with `context().hlc().set_out_of_bounds(true)` on a
-     dagda::test::ClusterNode; a whole daemon cannot be made to refuse from
-     outside (Dannan reads its counters file at the start).
+   64), all before 0.6.0's full gate.
+   - A and B are written with their tests, uncommitted in the main checkout;
+     the first build and the whole suite come next, then a commit for each.
+     B: rollover.h's `turn` saves the state and then moves the counter,
+     through the function port RolloverKeeping; `take_up` goes on from
+     whichever landed; node.cpp switches by the generation it signs with.
+     A: owed_writes.h's OwedWrites tries a write and keeps it until taken. The
+     sealing key is tried at each load of the zones, the import and the
+     administrator's password after each cycle of the service, the
+     zone-signing keys at each load. Tested on a real store whose clock
+     refuses to stamp (daemon_owed_writes_test), not through a running
+     daemon, which cannot be made to refuse from outside.
    - The serial: Decision 64.
    - docs/running.md (what an operator sees; the serial's limits) and
      CHANGELOG go with each. The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
@@ -458,3 +451,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
    may pick the same serial until 219 closes it. Reason: the stamp alone
    stands still for two changes in one second, or while a stamp is far ahead.
    A count per node was refused: nodes would show different serials.
+65. A zone-signing key's switch is saved in the store before the sealed
+    counter moves, and either half alone is gone on from: a state one ahead
+    of the counter is a switch to finish, any other difference keeps the old
+    key for the whole retire time from now. A write the store refuses while a
+    node starts is warned of and tried again, and never ends the process; a
+    configuration that cannot be read still does. Reason: a lost half must
+    not withdraw a key whose signatures are cached, and a node that can serve
+    its replica must.
