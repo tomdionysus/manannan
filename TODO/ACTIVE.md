@@ -28,12 +28,10 @@ Next, in order:
    and libdagda-dev 0.9.0, so hosted CI can pass only once both are
    published. clang-format was run on the changed files; ci.sh check was not
    run on build-1 (no clang-format there).
-   In hand, read-only: the coordinator asks (2026-12-11, not urgent) what
-   extent size Manannan sets in Dagda, its largest stored object, and any
-   repair limit. So far: node.cpp sets only NodeOptions::state, so Dagda's
-   defaults hold, and everything kept goes in registers. Still to read in
-   Dagda 0.8.2: the default extent, the bound on a register's value, and how
-   large an object a space's registers are folded into. Answer it by message.
+   At the repin, check that Dagda 0.9.0 carries 0.8.5's repair fix: it matters
+   to Manannan only once nodes share a cluster (Decision 25). Manannan keeps
+   Dagda's default extent (16 MiB) and sets no repair limit; its objects are
+   register tree nodes, at most 128 values of 64 KiB, in practice far smaller.
 2. At the repin, let codeql.yml analyse with a build: Decision 58's
    condition, an amd64 libdagda-dev of the pinned version, is met for 0.8.2.
    It passes without one, so develop gets no push for this alone.
