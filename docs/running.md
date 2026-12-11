@@ -247,6 +247,35 @@ deleted from every node. A backup of a node's store holds the share of its
 own generation: keep it as carefully as the key itself, and destroy it once
 the key has moved on.
 
+### The key-signing key's records
+
+The key's state is kept in the store, in the register space
+`manannan/keys`: the key (`ksk`, its public key, t and holders), each
+node's share (`held/<node>`, sealed to that node), the open ceremony and
+its dealings, each node's sealing key (`box/<node>`), the signing
+requests, commitments and parts, the signed DNSKEY sets, the reports of
+holders gone (`gone/<node>`), the retirements (`retired/<node>`), and the
+last ceremony abandoned (`abandoned`).
+
+Every node reads every record with bounds (at most 1 MiB, bounded depth,
+the expected fields, names of 1 to 255 octets, at most 1024 in a list,
+integers in range) and refuses one that fails, saying why in the log; the
+ceremony goes on without it. Nothing is destroyed:
+
+| Record that cannot be read | What happens |
+| --- | --- |
+| The key | Kept; nothing is signed, and no key is made over it. `GET /api/v1/zones/{zone}/dnssec` shows `key_state` as unreadable, with the reason |
+| A node's share | Moved to `quarantine/held/<node>/<n>`; the node takes its share again from the open ceremony |
+| A sealing key, commitment or part | Made again by its owner |
+| A signing request | Asked again |
+| A signed DNSKEY set | Signed again |
+| A ceremony | Removed by the coordinator; the next opens |
+| A gone report | The node's own is written again; another's counts for nothing |
+
+A ceremony that cannot go on is recorded as abandoned, and the next has a
+higher number. A dealer whose dealings are always bad has every ceremony
+abandoned; a key already in use keeps signing meanwhile.
+
 A node serves a signed zone only once its own key is in the DNSKEY set the
 threshold key has signed; until then it leaves that zone to the others.
 
@@ -352,6 +381,11 @@ sudo apt update && sudo apt upgrade
 
 An upgrade restarts the service if it is running, and keeps the configuration
 and secrets.
+
+Upgrade a cluster one node at a time, each only once the one before is
+serving again. While the key-signing key's ceremony is open (a `ceremony`
+record in `manannan/keys`), upgrade no node; with the key made and its
+holders unchanged, none opens.
 
 An upgrade from 0.3 moves `manannan.yaml` to `config.yaml` (with `log_level`
 becoming `log.level`) and the keys from `/etc/manannan/environment` to

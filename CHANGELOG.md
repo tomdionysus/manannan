@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 0.5.5
+
+- The key-signing key's records in the store are read with bounds: a value
+  of at most 1 MiB, YAML of bounded depth, a map of the expected fields,
+  names of 1 to 255 octets, at most 1024 in a list and none twice, and
+  integers in their range. A record that fails is refused with its reason
+  in the log, and the ceremony's step goes on: a record of one node could
+  end the step on every node, so that no DNSKEY set was signed.
+- A record that cannot be read is never destroyed. A key that cannot be
+  read is kept and signs nothing, and no new key is made over it; the
+  admin API's DNSSEC state shows `key_state` (none, readable, or
+  unreadable and why). A share that cannot be read is set aside under
+  `quarantine/`, and the node takes its share again from the open
+  ceremony. A sealing key, commitment or part that cannot be read is made
+  again by its owner; a signing request is asked again; a signed set is
+  signed again.
+- A ceremony that cannot go on is recorded as abandoned, so the next one
+  opens with a new number and no node takes up the old one.
+- Mixed versions: 0.5.4 and 0.5.5 write the same records. Upgrade one node
+  at a time, while no ceremony is open.
+
 ## 0.5.4
 
 - The threshold key-signing key has no special node, and any node may go
