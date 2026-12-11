@@ -37,6 +37,21 @@ with -fsigned-char, siblings included. Every gate has that step from now on;
 its first run is in the 0.6.0 gate, not before (the coordinator's order: the
 pins change first).
 
+In hand, after the order that a test runs once (see Principles):
+two tests start threads and hope that they collide. Each is to force it.
+
+- Zones, the serial test's four writers (daemon_zones_test.cpp, "Changes made at
+  once through one node"): guards _serial_mutex in Zones::commit_zone. Wrap
+  the store's registers so the first writer is held between its read of the
+  serial and its commit while a second starts: without the lock the second
+  reads the same serial (red); with it, it cannot.
+- DnsRateLimit.CountsExactlyFromManyThreads (dns_rate_limit_test.cpp:68, 2000
+  decisions on four threads): guards the limiter's atomic count. Needs a seam
+  between its read and its exchange, or the exchange made a function of its
+  own that a test can call with a stale value.
+
+The coordinator has been told of the first, not yet of the second.
+
 HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
 it (2026-12-11; its nodes are being measured). Push to origin only. On release,
 bring the forge level: feature/pq-crypto and feature/dannan-0.15-tip, and any
