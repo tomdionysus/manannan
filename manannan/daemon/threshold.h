@@ -98,8 +98,10 @@ class Threshold {
   Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
             std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
-  // Opens the space and publishes this node's sealing key.
+  // Opens the space; it writes nothing.
   void open();
+  // Publishes this node's sealing key, unless the store holds it already.
+  void publish_sealing_key();
 
   // What one step should know: whether this node coordinates and under
   // which epoch, the nodes that should hold the key (active, with a

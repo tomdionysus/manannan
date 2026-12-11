@@ -67,6 +67,7 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/migrate.h"
+#include "manannan/daemon/owed_writes.h"
 #include "manannan/daemon/rollover.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
@@ -599,7 +600,8 @@ class Serving {
     // The notice holds the Wake, not this, since it may run after a stop.
     if (_upstream) {
       _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
-      import_once();
+      // A configuration that cannot be read refuses the start; a store that will not take it yet does not.
+      _start_writes.make("the configuration's registries cannot be put in the store", [this, own = own_targets()] { import_once(own); });
     }
     build();
     // The update thread, started once the store and its keys are set up: until
@@ -769,6 +771,7 @@ class Serving {
       // Signed dynamic updates, whose keys are sealed to the same sealing key.
       _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
       _threshold->open();
+      _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
@@ -823,7 +826,7 @@ class Serving {
     };
     _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
     _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns, _entropy, _sha256);
-    take_local_administrator();
+    _start_writes.make("the local administrator's password cannot be put in the store", [this] { take_local_administrator(); });
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 
     dannan::http::Router router;
@@ -875,8 +878,11 @@ class Serving {
 
   // The record `manannan admin-password` left in the state directory, into
   // the store (Decision 34), and the file removed. One that cannot be read
-  // is left for the operator and logged.
+  // is left for the operator and logged. Run by the start, the service's
+  // thread and, on a reload, a worker, which may come after the API stopped.
   void take_local_administrator() {
+    const std::lock_guard lock(_administrator_mutex);
+    if (!_admin_store) return;
     const auto log = _program.logger("manannan");
     const auto file = _admin_settings.state / admin_password_file;
     std::error_code missing;
@@ -906,7 +912,10 @@ class Serving {
     _admin_listeners.clear();
     _admin_backend.reset();
     _sessions.reset();
-    _admin_store.reset();
+    {
+      const std::lock_guard lock(_administrator_mutex);
+      _admin_store.reset();
+    }
     _admin_log.reset();
     _admin_zones.reset();
   }
@@ -1092,8 +1101,13 @@ class Serving {
 
   void load_zones() {
     const auto log = _program.logger("manannan");
+    _zone_writes.retry();
     try {
       roll_zone_signing();
+    } catch (const std::exception& error) {
+      log.warn(std::string("this node's zone-signing keys cannot be published, and will be tried again: ") + error.what());
+    }
+    try {
       step_threshold();
     } catch (const std::exception& error) {
       log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
@@ -1232,7 +1246,10 @@ class Serving {
     // A loop that stops cycling reads as not ready once three cadences pass.
     auto& readiness = _program.context().readiness();
     const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
-    _service->on_cycle([&readiness, valid_for] { readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for); });
+    _service->on_cycle([this, &readiness, valid_for] {
+      _start_writes.retry();
+      readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for);
+    });
     // What this node sees of its own addresses, for the cluster.
     if (_upstream)
       _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
@@ -1241,18 +1258,24 @@ class Serving {
       });
   }
 
-  // Once per node, founding the cluster's targets or joining them: the
-  // configuration's registries go into the store, each record bound to this
+  // The configuration's registries as targets, each record bound to this
   // node. Their secrets, as each kind's settings schema marks them, stay in
-  // the node's files. After the import the configuration's blocks only lend
-  // their secrets.
-  void import_once() {
+  // the node's files.
+  std::vector<Target> own_targets() {
     const auto log = _program.logger("manannan");
     std::vector<Target> own;
     for (const auto& name : _config.registry_plugins) {
       log.info("registry " + name + " is kept in the store: its block in the configuration only lends its secrets");
       own.push_back(found_target(name, _config.document["registry"][name], secret_keys(registry_schema(name)), _node_id));
     }
+    return own;
+  }
+
+  // Once per node, founding the cluster's targets or joining them: they go
+  // into the store, and after that the configuration's blocks only lend
+  // their secrets.
+  void import_once(const std::vector<Target>& own) {
+    const auto log = _program.logger("manannan");
     if (_upstream->imported(_node_id)) return;
     for (const auto& result : _upstream->import(_node_id, own)) {
       log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
@@ -1350,6 +1373,9 @@ class Serving {
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
   std::uint64_t _zone_generation = 0;  // the generation of _zone_signing
   bool _zone_key_published = false;    // said once
+  // What the start still owes the store: tried again at each load of the zones, on their thread, and after each cycle of the service, on its own.
+  OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
+  OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
   // Sealing (Decision 44): this node's sealers once it has custody, the
   // previous hybrid key, and 0.5's box under its relaxation
   // "sealing.x25519". Declared before what holds them.
@@ -1373,6 +1399,7 @@ class Serving {
   std::unique_ptr<Zones> _admin_zones;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
+  std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
   std::unique_ptr<admin::Sessions> _sessions;
   std::unique_ptr<dannan::http::Server> _admin_server;

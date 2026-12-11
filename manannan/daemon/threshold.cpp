@@ -222,6 +222,9 @@ void Threshold::open() {
   if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
   (void)_store.heads().read(_space, dagda::HeadRead::local, _deadline);
+}
+
+void Threshold::publish_sealing_key() {
   const auto all = read_all();
   const std::string mine = to_hex(_sealer.public_key());
   const auto held = all.find("kem/" + _node);
