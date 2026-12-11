@@ -21,17 +21,18 @@ Branches, all on origin and the forge:
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
-In hand: one run of the suite with -fsigned-char on a Pi, which every gate has
-from now on (the coordinator's order; a hosted x86-64 job whose failures are
-read also counts). It waits for 2 cores. Dannan and Dagda are built with the
-flag too. With it goes a one-line mend on feature/pq-crypto: admin/mount.cpp
-gave a plain `char` of the Content-Type header to std::tolower.
+In hand: nothing that can go on without Dannan 0.15.0 and Dagda 0.9.0. The
+signed `char` check is answered and closed by the coordinator (2026-12-11):
+Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS), loses
+names holding a byte of 0x80 or more when a slot moves between replica sets;
+neither Manannan nor Dagda uses the agreement it is in, and by reading our own
+code has no such comparison. Dannan 0.15.0 is held for the mend.
 
-Why: Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS),
-loses names holding a byte of 0x80 or more when a slot moves between replica
-sets. Neither Manannan nor Dagda uses the agreement it is in, and by reading
-our own code has no such comparison (answered to the coordinator on
-2026-12-11). Dannan 0.15.0 is held for the mend, so 0.6.0 waits for it too.
+Left of it, on feature/pq-crypto and NOT YET BUILT OR RUN: the unsigned cast in
+admin/mount.cpp with its test case, and `tools/ci.sh signed-char`, the suite
+with -fsigned-char, siblings included. Every gate has that step from now on;
+its first run is in the 0.6.0 gate, not before (the coordinator's order: the
+pins change first).
 
 Next, in order:
 
