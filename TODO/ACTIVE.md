@@ -54,11 +54,20 @@ Next, in order:
    (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
    Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
    /root/build/mn055).
-   State: step 3 done on feature/bounded-reads-0.5 (ad74d03 readers,
-   770577b step, 465dd11 admin key_state, 077227a test corrections); suite
-   once on saturn 472/472. Reported to the coordinator; waiting for its
-   answer, then step 4 (suite once, -fsigned-char once, re-read list,
-   coverage table, the gate's kinds). Step design, from the tests: read_dealing takes the
+   State: step 3 accepted. The coordinator then asked for gone/retired
+   through readers and deep nesting refused with a reason (done, 4538939;
+   it dropped the u64-max id, but said leave the check since it was in),
+   and b734b5f (zones test wall at a second's start: one run failed by one
+   second, HLC logical overflow moving ms on; read, not rerun). Suite 476/476
+   at 4538939 before b734b5f. Step 4 running on saturn (claim held): release
+   suite once and -fsigned-char (build-sc) once. Then send step 4: counts,
+   re-read list of changed files, coverage table (each step-1 case -> test),
+   readers/gate not red first (readers did not exist), kinds the gate saw
+   and proof 0.5.4 writes no "public: {}" or short rrsig, the
+   mixed-version note (install one node at a time with no ceremony open;
+   no ceremony opens with resize_key off and the key's holders unchanged:
+   threshold.cpp open condition; a new sealer would change holders, so no
+   third node, already ruled), known limit: a persistently bad dealer. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
