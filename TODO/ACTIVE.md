@@ -56,6 +56,44 @@ LATEST (supersedes the port-state lines below where they differ):
   ARecordThatCannotBeReadCostsOnlyItself (with a bad ksk: no key, none made
   over it). A ksk that cannot be read stops signing and opens no ceremony
   (never a new key over it): reported to the coordinator as a judgement.
+- 0.5.5 PROCESS (coordinator, Tom: "Check its work, as it does it, allow no
+  release unless it's solid"): four steps, each sent to the coordinator and
+  its answer awaited: (1) definitions + test list [ACCEPTED with changes];
+  (2) tests committed alone + red run on 0.5.4 (failing tests and messages);
+  (3) mend, one commit per record kind/reader, pushed; (4) suite once and
+  -fsigned-char once, counts, plus a re-read list of unchecked input. No tag,
+  package or apt until the coordinator writes "solid", then Tom's go.
+- Step 1 rulings: bounds 1 MiB/value, 1024 names, 255 octets/name. ksk hold
+  accepted, but absent and unreadable are distinct states in the type (not
+  both nullopt); every caller of key()/holds_share() checked (only admin
+  dnssec_state via node.cpp:681 sources.key, plus tests); S5 covers dnssec
+  configured and no ceremony open; the state shown in the admin API status
+  and the log. Never destroy key material: an unreadable held/<node> (or ksk)
+  is moved to quarantine/held/<node>/<n> in the same commit, never
+  overwritten in place; a malformed `previous` alone is set aside, current
+  kept; a node retakes its share only from the open ceremony's dealings, else
+  says it holds no readable share (never invents one). Tests
+  QuarantinesAnUnreadableShareInsteadOfOverwritingIt,
+  AMalformedPreviousKeepsTheCurrentShare. Each table also has valid edges that
+  must be ACCEPTED (t=1, t=|members|, 1024 names, 255-octet name, exactly
+  1 MiB, u64 max, expiration=inception+1). Upgrade gate: 0.5.4-written records
+  read with zero refusals (0.5.3/0.5.4 write lowercase even hex, plain
+  decimal); before any install a read-only run of 0.5.5's readers over live
+  manannan/keys ON each node printing kind, key, accepted/refused+reason only;
+  notes say no write format changes, so a mixed pair works. A persistently bad
+  dealer abandons every ceremony: known limit in the notes, line once; test
+  that the next ceremony opens. Nonces: a fresh commitment discards the old
+  nonce; a part made from old nonces is never counted (verify_share binds it);
+  test that. Integers also refuse "+", whitespace, leading zeros.
+- Test design (step 2): behavioural tests appended to
+  daemon_threshold_test.cpp (compile on 0.5.4, steps caught so a throw is a
+  failure with its message; each new test run once in its own process for the
+  red run, as a crash would end the binary); reader-unit and key-state tests
+  in a new daemon_key_records_test.cpp against a new header
+  manannan/daemon/key_records.h (red on 0.5.4 = does not compile; added to
+  CMake in the mend). Existing tests that plant records now invalid
+  (PassesOverWhatItCannotUse: ksk with public {}, held without public, rrsig
+  of 2 octets) are corrected and reported.
 - Next steps, in order:
   1. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
   2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
