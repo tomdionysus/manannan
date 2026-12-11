@@ -678,7 +678,7 @@ class Serving {
       status.repairs = _zone_repairs;
       return status;
     };
-    sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
+    sources.key = [this] { return _threshold ? _threshold->key_record() : daemon::KeyRecord{}; };
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
     sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, std::array<std::uint8_t, 32>>{}; };
     sources.warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };

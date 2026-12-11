@@ -135,6 +135,7 @@ struct DnssecState {
   std::uint32_t signed_until = 0;  // Unix seconds; 0: the DNSKEY set is not signed yet
   std::uint32_t threshold = 0;     // t of the holders; 0: no key-signing key yet
   std::vector<std::string> holders{};
+  std::string key_state = "none";  // the key-signing key's record: "none", "readable", or "unreadable: <why>"
 };
 json::object dnssec_json(const DnssecState& state);
 

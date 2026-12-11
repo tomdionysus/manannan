@@ -314,7 +314,8 @@
           "keys": {"type": "array", "items": {"type": "object", "properties": {"role": {"enum": ["KSK", "ZSK"]}, "key_tag": {"type": "integer"}, "algorithm": {"type": "integer"}, "node": {"type": "string"}, "dnskey": {"type": "string"}}}},
           "ds": {"type": "array", "items": {"type": "string"}, "description": "The DS to give the parent, SHA-256"},
           "signed_until": {"type": "integer", "description": "When the DNSKEY set's signature runs out, Unix seconds"},
-          "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}}
+          "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}},
+          "key_state": {"type": "string", "description": "The key-signing key's record: none, readable, or unreadable: and why; one that cannot be read is kept, and signs nothing"}
         }
       },
       "Node": {
