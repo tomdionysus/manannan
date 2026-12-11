@@ -25,28 +25,38 @@ Next, in order:
 
 1. In hand, on feature/pq-crypto, all before 0.6.0's full gate. Faults A and
    B are done (see COMPLETED).
-   - The serial (Decision 64): written with its tests, docs and changelog
-     entry, uncommitted in the main checkout (zones.h, zones.cpp,
-     daemon_zones_test.cpp, the serial's parts of docs/running.md and
-     CHANGELOG). Building and testing on corvus-neptune in
-     /root/manannan-faults; results in /root/manannan-faults.in/serial.log.
-     Green: commit, push, report the counts to the coordinator.
-   - The root test, asked by the coordinator (2026-12-11): the node as
-     run_node builds it, over a store that refuses and then accepts. No code
-     has to move. Design: a small library for tests only, preloaded into the
-     daemon by daemon_node_test.cpp, that fails the rename onto
-     `<state>/identity/counters` while a marker file exists (every stamp goes
-     through that file, so it stands for a full disk), and can set the wall
-     clock back for a run. Two tests. (a) A fresh node refused from its
-     start: it stays up, answers DNS, warns of all four writes; the marker
-     removed, a reload (SIGHUP runs a cycle of the service; the zones load
-     each minute or on a change) sees each taken, and the node then serves.
-     (b) A rollover: a first run with the clock back 91 days makes a zone
-     through the admin API and signs its key set; the second, at the true
-     time, is due to roll while refused: it goes on answering, and rolls once
-     accepted. Each red with the retry's wiring taken out of node.cpp. Not
-     yet known: whether Dannan's or Dagda's own start moves a counter, which
-     the marker would refuse too.
+   - The serial (Decision 64): green (zones tests 17/17, whole suite
+     413/413, `check` clean), uncommitted in the main checkout (zones.h,
+     zones.cpp, daemon_zones_test.cpp, the serial's parts of docs/running.md
+     and CHANGELOG). Its red run, the new tests on the old zones.cpp, is on
+     corvus-neptune: /root/manannan-faults.in/serialred.log. Then commit,
+     push, report.
+   - The root test, accepted by the coordinator: the node as run_node builds
+     it, over a store that refuses and then accepts. manannan/test/preload/
+     node_faults.cpp (written, uncommitted) is preloaded into the daemon by
+     daemon_node_test.cpp: it refuses renames onto `<state>/identity/counters`
+     while `counters.refuse` exists, adds a line to `counters.refused` for
+     each, and sets the wall clock back (MANANNAN_TEST_CLOCK_BACK). Tried by
+     hand (trial.py, /root/manannan-faults.in/trial): works. Still to write:
+     the CMake module (with the tests only, no sanitizer flags, never
+     installed) and two tests, driven by the log's lines, ended by SIGTERM:
+     (a) Refused from a fresh start: wait for the registries' warning twice
+     (the start and the first cycle), ask DNS, lift, SIGHUP; the password,
+     registries and keys land; make a zone through the admin API and see it
+     answered.
+     (b) First run 91 days back: make a signed zone, then one more change, so
+     that a load sees the set signed (next_in_set). Second run at the true
+     time, refused: the roll is tried at the second load, a minute after the
+     start; warned of, the old key still answers; lifted, it rolls.
+     Each asserts that refusals were counted. Red with the retries, and the
+     catch round roll_zone_signing, taken out of node.cpp.
+     The coordinator's conditions: not in the package's file list (check
+     once); how it runs under ASan (verify_asan_link_order=0) and TSan is
+     settled before the full gate, a skip named in the record; both run again
+     after the repin, and that result counts.
+   - Found by it: a restart's first load knows no key sets, so roll() sets
+     next_in_set back and the two-TTL wait begins again: a rollover comes at
+     least two hours after a restart. Harmless; not changed.
    The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
    0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
    takes Dagda by debian/control's range, tried with stubbed apt and not yet
