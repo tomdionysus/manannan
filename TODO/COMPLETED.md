@@ -3,12 +3,24 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 228: the admin server's own 503s are logged, 2026-12-11 (50dfb6b, feature/pq-crypto)
+
+- admin::error_responses, through Dannan's error_body hook: a WARN when the
+  server is full, once a minute at most, with the count held back. The
+  server also has the node's logger, for requests dropped unanswered; that
+  is wired in node.cpp and has no test of its own here. Nothing is asked of
+  Dannan.
+- Release build and suite on a claimed Pi: 397/397.
+- Before it, develop's CI mend merged (9b65a92): 396/396 with the pinned
+  siblings and 396/396 through the installed-packages path, the package step
+  both ways.
+
 ## Hosted CI works, 2026-12-11 (7229d39, develop and main)
 
 - CI run 48683268451: check, release, package, coverage and deb pass,
   383/383 tests, 99.6% of lines. CodeQL run 48683268533 passes. On main, CI
-  48685046152 and CodeQL 48685046104 pass. Both
-  workflows are enabled, for pushes to develop and main alone.
+  48685046152 and CodeQL 48685046104 pass. Both workflows
+  are enabled, for pushes to develop and main alone.
 
 ## Intel packages of 0.5.2 and 0.5.3 staged, 2026-12-11
 

@@ -17,29 +17,19 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (07f5966) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, text only since; 7229d39 being merged (step 1) |
+| feature/pq-crypto (50dfb6b) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, 7229d39 merged at 9b65a92, 396/396; 397/397 at 50dfb6b |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. feature/pq-crypto: the merge of develop's CI mend (7229d39) is resolved
-   and staged in the main checkout, not committed. tools/ci.sh takes the
-   installed packages for the plain builds with CI_SYSTEM_DEPENDENCIES=ON;
-   ci.yml names libdannan-dev 0.15.0 and libdagda-dev 0.9.0, so it can run
-   only once both are published. Being proved on build-1
-   (/root/manannan-cimend.sh, log /root/manannan-cimend.log, 2 cores
-   claimed): release with the pinned siblings passed, 396/396; the same
-   through the installed-packages path and the package step both ways are to
-   come. On "EXIT 0": commit, push to both servers, release the claim. The
-   check step's format half was not run there (no clang-format; no source
-   changed).
-2. Item 228 (0.6.0, small; the coordinator, 2026-12-11): an operator can see
-   when the admin API's server itself answers 503. Dannan 0.14.1 already
-   gives the means: ServerOptions::error_body is called for the core's own
-   answers, Server::in_flight() counts, and a constructor takes a logger for
-   exchanges dropped unanswered, which serve_admin() does not use. Tests
-   first, then log a WARN with the count, not once per request.
+1. Nothing is building. feature/pq-crypto is at 50dfb6b: develop's CI mend
+   merged (9b65a92) and item 228 done. Its ci.yml names libdannan-dev 0.15.0
+   and libdagda-dev 0.9.0, so hosted CI can pass only once both are
+   published. clang-format was run on the changed files; ci.sh check was not
+   run on build-1 (no clang-format there).
+2. Develop's codeql.yml can analyse with a build: Decision 58's condition, an
+   amd64 libdagda-dev of the pinned version, is met for 0.8.2.
 3. feature/pq-crypto's LLMS.yaml still needs, at the repin: how the links between nodes are protected and
    whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
    coordinator clears the file for 0.6.0 once that is in), the
@@ -56,7 +46,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (07f5966) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (50dfb6b) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
