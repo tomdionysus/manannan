@@ -3,6 +3,30 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The SOA serial, and a node over a store that refuses its writes, 2026-12-11 (f0d6ef4 and 5c49e57, feature/pq-crypto)
+
+- The serial (f0d6ef4, Decision 64): every change written to a zone raises it,
+  from a register of its own, `serial/<origin>`. Its limits are in
+  docs/running.md.
+- The root tests (5c49e57): the daemon as its root builds it, with
+  test/preload/node_faults.cpp preloaded into it alone, over a store that
+  refuses the writes of a first start, and of a due rollover. The refusals are
+  counted and asserted. The process stays up and answers, each write lands
+  once accepted, and the node serves with no restart.
+- Green: the two and the zones tests 19/19; whole suite, release build on a
+  claimed Pi, 415/415; `check` clean.
+- Red, one fault at a time, the new tests failing for the reason named: the
+  serial as 0.5 gave it (2 zones tests); `_start_writes.retry()` and
+  `_zone_writes.retry()` out together (the start test); the zone writes' retry
+  alone out (the start test: no ceremony closes, no zone is made); the catch
+  round the roll out (both root tests: the process exits 1). The registries'
+  retry was not taken out alone.
+- `cmake --install` puts six files in place, none of them the library.
+- Sanitizers: a small program with the library preloaded was refused its
+  rename and saw the clock set back under ASan+UBSan and TSan, with g++ and
+  with clang 19. The root tests themselves have not run under one: that is
+  the 0.6.0 gate's, and no skip is expected.
+
 ## Faults A and B: a refused write at the start, and at a rollover, 2026-12-11 (0641371 and 87c417a, feature/pq-crypto)
 
 - A (0641371): a start write the store refuses no longer ends the process.
@@ -16,7 +40,7 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   each for its own reason. Green: 37/37. Whole suite, release build on a
   claimed Pi: 411/411; `check` clean. The rollover's commit alone was
   compiled, not run. No sanitizer run: that is the 0.6.0 gate's.
-- The wiring in node.cpp has no test of its own yet: ACTIVE, step 1.
+- The wiring in node.cpp is tested by the root tests, above (5c49e57).
 
 ## 229, 230, 231: what an old store or a lost node can do to keys, 2026-12-11 (6e81641, feature/pq-crypto)
 
