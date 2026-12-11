@@ -62,6 +62,7 @@ project:
     constraints:
       - Zones, dynamic updates, DNSSEC signing and the admin API need the node's store, which opens only with key custody.
       - The key-signing key is signed with by any t of its holders, t always fewer than the holders (1 of 1 and of 2, then n/2+1), and a holder gone for good is retired on the majority's view.
+      - The key-signing key's records in the store are read with bounds. One that cannot be read is refused with its reason and kept, never destroyed; a key that cannot be read signs nothing until it is mended, and the admin API shows its state.
       - Links between nodes are Dannan's and not yet post-quantum. They are keyed with X25519 and encrypted with AES-256-GCM.
       - DNSSEC has no post-quantum algorithm. Zones are signed with Ed25519 and never with RSA.
       - Two nodes taking dynamic updates to one record set at the same moment can lose one, so a client keeps to one server.
@@ -430,7 +431,7 @@ dependencies:
     relationship: requires
     needed_for: [build, runtime]
     url: https://github.com/jbeder/yaml-cpp
-    description: Reads the configuration.
+    description: Reads the configuration and the key-signing key's records.
   - name: Boost.Asio
     kind: library
     relationship: requires
@@ -519,7 +520,11 @@ verification:
   - title: Unit and whole-daemon tests
     path: manannan/test/
     kind: tests
-    description: The resolver's DNSSEC validation tests name the RFC sections they prove. None needs an outside network.
+    description: >-
+      The resolver's DNSSEC validation tests name the RFC sections they prove.
+      Each kind of key-signing key record is read against a table of valid
+      edges and refusals, and a cluster test reads every record the writer
+      makes through a key's life. None needs an outside network.
   - title: Fuzz targets
     path: manannan/fuzz/
     kind: tests
