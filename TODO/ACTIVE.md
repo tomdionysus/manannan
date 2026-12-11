@@ -26,7 +26,9 @@ Next, in order:
 1. In hand, on feature/pq-crypto: faults A and B, then the serial (Decision
    64), all before 0.6.0's full gate.
    - A and B are written with their tests, uncommitted in the main checkout;
-     the first build and the whole suite come next, then a commit for each.
+     the first build and whole suite run on corvus-neptune
+     (/root/manannan-faults, log in /root/manannan-faults.in/run.log), then
+     the red runs, a commit for each, and the counts to the coordinator.
      B: rollover.h's `turn` saves the state and then moves the counter,
      through the function port RolloverKeeping; `take_up` goes on from
      whichever landed; node.cpp switches by the generation it signs with.
@@ -173,7 +175,7 @@ throws.
 | Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
 | Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share, a node leaving in the middle of its join included. Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
 | A store write refused while starting must not fail the start: the key publication (node.cpp, serve_zones), the sealing key (Threshold::open), the import (import_once) and a waiting admin password (serve_admin). Dannan 0.15.0 refuses to stamp when its stamps are over 5 s past the wall; the start then fails, systemd restarts every 10 s and the node answers no DNS. Each is to WARN and be tried again by the minute's step | Manannan | nothing; before 0.6.0 |
-| Rollover: the sealed counter moves before the state is saved, in 0.5.0 to 0.5.3 too. A lost save withdraws the old key at once and rolls a second time early. Fixed in 0.6.0; no 0.5.4 unless 0.6.0 is late. No rollover state is older than the code (f413fbe, 2026-12-01 19:06Z), so none is due before 2027-03-01 | Manannan | nothing; before 0.6.0 |
+| Rollover: the sealed counter moves before the state is saved, in 0.5.0 to 0.5.3 too. A lost save withdraws the old key at once and rolls a second time early. Fixed in 0.6.0; no 0.5.4 unless 0.6.0 is late. No rollover state is older than the code (f413fbe, 2026-12-01 19:06Z), so none is due before 2027-03-01 A second 0.5.x case (read in the code, not tried): the counter's own write fails. The log then says once, at that moment, `the key-signing key's ceremony could not take its step:` and the disk's reason; after it that node's signed answers fail validation while the other nodes' pass, since it signs with the old key but no longer publishes it, until it rolls again early. The cure as read, not tried: free the disk, then restart that node, which goes back to the old key from its counter. Not before 2027-03-01 19:06Z, as the first; a 0.5.4, if made, covers both. | Manannan | nothing; before 0.6.0 |
 | The SOA serial kept in the zone's register (Decision 64). Tests: two changes in one second; a last serial far ahead, then a change; every node the same; the first serial after an upgrade from 0.5.x never below the one before; RFC 1982 comparison and wrap | Manannan | nothing; before 0.6.0 |
 | Condition for 0.6.0 on a live node (the coordinator's): on each node, before the first is touched, the stored stamps and the kept clock ceiling are read and neither is ahead of the clock | Manannan | Dannan 0.15.0's docs for how to read them, then the owner's go |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
@@ -439,22 +441,28 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     re-sharing closes, and no ceremony's id is used twice. Reason: 231, the
     key lost when a joining node left in the middle. The old share goes at
     the first step after the close, so it is not kept longer than needed.
-64. A zone's serial is kept in its register, which every record write
-   rewrites in the same commit: the larger of the last serial plus one and
-   the time now; served is the larger of that and the newest stamp's seconds.
-   A written change never goes out under an unchanged serial, every node
-   gives the same one, and one already handed out is never gone back on. Not
-   counted, and said so in the document: answers that change with no write to
-   the zone (node-bound addresses, service records, renewed signatures),
-   since there are no zone transfers to compare serials; transfers, if ever
-   added, settle that first. Two nodes changing one zone at the same moment
-   may pick the same serial until 219 closes it. Reason: the stamp alone
-   stands still for two changes in one second, or while a stamp is far ahead.
-   A count per node was refused: nodes would show different serials.
+64. A zone's serial is kept in a register of its own, `serial/<origin>`,
+   written in the same commit as every change to the zone: one more than the
+   serial served before it. Served is the larger of that and the newest
+   stamp's seconds, so it stays near the time. It is counted in 64 bits and
+   served as the low 32, which RFC 1982 orders across the wrap. A written
+   change never goes out under an unchanged serial, every node gives the same
+   one, and a zone removed and made again goes on from its last. Its own
+   register, not the zone's: the settings are then never rewritten by a node
+   that may not know every field. Not counted, and said so in the document:
+   answers that change with no write to the zone (node-bound addresses,
+   service records, renewed signatures, expired records), since there are no
+   zone transfers to compare serials; transfers, if ever added, settle that
+   first. Two nodes changing one zone at the same moment may pick the same
+   serial, or after a burst one a little lower than the other's, until 219
+   closes it. Reason: the stamp alone stands still for two changes in one
+   second, or while a stamp is far ahead. A count per node was refused: nodes
+   would show different serials.
 65. A zone-signing key's switch is saved in the store before the sealed
     counter moves, and either half alone is gone on from: a state one ahead
-    of the counter is a switch to finish, any other difference keeps the old
-    key for the whole retire time from now. A write the store refuses while a
+    of the counter is a switch to finish, with the old key kept the retire
+    time from when it stops signing; any other difference keeps the old key
+    for the whole retire time from now. A write the store refuses while a
     node starts is warned of and tried again, and never ends the process; a
     configuration that cannot be read still does. Reason: a lost half must
     not withdraw a key whose signatures are cached, and a node that can serve
