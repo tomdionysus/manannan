@@ -177,6 +177,7 @@ runner as on a build machine:
 | `check` | the header block on every source; clang-format |
 | `release` | g++ release build, warnings as errors, the tests |
 | `clang` | the same with clang++ and its thread-safety analysis |
+| `signed-char` | the release build and tests with `char` signed, as it is on x86-64 |
 | `tidy` | clang-tidy's use-after-move check |
 | `asan` | the tests under AddressSanitizer and UndefinedBehaviorSanitizer |
 | `tsan` | the tests under ThreadSanitizer |
@@ -189,7 +190,7 @@ a build machine.
 
 Builds go under `build-ci/`, and every step but `check` first installs Dannan
 and Dagda there with `tools/siblings.sh`: one prefix for the plain builds, and
-one each for `asan`, `tsan` and `fuzz`, built with their flags. With
+one each for `signed-char`, `asan`, `tsan` and `fuzz`, built with their flags. With
 `CI_SYSTEM_DEPENDENCIES=ON` the plain builds link the installed `libdannan-dev`
 and `libdagda-dev` instead, as hosted CI does. `tools/build-deb.sh` builds the Debian packages;
 see [packaging.md](packaging.md).
