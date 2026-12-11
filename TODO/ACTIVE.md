@@ -59,8 +59,9 @@ Next, in order:
    b734b5f zones test wall at a second's start, reasoned not forced;
    a3-gate commit: the upgrade gate now runs a member gone for good before it
    deals, then back, and sees 13 kinds incl. abandoned, gone, retired, fence
-   and a share with its previous). Release suite 476/476 before the gate
-   commit; step-4 runs (release and -fsigned-char) on saturn under claim. Step design, from the tests: read_dealing takes the
+   and a share with its previous). Step 4 SENT (head 073d87e): release
+   476/476 and -fsigned-char 476/476, re-read, coverage table, gate proof,
+   mixed-version note. Waiting for the coordinator's "solid"; then item 3. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
