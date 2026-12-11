@@ -54,8 +54,20 @@ Next, in order:
    (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
    Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
    /root/build/mn055).
-   State: key_records.h/.cpp written (uncommitted, unbuilt); next is step()
-   and the admin. Step design, from the tests: read_dealing takes the
+   State (uncommitted in ~/devroot/manannan-0.5.4): readers, step() rewired,
+   admin key_state (dnssec_state takes KeyRecord; NodeSources.key returns
+   KeyRecord; openapi), CMake entries. Built on saturn; first suite run 465
+   pass, 7 red, each read: three test faults (Dealing table's "" sentinel
+   collides with Empty; SaysWhyACeremonyCannotGoOn plants records the
+   definitions refuse: re-share with no key, non-member dealer; the
+   quarantine and box tests read node a before the owner's write replicates)
+   and two code faults, mended: a refused ceremony's removal was followed by
+   an open in the same step (same id); an abandoned ceremony's id was reused
+   (new register "abandoned", decimal id, raised by every abandonment and
+   unsound close; next_ceremony reads it). Next: fix the three tests (report
+   each as a test fix), rebuild, suite once, commit per kind, report step 3.
+   Known limit to report: a ceremony id at u64 max makes the next id wrap
+   (as dkg/<id> did in 0.5.4). Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
