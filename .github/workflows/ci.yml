@@ -43,11 +43,12 @@ jobs:
           apt-get install -y --no-install-recommends curl ca-certificates
           curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
           apt-get update
-          # The pinned releases exactly: apt would otherwise take the newest.
+          # The pinned releases exactly: apt would otherwise take the newest, of
+          # Dannan's runtime too, which its -dev needs at its own version.
           # gnupg: Codecov's uploader verifies its own signature.
           apt-get install -y --no-install-recommends \
             g++ clang-format cmake ninja-build git lcov gnupg pkg-config \
-            libdannan-dev=0.15.0 libdagda-dev=0.9.0 \
+            libdannan-dev=0.15.0 libdannan0.15=0.15.0 libdagda-dev=0.9.0 \
             libgtest-dev libyaml-cpp-dev libssl-dev libsodium-dev
 
       - uses: actions/checkout@v7
