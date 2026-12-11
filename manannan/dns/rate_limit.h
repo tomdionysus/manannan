@@ -38,6 +38,11 @@ struct RateLimitSettings {
 
 enum class RateVerdict { answer, drop, slip };
 
+// Counts one more response in `second` into a bucket (the second it counts in
+// the high 32 bits, the count in the low) last seen as `seen`, and gives the
+// count with it. Where another thread has counted since, it goes on from that.
+std::uint32_t count_response(std::atomic<std::uint64_t>& bucket, std::uint32_t second, std::uint64_t seen);
+
 class RateLimiter {
  public:
   RateLimiter(const RateLimitSettings& settings, const CookieSecret& key);
