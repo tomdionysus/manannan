@@ -107,7 +107,8 @@ jobs:
           dannan=$(newest libdannan-dev)
           dagda=$(newest libdagda-dev)
           echo "Dannan ${dannan:-none}, Dagda ${dagda:-none}"
-          test -n "$dannan" && test -n "$dagda"
+          test -n "$dannan"
+          test -n "$dagda"
           apt-get install -y --no-install-recommends "libdannan-dev=$dannan" "libdagda-dev=$dagda"
           apt-get build-dep -y ./
 

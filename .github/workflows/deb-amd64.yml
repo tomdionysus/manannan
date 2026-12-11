@@ -49,20 +49,24 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # apt would take the newest Dannan, past the range debian/control admits:
-      # install the newest inside it first. 0.4 and before link neither library.
+      # apt would take the newest of each, past what debian/control admits: name
+      # the newest inside it, which is one version where it pins one (Dagda's
+      # before 0.6.0) and a range elsewhere. 0.4 and before link neither library.
       - name: Install build dependencies
         run: |
+          newest() {
+            bounds=$(sed -nE "s/^ $1 \((=|>=|<<) ([^)]+)\),?\$/\1 \2/p" debian/control)
+            test -n "$bounds" || return 0
+            apt-cache madison "$1" | awk '{print $3}' | while read -r v; do
+              if echo "$bounds" | while read -r op bound; do dpkg --compare-versions "$v" "$op" "$bound" || exit 1; done; then echo "$v"; fi
+            done | sort -V | tail -n 1
+          }
           if grep -q '^ libdannan-dev ' debian/control; then
-            low=$(sed -nE 's/^ libdannan-dev \(>= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
-            high=$(sed -nE 's/^ libdannan-dev \(<< ([^)]+)\),?$/\1/p' debian/control | head -n 1)
-            dagda=$(sed -nE 's/^ libdagda-dev \(= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
-            dannan=$(apt-cache madison libdannan-dev | awk '{print $3}' | while read -r v; do
-              if dpkg --compare-versions "$v" ge "$low" && dpkg --compare-versions "$v" lt "$high"; then echo "$v"; fi
-            done | sort -V | tail -n 1)
+            dannan=$(newest libdannan-dev)
+            dagda=$(newest libdagda-dev)
+            echo "Dannan ${dannan:-none}, Dagda ${dagda:-none}"
             test -n "$dannan"
             test -n "$dagda"
-            echo "Dannan $dannan, for >= $low and << $high; Dagda $dagda"
             apt-get install -y --no-install-recommends "libdannan-dev=$dannan" "libdagda-dev=$dagda"
           fi
           apt-get build-dep -y ./
