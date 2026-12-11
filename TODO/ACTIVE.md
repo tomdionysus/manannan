@@ -5,26 +5,31 @@ text is in git history.
 
 ## Resume here
 
-STOPPED (2026-12-11), on the maintainer's order through the coordinator: "stop
-all agents except tomcully.com". Nothing was running: no build, no claim, no
-wait. Cut off: a question to the maintainer (an answer the coordinator asked
-for), not answered; the threshold-key design, not started. Notes for both are
-local to this session, not in the plan. Next, once the maintainer or the
-coordinator says to go on: the coordinator's two open points, then the design
-to it. Live cluster (2026-12-11): inverbeg joined macnessa's cluster on the
-maintainer's go (port 7449 forwarded at both sites). The key-signing key was
-re-shared to generation 2, 2 of 2, public key kept; macnessa's pre-join backup
-holds the 1-of-1 share of generation 1. For 0.6.0: 2 of 2 cannot lose a node
-and still sign, so before any zone turns DNSSEC on, the holders and threshold
-go to the ceremony design; until then nobody turns DNSSEC on for these zones.
+IN HAND (2026-12-11): the maintainer lifted the stop for the Tir laws fix
+("You need to fix all of it, right now"). Next, in order: the key-signing
+key's holders and threshold to requirements (a) to (f) below, on
+feature/tir-laws off feature/pq-crypto, with the forced tests; the docs
+(configuration.md, running.md, the spec) naming t per size and the two-node
+limit; the suite on a claimed Pi. Then the coordinator's 0.5.4 points and the
+maintainer's 0.5.4 question, still unasked. Live cluster: inverbeg joined
+macnessa's cluster on the maintainer's go (port 7449 forwarded at both
+sites). The key-signing key was re-shared to generation 2, 2 of 2, public key
+kept; macnessa's pre-join backup holds the 1-of-1 share of generation 1.
+Nobody turns DNSSEC on for these zones until 0.6.0 is out.
 
 The Tir laws (the maintainer, 2026-12-11): no special nodes, no special
 roles; nodes may drop in and out at any time, for any reason, and may never
-come back. They are requirements of 0.6.0's key-signing key design:
+come back. They are requirements of 0.6.0's key-signing key design, (e)
+and (f) from the coordinator:
 (a) t at most holders minus one, so a permanent loss never strands the key
 (t = 1 on two nodes); (b) holders follow the agreed roster, so a short
 absence changes nothing; (c) the nodes present retire one gone for good,
-without it; (d) no founder and no fixed bootstrap target. Forced tests: a
+without it; (d) no founder and no fixed bootstrap target; (e) retiring needs a majority
+of the agreed roster, never liveness alone, so a split cannot leave one key
+with two holder sets; (f) the docs name t per size and why: t = 1 on two
+nodes (one compromised node is the whole key), a majority from three up.
+Forced tests, besides the split (no majority: nobody retired; a majority:
+only the other side): a
 holder silent past the window is kept; a holder gone for good is retired
 and the key still signs; a node back after retirement rejoins as new. Two
 nodes cannot agree once one is gone (the coordinator lease needs both), so
@@ -38,9 +43,11 @@ Done on the maintainer's go (2026-12-11): cv.tomcully.com A records and its
 _acme-challenge zone with three update keys; inverbeg joined as dns2
 (31.108.8.20, cluster port 7449 forwarded at both sites, each node's
 bootstrap naming the other); every tomcully.com delegation names dns1 and
-dns2. A failover test, each node stopped alone, passed both ways. Left open:
-the certbot credential files all send updates to macnessa (the tomcully.com
-session's files). Backups of the join are on both nodes (pre-join, and
+dns2. A failover test, each node stopped alone, passed both ways. Each
+node's certbot pre-hook (renewal-hooks/pre/rfc2136-server.sh, candidates in
+/etc/letsencrypt/rfc2136-servers) points its rfc2136 files at the first DNS
+node answering on TCP 53, itself first where it is one; old files in
+/root/ini-bak-20261211. Backups of the join are on both nodes (pre-join, and
 inverbeg's joined generation 2).
 
 State (2026-12-11). The maintainer, through the coordinator: "Continue with
