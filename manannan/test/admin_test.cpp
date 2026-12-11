@@ -279,6 +279,43 @@ TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
   EXPECT_TRUE(backend.zones.empty());
 }
 
+// What is written between a request's read and its write: the request is
+// refused, and what was written stands.
+TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  ZoneSettings changed = backend.zones.at("example.com.").settings;
+  changed.ttl = 77;
+  const auto overtake = [&] { backend.before_write = [&] { backend.store_zone("example.com.", changed); }; };
+  const auto tag_now = [&] { return call("GET", "/{zone}", zone).etag; };
+
+  overtake();
+  auto refused = call("PATCH", "/{zone}", zone, R"({"minimum":60})", tag_now());
+  EXPECT_EQ(refused.status, 412);
+  EXPECT_EQ(code(refused), "precondition_failed");
+  overtake();
+  EXPECT_EQ(call("DELETE", "/{zone}", zone, std::nullopt, tag_now()).status, 412);
+  overtake();
+  const auto* batch = R"({"changes":[{"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}}]})";
+  EXPECT_EQ(call("POST", "/{zone}/changes", zone, batch, tag_now()).status, 412);
+  EXPECT_EQ(backend.zones.at("example.com.").settings, changed);
+  EXPECT_TRUE(backend.zones.at("example.com.").sets.empty());
+
+  // Two that make the same zone, or the same key: the second is told it is there.
+  backend.before_write = [&] { backend.store_zone("example.org.", changed); };
+  refused = call("POST", "", {}, R"({"name":"example.org","primary":"p.","contact":"c.","ns":["n."]})");
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(code(refused), "exists");
+  EXPECT_EQ(backend.zones.at("example.org.").settings, changed);
+  backend.sealers = {{"a", {0x0a}}};
+  backend.before_write = [&] { backend.keys["k.example.com."] = {"k.example.com.", "example.com.", "example.com.", 77, {}}; };
+  refused = call("POST", "/{zone}/keys", zone, R"({"name":"k.example.com"})");
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(backend.keys.at("k.example.com.").lifetime, 77u);
+  // A zone gone by the write of its key is no zone.
+  backend.before_write = [&] { backend.zones.erase("example.com."); };
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"l.example.com"})")), "no_zone");
+}
+
 TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
   for (const auto* name : {"b.example", "c.example", "d.example"})
     ASSERT_EQ(call("POST", "", {}, std::string(R"({"name":")") + name + R"(","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
