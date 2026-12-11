@@ -23,14 +23,11 @@ Branches, all on origin and the forge:
 
 Next, in order:
 
-1. Nothing is building. feature/pq-crypto is at 6e81641: develop's CI mend
-   merged (9b65a92), items 228 to 231 done, and deb-amd64.yml taking Dagda by
-   debian/control's range (tried with stubbed apt against the control files
-   of 0.4.2 to 0.6; not yet run on GitHub). An Intel job always names its
-   libdagda-dev version. ci.yml names libdannan-dev 0.15.0
-   and libdagda-dev 0.9.0, so hosted CI can pass only once both are
-   published. clang-format was run on the changed files; ci.sh check was not
-   run on build-1 (no clang-format there).
+1. Nothing is building and no cores are held: what is left of 0.6.0 waits on
+   Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
+   0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
+   takes Dagda by debian/control's range, tried with stubbed apt and not yet
+   run on GitHub; an Intel job always names its libdagda-dev version.
    At the repin, check that Dagda 0.9.0 carries 0.8.5's repair fix: it matters
    to Manannan only once nodes share a cluster (Decision 25). Manannan keeps
    Dagda's default extent (16 MiB) and sets no repair limit; its objects are
