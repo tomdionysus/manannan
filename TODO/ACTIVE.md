@@ -16,20 +16,31 @@ Branches, all on origin and the forge:
 
 | Branch | Holds | State |
 | --- | --- | --- |
-| develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI on |
-| feature/pq-crypto (07f5966) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, text only since; does not have 7229d39 yet |
+| develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
+| feature/pq-crypto (07f5966) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, text only since; 7229d39 being merged (step 1) |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. Hosted CI is on for develop and main (COMPLETED.md). main was moved to
-   develop, 7229d39, on the owner's word (2026-12-11), so that the weekly
-   CodeQL run uses the mended file.
-2. Intel packages of 0.5.2 and 0.5.3 are staged (COMPLETED.md) and wait for
-   the owner's upload.
-3. feature/pq-crypto: merge develop's CI mend. Its LLMS.yaml
-   still needs, at the repin: how the links between nodes are protected and
+1. feature/pq-crypto: the merge of develop's CI mend (7229d39) is resolved
+   and staged in the main checkout, not committed. tools/ci.sh takes the
+   installed packages for the plain builds with CI_SYSTEM_DEPENDENCIES=ON;
+   ci.yml names libdannan-dev 0.15.0 and libdagda-dev 0.9.0, so it can run
+   only once both are published. Being proved on build-1
+   (/root/manannan-cimend.sh, log /root/manannan-cimend.log, 2 cores
+   claimed): release with the pinned siblings passed, 396/396; the same
+   through the installed-packages path and the package step both ways are to
+   come. On "EXIT 0": commit, push to both servers, release the claim. The
+   check step's format half was not run there (no clang-format; no source
+   changed).
+2. Item 228 (0.6.0, small; the coordinator, 2026-12-11): an operator can see
+   when the admin API's server itself answers 503. Dannan 0.14.1 already
+   gives the means: ServerOptions::error_body is called for the core's own
+   answers, Server::in_flight() counts, and a constructor takes a logger for
+   exchanges dropped unanswered, which serve_admin() does not use. Tests
+   first, then log a WARN with the count, not once per request.
+3. feature/pq-crypto's LLMS.yaml still needs, at the repin: how the links between nodes are protected and
    whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
    coordinator clears the file for 0.6.0 once that is in), the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
@@ -54,12 +65,16 @@ Next, in order:
    and outgoing requests. Dannan 0.14.1 has X25519 alone; the coordinator
    says 0.15.0's new wire protocol uses X25519MLKEM768 (to be checked).
 6. The 0.6.0 gate, once Dannan 0.15.0 and Dagda 0.9.0 are tagged: pins to
-   the tags, the full matrix once, squash onto develop, release.
+   the tags, the full matrix once, squash onto develop, release. Before the gate, check
+   that 0.15.0's changelog names both of Dannan's HTTP server fixes (it says
+   both are in).
 
 Who waits on what: steps 4 and 5 on Dagda; step 6 on both tags;
 the coordinator is told when a gate passes and when packages are staged. No question is open with the owner.
 
 Cautions:
+- If the admin API on a node answers 503, tell the coordinator before
+  restarting anything (2026-12-11).
 - Commits from before the rewrite (2026-12-10) must not come back: never
   merge or push a branch made from an old id. Names in a new commit follow
   Decision 55.
