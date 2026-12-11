@@ -739,11 +739,17 @@ class Serving {
     bool _stopping = false;
   };
 
+  // How long one of the zones' store operations may take, and where the zones say what a caller is only told.
+  static constexpr std::chrono::milliseconds zone_deadline = std::chrono::seconds(30);
+  std::function<void(const std::string&)> zone_warnings() {
+    return [this](const std::string& line) { _program.logger("manannan").warn(line); };
+  }
+
   // Serves the store's zones from this node's replica at once, whether or
   // not the cluster can be reached, and again each time they change, on a
   // thread of its own (the store is not read on an io thread).
   void serve_zones() {
-    _zones = std::make_unique<Zones>(_store->context());
+    _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
@@ -793,7 +799,7 @@ class Serving {
     const auto log = _program.logger("manannan");
     // The zones the DNS server reads, when it runs: a space is opened once per node.
     if (!_zones) {
-      _admin_zones = std::make_unique<Zones>(_store->context());
+      _admin_zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
       _admin_zones->open();
     }
     Zones& zones = _zones ? *_zones : *_admin_zones;

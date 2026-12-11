@@ -212,8 +212,9 @@ interfaces:
     description: >-
       Zones, record sets, atomic change batches, update keys, DNSSEC state,
       nodes, status and the change log, under /api/v1/. Every node serves it,
-      and a session works on any node. Changes are refused unless they name
-      the zone's current ETag.
+      and a session works on any node. Changes to a
+      zone are refused unless they name its current ETag, which moves with
+      its records, settings and update keys.
     versions: ["v1"]
     transports: [https]
     specification:

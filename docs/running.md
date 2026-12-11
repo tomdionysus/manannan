@@ -236,6 +236,16 @@ wraps, as RFC 1982 orders serials. Three limits:
 - After more changes than seconds, two such changes may leave the serial a
   little lower than one of those nodes had already served.
 
+A change to a zone is written only on the zone it was decided from. Where
+the zone, or the key that signed an update, changed in between, the change is
+decided again from what the store holds then, so a change of settings and a
+change of records on one node both stand, and a removed zone is not brought
+back. After eight tries nothing is written: the log says so, an update is
+answered SERVFAIL and the admin API 503. This holds on one node. A change
+made on one node takes effect on another once it has arrived there, and of
+two nodes writing the same settings or record set at the same moment the
+later stands.
+
 An A or AAAA record set may be bound to nodes instead of holding addresses:
 it answers with the addresses those nodes last recorded. A node leaves the
 answer while the cluster sees it as down, while it is behind NAT (not
@@ -285,6 +295,9 @@ beside the other's, and each delete removes only its own. One node takes
 its updates one at a time; two nodes taking updates to the same record set
 at the same moment can lose one of them, so point every client for a name
 at the same server.
+
+Making or removing a key counts as a change to its zone: the zone's ETag in
+the admin API moves with it, and its SOA serial may rise.
 
 An administrator makes a key through the admin API, for a zone and
 optionally a subtree of it, with the lifetime its records get (an hour by

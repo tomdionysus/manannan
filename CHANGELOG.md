@@ -33,6 +33,15 @@ Upgrading).
   time early.
 - A zone's SOA serial rises with every change written to the zone, two in one
   second too; it was the time of the latest change alone.
+- A change of a zone's settings is no longer lost to a change of its records
+  made at the same time on the same node, nor is a removed zone brought back
+  by one: each change is written only on the zone it was decided from, and
+  decided again where that has changed. Two nodes writing at the same moment
+  are not covered, and a change made on one node takes effect on another once
+  it has arrived there.
+- Making or removing an update key moves its zone's ETag in the admin API. A
+  key is made only for a zone that is stored, and a zone or key that exists
+  is answered 409 to whoever makes it second.
 - The package is built for arm64 and amd64, and needs Dannan 0.15 and Dagda
   0.9.
 - The admin API's server logs a warning when it answers 503 because it is

@@ -129,6 +129,17 @@ std::vector<dns::Record> set_records(const dns::Name& origin, const RecordSet& s
   return records;
 }
 
+// Validation on write: a zone must hold with its apex alone. Throws std::invalid_argument when it does not.
+void check_settings(const std::string& origin, const ZoneSettings& settings) {
+  const auto name = dns::Name::from_text(origin);
+  const dns::Zone check(*name, apex_records(*name, settings, 1), nullptr);
+}
+
+// Throws ZoneChanged unless the zone `held` is the one whose stamp was `read`, when one was.
+void check_read(const std::string& zone, const std::optional<StoredRegister>& held, const std::optional<std::uint64_t>& read) {
+  if (read && (!held || held->stamp != *read)) throw ZoneChanged(zone);
+}
+
 // CDS and CDNSKEY at the apex for each key-signing key in the DNSKEY set
 // (RFC 7344, RFC 8078), so the parent can take the DS from the zone.
 void add_child_ds(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, std::uint32_t ttl, const dannan::crypto::Hash& sha256,
@@ -603,6 +614,26 @@ RecordSet update_record_set(const dns::UpdateChange& change) {
   return set;
 }
 
+std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns) {
+  const std::string zone = key_name(origin);
+  std::vector<dagda::heads::RegisterOp> ops;
+  for (const auto& change : changes) {
+    const std::string owner = key_name(change.owner.to_text());
+    const std::string type = dns::type_to_text(change.type);
+    if (!change.set) {
+      ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
+      continue;
+    }
+    const std::string value = encode_record_set(update_record_set(change));
+    // Refused here, before anything is committed, rather than by the store's own check.
+    if (value.size() > dagda::heads::RegisterMap::value_max_bytes)
+      throw RecordSetTooLarge(owner + " " + type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
+                              std::to_string(dagda::heads::RegisterMap::value_max_bytes));
+    ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(value), {}, expires_ns));
+  }
+  return ops;
+}
+
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
                                        const std::vector<SetKey>& removes) {
   const std::string zone = key_name(origin);
@@ -657,7 +688,8 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
   return owed;
 }
 
-Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
+Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn)
+    : _store(store), _deadline(deadline), _warn(std::move(warn)) {}
 
 Zones::~Zones() { unwatch(); }
 
@@ -718,24 +750,31 @@ dns::RecordSets Zones::record_sets(const std::string& origin) {
   return sets;
 }
 
-void Zones::apply_changes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns) {
+void Zones::change(const std::string& origin, const std::string& what, const Decide& decide) {
   const std::string zone = key_name(origin);
-  std::vector<dagda::heads::RegisterOp> ops;
-  for (const auto& change : changes) {
-    const std::string owner = key_name(change.owner.to_text());
-    const std::string type = dns::type_to_text(change.type);
-    if (!change.set) {
-      ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
-      continue;
+  for (int tries = 0; tries < most_tries; ++tries) {
+    std::unique_lock lock(_serial_mutex, std::defer_lock);
+    if (tries > 0) {
+      converge();   // what overtook the last try is in this one's read
+      lock.lock();  // and no other change here overtakes this one
     }
-    const std::string value = encode_record_set(update_record_set(change));
-    // Refused here, before anything is committed, rather than by the store's own check.
-    if (value.size() > dagda::heads::RegisterMap::value_max_bytes)
-      throw RecordSetTooLarge(owner + " " + type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
-                              std::to_string(dagda::heads::RegisterMap::value_max_bytes));
-    ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(value), {}, expires_ns));
+    const auto read = held(zone_prefix + zone);
+    std::optional<StoredRegister> stored;
+    if (read) stored = StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
+    auto decided = decide(stored);
+    if (!decided) return;
+    if (!lock) lock.lock();
+    if (commit_zone(zone, read, std::move(*decided), what)) return;
   }
-  if (!ops.empty()) commit_with_zone(zone, std::move(ops), "an update's changes");
+  const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(most_tries) + " tries";
+  if (_warn) _warn(gave_up);
+  throw std::runtime_error(gave_up);
+}
+
+std::optional<dagda::heads::Register> Zones::held(const std::string& key) {
+  auto read = _store.registers().get(_space, key, _deadline);
+  if (!read.finished) throw std::runtime_error("cannot read " + key + ": " + read.why);
+  return std::move(read.value);
 }
 
 std::map<std::string, std::string> Zones::values(const std::string& prefix) {
@@ -780,22 +819,36 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
   if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
 }
 
-void Zones::put_zone(const std::string& origin, const ZoneSettings& zone) {
+void Zones::create_zone(const std::string& origin, const ZoneSettings& zone) {
   const std::string key = key_name(origin);
-  // Validation on write: the zone must hold with its apex alone.
-  dns::Zone check(*dns::Name::from_text(origin), apex_records(*dns::Name::from_text(origin), zone, 1), nullptr);
-  commit_zone(key, bytes(encode_zone(zone)), {}, "the zone " + key);
+  check_settings(origin, zone);
+  change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held) {
+    if (held) throw AlreadyExists("the zone " + key + " exists");
+    return std::optional(ZoneChange{.settings = zone});
+  });
 }
 
-void Zones::remove_zone(const std::string& origin) {
+void Zones::put_zone(const std::string& origin, const ZoneSettings& zone, std::optional<std::uint64_t> read) {
   const std::string key = key_name(origin);
-  std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(zone_prefix + key)};
-  for (const auto& stored : list(set_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
-  for (const auto& stored : list(batch_prefix + key + "/")) ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
-  const std::lock_guard lock(_serial_mutex);
-  if (const auto serial = serial_now(key)) ops.push_back(dagda::heads::RegisterOp::put(serial_prefix + key, bytes(std::to_string(serial))));
-  const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot remove the zone " + key + ": " + written.mutation.why);
+  check_settings(origin, zone);
+  change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held) {
+    check_read(key, held, read);
+    return std::optional(ZoneChange{.settings = zone});
+  });
+}
+
+void Zones::remove_zone(const std::string& origin, std::optional<std::uint64_t> read, const std::function<std::vector<dagda::heads::RegisterOp>()>& also) {
+  const std::string key = key_name(origin);
+  change(key, "the removal of the zone " + key, [&](const std::optional<StoredRegister>& held) -> std::optional<ZoneChange> {
+    check_read(key, held, read);
+    if (!held) return std::nullopt;
+    ZoneChange removal{.remove = true};
+    for (const auto& stored : list(set_prefix + key + "/")) removal.ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
+    for (const auto& stored : list(batch_prefix + key + "/")) removal.ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
+    if (also)
+      for (auto& op : also()) removal.ops.push_back(std::move(op));
+    return removal;
+  });
 }
 
 void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
@@ -810,10 +863,9 @@ std::vector<std::string> Zones::origins() {
 }
 
 std::optional<StoredRegister> Zones::zone_register(const std::string& zone) {
-  // The prefix "zone/example.com." also lists "zone/example.com.au.".
-  for (auto& stored : list(zone_prefix + zone))
-    if (stored.key == zone_prefix + zone) return std::move(stored);
-  return std::nullopt;
+  const auto read = held(zone_prefix + zone);
+  if (!read) return std::nullopt;
+  return StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
 }
 
 std::optional<ZoneState> Zones::zone(const std::string& origin) {
@@ -835,15 +887,9 @@ std::optional<ZoneState> Zones::zone(const std::string& origin) {
 }
 
 void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
-                        const std::optional<BatchRecord>& record, std::int64_t now_ns) {
+                        const std::optional<BatchRecord>& record, std::int64_t now_ns, std::optional<std::uint64_t> read) {
   const std::string zone = key_name(origin);
-  auto settings = zone_register(zone);
-  if (!settings) throw std::invalid_argument("no zone " + zone);
-  std::vector<StoredRegister> registers{std::move(*settings)};
-  for (auto& stored : list(set_prefix + zone + "/")) registers.push_back(std::move(stored));
-  for (auto& stored : list(view_prefix)) registers.push_back(std::move(stored));
-  const auto repairs = batch_repairs(registers, origin, puts, removes);
-  if (!repairs.empty()) throw std::invalid_argument("the zone would need a repair: " + repairs.front());
+  // What it writes is the same whatever the zone holds; whether it may be written is not.
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& key : removes) ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, key_name(key.owner), key_type(key.type), key.view)));
   for (const auto& set : puts) {
@@ -853,7 +899,16 @@ void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>&
   if (record)
     ops.push_back(dagda::heads::RegisterOp::put(batch_key(zone, record->id), bytes(record->value), {},
                                                 now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(batch_retention).count()));
-  commit_with_zone(zone, std::move(ops), "the change batch");
+  change(zone, "the change batch", [&](const std::optional<StoredRegister>& held) {
+    check_read(zone, held, read);
+    if (!held) throw NoZone(zone);
+    std::vector<StoredRegister> registers{*held};
+    for (auto& stored : list(set_prefix + zone + "/")) registers.push_back(std::move(stored));
+    for (auto& stored : list(view_prefix)) registers.push_back(std::move(stored));
+    const auto repairs = batch_repairs(std::move(registers), origin, puts, removes);
+    if (!repairs.empty()) throw std::invalid_argument("the zone would need a repair: " + repairs.front());
+    return std::optional(ZoneChange{.ops = ops});
+  });
 }
 
 std::map<std::string, std::string> Zones::batch(const std::string& origin, const std::string& id) { return values(batch_key(origin, id)); }
@@ -876,34 +931,43 @@ void Zones::remove_record_set(const std::string& origin, const std::string& owne
   commit_with_zone(zone, {dagda::heads::RegisterOp::remove(key)}, "the record set " + key);
 }
 
-void Zones::commit_with_zone(const std::string& origin, std::vector<dagda::heads::RegisterOp> ops, const std::string& what) {
-  const auto held = _store.registers().get(_space, zone_prefix + origin, _deadline);
-  if (!held.finished) throw std::runtime_error("cannot read the zone " + origin + ": " + held.why);
-  if (!held.value) throw std::invalid_argument("no zone " + origin);
-  commit_zone(origin, held.value->value, std::move(ops), what);
+void Zones::commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what) {
+  change(zone, what, [&](const std::optional<StoredRegister>& held) {
+    if (!held) throw NoZone(zone);
+    return std::optional(ZoneChange{.ops = ops});
+  });
 }
 
 std::uint64_t Zones::serial_now(const std::string& zone) {
-  const auto held = _store.registers().get(_space, zone_prefix + zone, _deadline);
-  if (!held.finished) throw std::runtime_error("cannot read the zone " + zone + ": " + held.why);
+  const auto settings = held(zone_prefix + zone);
   // The zone's register is written last in every commit, so no record set of it has a newer stamp.
-  const std::uint64_t stamp = held.value ? held.value->stamp : 0;
-  const auto counted = _store.registers().get(_space, serial_prefix + zone, _deadline);
-  if (!counted.finished) throw std::runtime_error("cannot read the serial of " + zone + ": " + counted.why);
-  if (!counted.value) return zone_serial(stamp, std::nullopt);
+  const std::uint64_t stamp = settings ? settings->stamp : 0;
+  const auto counted = held(serial_prefix + zone);
+  if (!counted) return zone_serial(stamp, std::nullopt);
   try {
-    return zone_serial(stamp, text(counted.value->value));
+    return zone_serial(stamp, text(counted->value));
   } catch (const std::runtime_error&) {
     return zone_serial(stamp, std::nullopt);  // as the build serves it, and says
   }
 }
 
-void Zones::commit_zone(const std::string& zone, const dagda::store::Bytes& settings, std::vector<dagda::heads::RegisterOp> ops, const std::string& what) {
-  const std::lock_guard lock(_serial_mutex);
-  ops.push_back(dagda::heads::RegisterOp::put(serial_prefix + zone, bytes(std::to_string(serial_now(zone) + 1))));
-  ops.push_back(dagda::heads::RegisterOp::put(zone_prefix + zone, settings));
-  const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
+bool Zones::commit_zone(const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what) {
+  using dagda::heads::RegisterOp;
+  const std::string key = zone_prefix + zone;
+  const auto expected = read ? dagda::heads::RegisterExpect::at(read->version()) : dagda::heads::RegisterExpect::absent();
+  if (change.remove) {
+    if (const auto serial = serial_now(zone)) change.ops.push_back(RegisterOp::put(serial_prefix + zone, bytes(std::to_string(serial))));
+    change.ops.push_back(RegisterOp::remove(key, expected));
+  } else {
+    if (!change.settings && !read) throw NoZone(zone);
+    if (change.counted) change.ops.push_back(RegisterOp::put(serial_prefix + zone, bytes(std::to_string(serial_now(zone) + 1))));
+    change.ops.push_back(RegisterOp::put(key, change.settings ? bytes(encode_zone(*change.settings)) : read->value, {}, {}, expected));
+  }
+  const auto written = _store.registers().commit(_space, std::move(change.ops), _deadline);
+  if (written.conflict) return false;
+  // One that has not finished may land yet, so it is not tried again.
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
+  return true;
 }
 
 void Zones::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {

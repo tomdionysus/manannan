@@ -17,10 +17,16 @@
 // without its key is never read. It carries the id of the key it was made for,
 // so that of a key deleted and made again under the same name is not taken for
 // the new one's. A deleted key's register stays, saying so: a store older than
-// the deletion then has nothing to bring back. An update must be signed (TSIG, HMAC-SHA256)
-// by a key for its zone; what it changes is written as record sets that
-// expire after the key's lifetime unless renewed. Responses are signed over
-// the request's MAC. All of it runs off the query path.
+// the deletion then has nothing to bring back. A key made or removed writes
+// its zone's register too, as the zone has it, so all that is decided from a
+// zone's keys is decided again when they change (Zones::change).
+//
+// An update must be signed (TSIG, HMAC-SHA256) by a key for its zone; what it
+// changes is written as record sets that expire after the key's lifetime
+// unless renewed. Its key, its prerequisites and its changes are judged from
+// one read of the zone and written on that zone being unchanged; otherwise it
+// is judged again, whole. Responses are signed over the request's MAC. All of
+// it runs off the query path.
 //
 // Records at an "_acme-challenge" name (RFC 8555 8.4) are written with
 // acme_challenge_ttl, whatever TTL the update gave: a CA validating one
@@ -66,10 +72,16 @@ std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::strin
 // Every update key the store holds, by name, the sealings added since it was
 // made in `sealed`; one that cannot be read is left out.
 std::map<std::string, UpdateKey> read_update_keys(Zones& zones);
-// A key written whole, replacing one of its name and the sealings added to
-// it; and one removed with them.
-void put_update_key(Zones& zones, const UpdateKey& key);
-void remove_update_key(Zones& zones, const std::string& name);
+// A key made for its zone, over what a deleted one of its name left. Throws
+// AlreadyExists when there is one of its name, NoZone when there is no such zone.
+void create_update_key(Zones& zones, const UpdateKey& key);
+// How create_update_key decides, for Zones::change; `zones` outlives it.
+Zones::Decide update_key_creation(Zones& zones, UpdateKey key);
+// The key `name` of the zone `origin` removed, and the sealings added to it;
+// nothing when the zone has no such key. Throws NoZone when there is no such zone.
+void remove_update_key(Zones& zones, const std::string& origin, const std::string& name);
+// What removes every key of the zone `origin`, for the zone's own removal.
+std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const std::string& origin);
 // Seals each key's secret that `sealer` opens, as `node`'s, to each node of
 // `sealers` (node id to sealing public key) it is not yet sealed to in
 // `sealer`'s current form, this node among them. Returns how many it wrote.

@@ -17,6 +17,9 @@
 namespace manannan::daemon {
 namespace {
 
+using dagda::heads::RegisterExpect;
+using dagda::heads::RegisterOp;
+
 // Whether `owner` is an ACME DNS-01 challenge's name: "_acme-challenge" first.
 bool is_acme_challenge(const dns::Name& owner) {
   const dns::Name lowered = owner.lowered();
@@ -149,27 +152,69 @@ std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
 
 namespace {
 
-// The registers of the sealings added to the key `name`, each to be removed.
-std::map<std::string, std::optional<std::string>> added_sealings(Zones& zones, const std::string& name) {
-  std::map<std::string, std::optional<std::string>> writes;
-  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix + name + "/")) writes[register_key] = std::nullopt;
-  return writes;
+dagda::store::Bytes bytes(const std::string& text) { return dagda::store::Bytes(text.begin(), text.end()); }
+
+// The removal of each sealing added to the key `name`.
+std::vector<RegisterOp> added_sealing_removals(Zones& zones, const std::string& name) {
+  std::vector<RegisterOp> ops;
+  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix + name + "/")) ops.push_back(RegisterOp::remove(register_key));
+  return ops;
+}
+
+// The key a register holds: none when it is not there, is a deleted key's, or cannot be read.
+std::optional<UpdateKey> key_held(const std::optional<dagda::heads::Register>& held) {
+  if (!held) return std::nullopt;
+  try {
+    return decode_update_key(std::string(held->value.begin(), held->value.end()));
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// What removes the key `name`. Its register is kept, as a deleted key's, and
+// not removed: a removal is forgotten in time, and a store older than it would
+// bring the key back.
+std::vector<RegisterOp> key_removal(Zones& zones, const std::string& name) {
+  auto ops = added_sealing_removals(zones, name);
+  ops.push_back(RegisterOp::put(update_key_prefix + name, bytes(deleted_key)));
+  return ops;
 }
 
 }  // namespace
 
-void put_update_key(Zones& zones, const UpdateKey& key) {
-  auto writes = added_sealings(zones, key.name);
-  writes[update_key_prefix + key.name] = encode_update_key(key);
-  zones.write_values(writes);
+Zones::Decide update_key_creation(Zones& zones, UpdateKey key) {
+  return [&zones, key = std::move(key)](const std::optional<StoredRegister>& zone_now) {
+    if (!zone_now) throw NoZone(key_name(key.zone));
+    const std::string register_key = update_key_prefix + key.name;
+    // On its own register too: a key of this name made meanwhile may be another zone's.
+    const auto held = zones.held(register_key);
+    if (key_held(held)) throw AlreadyExists("the update key " + key.name + " exists");
+    auto ops = added_sealing_removals(zones, key.name);
+    ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(key)), {}, {}, held ? RegisterExpect::at(held->version()) : RegisterExpect::absent()));
+    return std::optional(ZoneChange{.ops = std::move(ops), .counted = false});
+  };
 }
 
-void remove_update_key(Zones& zones, const std::string& name) {
-  auto writes = added_sealings(zones, name);
-  const std::string register_key = update_key_prefix + name;
-  // Kept as deleted, not removed: a removal is forgotten in time, and a store older than it would bring the key back.
-  if (zones.values(register_key).contains(register_key)) writes[register_key] = deleted_key;
-  zones.write_values(writes);
+void create_update_key(Zones& zones, const UpdateKey& key) { zones.change(key.zone, "the update key " + key.name, update_key_creation(zones, key)); }
+
+void remove_update_key(Zones& zones, const std::string& origin, const std::string& name) {
+  const std::string zone = key_name(origin);
+  zones.change(zone, "the removal of the update key " + name, [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
+    if (!zone_now) throw NoZone(zone);
+    const auto key = key_held(zones.held(update_key_prefix + name));
+    if (!key || key->zone != zone) return std::nullopt;
+    return ZoneChange{.ops = key_removal(zones, name), .counted = false};
+  });
+}
+
+std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& origin) {
+  const std::string zone = key_name(origin);
+  std::vector<RegisterOp> ops;
+  for (const auto& [name, key] : read_update_keys(zones)) {
+    if (key.zone != zone) continue;
+    for (auto& op : key_removal(zones, name)) ops.push_back(std::move(op));
+  }
+  return ops;
 }
 
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers) {
@@ -206,64 +251,105 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   }
   if (request.header.qr) return {};
 
-  // The keys this node can open: each one's secret, sealed to this node.
-  std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
-  for (auto& [register_name, key] : read_update_keys(_zones)) {
-    const auto sealed = key.sealed.find(_node);
-    const auto name = dns::Name::from_text(key.name);
-    if (sealed == key.sealed.end() || !name) continue;
-    const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
-    if (!secret) continue;
-    keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end())}};
-  }
-  const auto check = dns::check_tsig(
-      message,
-      [&](const dns::Name& name) -> const dns::TsigKey* {
-        const auto found = keys.find(name.lowered().to_text());
-        return found == keys.end() ? nullptr : &found->second.second;
-      },
-      now, _hmac_sha256);
-  switch (check.outcome) {
-    case dns::TsigCheck::Outcome::unsigned_message:
-      return response(request, dns::rcode::refused);  // an update must be signed
-    case dns::TsigCheck::Outcome::malformed:
-      return response(request, dns::rcode::formerr);
-    case dns::TsigCheck::Outcome::refused:
-      if (check.error == dns::tsig_error::badtime) {
-        // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
-        std::vector<std::uint8_t> server_time;
-        for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
-        return dns::append_tsig(response(request, dns::rcode::notauth), *check.key, _hmac_sha256, check.record->time_signed, check.record->fudge,
-                                check.record->mac, dns::tsig_error::badtime, server_time);
-      }
-      return dns::append_error_tsig(response(request, dns::rcode::notauth), *check.record, check.error);
-    case dns::TsigCheck::Outcome::verified:
-      break;
-  }
-  const auto& [key, tsig_key] = keys.at(check.key->name.lowered().to_text());
-  const auto sign = [&](std::uint16_t rcode) {
-    return dns::append_tsig(response(request, rcode), tsig_key, _hmac_sha256, now, check.record->fudge, check.record->mac);
-  };
-  if (request.header.opcode != dns::opcode_update) return sign(dns::rcode::notimp);
-  // The key's zone, and only it.
-  const auto zone = dns::Name::from_text(key.zone);
-  const auto subtree = dns::Name::from_text(key.subtree);
-  if (!zone || !subtree || request.questions.size() != 1 || !(request.questions.front().name.lowered() == zone->lowered())) return sign(dns::rcode::notauth);
   // The TSIG is not the update's: it is the last additional record, and an update has no others it reads.
   request.additionals.clear();
-  dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree);
-  if (result.rcode != dns::rcode::noerror) return sign(result.rcode);
-  for (auto& change : result.changes)
-    if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
-  try {
+
+  // What a verified request's answer is signed with: its key, and what its TSIG carried.
+  struct Signing {
+    dns::TsigKey key;
+    std::uint16_t fudge;
+    std::vector<std::uint8_t> mac;
+  };
+  std::optional<Signing> signing;
+  std::vector<std::uint8_t> answer;
+  const auto sign = [&](std::uint16_t rcode) {
+    return dns::append_tsig(response(request, rcode), signing->key, _hmac_sha256, now, signing->fudge, signing->mac);
+  };
+
+  // The whole request judged from the zone as it is now, its key included:
+  // sets `answer`, and gives what is to be written, if anything is.
+  const auto decide = [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
+    signing.reset();
+    // The keys this node can open: each one's secret, sealed to this node.
+    std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
+    for (auto& [register_name, key] : read_update_keys(_zones)) {
+      const auto sealed = key.sealed.find(_node);
+      const auto name = dns::Name::from_text(key.name);
+      if (sealed == key.sealed.end() || !name) continue;
+      const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
+      if (!secret) continue;
+      keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end())}};
+    }
+    const auto check = dns::check_tsig(
+        message,
+        [&](const dns::Name& name) -> const dns::TsigKey* {
+          const auto found = keys.find(name.lowered().to_text());
+          return found == keys.end() ? nullptr : &found->second.second;
+        },
+        now, _hmac_sha256);
+    switch (check.outcome) {
+      case dns::TsigCheck::Outcome::unsigned_message:
+        answer = response(request, dns::rcode::refused);  // an update must be signed
+        return std::nullopt;
+      case dns::TsigCheck::Outcome::malformed:
+        answer = response(request, dns::rcode::formerr);
+        return std::nullopt;
+      case dns::TsigCheck::Outcome::refused:
+        if (check.error == dns::tsig_error::badtime) {
+          // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
+          std::vector<std::uint8_t> server_time;
+          for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
+          answer = dns::append_tsig(response(request, dns::rcode::notauth), *check.key, _hmac_sha256, check.record->time_signed, check.record->fudge,
+                                    check.record->mac, dns::tsig_error::badtime, server_time);
+        } else {
+          answer = dns::append_error_tsig(response(request, dns::rcode::notauth), *check.record, check.error);
+        }
+        return std::nullopt;
+      case dns::TsigCheck::Outcome::verified:
+        break;
+    }
+    const auto& [key, tsig_key] = keys.at(check.key->name.lowered().to_text());
+    signing = Signing{tsig_key, check.record->fudge, check.record->mac};
+    const auto answered = [&](std::uint16_t rcode) {
+      answer = sign(rcode);
+      return std::nullopt;
+    };
+    if (request.header.opcode != dns::opcode_update) return answered(dns::rcode::notimp);
+    // The key's zone, and only it, while there is one.
+    const auto zone = dns::Name::from_text(key.zone);
+    const auto subtree = dns::Name::from_text(key.subtree);
+    if (!zone_now || !zone || !subtree || request.questions.size() != 1 || !(request.questions.front().name.lowered() == zone->lowered()))
+      return answered(dns::rcode::notauth);
+    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree);
+    if (result.rcode != dns::rcode::noerror) return answered(result.rcode);
+    for (auto& change : result.changes)
+      if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
     const auto expires = static_cast<std::int64_t>(now + key.lifetime) * 1000000000LL;
-    _zones.apply_changes(key.zone, result.changes, expires);
+    auto ops = update_writes(key.zone, result.changes, expires);
+    answer = sign(dns::rcode::noerror);
+    if (ops.empty()) return std::nullopt;
+    return ZoneChange{.ops = std::move(ops)};
+  };
+
+  // The zone an update names; none for a request that names none the store could hold.
+  std::optional<std::string> origin;
+  try {
+    if (request.questions.size() == 1) origin = key_name(request.questions.front().name.to_text());
+  } catch (const std::invalid_argument&) {
+    // Judged as one for a zone that is not here.
+  }
+  try {
+    if (origin)
+      _zones.change(*origin, "an update to the zone " + *origin, decide);
+    else
+      decide(std::nullopt);
   } catch (const RecordSetTooLarge&) {
     return sign(dns::rcode::refused);  // a set the store cannot hold: the update's fault, not the server's
   } catch (const std::exception&) {
+    if (!signing) throw;  // the store cannot be read, so there is no key to sign with
     return sign(dns::rcode::servfail);
   }
-  return sign(dns::rcode::noerror);
+  return answer;
 }
 
 }  // namespace manannan::daemon

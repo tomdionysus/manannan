@@ -90,10 +90,11 @@ class StoreBackend : public Backend {
 
   std::vector<std::string> origins() override;
   std::optional<daemon::ZoneState> zone(const std::string& origin) override;
-  void put_zone(const std::string& origin, const daemon::ZoneSettings& zone) override;
-  void remove_zone(const std::string& origin) override;
+  void create_zone(const std::string& origin, const daemon::ZoneSettings& zone) override;
+  void put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) override;
+  void remove_zone(const std::string& origin, std::uint64_t read) override;
   // Refuses a batch whose record would pass most_batch_record (400 "too_large").
-  void submit(const Batch& batch, const Resolved& resolved) override;
+  void submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) override;
   std::optional<Batch> batch(const std::string& origin, const std::string& id) override;
   std::string new_id() override;
   std::vector<NodeInfo> nodes() override;
@@ -103,8 +104,8 @@ class StoreBackend : public Backend {
   // An entry that cannot be read is left out and told to `warn`.
   std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) override;
   std::map<std::string, daemon::UpdateKey> update_keys() override;
-  void put_update_key(const daemon::UpdateKey& key) override;
-  void remove_update_key(const std::string& name) override;
+  void create_update_key(const daemon::UpdateKey& key) override;
+  void remove_update_key(const std::string& origin, const std::string& name) override;
   std::map<std::string, daemon::Sealer::Octets> sealing_keys() override;
   std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) override;
   std::vector<std::uint8_t> random_octets(std::size_t size) override;

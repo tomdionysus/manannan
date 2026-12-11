@@ -126,7 +126,9 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
 
   StoreBackend backend(on_a, log, crypto.sha256, entropy, sources(roster, warnings));
 
-  backend.put_zone("example.com", example);
+  backend.create_zone("example.com", example);
+  EXPECT_THROW(backend.create_zone("example.com", example), manannan::daemon::AlreadyExists);
+  const auto stamp = [&backend] { return backend.zone("example.com")->stamp; };
   EXPECT_EQ(backend.origins(), std::vector<std::string>{"example.com."});
   ASSERT_TRUE(backend.zone("example.com"));
   const auto id = backend.new_id();
@@ -135,7 +137,7 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
 
   const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
   auto batch = batch_of(backend, {{Action::create, www}});
-  backend.submit(batch, {{www}, {}});
+  backend.submit(batch, {{www}, {}}, stamp());
   auto held = backend.batch("example.com", batch.id);
   ASSERT_TRUE(held);
   EXPECT_EQ(held->status, BatchStatus::pending);
@@ -159,20 +161,20 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   EXPECT_EQ(backend.batch("example.com", batch.id)->status, BatchStatus::superseded);
   const RecordSet moved{"www.example.com.", "A", 60, {"192.0.2.2"}};
   auto removal = batch_of(backend, {{Action::remove, moved}});
-  backend.submit(removal, {{}, {SetKey{"www.example.com.", "A"}}});
+  backend.submit(removal, {{}, {SetKey{"www.example.com.", "A"}}}, stamp());
   EXPECT_EQ(backend.batch("example.com", removal.id)->status, BatchStatus::pending);
   on_a.put_record_set("example.com", moved);
   EXPECT_EQ(backend.batch("example.com", removal.id)->status, BatchStatus::superseded);
   // A set it wrote, removed since.
   auto mail = batch_of(backend, {{Action::create, {"mail.example.com.", "A", 60, {"192.0.2.25"}}}});
-  backend.submit(mail, {{{"mail.example.com.", "A", 60, {"192.0.2.25"}}}, {}});
+  backend.submit(mail, {{{"mail.example.com.", "A", 60, {"192.0.2.25"}}}, {}}, stamp());
   on_a.remove_record_set("example.com", "mail.example.com", "A");
   EXPECT_EQ(backend.batch("example.com", mail.id)->status, BatchStatus::superseded);
 
   // A record past the store's bound is refused before anything is written.
   auto large = batch_of(backend, {{Action::create, {"big.example.com.", "A", 60, {"192.0.2.3"}}}}, std::string(most_batch_record, 'x'));
   try {
-    backend.submit(large, {{{"big.example.com.", "A", 60, {"192.0.2.3"}}}, {}});
+    backend.submit(large, {{{"big.example.com.", "A", 60, {"192.0.2.3"}}}, {}}, stamp());
     ADD_FAILURE() << "a batch past the bound was taken";
   } catch (const ApiError& error) {
     EXPECT_EQ(error.code(), "too_large");
@@ -182,7 +184,21 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   // No such batch, an id this API never gives, and a zone removed with its batches.
   EXPECT_FALSE(backend.batch("example.com", std::string(32, '0')));
   EXPECT_FALSE(backend.batch("example.com", "nope"));
-  backend.remove_zone("example.com");
+  // Decided from the zone as it was before: refused, and nothing is written.
+  const auto before = stamp();
+  on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.4"}});
+  const auto kept = stamp();
+  ZoneSettings other = example;
+  other.minimum = 1;
+  EXPECT_THROW(backend.put_zone("example.com", other, before), manannan::daemon::ZoneChanged);
+  EXPECT_THROW(backend.submit(mail, {{}, {SetKey{"www.example.com.", "A"}}}, before), manannan::daemon::ZoneChanged);
+  EXPECT_THROW(backend.remove_zone("example.com", before), manannan::daemon::ZoneChanged);
+  EXPECT_EQ(stamp(), kept);
+  EXPECT_EQ(backend.zone("example.com")->settings, example);
+  backend.put_zone("example.com", other, kept);
+  EXPECT_EQ(backend.zone("example.com")->settings, other);
+
+  backend.remove_zone("example.com", stamp());
   EXPECT_FALSE(backend.zone("example.com"));
   EXPECT_TRUE(on_a.batch("example.com", batch.id).empty());
   EXPECT_FALSE(backend.batch("example.com", batch.id));
@@ -217,10 +233,13 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   EXPECT_EQ(backend.seal(secret, sealing, "update-key/k/a"), "update-key/k/a:1:32");
   EXPECT_EQ(secret.size(), 32u);
   EXPECT_NE(secret, backend.random_octets(32));
-  backend.put_update_key({"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}});
+  backend.create_zone("example.com", example);
+  const manannan::daemon::UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}};
+  backend.create_update_key(made);
+  EXPECT_THROW(backend.create_update_key(made), manannan::daemon::AlreadyExists);
   ASSERT_EQ(backend.update_keys().size(), 1u);
   EXPECT_EQ(backend.update_keys().at("k.example.com.").lifetime, 600u);
-  backend.remove_update_key("k.example.com.");
+  backend.remove_update_key("example.com.", "k.example.com.");
   EXPECT_TRUE(backend.update_keys().empty());
 }
 
@@ -250,7 +269,7 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
 
   ZoneSettings signed_zone = example;
   signed_zone.dnssec = true;
-  backend.put_zone("example.com", signed_zone);
+  backend.create_zone("example.com", signed_zone);
   const auto status = backend.status();
   EXPECT_EQ(status.node, node_a);
   EXPECT_EQ(status.zones, 1u);

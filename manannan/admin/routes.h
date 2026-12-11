@@ -45,18 +45,25 @@ struct Reply {
 
 // What the routes read and write. The daemon's runs over Zones and the admin
 // space; the tests' is in memory. Each call may block. A refusal of what was
-// asked throws std::invalid_argument (400); a store that cannot be reached,
-// std::runtime_error (503).
+// asked throws std::invalid_argument (400), a zone that is not there
+// daemon::NoZone (404), what is there already daemon::AlreadyExists (409), and
+// a store that cannot be reached std::runtime_error (503).
+//
+// A `read` is the stamp of the zone the route decided from: a zone that has
+// another by the time of the write, or is gone, is left as it is, and
+// daemon::ZoneChanged is thrown (412).
 class Backend {
  public:
   virtual ~Backend() = default;
   virtual std::vector<std::string> origins() = 0;
   virtual std::optional<daemon::ZoneState> zone(const std::string& origin) = 0;
-  virtual void put_zone(const std::string& origin, const daemon::ZoneSettings& zone) = 0;
-  virtual void remove_zone(const std::string& origin) = 0;
+  virtual void create_zone(const std::string& origin, const daemon::ZoneSettings& zone) = 0;
+  virtual void put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) = 0;
+  // Its update keys go with it: a zone made again under its name opens to none.
+  virtual void remove_zone(const std::string& origin, std::uint64_t read) = 0;
   // Writes the resolved changes whole and records the batch, whose id and
   // time the route has set.
-  virtual void submit(const Batch& batch, const Resolved& resolved) = 0;
+  virtual void submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) = 0;
   virtual std::optional<Batch> batch(const std::string& origin, const std::string& id) = 0;
   // 128 random bits as 32 lowercase hex digits.
   virtual std::string new_id() = 0;
@@ -72,10 +79,11 @@ class Backend {
   // `limit`.
   virtual std::vector<AuditEntry> audit(const std::optional<std::string>& before, std::size_t limit) = 0;
   // The keys for signed dynamic updates (spec 8.4), every zone's, by name;
-  // their secrets only sealed. A key written replaces one of its name.
+  // their secrets only sealed. A key made or removed moves its zone's stamp.
   virtual std::map<std::string, daemon::UpdateKey> update_keys() = 0;
-  virtual void put_update_key(const daemon::UpdateKey& key) = 0;
-  virtual void remove_update_key(const std::string& name) = 0;
+  virtual void create_update_key(const daemon::UpdateKey& key) = 0;
+  // Removes the key `name` of the zone `origin`; nothing when it has none.
+  virtual void remove_update_key(const std::string& origin, const std::string& name) = 0;
   // Each node's published sealing key, by node id: those a key is sealed to.
   virtual std::map<std::string, daemon::Sealer::Octets> sealing_keys() = 0;
   // `secret` sealed to the sealing key `to` under `context`, as an update

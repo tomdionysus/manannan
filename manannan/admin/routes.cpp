@@ -139,7 +139,7 @@ Reply create_zone(const Call& call, Backend& backend) {
   std::string origin;
   const auto settings = read_zone(body_of(call), true, &origin);
   if (backend.zone(origin)) throw ApiError(409, "exists", "the zone " + origin + " exists");
-  backend.put_zone(origin, settings);
+  backend.create_zone(origin, settings);
   note(call, backend, "zone.create", origin);
   const auto zone = zone_or_404(backend, origin);
   return {201, zone_summary(origin, zone), etag(zone.stamp), base + "/" + origin};
@@ -157,7 +157,7 @@ Reply patch_zone_route(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   const auto zone = zone_or_404(backend, origin);
   check_match(call, zone);
-  backend.put_zone(origin, patch_zone(body_of(call), zone.settings));
+  backend.put_zone(origin, patch_zone(body_of(call), zone.settings), zone.stamp);
   note(call, backend, "zone.update", origin);
   const auto changed = zone_or_404(backend, origin);
   return {200, zone_summary(origin, changed), etag(changed.stamp)};
@@ -166,11 +166,9 @@ Reply patch_zone_route(const Call& call, Backend& backend) {
 Reply delete_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
-  check_match(call, zone_or_404(backend, origin));
-  backend.remove_zone(origin);
-  // Its update keys go with it: a zone made again under its name opens to none.
-  for (const auto& [name, key] : backend.update_keys())
-    if (key.zone == origin) backend.remove_update_key(name);
+  const auto zone = zone_or_404(backend, origin);
+  check_match(call, zone);
+  backend.remove_zone(origin, zone.stamp);
   note(call, backend, "zone.delete", origin);
   return {204, nullptr};
 }
@@ -241,7 +239,7 @@ Reply submit_changes(const Call& call, Backend& backend) {
   const auto resolved = resolve(zone.sets, request.changes);
   for (auto& change : request.changes) change.set = keyed(std::move(change.set));
   Batch batch{backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
-  backend.submit(batch, resolved);
+  backend.submit(batch, resolved, zone.stamp);
   note(call, backend, "changes.submit", origin, batch.id);
   const auto changed = zone_or_404(backend, origin);
   // As the store holds it now, with the nodes still behind.
@@ -336,7 +334,12 @@ Reply create_update_key(const Call& call, Backend& backend) {
     dannan::identity::cleanse(secret);
     throw ApiError(503, "no_sealing_key", "no node has published a sealing key this node can seal to");
   }
-  backend.put_update_key(key);
+  try {
+    backend.create_update_key(key);
+  } catch (...) {
+    dannan::identity::cleanse(secret);
+    throw;
+  }
   note(call, backend, "key.create", origin, key.name);
   auto out = update_key_json(key);
   out["secret"] = dannan::encoding::base64(secret);
@@ -356,7 +359,7 @@ Reply delete_update_key(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   zone_or_404(backend, origin);
   const auto key = update_key_or_404(call, backend, origin);
-  backend.remove_update_key(key.name);
+  backend.remove_update_key(origin, key.name);
   note(call, backend, "key.delete", origin, key.name);
   return {204, nullptr};
 }
@@ -404,6 +407,12 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return route.handle(call, backend);
   } catch (const ApiError& error) {
     return failed(error.status(), error.code(), error.what());
+  } catch (const daemon::NoZone& error) {
+    return failed(404, "no_zone", error.what());
+  } catch (const daemon::ZoneChanged& error) {
+    return failed(412, "precondition_failed", error.what());
+  } catch (const daemon::AlreadyExists& error) {
+    return failed(409, "exists", error.what());
   } catch (const std::invalid_argument& error) {
     return failed(400, "invalid", error.what());
   } catch (const std::exception& error) {
