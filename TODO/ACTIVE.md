@@ -109,11 +109,10 @@ LATEST (supersedes the port-state lines below where they differ):
   "readable", "unreadable: <why>") in dnssec_json. Line texts the mend must
   say are the test strings.
 - Next steps, in order:
-  1. Red run: claim a Pi, build 0.5.4 + the tests (system -dev packages),
-     run the new Records.* and ByKind/* tests once each in its own process
-     (a UB/crash ends the binary), collect failures and messages; send the
-     coordinator the counts, messages, the new-API file as "does not compile:
-     no key_records.h", and the changed existing test. Wait.
+  1. Red run DONE at 4f744c6 (saturn, Release, -Werror): 48 run, the 47 new
+     red (2 SIGSEGV = C1; 26 throw out of step; 13 no refusal line; 6
+     scenario counts), PassesOverWhatItCannotUse green. Reported to the
+     coordinator; WAITING for its answer before step 3 (the mend).
   2. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
   2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
      plus AnAbsentHoldersReportCountsForNothing and running.md's retirement
