@@ -23,8 +23,14 @@ No third node joins the DNS cluster before 0.6.0 (the coordinator's rule,
 agreed roster, never liveness alone, with a forced test: a holder silent past
 the window is not re-shared out.
 
-A DNS request from the tomcully.com session (cv.tomcully.com A records,
-_acme-challenge.cv.tomcully.com) waits for the maintainer's own go.
+Done on the maintainer's go (2026-12-11): cv.tomcully.com A records and its
+_acme-challenge zone with three update keys; inverbeg joined as dns2
+(31.108.8.20, cluster port 7449 forwarded at both sites, each node's
+bootstrap naming the other); every tomcully.com delegation names dns1 and
+dns2. A failover test, each node stopped alone, passed both ways. Left open:
+the certbot credential files all send updates to macnessa (the tomcully.com
+session's files). Backups of the join are on both nodes (pre-join, and
+inverbeg's joined generation 2).
 
 State (2026-12-11). The maintainer, through the coordinator: "Continue with
 everything". 0.5.3 is released: on apt for arm64, main and the tag
