@@ -5,27 +5,16 @@ text is in git history.
 
 ## Resume here
 
-IN HAND (2026-12-11): the Tir laws fix, on the maintainer's word ("You need to
-fix all of it, right now"); the coordinator agreed the design below. Branch
-feature/tir-laws off feature/pq-crypto 3d3d74a, in the main checkout:
-threshold.h, threshold.cpp and the eleven tests are written (WIP commit
-on the branch), node.cpp wired, docs written (configuration.md
-dnssec.retire_after, running.md the t table, the two-node limit, bootstrap
-lists, backups; CHANGELOG; LLMS.yaml), all uncommitted in the main checkout.
-Built on corvus-neptune /root/manannan-tir (Dannan fef4d9a from a bundle in
-/root/tir-deps, Dagda 8f429dd from /root/m220-deps). Suite: 426 passed, 9
-failed, the Overtaken* tests from 3d3d74a, because Dagda 8f429dd refuses a
-second open of one space; mended in Zones::open (joins a space already open on
-this node, as its comment said), those 9 seen red then green. Red checks by
-mutants in /root/tir-mutants (mutants.sh): old sizing fails SizesTheKey,
-AGoneHolder and TwoOfTwo; one-report fails EvenSplit; no-majority failed
-nothing, so WithoutTheMajorityNobodyIsRetired was added (red on it, green on
-the code). Left: the no-fence mutant (fails to compile: mark `lease` unused
-too) to show ALostLeaseRetiresNobody red; the full suite once more; commit
-in three (Zones::open; the laws with tests; docs), push feature/tir-laws;
-report to the coordinator and the maintainer. The certbot fix is done and
-checked (each node's hook picks the first live server; inverbeg's renewal
-dry run passed on its own address). Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
+DONE (2026-12-11), pushed to GitHub: feature/tir-laws 5e3ba5e (off
+feature/pq-crypto 3d3d74a): 9e09b77 Zones::open joins a space already open
+(mends the 9 Overtaken* tests 3d3d74a left red under Dagda 8f429dd);
+0315b27 the key-signing key under the Tir laws (Decision 67); 5e3ba5e docs.
+Release build and suite 436/436 on corvus-neptune. Each mechanism shown red
+by a mutant (old sizing, one report, no majority, no fence), green on the
+code. The certbot fix is done and checked. Next: the coordinator's review of
+feature/tir-laws; merge it into feature/pq-crypto (fast-forward); the 0.6.0
+gate (repin on released Dannan and Dagda, one suite run plus -fsigned-char);
+step (j) on the nodes only at the maintainer's go. Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
 agreed with the coordinator because the 0.6 line needs Dannan's crypto ports,
 which 0.14.2 lacks. fef4d9a lacks Dannan's order-87 mend and the signed-char
 mend (23a2a28b), and neither is reached here: Manannan calls neither
