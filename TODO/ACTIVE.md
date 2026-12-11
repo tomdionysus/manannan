@@ -6,40 +6,48 @@ text is in git history.
 ## Resume here
 
 LATEST (supersedes the port-state lines below where they differ):
-- The threshold/node/owed-writes port compiles clean on the build Pi against
-  the installed Dannan 0.14.2 (Release, warnings as errors, all 128 targets).
-  Not yet run.
-- 3d3d74a in the scratch worktree w3d: zones.h, zones.cpp, updates.{h,cpp},
-  routes.cpp, store_backend.{h,cpp} and memory_backend.h are resolved.
-  * No serial counter; RecordSetTooLarge is out.
-  * The key removal stays 0.5.3's register removal: the 0.6 deleted-key
-    tombstone is another fix and is not carried.
-  * The 0.6 crypto goes back to BoxKeys, open_secret(sealed, box) and
-    check_tsig without an HMAC port.
-  * Seam: Updates(zones, node, box, std::function<void()> judged), called
-    once an update is judged and before its commit. node.cpp's root passes
-    [] {}; the tests pass `nothing`.
-  * daemon_updates_test.cpp is rebuilt from 0.5.3's file, plus 3d3d74a's
-    changes and the four OvertakenUpdate tests. AKeysWrite... has no counter
-    check.
-  * node.cpp (in the 0.5.4 worktree) has zone_deadline and zone_warnings and
-    the seam.
-  * The CHANGELOG conflict is resolved as ours (the 0.5.4 notes are written
-    fresh). OvertakenChange runs on a SteppedTime node clock.
-    CountsBothChangesInTheSerial asserts 0.5.3's promise (the serial is the
-    zone's latest change in Unix seconds and never goes back) and pins the
-    limit: two changes in one second get one serial. Report this to the
-    coordinator and put it in the notes. No 0.6-only names remain in the
-    cleanly applied files.
+- The 0.5.4 worktree (~/devroot/manannan-0.5.4, uncommitted) holds the
+  threshold, node and owed-writes port and 3d3d74a, ported from the scratch
+  worktree $S/w3d. It also has 9e09b77 and ASecondOpenOutlivesTheFirst
+  (coordinator ruling A, 2026-12-11). Dagda 0.8.2 refuses a second open
+  ("open already") despite its header's "Opens or joins". The coordinator
+  passes that to Dagda as a finding. 9e09b77 is reached only by tests on
+  0.5.4: node.cpp:665 keeps one Zones per node. Say so in its commit.
+- Built on corvus-saturn (/root/m054, build/release, warnings as errors).
+  All 10 OvertakenChange and OvertakenUpdate tests are green.
+  * Red without 9e09b77: all of them fail in SetUp.
+  * Red with RegisterExpect taken out of commit_zone: 8 of them.
+  * Red with check_read made a no-op: TellsAZoneMadeAgainFromTheOneRead.
+  * Removing each guard stands in for "red on 0.5.3", since the tests need
+    Zones::change. The coordinator accepted this; the notes say so.
+- Serial: OvertakenChange runs on a SteppedWall (ClusterNodeOptions::wall).
+  CountsBothChangesInTheSerial pins the 0.5.3 limit: two changes in one
+  second get one serial. The coordinator was told; the notes state it.
+- Port fixes: .counted is gone from updates.cpp, and check_settings uses
+  0.5's two-argument dns::Zone.
+- Running: $S/port/mutants.py on saturn (log /root/mutants.log), 14
+  threshold mutants M1 to M14, each with its expected red test. It restores
+  the green threshold.cpp at the end. The saturn claim is held; release it
+  when the run ends.
 - Next steps, in order:
-  3. Copy w3d's 3d3d74a files into the 0.5.4 worktree.
-  4. Build; run the OvertakenChange and OvertakenUpdate tests red with the
-     version check taken out, then green.
-  5. Run the threshold mutant checks.
-  6. Suite once, plus one -fsigned-char run.
-  7. Notes and docs.
-  8. Commit and push feature/tir-laws-0.5.
-  9. Debs and sha256s to the coordinator.
+  1. Read the mutant results. Report any mutant that stays green, and the
+     uncarried items: cb0653f's two reseal assertions, and the 0.6-only tests
+     ADeletedKeyStaysDeleted..., KeysSealedInABoxAreSealedAgain and
+     RefusesARecordSetPastTheStoresBound. Also mutate owed_writes.
+  2. Suite once, plus one -fsigned-char run.
+  3. CHANGELOG 0.5.4:
+     - sealing is crypto_box X25519, unchanged, and nothing weakens 0.5.3;
+     - resize_key: whose setting counts, and that it is turned on at Tom's go;
+     - the serial limit;
+     - lost-settings-change wording only;
+     - removing guards stands in for the 0.5.3 reds;
+     - Dannan 0.14.2.
+     Docs: configuration.md (dnssec.retire_after, dnssec.resize_key) and
+     running.md, DNSSEC section near line 195 (t per size, backups as
+     sensitive as the key).
+  4. Commit (one concern each) and push feature/tir-laws-0.5.
+  5. Ask the coordinator about the tag; build-deb from a fresh clone;
+     lintian; debs and sha256s to the coordinator.
 - Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
   step (j) separately.
 
@@ -50,7 +58,7 @@ Dagda 0.8.2 (the maintainer's choice, relayed by the coordinator, Decision
 the installed apt -dev packages (MANANNAN_SYSTEM_DEPENDENCIES=ON; pin 0.14.1
 moves to 0.14.2; the Pis hold libdannan-dev 0.14.1, so 0.14.2 is installed
 on the build Pi first). API read: everything (a) to (j) uses exists in
-0.14.2/0.8.2; 0.8.2's registers().open joins, so 9e09b77 is not carried.
+0.14.2/0.8.2; 0.8.2's registers().open was read as joining, but it refuses a second open, so 9e09b77 IS carried (ruling A).
 Port by hand into 0.5.3's threshold.cpp, keeping its store format (box/,
 dkg/, commit/, part/; fields only added): the cherry-picks conflict and the
 live nodes hold 0.5.2-format registers. Carry, without the crypto ports:
@@ -66,7 +74,7 @@ the coordinator, not dropped), with the same mutant red checks.
 rewrites the zone register with no RegisterExpect; certbot's updates run
 it). Its OvertakenChange tests are seen red on 0.5.3's zones.cpp before the
 port, green after; anything 0.6-only it leans on is reported before working
-round it. 9e09b77 stays out (0.8.2 joins). No other fix goes into 0.5.4. 3d3d74a
+round it. 9e09b77 is carried (ruling A; test-only reach). No other fix goes into 0.5.4. 3d3d74a
 leans on 0.6-only work; the coordinator ruled: (1) no serial counter on 0.5
 (f0d6ef4 stays out; ZoneChange.counted goes; AKeysWrite... drops its counter
 check); CountsBothChangesInTheSerial asserts 0.5.3's promise and forces both
