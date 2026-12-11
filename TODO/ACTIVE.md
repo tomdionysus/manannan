@@ -17,13 +17,13 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (71e894d) | the 0.6 line with 216, 220, 224 to 228, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 397/397 at 50dfb6b; only workflows and docs changed since |
+| feature/pq-crypto (1e0340f) | the 0.6 line with 216, 220, 224 to 228, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 397/397 at 50dfb6b; only workflows and docs changed since |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. Nothing is building. feature/pq-crypto is at 71e894d: develop's CI mend
+1. Nothing is building. feature/pq-crypto is at 1e0340f: develop's CI mend
    merged (9b65a92), item 228 done, and deb-amd64.yml taking Dagda by
    debian/control's range (tried with stubbed apt against the control files
    of 0.4.2 to 0.6; not yet run on GitHub). An Intel job always names its
@@ -54,7 +54,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (71e894d) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (1e0340f) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
@@ -67,7 +67,8 @@ Next, in order:
    check that 0.15.0's changelog names both of Dannan's HTTP server fixes (it says
    both are in).
 
-7. Item 229 (below), tests first: it waits on nothing but cores.
+7. Items 229 and 230 (below), tests first: they wait on nothing but cores.
+   They need not hold 0.6.0; they hold the first join (Decision 61).
 
 Who waits on what: steps 4 and 5 on Dagda; step 6 on both tags;
 the coordinator is told when a gate passes and when packages are staged. No
@@ -162,8 +163,9 @@ throws.
 | Site B as dns2 (on 0.5.0 now): dns.listen <site B's LAN address>:53 (confirm on the node; one address); firewall UDP and TCP 53; apex NS naming dns2; then the router's forward | the owner, then Manannan | the crypto focus lifted (the owner, 2026-12-08), then his go at each node step |
 | Delete the two old RSA certificates in ACM (build/rsa-audit-2026-11-30.md step 6) | the owner, by hand | nothing |
 | 229: Threshold::step takes up any ceremony it finds at or above its epoch floor. One that returned from an old store, founding (from_generation 0) or of a generation already closed, could make a new key-signing key over the one the parent's DS names, or hold up re-sharing. Refuse and remove a ceremony whose id is not above the key's generation. Found by reading, not reproduced; needs a store saved in the middle of a ceremony | Manannan | cores on the cluster |
-| Store age: every register space takes Dagda's default window of 30 days for removals (zones, upstream, threshold, admin log; the same in 0.5.2). The limit is in docs/running.md, "Old stores and backups". Never empty a node's store on this account without asking the coordinator (2026-12-11) | Manannan | Dagda 0.9.0: check whether it changes the limit, then the docs |
-| "Making a cluster" has each joining node start with a new store: check first that the Dagda in use fills an empty node with everything | Manannan, before Decision 25's first join | the coordinator's word on the Dagda release |
+| 230: A deleted update key is kept as a live register saying "deleted", never only a tombstone, and a key made again under the same name wins over any older sealing (a sealing names the key it was made for). Today a tsig/ or tsig-seal/ register returning from an old store makes a deleted key sign again, or stands over the new key's secret | Manannan | cores on the cluster; before the first join |
+| Old stores: every register space takes Dagda's default window of 30 days for removals (the same in 0.5.2), and a node restored from a backup in a cluster can reuse its commit numbers and lose writes. docs/running.md, "Old stores and backups", has the limit and the author-chain-broken step, marked untested. No live node is restored from a backup, and no store emptied, without asking the coordinator (2026-12-11) | Manannan | Dagda's test of that step on 0.8.2, then the docs; at the repin, what 0.9.0 changes |
+| Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share. Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
@@ -415,3 +417,7 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     2026-12-11). Reason: 0.5.3 changes only a node whose resolver recurses,
     and none does. If a node is to recurse before 0.6.0, 0.5.3 goes on it
     first.
+61. Items 229 and 230 and the tried join come before any production nodes
+    are joined, and do not hold 0.6.0 (the coordinator, 2026-12-11). Reason:
+    each live node is a cluster of one, so no peer can merge an old removal
+    back; joining makes that possible.
