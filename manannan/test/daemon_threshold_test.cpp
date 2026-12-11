@@ -27,6 +27,7 @@
 
 #include "dagda/lease/lease.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "manannan/daemon/key_records.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/dns/dnssec.h"
 
@@ -1243,6 +1244,26 @@ TEST_F(Records, TheNextCeremonyOpensAfterAnAbandonedOne) {
   EXPECT_EQ(count(lines, "ceremony 1 abandoned: the dealing of " + A() + " cannot be used: not a map"), 1u) << shown(lines);
   lines = pass();
   EXPECT_EQ(count(lines, "opened: 1 of 1, a new key"), 1u) << shown(lines);
+}
+
+// A ceremony id, an abandoned id and a dealing's id at the largest 64-bit
+// integer: each is refused or passed over, and the next ceremony is 1, not a
+// wrap to 0.
+TEST_F(Records, ACeremonyIdAtTheLargestIntegerNeverWrapsTheNext) {
+  start(1);
+  const std::string largest = "18446744073709551615";
+  put_raw(*nodes[0], {{"ceremony", "{id: " + largest + ", epoch: 0, t: 1, members: [" + A() + "], dealers: [" + A() + "], from: 0}"},
+                      {"abandoned", largest},
+                      {"dkg/" + largest + "/" + A(), "plain"}});
+  auto lines = pass();
+  EXPECT_EQ(count(lines, "the ceremony cannot be used: id is out of range"), 1u) << shown(lines);
+  lines = pass();
+  EXPECT_EQ(count(lines, "opened: 1 of 1, a new key"), 1u) << shown(lines);
+  const auto opened = get("ceremony");
+  ASSERT_TRUE(opened);
+  const auto read = manannan::daemon::read_ceremony(*opened);
+  ASSERT_TRUE(read.value) << read.why;
+  EXPECT_EQ(read.value->id, 1u) << *opened;
 }
 
 // One bad record of each kind at once: the DNSKEY set is still signed.

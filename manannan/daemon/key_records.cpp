@@ -7,6 +7,7 @@
 #include "manannan/daemon/key_records.h"
 
 #include <sodium.h>
+#include <yaml-cpp/depthguard.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
@@ -47,6 +48,8 @@ YAML::Node parse(std::string_view text) {
   YAML::Node node;
   try {
     node = YAML::Load(std::string(text));
+  } catch (const YAML::DeepRecursion&) {
+    refuse("nested too deeply");
   } catch (const YAML::Exception&) {
     refuse("not YAML");
   }
@@ -67,6 +70,13 @@ std::uint64_t number(const YAML::Node& value, const std::string& name, std::uint
 }
 
 std::uint64_t u64(const YAML::Node& record, const std::string& name) { return number(field(record, name), name, std::numeric_limits<std::uint64_t>::max()); }
+
+// A ceremony id or key generation: one more than it is always an integer too.
+std::uint64_t id(const YAML::Node& record, const std::string& name) {
+  const auto read = u64(record, name);
+  if (read == std::numeric_limits<std::uint64_t>::max()) refuse(name + " is out of range");
+  return read;
+}
 
 std::uint32_t u32(const YAML::Node& record, const std::string& name) {
   return static_cast<std::uint32_t>(number(field(record, name), name, std::numeric_limits<std::uint32_t>::max()));
@@ -166,7 +176,7 @@ bool among(const std::vector<std::string>& list, const std::string& name) { retu
 Share share_from(const YAML::Node& record) {
   if (!record.IsMap()) refuse("not a map");
   Share share;
-  share.generation = u64(record, "generation");
+  share.generation = id(record, "generation");
   if (share.generation == 0) refuse("generation is 0");
   share.public_share = point(record, "public");
   share.sealed = sealed_share(field(record, "sealed"), "sealed is not a sealed share");
@@ -203,7 +213,7 @@ Read<Ceremony> read_ceremony(std::string_view text) {
   return reading<Ceremony>([&] {
     const YAML::Node n = parse(text);
     Ceremony c;
-    c.id = u64(n, "id");
+    c.id = id(n, "id");
     if (c.id == 0) refuse("id is 0");
     c.epoch = u64(n, "epoch");
     c.t = u32(n, "t");
@@ -224,7 +234,7 @@ Read<ThresholdKey> read_key(std::string_view text) {
   return reading<ThresholdKey>([&] {
     const YAML::Node n = parse(text);
     ThresholdKey k;
-    k.generation = u64(n, "generation");
+    k.generation = id(n, "generation");
     if (k.generation == 0) refuse("generation is 0");
     k.group_key = point(n, "group_key");
     k.t = u32(n, "t");
@@ -357,6 +367,23 @@ Read<std::array<std::uint8_t, 32>> read_box(std::string_view text) {
   const auto octets = octets_of(text);
   std::copy(octets.begin(), octets.end(), key.begin());
   return {key, {}};
+}
+
+Read<std::uint64_t> read_id(std::string_view text) {
+  return reading<std::uint64_t>([&] {
+    const auto read = read_u64(text);
+    if (!read) refuse("not a number");
+    if (*read == std::numeric_limits<std::uint64_t>::max()) refuse("out of range");
+    return *read;
+  });
+}
+
+Read<std::vector<std::string>> read_gone(std::string_view text) {
+  return reading<std::vector<std::string>>([&] { return names(parse(text), "gone"); });
+}
+
+Read<std::uint64_t> read_retired(std::string_view text) {
+  return reading<std::uint64_t>([&] { return u64(parse(text), "epoch"); });
 }
 
 }  // namespace manannan::daemon

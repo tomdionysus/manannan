@@ -11,11 +11,13 @@
 // record holds: a record is input, whoever wrote it.
 //
 // Every kind alike, before its fields: no more than 1 MiB ("too large"),
-// YAML ("not YAML"), and a map ("not a map"). A missing field is "no <field>";
+// YAML ("not YAML"), nested no deeper than the parser's bound ("nested too
+// deeply"), and a map ("not a map"). A missing field is "no <field>";
 // an integer is plain decimal, no sign, no leading zero, within its width
 // ("<field> is not a number"); a point or a scalar is 32 octets in lowercase
 // hex that the group accepts; a name is 1 to 255 octets, and a list of names
-// holds at most 1024, none twice.
+// holds at most 1024, none twice. A ceremony id or key generation is below the
+// largest 64-bit integer ("<field> is out of range"), so the next is always one more.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -115,5 +117,11 @@ Read<PartRecord> read_part(std::string_view text);
 Read<SignedKeySet> read_signed(std::string_view text);
 // box/<node>: 32 octets in lowercase hex, no YAML.
 Read<std::array<std::uint8_t, 32>> read_box(std::string_view text);
+// abandoned, and the <id> of dkg/<id>/<node>: a ceremony id, plain decimal, below the largest 64-bit integer, no YAML.
+Read<std::uint64_t> read_id(std::string_view text);
+// gone/<node>: {gone: [names]}, the holders this node has seen gone longer than the window.
+Read<std::vector<std::string>> read_gone(std::string_view text);
+// retired/<node>: {epoch: N}, the coordinator lease's epoch it was written under.
+Read<std::uint64_t> read_retired(std::string_view text);
 
 }  // namespace manannan::daemon

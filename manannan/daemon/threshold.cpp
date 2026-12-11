@@ -54,12 +54,6 @@ std::string emit(const YAML::Node& node) {
   return out.c_str();
 }
 
-YAML::Node load(const std::string& value) {
-  const YAML::Node node = YAML::Load(value);
-  if (!node.IsMap()) throw std::invalid_argument("not a map");
-  return node;
-}
-
 // A share sealed to a node's box key, and opened.
 std::vector<std::uint8_t> seal(std::span<const std::uint8_t> message, const std::array<std::uint8_t, 32>& to) {
   std::vector<std::uint8_t> out(message.size() + crypto_box_SEALBYTES);
@@ -280,13 +274,12 @@ std::uint64_t next_ceremony(const std::map<std::string, Stored>& all, std::uint6
   std::uint64_t last = generation;
   for (const auto& [register_key, stored] : all) {
     if (register_key == "abandoned") {
-      if (const auto id = read_u64(stored.value)) last = std::max(last, *id);
+      if (const auto id = read_id(stored.value); id.value) last = std::max(last, *id.value);
     } else if (register_key.starts_with("held/")) {
       if (const auto read = read_held(stored.value); read.value) last = std::max(last, read.value->generation);
     } else if (register_key.starts_with("dkg/")) {
-      std::uint64_t id = 0;
-      std::from_chars(register_key.data() + 4, register_key.data() + register_key.size(), id);
-      last = std::max(last, id);
+      const std::string_view rest = std::string_view(register_key).substr(4);
+      if (const auto id = read_id(rest.substr(0, rest.find('/'))); id.value) last = std::max(last, *id.value);
     }
   }
   return last + 1;
@@ -307,7 +300,7 @@ template <typename Stored>
 std::vector<dagda::heads::RegisterOp> abandoning(const std::map<std::string, Stored>& all, std::uint64_t id) {
   auto ops = ending(all, id);
   const auto found = all.find("abandoned");
-  const auto before = found != all.end() ? read_u64(found->second.value) : std::nullopt;
+  const auto before = found != all.end() ? read_id(found->second.value).value : std::nullopt;
   const auto last = std::to_string(std::max(id, before.value_or(0)));
   ops.push_back(dagda::heads::RegisterOp::put("abandoned", dagda::store::Bytes(last.begin(), last.end())));
   return ops;
@@ -404,13 +397,7 @@ std::optional<dagda::lease::Lease> fence_lease(const std::optional<dagda::heads:
 }
 
 // The epoch a retirement was written under; none when it cannot be read.
-std::optional<std::uint64_t> retired_epoch(const std::string& value) {
-  try {
-    return load(value)["epoch"].as<std::uint64_t>();
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
-}
+std::optional<std::uint64_t> retired_epoch(const std::string& value) { return read_retired(value).value; }
 
 }  // namespace
 
@@ -511,12 +498,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   {
     const auto* reported = value("gone/" + _node);
     std::vector<std::string> mine(wanted.gone.begin(), wanted.gone.end());
-    std::optional<std::vector<std::string>> before;
-    if (reported != nullptr) try {
-        before = load(*reported)["gone"].as<std::vector<std::string>>();
-      } catch (const std::exception&) {
-        before = std::vector<std::string>{"?"};
-      }
+    // A report of its own that cannot be read is written again.
+    const auto before = reported != nullptr ? read_gone(*reported).value : std::nullopt;
     if (mine.empty() && reported != nullptr) {
       write({dagda::heads::RegisterOp::remove("gone/" + _node)}, "this node's report");
       all = read_all();
@@ -541,11 +524,9 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     for (const auto& reporter : wanted_holders) {
       const auto* r = value("gone/" + reporter);
       if (r == nullptr || !present(reporter)) continue;
-      try {
-        for (const auto& g : load(*r)["gone"].as<std::vector<std::string>>()) ++reports[g];
-      } catch (const std::exception&) {
-        // A report that cannot be read counts for nothing.
-      }
+      // A report that cannot be read counts for nothing.
+      if (const auto read = read_gone(*r); read.value)
+        for (const auto& g : *read.value) ++reports[g];
     }
     std::set<std::string> standing;
     std::vector<dagda::heads::RegisterOp> lifted;
