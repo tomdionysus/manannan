@@ -167,7 +167,6 @@ source install has to go first.
 | `MANANNAN_BUILD_TESTING` | `OFF` | Build `manannan_tests` (GoogleTest) |
 | `MANANNAN_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `MANANNAN_BUILD_FUZZING` | `OFF` | Build each fuzz target (clang and libFuzzer) |
-| `MANANNAN_SYSTEM_DEPENDENCIES` | `OFF` | Build against the installed `libdannan-dev` and `libdagda-dev`, not their sources |
 
 `tools/ci.sh <step>` runs one CI step on Debian trixie, the same in GitHub's
 runner as on a build machine:
