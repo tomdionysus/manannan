@@ -88,10 +88,12 @@ stack:
       description: The event system, an MQTT broker.
       relationship: sister
       repository: https://github.com/tomdionysus/lir
+      manifest: https://raw.githubusercontent.com/tomdionysus/lir/HEAD/LLMS.yaml
     - name: Lugh
       description: The directory and sign-on service.
       relationship: sister
       repository: https://github.com/tomdionysus/lugh
+      manifest: https://raw.githubusercontent.com/tomdionysus/lugh/HEAD/LLMS.yaml
 
 integration:
   - kind: protocol
