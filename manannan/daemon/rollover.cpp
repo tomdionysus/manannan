@@ -29,6 +29,25 @@ RolloverStep roll(RolloverState state, std::int64_t now, bool next_in_sets, cons
   return step;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
+RolloverState resume(const std::optional<RolloverState>& saved, std::uint64_t counter, std::int64_t now, const RolloverTimes& times) {
+  RolloverState state = saved.value_or(RolloverState{});
+  if (!saved)
+    state.generation = counter;
+  else if (saved->generation == counter + 1) {
+    // The old key signed until now, so it stays the retire time from now, moved
+    // on no oftener than a TTL: a disk that goes on refusing is no write a step.
+    if (now + times.retire - saved->old_until > times.ttl) state.old_until = now + times.retire;
+    // 0.5 saved the generation only, the rest still the one before's: its period begins now.
+    if (!saved->sha384_from) {
+      state.since = now;
+      state.next_in_set = 0;
+    }
+  } else if (saved->generation != counter)
+    state = RolloverState{counter, now, 0, now + times.retire, saved->sha384_from};
+  if (!state.sha384_from) state.sha384_from = saved ? state.generation + 2 : state.generation;
+  return state;
+}
+
 std::string encode_rollover(const RolloverState& state) {
   YAML::Emitter out;
   out << YAML::Flow << YAML::BeginMap << YAML::Key << "generation" << YAML::Value << state.generation << YAML::Key << "since" << YAML::Value << state.since
@@ -49,6 +68,19 @@ RolloverState decode_rollover(const std::string& text) {
   } catch (const YAML::Exception& error) {
     throw std::runtime_error(std::string("not a rollover state: ") + error.what());
   }
+}
+
+RolloverState take_up(const RolloverKeeping& kept, std::int64_t now, const RolloverTimes& times) {
+  const auto saved = kept.saved();
+  return resume(saved ? std::optional(decode_rollover(*saved)) : std::nullopt, kept.counter(), now, times);
+}
+
+RolloverStep turn(const RolloverKeeping& kept, const RolloverState& state, std::int64_t now, bool next_in_sets, const RolloverTimes& times) {
+  RolloverStep step = roll(state, now, next_in_sets, times);
+  const std::string encoded = encode_rollover(step.state);
+  if (kept.saved() != encoded) kept.save(encoded);
+  if (kept.counter() < step.state.generation) kept.advance(step.state.generation);
+  return step;
 }
 
 }  // namespace manannan::daemon

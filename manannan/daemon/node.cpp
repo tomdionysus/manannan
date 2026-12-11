@@ -748,11 +748,9 @@ class Serving {
     // It signs under the relaxation "dnssec.sign"; refused, there is none.
     if (_program.context().identity().has_custody()) {
       if (admit_relaxation(_sign, {}, "this node's Ed25519 zone-signing key")) {
-        const auto state = rollover_state();
+        const auto state = take_up(rollover_keeping(), wall_seconds());
         _zone_signing = derived_key(state.generation, state);
-        roll_zone_signing();
-        _program.logger("manannan")
-            .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+        _zone_generation = state.generation;
       }
       // Its sealing key (Decision 44), for its share of the threshold
       // key-signing key and the update keys: the Suite's KEM (X25519 +
@@ -976,18 +974,12 @@ class Serving {
     return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(_ed25519_signer, secret.reveal().first(32)));
   }
 
-  // The rollover as kept, its generation the sealed counter's (the truth),
-  // with the SHA-384 boundary: a state 0.5 kept has its current and next
-  // keys published under HKDF-SHA256, so the boundary is the generation
-  // after them, reached by an ordinary roll; with no state, none is
-  // published, and every key is SHA-384.
-  RolloverState rollover_state() {
-    RolloverState state;
-    const auto saved = _zones->rollover(_node_id);
-    if (saved) state = decode_rollover(*saved);
-    state.generation = _program.context().identity().counter(zone_signing_counter);
-    if (!state.sha384_from) state.sha384_from = saved ? state.generation + 2 : state.generation;
-    return state;
+  // Where this node's rollover is kept: the store, and the counter sealed beside its custody.
+  RolloverKeeping rollover_keeping() {
+    auto& identity = _program.context().identity();
+    return {[this] { return _zones->rollover(_node_id); }, [this](const std::string& state) { _zones->save_rollover(_node_id, state); },
+            [&identity] { return identity.counter(zone_signing_counter); },
+            [&identity](std::uint64_t generation) { identity.advance_counter(zone_signing_counter, generation); }};
   }
 
   // The wall clock's time since the epoch, as the store and the signatures date things.
@@ -1066,8 +1058,9 @@ class Serving {
   // is in every signed DNSKEY set long enough, the old key kept a while.
   void roll_zone_signing() {
     if (!_zone_signing) return;
-    auto& identity = _program.context().identity();
-    const RolloverState state = rollover_state();
+    const auto kept = rollover_keeping();
+    const auto now = wall_seconds();
+    const RolloverState state = take_up(kept, now);
     const auto next = zone_signing_dnskey(*derived_key(state.generation + 1, state));
     bool next_in_sets = false;
     if (_threshold) {
@@ -1079,11 +1072,11 @@ class Serving {
             next_in_sets && set != sets.end() && std::find(set->second.dnskeys.begin(), set->second.dnskeys.end(), next) != set->second.dnskeys.end();
       }
     }
-    const auto now = wall_seconds();
-    const RolloverStep step = roll(state, now, next_in_sets);
-    if (step.advanced) {
-      identity.advance_counter(zone_signing_counter, step.state.generation);
+    const RolloverStep step = turn(kept, state, now, next_in_sets);
+    // By the generation signed with, not by the counter: a counter whose write to disk failed still reads as moved.
+    if (_zone_generation != step.state.generation) {
       _zone_signing = derived_key(step.state.generation, step.state);
+      _zone_generation = step.state.generation;
       _program.logger("manannan")
           .info("this node's zone-signing key rolled to generation " + std::to_string(step.state.generation) + ", key tag " +
                 std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
@@ -1091,8 +1084,10 @@ class Serving {
     std::vector<std::vector<std::uint8_t>> published;
     for (const auto generation : step.publish) published.push_back(zone_signing_dnskey(*derived_key(generation, step.state)));
     _zones->publish_keys(_node_id, published);
-    const std::string encoded = encode_rollover(step.state);
-    if (_zones->rollover(_node_id) != encoded) _zones->save_rollover(_node_id, encoded);
+    if (!_zone_key_published)
+      _program.logger("manannan")
+          .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+    _zone_key_published = true;
   }
 
   void load_zones() {
@@ -1353,6 +1348,8 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
+  std::uint64_t _zone_generation = 0;  // the generation of _zone_signing
+  bool _zone_key_published = false;    // said once
   // Sealing (Decision 44): this node's sealers once it has custody, the
   // previous hybrid key, and 0.5's box under its relaxation
   // "sealing.x25519". Declared before what holds them.
