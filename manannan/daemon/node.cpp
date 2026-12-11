@@ -53,8 +53,10 @@
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
 #include "manannan/daemon/dns_server.h"
+#include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/migrate.h"
+#include "manannan/daemon/owed_writes.h"
 #include "manannan/daemon/plugin_loader.h"
 #include "manannan/daemon/rollover.h"
 #include "manannan/daemon/service.h"
@@ -96,6 +98,10 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
   add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
   add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
+  add(reader, "dnssec.retire_after", Kind::value,
+      "how long a key-signing key holder goes unheard before the majority retires it for good: a number with ms, s, m or h (default 24h)");
+  add(reader, "dnssec.resize_key", Kind::toggle,
+      "whether the coordinator re-shares a key-signing key whose t is not the one for its holders' number (default false)");
   add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
 }
 
@@ -109,6 +115,27 @@ struct AdminSettings {
   std::filesystem::path state;  // where a made certificate is kept
   bool local = true;            // the local administrator's sign-in
 };
+
+// The key-signing key's settings (Decision 67). resize_key counts on the
+// node that coordinates: off, a live key keeps the size it was made with.
+struct KeySettings {
+  std::chrono::milliseconds retire_after{std::chrono::hours(24)};
+  bool resize_key = false;
+};
+
+KeySettings key_settings(const dannan::config::Settings& settings) {
+  KeySettings keys;
+  if (const auto text = settings.text("dnssec.retire_after")) {
+    try {
+      keys.retire_after = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dnssec.retire_after", "a number with ms, s, m or h");
+    }
+    if (keys.retire_after <= std::chrono::milliseconds(0)) throw settings.refuse("dnssec.retire_after", "more than nothing");
+  }
+  keys.resize_key = settings.toggle("dnssec.resize_key").value_or(false);
+  return keys;
+}
 
 AdminSettings admin_settings(const dannan::config::Settings& settings) {
   AdminSettings admin;
@@ -368,8 +395,14 @@ Config plugin_config(const dannan::config::Settings& settings) {
 // without the store, it keeps the configuration's registries, as 0.4 did.
 class Serving {
  public:
-  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin)
-      : _program(program), _store(store), _dns_settings(std::move(dns)), _resolver_settings(std::move(resolver)), _admin_settings(std::move(admin)) {}
+  Serving(dannan::supervise::Program& program, dagda::Node* store, DnsServerSettings dns, std::optional<ResolverSettings> resolver, AdminSettings admin,
+          KeySettings keys)
+      : _program(program),
+        _store(store),
+        _dns_settings(std::move(dns)),
+        _resolver_settings(std::move(resolver)),
+        _admin_settings(std::move(admin)),
+        _key_settings(keys) {}
 
   void start() {
     const auto log = _program.logger("manannan");
@@ -438,7 +471,8 @@ class Serving {
     // The notice holds the Wake, not this, since it may run after a stop.
     if (_upstream) {
       _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
-      import_once();
+      // A configuration that cannot be read refuses the start; a store that will not take it yet does not.
+      _start_writes.make("the configuration's registries cannot be put in the store", [this, own = own_targets()] { import_once(own); });
     }
     build();
     // The update thread, started once the store and its keys are set up: until
@@ -576,25 +610,37 @@ class Serving {
     bool _stopping = false;
   };
 
+  // How long one of the zones' store operations may take, and where the zones say what a caller is only told.
+  static constexpr std::chrono::milliseconds zone_deadline = std::chrono::seconds(30);
+  std::function<void(const std::string&)> zone_warnings() {
+    return [this](const std::string& line) { _program.logger("manannan").warn(line); };
+  }
+
   // Serves the store's zones from this node's replica at once, whether or
   // not the cluster can be reached, and again each time they change, on a
   // thread of its own (the store is not read on an io thread).
   void serve_zones() {
-    _zones = std::make_unique<Zones>(_store->context());
+    _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
     if (_program.context().identity().has_custody()) {
       _zone_signing = derived_key(zone_signing_label(_program.context().identity().counter(zone_signing_counter)));
-      roll_zone_signing();
-      _program.logger("manannan")
-          .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+      // A store that will not take it yet does not end the start: each load of the zones tries it again.
+      try {
+        roll_zone_signing();
+        _program.logger("manannan")
+            .info("this node's zone-signing key is published, key tag " + std::to_string(dns::key_tag(zone_signing_dnskey(*_zone_signing))));
+      } catch (const std::exception& error) {
+        _program.logger("manannan").warn(std::string("this node's zone-signing keys cannot be published, and will be tried again: ") + error.what());
+      }
       // Its sealing key, for its share of the threshold key-signing key.
       const auto seed = _program.context().identity().derive_local("manannan/sealing/0");
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
-      // Signed dynamic updates, whose keys are sealed to the same sealing key.
-      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)));
+      // Signed dynamic updates, whose keys are sealed to the same sealing key; nothing happens between judging one and writing it.
+      _updates = std::make_unique<Updates>(*_zones, _node_id, BoxKeys::from_seed(seed.reveal().first(32)), [] {});
       _threshold->open();
+      _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     }
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
@@ -616,7 +662,7 @@ class Serving {
     const auto log = _program.logger("manannan");
     // The zones the DNS server reads, when it runs: a space is opened once per node.
     if (!_zones) {
-      _admin_zones = std::make_unique<Zones>(_store->context());
+      _admin_zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
       _admin_zones->open();
     }
     Zones& zones = _zones ? *_zones : *_admin_zones;
@@ -645,7 +691,7 @@ class Serving {
     };
     _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
     _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns);
-    take_local_administrator();
+    _start_writes.make("the local administrator's password cannot be put in the store", [this] { take_local_administrator(); });
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 
     dannan::http::Router router;
@@ -696,8 +742,11 @@ class Serving {
 
   // The record `manannan admin-password` left in the state directory, into
   // the store (Decision 34), and the file removed. One that cannot be read
-  // is left for the operator and logged.
+  // is left for the operator and logged. Run by the start, the service's
+  // thread and, on a reload, a worker, which may come after the API stopped.
   void take_local_administrator() {
+    const std::lock_guard lock(_administrator_mutex);
+    if (!_admin_store) return;
     const auto log = _program.logger("manannan");
     const auto file = _admin_settings.state / admin_password_file;
     std::error_code missing;
@@ -727,7 +776,10 @@ class Serving {
     _admin_listeners.clear();
     _admin_backend.reset();
     _sessions.reset();
-    _admin_store.reset();
+    {
+      const std::lock_guard lock(_administrator_mutex);
+      _admin_store.reset();
+    }
     _admin_log.reset();
     _admin_zones.reset();
   }
@@ -815,25 +867,48 @@ class Serving {
 
   // One step of this node's part in the threshold key's ceremony: as the
   // coordinator when it holds the lease, and as a member. The key's holders
-  // are the active nodes that have published a sealing key; each signed
-  // zone's DNSKEY set is every published zone-signing key and the key's own,
-  // signed for thirty days and asked again at half that.
+  // are the agreed roster's members that have published a sealing key,
+  // present or not (Decision 67); one unheard for longer than
+  // dnssec.retire_after is reported gone, and retired for good on the
+  // majority's view, here and in Dannan's roster. Each signed zone's DNSKEY
+  // set is every published zone-signing key and the key's own, signed for
+  // thirty days and asked again at half that.
   void step_threshold() {
     if (!_threshold) return;
     const auto log = _program.logger("manannan");
-    Threshold::Wanted wanted;
+    auto& nodes = _program.context().nodes();
+    RosterView view;
+    view.retire_after = _key_settings.retire_after;
+    std::map<std::string, dannan::identity::NodeId> ids;
+    const auto now = _program.context().time().source().now();
+    for (const auto& id : nodes.members()) {
+      const auto name = dannan::identity::to_string(id);
+      ids.emplace(name, id);
+      view.members.push_back(name);
+      if (const auto since = nodes.absent_since(id)) view.absent_for[name] = std::chrono::duration_cast<std::chrono::milliseconds>(now - *since);
+    }
+    for (const auto& record : nodes.active()) view.active.push_back(dannan::identity::to_string(record.id));
+    view.sealers = _threshold->sealers();
+    Threshold::Wanted wanted = wanted_from(view);
+    wanted.majority = nodes.partition().majority;
+    wanted.resize_key = _key_settings.resize_key;
     const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
     if (lease.lease && dannan::identity::to_string(lease.lease->holder) == _node_id &&
-        (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken))
+        (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken)) {
       wanted.coordinator_epoch = lease.lease->epoch;
-    std::set<std::string> active;
-    for (const auto& record : _program.context().nodes().active()) active.insert(dannan::identity::to_string(record.id));
-    for (const auto& node : _threshold->sealers())
-      if (active.count(node)) wanted.holders.push_back(node);
+      wanted.lease = lease.lease;
+    }
     wanted.key_sets = _key_sets;
     wanted.window = window_of(30);
     wanted.now = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-    const auto lines = _threshold->step(wanted);
+    auto lines = _threshold->step(wanted);
+    // A holder the majority retired leaves Dannan's agreed roster too, so the partition reading no
+    // longer counts it; seen to join again, it is a member again.
+    for (const auto& gone : _threshold->retired()) {
+      const auto id = ids.find(gone);
+      if (id == ids.end() || gone == _node_id || std::find(view.active.begin(), view.active.end(), gone) != view.active.end()) continue;
+      if (nodes.retire(id->second)) lines.push_back("retired " + gone + " from the agreed roster");
+    }
     if (lines != _threshold_lines)
       for (const auto& line : lines) log.info("key-signing key: " + line);
     _threshold_lines = lines;
@@ -880,8 +955,13 @@ class Serving {
 
   void load_zones() {
     const auto log = _program.logger("manannan");
+    _zone_writes.retry();
     try {
       roll_zone_signing();
+    } catch (const std::exception& error) {
+      log.warn(std::string("this node's zone-signing keys cannot be published, and will be tried again: ") + error.what());
+    }
+    try {
       step_threshold();
     } catch (const std::exception& error) {
       log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
@@ -964,7 +1044,10 @@ class Serving {
     // A loop that stops cycling reads as not ready once three cadences pass.
     auto& readiness = _program.context().readiness();
     const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
-    _service->on_cycle([&readiness, valid_for] { readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for); });
+    _service->on_cycle([this, &readiness, valid_for] {
+      _start_writes.retry();
+      readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for);
+    });
     // What this node sees of its own addresses, for the cluster.
     if (_upstream)
       _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
@@ -982,13 +1065,11 @@ class Serving {
     return _shared[name] = plugin.descriptor().setting_count > 0;
   }
 
-  // Once per node, founding the cluster's targets or joining them: the
-  // configuration's registries go into the store, each record bound to this
+  // The configuration's registries as targets, each record bound to this
   // node. Their secrets, as each plugin's settings schema marks them, stay
   // in the node's files; a plugin with no schema stays in the configuration,
-  // since nothing says which of its settings are secret. After the import
-  // the configuration's blocks of the others only lend their secrets.
-  void import_once() {
+  // since nothing says which of its settings are secret.
+  std::vector<Target> own_targets() {
     const auto log = _program.logger("manannan");
     std::vector<Target> own;
     for (const auto& name : _config.registry_plugins) {
@@ -999,6 +1080,14 @@ class Serving {
         log.warn("registry " + name + " describes no settings, so it is not put in the store: it stays in this node's configuration");
       }
     }
+    return own;
+  }
+
+  // Once per node, founding the cluster's targets or joining them: they go
+  // into the store, and after that the configuration's blocks of the others
+  // only lend their secrets.
+  void import_once(const std::vector<Target>& own) {
+    const auto log = _program.logger("manannan");
     if (_upstream->imported(_node_id)) return;
     for (const auto& result : _upstream->import(_node_id, own)) {
       log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
@@ -1052,6 +1141,9 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
+  // What the start still owes the store: tried again at each load of the zones, on their thread, and after each cycle of the service, on its own.
+  OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
+  OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
   std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();
@@ -1062,9 +1154,11 @@ class Serving {
   std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
+  KeySettings _key_settings;
   std::unique_ptr<Zones> _admin_zones;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
+  std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
   std::unique_ptr<admin::Sessions> _sessions;
   std::unique_ptr<dannan::http::Server> _admin_server;
@@ -1099,10 +1193,12 @@ int run_node(int argc, char** argv) {
   DnsServerSettings dns;
   std::optional<ResolverSettings> resolver;
   AdminSettings admin;
+  KeySettings keys;
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     dns = dns_settings(settings);
     resolver = resolver_settings(settings, dns);
     admin = admin_settings(settings);
+    keys = key_settings(settings);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     admin.state = node.state_path;
     const bool has_cluster_key = cluster_of_one(settings, node) || settings.text("cluster.key").has_value();
@@ -1123,7 +1219,7 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin);
+    serving = std::make_unique<Serving>(program, store.get(), dns, resolver, admin, keys);
     program.on_reload([&] {
       if (serving) serving->reload();
     });
