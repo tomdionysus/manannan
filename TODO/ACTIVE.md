@@ -46,17 +46,17 @@ ported. They keep 0.5.3's crypto (crypto_box, direct frost::) and its register
 names; step() is 0.6's logic line for line, except for the crypto and the
 resize_key gate; retire/retired/fence/wanted_from/RosterView match 0.6;
 box_of and next_ceremony are left as 0.5.3/0.6 had them (no extra fix).
-Next: node.cpp. Add KeySettings{retire_after, resize_key} with
-dnssec.retire_after (daemon/duration.h parse_duration) and dnssec.resize_key
-(toggle), passed into Serving like AdminSettings. step_threshold as 0.6's,
-with now from _program.context().time().source().now() (absent_since is on
-the steady contract clock) and wall seconds as 0.5.3 has them. 0641371's
-owed writes are ported whole: owed_writes.{h,cpp} and their test;
-_zone_writes (sealing key; roll_zone_signing split into its own try in
-load_zones) and _start_writes (import_once(own_targets()), the local
-administrator under _administrator_mutex, retried in on_cycle). Its test
-needs hlc().set_out_of_bounds, which Dannan 0.14.2's contract/hlc.h has.
-Then the tests, then 3d3d74a.
+node.cpp is ported too (uncommitted): KeySettings{retire_after,
+resize_key} with dnssec.retire_after and dnssec.resize_key, passed into
+Serving; step_threshold as 0.6's on the contract clock; 0641371's owed writes
+(owed_writes.{h,cpp} and their test copied, CMake entries, _zone_writes,
+_start_writes, own_targets/import_once(own), _administrator_mutex, the
+zone-signing roll in its own try at start and in load_zones). Not compiled.
+Next: adapt daemon_owed_writes_test.cpp to BoxKeys; carry the threshold
+tests by name (0.5.3's five plus TakesUpNothingAlreadyClosed,
+KeepsTheKeyWhenAResharingIsAbandoned, HoldersFollowTheRosterNotLiveness and
+the Laws fixture's eleven, plus the new ATwoOfTwoKeyStaysUntilTheResizeIsAllowed);
+then 3d3d74a; CHANGELOG, configuration.md, running.md.
 Step (j): on 0.5.4 the t-mismatch re-share is gated by dnssec.resize_key,
 off by default (accepted). Red check: guard out, the new test
 ATwoOfTwoKeyStaysUntilTheResizeIsAllowed fails. Notes say whose setting
