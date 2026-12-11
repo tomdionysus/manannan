@@ -22,7 +22,13 @@ Branches, all on origin (the forge is behind: see HOLD):
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 In hand: the conditional zone write on feature/pq-crypto (the fault below); it
-needs no cores until the gate. The rest waits on Dannan 0.15.0 and Dagda 0.9.0. The
+needs no cores until the gate. Written there, not committed, since the tree
+does not compile yet: zones.{h,cpp}, with Zones::change (an overtaken change
+holds _serial_mutex from its next read to its commit, so this node's own
+changes cannot use its tries up), and updates.h. Left, in order: updates.cpp;
+the admin routes and store backend; node.cpp's warn line; the memory backend
+and the tests there are; the forced tests; docs, CHANGELOG, LLMS.yaml. The
+rest waits on Dannan 0.15.0 and Dagda 0.9.0. The
 signed `char` check is answered and closed by the coordinator (2026-12-11):
 Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS), loses
 names holding a byte of 0x80 or more when a slot moves between replica sets;
