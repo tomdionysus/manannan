@@ -94,8 +94,27 @@ LATEST (supersedes the port-state lines below where they differ):
   CMake in the mend). Existing tests that plant records now invalid
   (PassesOverWhatItCannotUse: ksk with public {}, held without public, rrsig
   of 2 octets) are corrected and reported.
+- Step 2 tests committed b530395 on feature/bounded-reads-0.5 (worktree
+  ~/devroot/manannan-0.5.4), pushed. Fixture `Records` (Laws subclass) in
+  daemon_threshold_test.cpp: scenarios (C1, C2 both sides, C3 with 4 nodes,
+  higher-degree dealer, unreadable ksk kept, quarantine, malformed previous,
+  share waited for, part from replaced nonces removed, next ceremony after
+  abandon, one bad record of each kind) and the OneBadRecord/ByKind table.
+  New file daemon_key_records_test.cpp (NOT yet in test CMake; added in the
+  mend) defines the API: key_records.h with read_u64, read_ceremony,
+  read_key, read_dealing, read_held (previous, previous_why), read_request,
+  read_commit, read_part, read_signed, read_box returning {value, why};
+  Threshold::key_record() -> KeyRecord{State absent|readable|unreadable, key,
+  why}; admin dnssec_state takes KeyRecord, DnssecState.key_state ("none",
+  "readable", "unreadable: <why>") in dnssec_json. Line texts the mend must
+  say are the test strings.
 - Next steps, in order:
-  1. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
+  1. Red run: claim a Pi, build 0.5.4 + the tests (system -dev packages),
+     run the new Records.* and ByKind/* tests once each in its own process
+     (a UB/crash ends the binary), collect failures and messages; send the
+     coordinator the counts, messages, the new-API file as "does not compile:
+     no key_records.h", and the changed existing test. Wait.
+  2. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
   2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
      plus AnAbsentHoldersReportCountsForNothing and running.md's retirement
      wording.
