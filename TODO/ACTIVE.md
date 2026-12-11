@@ -54,20 +54,11 @@ Next, in order:
    (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
    Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
    /root/build/mn055).
-   State (uncommitted in ~/devroot/manannan-0.5.4): readers, step() rewired,
-   admin key_state (dnssec_state takes KeyRecord; NodeSources.key returns
-   KeyRecord; openapi), CMake entries. Built on saturn; first suite run 465
-   pass, 7 red, each read: three test faults (Dealing table's "" sentinel
-   collides with Empty; SaysWhyACeremonyCannotGoOn plants records the
-   definitions refuse: re-share with no key, non-member dealer; the
-   quarantine and box tests read node a before the owner's write replicates)
-   and two code faults, mended: a refused ceremony's removal was followed by
-   an open in the same step (same id); an abandoned ceremony's id was reused
-   (new register "abandoned", decimal id, raised by every abandonment and
-   unsound close; next_ceremony reads it). Next: fix the three tests (report
-   each as a test fix), rebuild, suite once, commit per kind, report step 3.
-   Known limit to report: a ceremony id at u64 max makes the next id wrap
-   (as dkg/<id> did in 0.5.4). Step design, from the tests: read_dealing takes the
+   State: step 3 done on feature/bounded-reads-0.5 (ad74d03 readers,
+   770577b step, 465dd11 admin key_state, 077227a test corrections); suite
+   once on saturn 472/472. Reported to the coordinator; waiting for its
+   answer, then step 4 (suite once, -fsigned-char once, re-read list,
+   coverage table, the gate's kinds). Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
@@ -471,6 +462,12 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
+
+- The "abandoned" register (0.5.5): holds the highest ceremony id
+  abandoned; the next ceremony opens above it, and no ceremony opens in
+  the step that refused one. Reason: an abandoned first ceremony left no
+  key or ended id to count from, so the next reused its id and re-read the
+  refused dealings. An addition a 0.5.4 node ignores, not a format change.
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
