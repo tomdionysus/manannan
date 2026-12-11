@@ -572,6 +572,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       lines.push_back("retirements lifted: a node retired is back, or its retirement is weighed again under this lease");
     }
     std::vector<std::string> retiring;
+    // Retired only on Dannan's majority view and when more than half of the holders, the roster's
+    // sealers, present or not, have reports naming it, counting reports from present holders alone.
     if (wanted.majority)
       for (const auto& node : wanted_holders)
         if (!present(node) && !standing.count(node) && reports[node] * 2 > wanted_holders.size()) retiring.push_back(node);

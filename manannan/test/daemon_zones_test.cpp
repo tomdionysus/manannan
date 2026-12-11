@@ -656,11 +656,11 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
 class OvertakenChange : public ::testing::Test {
  protected:
   void SetUp() override {
-    auto& a = cluster.add("a");
+    node = &cluster.add("a");
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
-    zones.emplace(a.api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
-    other.emplace(a.api());
+    zones.emplace(node->api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
+    other.emplace(node->api());
     zones->open();
     other->open();
     zones->create_zone("example.com", example);
@@ -683,10 +683,28 @@ class OvertakenChange : public ::testing::Test {
   }
 
   dagda::test::Cluster cluster;
+  dagda::test::ClusterNode* node = nullptr;
   std::vector<std::string> warnings;
   std::optional<Zones> zones, other;
   int decided = 0;
 };
+
+// The second open joined the space the first opened: the store owns it, so
+// the first going takes nothing from the second, which reads and writes on.
+TEST_F(OvertakenChange, ASecondOpenOutlivesTheFirst) {
+  zones.reset();
+  ZoneSettings changed = example;
+  changed.ttl = 77;
+  other->put_zone("example.com", changed);
+  const auto held = other->zone("example.com");
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->settings, changed);
+  zones.emplace(node->api());
+  zones->open();
+  const auto again = zones->zone("example.com");
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->settings, changed);
+}
 
 TEST_F(OvertakenChange, KeepsTheSettingsWrittenMeanwhile) {
   ZoneSettings changed = example;

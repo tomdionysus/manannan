@@ -702,6 +702,29 @@ TEST_F(Laws, ARetiredNodeRejoinsAsNewHoldingNoOldShare) {
   EXPECT_TRUE(members[2].threshold->holds_share());
 }
 
+// c, cut off, wrote its old share again and the write merged after the
+// re-sharing that retired it: c itself removes it when it steps, a holder no more.
+TEST_F(Laws, ARetiredNodeRemovesItsOwnOldShare) {
+  start(3);
+  make_key();
+  const auto old_share = held(2, members[2].node);
+  ASSERT_TRUE(old_share);
+  const auto gone_c = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2 && !held(0, members[2].node); }));
+  put_raw(*nodes[2], {{"held/" + members[2].node, *old_share}});
+  ASSERT_TRUE(held(2, members[2].node));
+  Threshold::Wanted outside;
+  outside.holders = {members[0].node, members[1].node};
+  const auto lines = members[2].threshold->step(outside);
+  EXPECT_TRUE(says(lines, "its past share is removed")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(held(2, members[2].node));
+  EXPECT_FALSE(members[2].threshold->holds_share());
+}
+
 // A split of four, two and two: neither side has a majority, so nobody is
 // retired, whatever each side's reports say.
 TEST_F(Laws, EvenSplitRetiresNobody) {
@@ -769,15 +792,17 @@ TEST_F(Laws, WithoutTheMajorityNobodyIsRetired) {
   EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
 }
 
-// Only the coordinator cannot hear c; b and c hear each other. c is not
-// retired: one node's view is not the majority's.
+// Only the coordinator cannot hear c; b and c hear each other. The
+// coordinator sees c absent and gone, on the majority's side, but its one
+// report of three holders (the roster's sealers) is not more than half: c is
+// not retired. The views disagree, unlike an even split.
 TEST_F(Laws, OneNodesViewRetiresNobody) {
   start(3);
   make_key();
   const auto key = *members[0].threshold->key();
   const auto view = [&](std::size_t i) {
     Threshold::Wanted w = whole();
-    if (i == 0) w.gone = {members[2].node};
+    if (i == 0) w.absent = w.gone = {members[2].node};
     return w;
   };
   run_views({0, 1, 2}, view, [] { return false; }, 6);
