@@ -7,8 +7,11 @@ text is in git history.
 
 IN HAND (2026-12-11): the Tir laws fix, on the maintainer's word ("You need to
 fix all of it, right now"); the coordinator agreed the design below. Branch
-feature/tir-laws off feature/pq-crypto 3d3d74a, in the main checkout; no
-code written yet. Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
+feature/tir-laws off feature/pq-crypto 3d3d74a, in the main checkout:
+threshold.h's interface and the tests are drafted (uncommitted), not yet
+built; threshold.cpp and node.cpp next. The certbot fix is done and
+checked (each node's hook picks the first live server; inverbeg's renewal
+dry run passed on its own address). Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
 agreed with the coordinator because the 0.6 line needs Dannan's crypto ports,
 which 0.14.2 lacks. fef4d9a lacks Dannan's order-87 mend and the signed-char
 mend (23a2a28b), and neither is reached here: Manannan calls neither
