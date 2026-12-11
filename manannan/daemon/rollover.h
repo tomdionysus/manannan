@@ -16,6 +16,7 @@
 // signatures made with it may still be cached, then goes.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,8 +50,34 @@ struct RolloverStep {
 // signed DNSKEY set this node serves (none signed: false).
 RolloverStep roll(RolloverState state, std::int64_t now, bool next_in_sets, const RolloverTimes& times = {});
 
+// The state to go on from: what was saved, against the sealed counter. A
+// switch is saved first and the counter moved after, so a state one ahead of
+// the counter is a switch to finish (the caller moves the counter), the old
+// key, which signed until then, kept for the retire time from now. Any other
+// disagreement means a switch was never saved: the counter is right, and the
+// old key is kept for the whole retire time from now. A state 0.5 kept has
+// its current and next keys published under HKDF-SHA256, so the SHA-384
+// boundary is the generation after them; with no state none is published.
+RolloverState resume(const std::optional<RolloverState>& saved, std::uint64_t counter, std::int64_t now, const RolloverTimes& times = {});
+
 std::string encode_rollover(const RolloverState& state);
 // Throws std::runtime_error for a value that is not one.
 RolloverState decode_rollover(const std::string& text);
+
+// Where a node keeps its rollover: the state, encoded, in the store, and the
+// generation in the counter sealed beside its custody. Each may throw.
+struct RolloverKeeping {
+  std::function<std::optional<std::string>()> saved;
+  std::function<void(const std::string& state)> save;
+  std::function<std::uint64_t()> counter;
+  std::function<void(std::uint64_t generation)> advance;
+};
+
+// resume() from what is kept.
+RolloverState take_up(const RolloverKeeping& kept, std::int64_t now, const RolloverTimes& times = {});
+// roll() from `state`, kept before it is returned: the state is saved, then
+// the counter moved. Throws with nothing to sign differently when either is
+// refused; whichever landed, take_up() goes on from it.
+RolloverStep turn(const RolloverKeeping& kept, const RolloverState& state, std::int64_t now, bool next_in_sets, const RolloverTimes& times = {});
 
 }  // namespace manannan::daemon
