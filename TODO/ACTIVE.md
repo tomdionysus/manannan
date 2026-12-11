@@ -11,7 +11,14 @@ wait. Cut off: a question to the maintainer (an answer the coordinator asked
 for), not answered; the threshold-key design, not started. Notes for both are
 local to this session, not in the plan. Next, once the maintainer or the
 coordinator says to go on: the coordinator's two open points, then the design
-to it. A DNS request from the tomcully.com session (cv.tomcully.com A records,
+to it. Live cluster (2026-12-11): inverbeg joined macnessa's cluster on the
+maintainer's go (port 7449 forwarded at both sites). The key-signing key was
+re-shared to generation 2, 2 of 2, public key kept; macnessa's pre-join backup
+holds the 1-of-1 share of generation 1. For 0.6.0: 2 of 2 cannot lose a node
+and still sign, so before any zone turns DNSSEC on, the holders and threshold
+go to the ceremony design; until then nobody turns DNSSEC on for these zones.
+
+A DNS request from the tomcully.com session (cv.tomcully.com A records,
 _acme-challenge.cv.tomcully.com) waits for the maintainer's own go.
 
 State (2026-12-11). The maintainer, through the coordinator: "Continue with
