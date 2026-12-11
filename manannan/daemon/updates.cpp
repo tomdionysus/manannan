@@ -64,6 +64,7 @@ std::string encode_update_key(const UpdateKey& key) {
   n["zone"] = key.zone;
   n["subtree"] = key.subtree;
   n["lifetime"] = key.lifetime;
+  if (!key.id.empty()) n["id"] = key.id;
   for (const auto& [node, sealed] : key.sealed) n["sealed"][node] = sealed;
   YAML::Emitter out;
   out << YAML::Flow << n;
@@ -78,6 +79,7 @@ UpdateKey decode_update_key(const std::string& text) {
     key.zone = n["zone"].as<std::string>();
     key.subtree = n["subtree"].as<std::string>();
     key.lifetime = n["lifetime"].as<std::uint32_t>();
+    key.id = n["id"].as<std::string>("");
     for (const auto& entry : n["sealed"]) key.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
     return key;
   } catch (const YAML::Exception& error) {
@@ -109,6 +111,12 @@ bool settled(const Sealer& sealer, const std::string& sealed, bool own, std::str
   return octets && (own ? sealer.fresh(*octets, context) : sealer.current(*octets));
 }
 
+// What stands at a deleted key's name: it has no zone, so it is never read as a key.
+constexpr const char* deleted_key = "{deleted: true}";
+
+// What an added sealing's register holds in front of the sealing: the id of the key it was made for; nothing for a key with none.
+std::string seal_mark(const UpdateKey& key) { return key.id.empty() ? "" : key.id + ":"; }
+
 }  // namespace
 
 std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
@@ -120,18 +128,21 @@ std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
       key.name = register_key.substr(prefix);
       keys[key.name] = std::move(key);
     } catch (const std::exception&) {
-      // A key that cannot be read signs nothing.
+      // A key that cannot be read signs nothing; nor does a deleted one.
     }
   }
-  // "tsig-seal/<key name>/<node id>": node ids hold no '/'. Each was written
-  // after its key (writing a key removes them), so it stands over the key's
-  // own sealing to that node.
+  // "tsig-seal/<key name>/<node id>": node ids hold no '/'. One made for this
+  // key was written after it, so it stands over the key's own sealing to that
+  // node; one made for another key of the name is none.
   const std::size_t seal_prefix = std::char_traits<char>::length(update_seal_prefix);
   for (const auto& [register_key, sealed] : zones.values(update_seal_prefix)) {
     const auto slash = register_key.rfind('/');
     if (slash < seal_prefix) continue;  // LCOV_EXCL_LINE: the prefix ends in one
     const auto key = keys.find(register_key.substr(seal_prefix, slash - seal_prefix));
-    if (key != keys.end()) key->second.sealed[register_key.substr(slash + 1)] = sealed;
+    if (key == keys.end()) continue;
+    const auto mark = seal_mark(key->second);
+    if (!sealed.starts_with(mark) || sealed.find(':', mark.size()) != std::string::npos) continue;
+    key->second.sealed[register_key.substr(slash + 1)] = sealed.substr(mark.size());
   }
   return keys;
 }
@@ -155,7 +166,9 @@ void put_update_key(Zones& zones, const UpdateKey& key) {
 
 void remove_update_key(Zones& zones, const std::string& name) {
   auto writes = added_sealings(zones, name);
-  writes[update_key_prefix + name] = std::nullopt;
+  const std::string register_key = update_key_prefix + name;
+  // Kept as deleted, not removed: a removal is forgotten in time, and a store older than it would bring the key back.
+  if (zones.values(register_key).contains(register_key)) writes[register_key] = deleted_key;
   zones.write_values(writes);
 }
 
@@ -171,7 +184,7 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
       if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
       if (!secret) break;  // sealed to this node under another key, or refused: it cannot help
       if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(name, other)))
-        writes[update_seal_prefix + name + "/" + other] = std::move(*sealed);
+        writes[update_seal_prefix + name + "/" + other] = seal_mark(key) + *sealed;
     }
   }
   zones.write_values(writes);

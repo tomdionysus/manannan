@@ -223,6 +223,78 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   EXPECT_EQ(sealer.reseal(sealers), 0u);
 }
 
+// A store older than a removal can bring a register back (docs/running.md). A
+// deleted key is kept as deleted, so that the old one never stands over it,
+// and an old key's sealing is never taken for that of a key made again.
+TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string first(32, 'a'), second(32, 'b');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer_first = adapters.hybrid(1);
+  const auto sealer_second = adapters.hybrid(2);
+  const std::string name = key.name.to_text();
+  const std::string seal_key = std::string(update_seal_prefix) + name + "/" + second;
+  const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
+  const auto made = [&](const std::vector<std::uint8_t>& of, const std::string& id) {
+    UpdateKey k{
+        name, "example.com.", "example.com.", 600, {{first, *seal_secret(sealer_first, of, sealer_first.public_key(), update_key_context(name, first))}}};
+    k.id = id;
+    return k;
+  };
+  const std::vector<std::uint8_t> old_secret(secret.begin(), secret.end());
+  Updates updates(zones, first, sealer_first, hmac);
+  Updates joined(zones, second, sealer_second, hmac);
+  const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
+  const auto signed_add = dns::append_tsig(add, key, hmac, now, 300, {});
+
+  // The old key, sealed to the second node later.
+  put_update_key(zones, made(old_secret, "01"));
+  EXPECT_EQ(decode_update_key(encode_update_key(made(old_secret, "01"))).id, "01");
+  ASSERT_EQ(updates.reseal(sealers), 1u);
+  const std::string old_sealing = zones.values(seal_key).at(seal_key);
+  EXPECT_EQ(read(joined.handle(signed_add, now)).header.rcode, dns::rcode::noerror);
+
+  // Deleted: the key's register is there and says so, and no key is read.
+  remove_update_key(zones, name);
+  const std::string register_key = update_key_prefix + name;
+  ASSERT_EQ(zones.values(register_key).count(register_key), 1u);
+  EXPECT_TRUE(read_update_keys(zones).empty());
+  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now))), dns::tsig_error::badkey);
+  // Removing one that was never made leaves nothing.
+  remove_update_key(zones, "never.example.com.");
+  EXPECT_TRUE(zones.values("tsig/never.example.com.").empty());
+
+  // Made again with another secret; the old sealing comes back and is not taken.
+  std::vector<std::uint8_t> new_secret(32, 0x5a);
+  put_update_key(zones, made(new_secret, "02"));
+  zones.put_value(seal_key, old_sealing);
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.count(second), 0u);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now))), dns::tsig_error::badkey);
+  // The second node is sealed to again, over it, and opens the new secret.
+  EXPECT_EQ(updates.reseal(sealers), 1u);
+  const auto opened = open_secret(sealer_second, read_update_keys(zones).at(name).sealed.at(second), update_key_context(name, second));
+  ASSERT_TRUE(opened);
+  EXPECT_TRUE(std::equal(opened->reveal().begin(), opened->reveal().end(), new_secret.begin(), new_secret.end()));
+
+  // A sealing with no id, 0.5's, is not taken for a key that has one, nor one with an id for a key with none.
+  const std::string bare = *seal_secret(sealer_first, old_secret, sealer_second.public_key(), update_key_context(name, second));
+  zones.put_value(seal_key, bare);
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.count(second), 0u);
+  put_update_key(zones, made(old_secret, ""));
+  zones.put_value(seal_key, old_sealing);
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.count(second), 0u);
+  zones.put_value(seal_key, bare);
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.at(second), bare);
+}
+
 // A key 0.5 sealed in a box: opened under the relaxation and sealed again
 // in the current form to every node, this one among them; refused, it is
 // neither read nor sealed again.
