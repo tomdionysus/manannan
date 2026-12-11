@@ -655,10 +655,11 @@ Zones::~Zones() { unwatch(); }
 
 void Zones::open() {
   const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), _deadline);
-  if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
-  // This node's own head, decoded without asking a peer: what it held when it stopped.
+  // This node's own head, decoded without asking a peer: what it held when it stopped. Dagda
+  // refuses a second open of a space; one already open on this node is joined, as its head reads.
   const auto read = _store.heads().read(_space, dagda::HeadRead::local, _deadline);
+  if (!opened.opened && !read.finished) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + space + ": " + read.why);  // LCOV_EXCL_LINE
 }
 
