@@ -61,7 +61,7 @@ project:
       - The nodes of a cluster trust one another and hold the same cluster key.
     constraints:
       - Zones, dynamic updates, DNSSEC signing and the admin API need the node's store, which opens only with key custody.
-      - The key-signing key is signed with by any three of five nodes, or by every node where there are fewer than three.
+      - The key-signing key is signed with by any t of its holders, t always fewer than the holders (1 of 1 and of 2, then n/2+1), and a holder gone for good is retired on the majority's view.
       - Links between nodes are Dannan's and not yet post-quantum. They are keyed with X25519 and encrypted with AES-256-GCM.
       - DNSSEC has no post-quantum algorithm. Zones are signed with Ed25519 and never with RSA.
       - Two nodes taking dynamic updates to one record set at the same moment can lose one, so a client keeps to one server.
@@ -207,8 +207,9 @@ interfaces:
     description: >-
       Zones, record sets, atomic change batches, update keys, DNSSEC state,
       nodes, status and the change log, under /api/v1/. Every node serves it,
-      and a session works on any node. Changes are refused unless they name
-      the zone's current ETag.
+      and a session works on any node. Changes to a
+      zone are refused unless they name its current ETag, which moves with
+      its records, settings and update keys.
     versions: ["v1"]
     transports: [https]
     specification:
