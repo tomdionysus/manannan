@@ -137,10 +137,11 @@ After starting a node on an old store or a backup, compare what it holds with
 what you expect and remove again what should not be there:
 
 - Update keys first (`GET /api/v1/zones/<zone>/keys`): a deleted key that is
-  back can sign updates again. Delete it, and make any key that replaces one
-  under a new name: the sealings of an old key can return under a new key of
-  the same name, whose secret is then refused. Check the records in the
-  deleted key's subtree too.
+  back can sign updates again. Delete it, and check the records in its subtree
+  too. A key deleted on 0.6 stays deleted in a cluster, whatever an old store
+  holds; one deleted on 0.5 can return. A key made on 0.5 that replaced
+  another of the same name can be given the old one's sealings, and its secret
+  is then refused: delete it and make it again.
 - Zones and record sets: a removed one is served again.
 - The local administrator's password, on a cluster of one: it is the
   backup's. Set it again.
