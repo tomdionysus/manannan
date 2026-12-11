@@ -92,3 +92,11 @@ target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core PRIVATE 
 
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_node manannan_warnings)
+
+# The read-only check of a node's key-signing key records, run on a copy of its state before an
+# upgrade (tools/keycheck/keycheck.cpp). Not installed.
+option(MANANNAN_BUILD_KEYCHECK "Build manannan-keycheck" OFF)
+if(MANANNAN_BUILD_KEYCHECK)
+  add_executable(manannan-keycheck ${PROJECT_SOURCE_DIR}/tools/keycheck/keycheck.cpp)
+  target_link_libraries(manannan-keycheck PRIVATE manannan_core manannan_warnings)
+endif()
