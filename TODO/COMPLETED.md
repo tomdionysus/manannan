@@ -262,10 +262,10 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 ## 0.6.0 step C.5, the admin certificate, 2026-12-07 (feature/pq-crypto, not pushed)
 
-- 2670495: the trial repin to Dannan 82cca47 and Dagda 04a817e (the
+- 2670495: the trial repin to Dannan f99624c and Dagda 04a817e (the
   cluster key v2 and wrap/2; the storage key stays v1-derived until layout
   v20, Decision 46). 374/374 on build-1.
-- ab2fb7e: repinned to Dannan c536e4a, which adds
+- ab2fb7e: repinned to Dannan 677c156, which adds
   identity::Certificate::alt_names at Manannan's request.
 - e797a96: admin_certificate is the class AdminCertificates on the
   FileSystem, Entropy, ES256 Signer and Certificates ports, with no OpenSSL
@@ -317,11 +317,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   shares resealed at a node's first step, update keys at its zone load;
   the admin API seals through Backend::seal and answers 503
   no_sealing_key when it can seal to no node. Release build and suite
-  370/370 on build-1 (Dannan fa4c75f and Dagda 0.7.0 from bundles
+  370/370 on build-1 (Dannan 8007e84 and Dagda 0.7.0 from bundles
   in /root/mapi/pqdeps).
 - 42423bb, SigV4 signed through Dannan's Hash and Mac ports (EvpHash and
   EvpHmac SHA-256 in the root, for the Route 53 connection only; Dannan
-  pinned at f90b703): release build and suite 358/358 on build-4.
+  pinned at ebd0223): release build and suite 358/358 on build-4.
 - c4e84f1, TSIG signed and checked through Dannan's Mac port (the root's
   EvpHmac SHA-256 handed to Updates; a truncated MAC compared over its
   prefix in constant time): release build and suite 359/359 on
@@ -332,11 +332,11 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   the root's SHA-256): release build and suite 360/360 on build-4.
   The fuzz targets build at the 0.6.0 matrix.
 - 13fbe59, NSEC3 hashed through Dannan's SHA-1 as the relaxation
-  dnssec.nsec3 (Decision 40; Dannan pinned at 0d02a8b): the root's
+  dnssec.nsec3 (Decision 40; Dannan pinned at 54be95c): the root's
   EvpHash(sha1) unless relaxations.dnssec.nsec3.refuse, with a WARN for each
   zone signed with NSEC3 and each NSEC3 denial checked; refused, NSEC
   alone is signed and accepted. Release build and suite 362/362 on
-  build-2 (its trees given Dagda 0.7.0 and Dannan 0d02a8b by
+  build-2 (its trees given Dagda 0.7.0 and Dannan 54be95c by
   bundle).
 - 639f065, randomness on Dannan's Entropy port: the recursor's, forwarder's
   and threshold signer's IDs and the DNS server's cookie secret and
@@ -363,7 +363,7 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   is held; admin-password hashes through the same adapter (its record
   checked by hand on build-2: m=65536,t=3,p=4). Release build and
   suite 363/363 on build-2.
-- 5eaddeb, Dannan repinned to fa4c75f; dnssec.nsec3 is its
+- 5eaddeb, Dannan repinned to 8007e84; dnssec.nsec3 is its
   crypto::Relaxation, built in the root from the refuse setting. The
   validator asks nsec3_admit before each NSEC3 proof, and a proof whose
   WARN cannot be written is bogus (tested). Release build and suite
@@ -386,7 +386,7 @@ run and passed, sanitizers run). Each session leaves a handoff here.
   Entropy passed in (frost_test counts a dealing's three draws), and
   sodium_init is no longer cached in a function-local static. Release
   build and suite 363/363 on build-3, which now holds Dannan
-  fa4c75f and Dagda 0.7.0 (bundled from here).
+  8007e84 and Dagda 0.7.0 (bundled from here).
 - b93e3da, FROST behind Manannan's own ThresholdScheme port (Decision
   37; TODO/2026-12-06-threshold-port.md steps 2 and 3): threshold.cpp
   holds the scheme's values as octets and Secrets, the DNSKEY algorithm
@@ -400,7 +400,7 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 ## 0.6.0 steps A and B, 2026-12-06 (feature/pq-crypto, not pushed)
 
-- 050dce1, the repin to Dagda 0.7.0 and Dannan cca2988 (Boost 1.92 from
+- 050dce1, the repin to Dagda 0.7.0 and Dannan 9b0e0bf (Boost 1.92 from
   /opt/dannan/boost-1.92.0, chosen by Dannan's package itself; a fresh
   configure names no /usr/include/boost): release build and suite 372/372
   on build-1.

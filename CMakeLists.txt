@@ -55,7 +55,7 @@ foreach(dependency DANNAN DAGDA)
 endforeach()
 # Until Dannan 0.15.0 and Dagda 0.9.0 are tagged: Dannan's feature/crypto-ports (the Suite,
 # ML-DSA-65 identities, custody v2, the cluster key v2) and Dagda's feature/wrap2 on it.
-set(MANANNAN_DANNAN_REF "ea4a4656fd8837b0472acc22ae46f3989eedae4e")
+set(MANANNAN_DANNAN_REF "fef4d9a3c76d7b89edf9e993682b2e2a87aed0ba")
 set(MANANNAN_DANNAN_VERSION "0.15.0")
 set(MANANNAN_DAGDA_REF "8f429dd39585e7453ef36db6f2a5f1587d932832")
 set(MANANNAN_DAGDA_VERSION "0.9.0")
