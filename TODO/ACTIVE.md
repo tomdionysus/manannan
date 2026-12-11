@@ -794,3 +794,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     box key, as in 0.5.3. The 0.6 line keeps the same fix for when Dannan
     0.15.0 is out. The t-mismatch re-share (step (j)) is gated by a setting
     on 0.5.4, so installing it does not re-size the live key.
+69. 0.5.4 carries 9e09b77 (a refused second open of a head space is joined
+    when this node's head reads) and its test ASecondOpenOutlivesTheFirst
+    (the coordinator, 2026-12-11). Why: Dagda 0.8.2 refuses a second open
+    though its header says it joins, and 3d3d74a's tests hold two Zones on
+    one node. It is reached only by tests on 0.5.4, since node.cpp keeps one
+    Zones per node. Taking out each guard stands in for "red on 0.5.3"
+    (accepted), and the notes say so. Two zone changes in one second share
+    one serial on 0.5; a test pins it and the notes state it (ruling 1).
