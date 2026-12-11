@@ -5,7 +5,7 @@
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
 cmake_minimum_required(VERSION 3.24)
-project(Manannan VERSION 0.5.3 LANGUAGES CXX)
+project(Manannan VERSION 0.5.4 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -39,7 +39,7 @@ if(NOT TARGET yaml-cpp::yaml-cpp)
   endif()
 endif()
 
-# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.14.1 and Dagda
+# Dannan, the network layer Manannan hosts on, and Dagda, its store. Now: Dannan 0.14.2 and Dagda
 # 0.8.2 (contract 8), built from source against it. Not cache variables: a moved pin must take
 # effect without clearing the build tree.
 # The repositories default to the sibling checkouts, or to $MANANNAN_DANNAN_REPOSITORY and
@@ -53,7 +53,7 @@ foreach(dependency DANNAN DAGDA)
   endif()
   set(MANANNAN_${dependency}_REPOSITORY "${manannan_default_repository}" CACHE STRING "${sibling}'s repository, or a bundle of its pinned tag")
 endforeach()
-set(MANANNAN_DANNAN_REF "0.14.1")
+set(MANANNAN_DANNAN_REF "0.14.2")
 set(MANANNAN_DAGDA_REF "0.8.2")
 include(FetchContent)
 if(MANANNAN_SYSTEM_DEPENDENCIES)

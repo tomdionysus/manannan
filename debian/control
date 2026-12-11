@@ -12,7 +12,7 @@ Build-Depends:
  libboost-dev,
  libsodium-dev,
  pkg-config,
- libdannan-dev (>= 0.14.1),
+ libdannan-dev (>= 0.14.2),
  libdannan-dev (<< 0.15~),
  libdagda-dev (= 0.8.2),
 Standards-Version: 4.7.0
