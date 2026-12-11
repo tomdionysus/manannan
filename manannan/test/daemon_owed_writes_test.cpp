@@ -1,0 +1,116 @@
+//
+// Manannan - plugin-based dynamic DNS updater
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The writes a starting node makes, against a store that refuses them (its
+// hybrid clock out of bounds, so it stamps nothing): the node's zone-signing
+// and sealing keys, its registries' import and the local administrator's
+// password. Each is refused with the reason and no more, what the store holds
+// is still read, and each is taken once the clock stamps again.
+
+#include <gtest/gtest.h>
+#include <yaml-cpp/yaml.h>
+
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "dagda/test/fixtures/cluster.h"
+#include "manannan/admin/sessions.h"
+#include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/owed_writes.h"
+#include "manannan/daemon/threshold.h"
+#include "manannan/daemon/upstream.h"
+#include "manannan/daemon/zones.h"
+
+namespace {
+using manannan::daemon::OwedWrites;
+
+TEST(OwedWrites, KeepsWhatIsRefusedAndTriesItAgainInOrder) {
+  std::vector<std::string> warnings;
+  std::vector<std::string> written;
+  bool refuse = true;
+  OwedWrites owed([&](const std::string& line) { warnings.push_back(line); });
+  const auto write = [&](const std::string& name) {
+    return [&, name] {
+      if (refuse) throw std::runtime_error("no stamp");
+      written.push_back(name);
+    };
+  };
+  owed.make("a cannot be written", write("a"));
+  owed.make("b cannot be written", write("b"));
+  EXPECT_FALSE(owed.empty());
+  EXPECT_EQ(warnings,
+            (std::vector<std::string>{"a cannot be written, and will be tried again: no stamp", "b cannot be written, and will be tried again: no stamp"}));
+  owed.retry();
+  EXPECT_EQ(warnings.size(), 4u);
+  refuse = false;
+  owed.retry();
+  EXPECT_TRUE(owed.empty());
+  EXPECT_EQ(written, (std::vector<std::string>{"a", "b"}));
+  // Once each; and what is taken at once is never owed.
+  owed.retry();
+  owed.make("c cannot be written", write("c"));
+  EXPECT_TRUE(owed.empty());
+  EXPECT_EQ(written, (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(warnings.size(), 4u);
+}
+
+TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
+  // The node judges its clock at each heartbeat, and alone finds it good: once
+  // at the start, and then not for an hour, so the refusal below stands.
+  dagda::test::ClusterNodeOptions options;
+  options.heartbeat = std::chrono::hours(1);
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a", options);
+  a.open();
+  a.context().hlc().set_out_of_bounds(true);
+  a.start();
+  ASSERT_TRUE(dagda::test::wait_until([&] { return a.context().hlc().issuing(); }));
+  ASSERT_TRUE(cluster.converged());
+  const std::string node(32, 'a');
+
+  // The spaces open though nothing can be stamped, as a node starting again does.
+  manannan::daemon::Zones zones(a.api());
+  manannan::daemon::Threshold threshold(a.api(), node, manannan::daemon::BoxKeys::from_seed(std::vector<std::uint8_t>(32, 1)));
+  manannan::daemon::Upstream upstream(a.api());
+  manannan::daemon::AdminLog log(a.api());
+  a.context().hlc().set_out_of_bounds(true);
+  zones.open();
+  threshold.open();
+  upstream.open();
+  log.open();
+  const auto store = manannan::admin::key_value(log);
+
+  std::vector<std::string> warnings;
+  OwedWrites owed([&](const std::string& line) { warnings.push_back(line); });
+  const std::vector<std::uint8_t> dnskey{1, 1, 3, 15, 7};
+  const manannan::daemon::Target target{"aws_route53", YAML::Load("{ttl: 60}"), {{node, YAML::Load("{name: one}")}}, {"credentials"}};
+  owed.make("the zone-signing key", [&] { zones.publish_keys(node, {dnskey}); });
+  owed.make("the sealing key", [&] { threshold.publish_sealing_key(); });
+  owed.make("the registries", [&] { upstream.import(node, {target}); });
+  owed.make("the administrator", [&] { store.put(manannan::admin::local_administrator_key, "a record", 0); });
+
+  ASSERT_EQ(warnings.size(), 4u);
+  for (const auto& line : warnings) EXPECT_NE(line.find(", and will be tried again: cannot "), std::string::npos) << line;
+  // Nothing half written, and the store still read.
+  EXPECT_TRUE(threshold.sealing_keys().empty());
+  EXPECT_FALSE(upstream.imported(node));
+  EXPECT_TRUE(upstream.targets().empty());
+  EXPECT_FALSE(store.get(manannan::admin::local_administrator_key));
+
+  ASSERT_FALSE(a.context().hlc().issuing());
+  a.context().hlc().set_out_of_bounds(false);
+  owed.retry();
+  EXPECT_TRUE(owed.empty());
+  EXPECT_EQ(warnings.size(), 4u);
+  EXPECT_EQ(threshold.sealing_keys().count(node), 1u);
+  EXPECT_TRUE(upstream.imported(node));
+  EXPECT_EQ(upstream.targets().size(), 1u);
+  EXPECT_EQ(store.get(manannan::admin::local_administrator_key), "a record");
+}
+
+}  // namespace
