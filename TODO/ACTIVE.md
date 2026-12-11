@@ -16,8 +16,8 @@ Branches, all on origin and the forge:
 
 | Branch | Holds | State |
 | --- | --- | --- |
-| develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (0b5be38) | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 415/415 |
+| develop (98f8b86) and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both ; develop also pins libdannan0.14 in ci.yml, without which apt takes 0.14.2 and the install fails: main has it at its next move, and its CI would fail if run before |
+| feature/pq-crypto (b4ded57) | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
@@ -32,8 +32,8 @@ Next, in order:
    - Found by them: a restart's first load knows no key sets, so roll() sets
      next_in_set back and the two-TTL wait begins again: a rollover comes at
      least two hours after a restart. Harmless; not changed.
-   The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
-   0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
+   The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev and libdannan0.15 0.15.0 (check the runtime
+   package's name at the repin) and libdagda-dev 0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
    takes Dagda by debian/control's range, tried with stubbed apt and not yet
    run on GitHub; an Intel job always names its libdagda-dev version.
    At the repin, check that Dagda 0.9.0 carries 0.8.5's repair fix: it matters
