@@ -35,19 +35,35 @@ LATEST (supersedes the port-state lines below where they differ):
   the sha256s and outside answers, and asks Tom to sign. A live TSIG write
   test (TXT under _acme-challenge.tomcully.com from macnessa) waits on Tom's
   approval in this session.
-- Next steps, in order (coordinator follow-ups; no node, no tag without Tom):
-  1. 0.5.5 and the 0.6 line (feature/pq-crypto): a malformed dealing (no
-     commitments, or a count other than t) is refused with a reason and the
-     ceremony goes on or is abandoned, never a crash (c.front() at 0.5.4
-     threshold.cpp:658). Test first, red on both lines, then the mend. Audit
-     by reading every field of a dealing and a share read from the store.
-  2. Owed writes: guard-removal checks, once each.
-  3. AnAbsentHoldersReportCountsForNothing to the 0.6 line; its running.md
-     retirement wording to match the code.
-  4. amd64 0.5.4 debs: the hand-started workflow on the tag once Tom pushes
-     it; say what it needs until then.
-  5. Tom: sign and upload the apt repo (staged debs = installed ones), push
-     the 0.5.4 tag, step (j) when he chooses.
+- 0.5.4 is signed and on the apt repo (Tom, 2026-12-11); nodes run those debs.
+  Live TSIG write test still awaits Tom's approval.
+- IN PROGRESS: 0.5.5 bounded reads, branch feature/bounded-reads-0.5 (worktree
+  /Users/tom/devroot/manannan-0.5.4, from e04e9c7). Coordinator's scope
+  (Decision 70): one bounded reader per record kind (dealing, held share,
+  part, commit, request, ceremony, key, sign/rrsig), refusing with a reason and
+  never throwing; a bad record costs only itself, logged once, the step goes
+  on and still signs. Crashes: C1 threshold.cpp:658 c.front() on a dealing of
+  no commitments (also via a ceremony of t 0); C2 :743 and member :909
+  *frost_id on a request set naming a non-holder (request dropped / not
+  signed); C3 :799-800 a re-sharing naming a dealer with no old share
+  (ceremony abandoned / cannot deal). Count: a dealing of other than t
+  commitments refused on both sides (the threshold-raising case).
+  Tests written first, red on 0.5.4 in one run, then the mend, green in one:
+  Threshold.AClosingCoordinatorRefusesADealingWithNoCommitments,
+  ACeremonyOfNoThresholdIsAbandoned, ARequestNamingANonHolderIsRefused,
+  AResharingNamingANonHolderAsDealerIsAbandoned,
+  AShareThatCannotBeReadIsWaitedFor; Laws.ADealingOfAnotherCountIsRefused,
+  ARecordThatCannotBeReadCostsOnlyItself (with a bad ksk: no key, none made
+  over it). A ksk that cannot be read stops signing and opens no ceremony
+  (never a new key over it): reported to the coordinator as a judgement.
+- Next steps, in order:
+  1. Finish 0.5.5 as above; version 0.5.5; gates on a Pi; report.
+  2. The same on the 0.6 line (feature/tir-laws), tests red first there too,
+     plus AnAbsentHoldersReportCountsForNothing and running.md's retirement
+     wording.
+  3. Owed writes: guard checks, one deliberate edit and one run each.
+  4. amd64 0.5.4: the hand-started workflow once Tom pushes the tag.
+  5. 0.5.5 and the 0.6 mend go nowhere without Tom's go.
 - Waiting on Tom: the go to install on inverbeg, then macnessa (asked);
   step (j) separately.
 
@@ -803,3 +819,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Zones per node. Taking out each guard stands in for "red on 0.5.3"
     (accepted), and the notes say so. Two zone changes in one second share
     one serial on 0.5; a test pins it and the notes state it (ruling 1).
+70. Every record the key-signing key's space holds is read by a bounded
+    reader that refuses with a reason and never throws or dereferences what
+    it has not checked; a record that cannot be read costs only itself and
+    the step goes on, signing included; a dealing of other than t
+    commitments is refused by members and coordinator (the coordinator,
+    2026-12-11). Why: a crash (C1-C3) or a stall that stops DNSKEY signing
+    breaks the bounded-reader rule, and a dealing of more commitments than t
+    raises the key's real threshold. Mended as 0.5.5 and on the 0.6 line;
+    released only at Tom's go.
