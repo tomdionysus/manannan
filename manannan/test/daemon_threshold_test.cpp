@@ -14,6 +14,7 @@
 #include <sodium.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -41,6 +42,13 @@ std::string hex_of(std::span<const std::uint8_t> octets) {
   std::string out;
   for (const auto o : octets) out += std::string{digits[o >> 4], digits[o & 0x0f]};
   return out;
+}
+
+// `plain` sealed to the box key `to`, as a dealer seals a share, in hex.
+std::string sealed_hex(const manannan::frost::Scalar& plain, const std::array<std::uint8_t, 32>& to) {
+  std::vector<std::uint8_t> sealed(plain.size() + crypto_box_SEALBYTES);
+  if (crypto_box_seal(sealed.data(), plain.data(), plain.size(), to.data()) != 0) throw std::runtime_error("cannot seal");
+  return hex_of(sealed);
 }
 
 // Writes registers into the keys' space as another writer would, past what Threshold checks.
@@ -256,7 +264,8 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   threshold.open();
   threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
-  put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
+  put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {" + node + ": " +
+                          hex_of(manannan::frost::base_times(one)) + "}}"}});
   EXPECT_FALSE(threshold.holds_share());
   // Not a map; not hex; sealed to it, but not a scalar.
   put_raw(a, {{"held/" + node, "plain"}});
@@ -270,21 +279,24 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   };
   manannan::frost::Scalar too_large{};
   too_large.fill(0xff);
-  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(too_large) + "}"}});
+  put_raw(a, {{"held/" + node, "{generation: 1, public: " + hex_of(manannan::frost::base_times(one)) + ", sealed: " + seal(too_large) + "}"}});
   EXPECT_FALSE(threshold.holds_share());
-  put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + seal(one) + "}"}});
+  put_raw(a, {{"held/" + node, "{generation: 1, public: " + hex_of(manannan::frost::base_times(one)) + ", sealed: " + seal(one) + "}"}});
   EXPECT_TRUE(threshold.holds_share());
 
   // Two kept, the one in use beside a later ceremony's: the one in use is read.
-  put_raw(a, {{"held/" + node, "{generation: 2, sealed: " + seal(one) + ", previous: {generation: 1, sealed: " + seal(one) + "}}"}});
+  put_raw(a, {{"held/" + node, "{generation: 2, public: " + hex_of(manannan::frost::base_times(one)) + ", sealed: " + seal(one) +
+                                   ", previous: {generation: 1, public: " + hex_of(manannan::frost::base_times(one)) + ", sealed: " + seal(one) + "}}"}});
   EXPECT_TRUE(threshold.holds_share());
 
   // A signature that cannot be read is no signature.
-  put_raw(a, {{"rrsig/good.", "{dnskeys: [00ff], rrsig: abcd, expiration: 5}"}, {"rrsig/bad.", "plain"}});
+  put_raw(a, {{"rrsig/good.", "{dnskeys: [" + hex_of(manannan::dns::dnskey_rdata(256, 15, std::vector<std::uint8_t>(32, 7))) +
+                                  "], rrsig: " + std::string(166, '1') + ", expiration: 5}"},
+              {"rrsig/bad.", "plain"}});
   const auto sets = threshold.signed_sets();
   ASSERT_EQ(sets.size(), 1u);
   EXPECT_EQ(sets.at("good.").expiration, 5u);
-  EXPECT_EQ(sets.at("good.").rrsig, (std::vector<std::uint8_t>{0xab, 0xcd}));
+  EXPECT_EQ(sets.at("good.").rrsig, std::vector<std::uint8_t>(83, 0x11));
 
   // Three hundred more sealers than fit a page; none of their keys is one.
   for (int batch = 0; batch < 3; ++batch) {
@@ -837,5 +849,485 @@ TEST_F(Laws, ATwoOfTwoKeyIsResharedToOneOfTwo) {
   EXPECT_EQ(members[0].threshold->key()->group_key, before.group_key);
   EXPECT_EQ(members[0].threshold->key()->holders.size(), 2u);
 }
+
+// ---- Every record in the keys' space, read bounded (0.5.5, Decision 70) ----
+//
+// Each record kind has a written definition (docs/running.md, "The key-signing
+// key's records"); each test below breaks it one way, plants the record as a
+// faulty or hostile cluster member could, and asserts the refusal with its
+// reason, said once, and that the step goes on: the DNSKEY set is signed again.
+
+std::size_t count(const std::vector<std::string>& lines, const std::string& text) {
+  return static_cast<std::size_t>(std::count_if(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; }));
+}
+
+std::string shown(const std::vector<std::string>& lines) {
+  std::string out;
+  for (const auto& l : lines) out += "\n  " + l;
+  return out.empty() ? " (no lines)" : out;
+}
+
+const manannan::frost::Scalar one_scalar{1};
+std::string a_point() { return hex_of(manannan::frost::base_times(one_scalar)); }
+std::string a_scalar() { return hex_of(one_scalar); }
+std::string not_a_scalar() { return std::string(64, 'f'); }
+// 32 octets of zero: y = 0 is of small order, so no element of the group.
+std::string not_a_point() { return std::string(64, '0'); }
+std::vector<std::uint8_t> new_zsk() { return manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate().public_key()); }
+
+// A keyed cluster whose zone is signed, stepped a pass at a time, every throw
+// caught and failed with its message, so a red run says what went wrong.
+class Records : public Laws {
+ protected:
+  // `count` members make the key, and the zone's DNSKEY set is signed with it.
+  void keyed(std::size_t count) {
+    start(count);
+    make_key();
+    zsks.push_back(new_zsk());
+    ASSERT_TRUE(signs()) << "the set was never signed" << shown(seen);
+  }
+  Threshold::Wanted view(std::size_t i) const {
+    Threshold::Wanted w = whole();
+    w.key_sets[zone] = zsks;
+    w.window = {1000, 0x7fffffff};
+    w.now = now;
+    w.absent = absent;
+    if (i == 0 && coordinating) {
+      w.coordinator_epoch = lease.epoch;
+      w.lease = lease;
+    }
+    return w;
+  }
+  std::vector<std::string> step(std::size_t i) {
+    try {
+      auto lines = members[i].threshold->step(view(i));
+      seen.insert(seen.end(), lines.begin(), lines.end());
+      return lines;
+    } catch (const std::exception& e) {
+      ADD_FAILURE() << "node " << members[i].node.substr(0, 1) << "'s step threw: " << e.what();
+      return {};
+    }
+  }
+  // One pass: the members named, in order, the first coordinating.
+  std::vector<std::string> pass(const std::set<std::size_t>& which = {}) {
+    std::vector<std::string> lines;
+    for (std::size_t i = 0; i < members.size(); ++i) {
+      if ((which.empty() && absent.count(members[i].node)) || (!which.empty() && !which.count(i))) continue;
+      const auto more = step(i);
+      lines.insert(lines.end(), more.begin(), more.end());
+    }
+    passes.push_back(lines);
+    return lines;
+  }
+  std::vector<std::vector<std::string>> passes;
+  bool signed_now() {
+    try {
+      const auto k = members[0].threshold->key();
+      const auto s = members[0].threshold->signed_set(zone);
+      return k && s && s->dnskeys.size() == zsks.size() + 1 && verifies(*s, zone, k->dnskey());
+    } catch (const std::exception&) {
+      return false;
+    }
+  }
+  // Whether the set as now wanted is signed and verifies within the rounds; ten minutes pass after the fourth.
+  bool signs(int rounds = 16) {
+    for (int round = 0; round < rounds; ++round) {
+      if (round == 4) now += 700;
+      pass();
+      if (signed_now()) return true;
+    }
+    return false;
+  }
+  // A changed set, signed again: the step goes on past what was planted.
+  bool signs_again() {
+    zsks.push_back(new_zsk());
+    return signs();
+  }
+  std::optional<std::string> get(const std::string& register_key) {
+    const auto got = nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), register_key, std::chrono::seconds(10));
+    EXPECT_TRUE(got.finished) << got.why;
+    if (!got.value) return std::nullopt;
+    return std::string(got.value->value.begin(), got.value->value.end());
+  }
+  std::vector<std::string> keys_under(const std::string& prefix) {
+    const auto listed = nodes[0]->api().registers().list(nodes[0]->api().heads().id_of(Threshold::space), prefix, {}, 256, std::chrono::seconds(10));
+    EXPECT_TRUE(listed.finished) << listed.why;
+    std::vector<std::string> out;
+    for (const auto& [key, held] : listed.page.items)
+      if (key.starts_with(prefix)) out.push_back(key);
+    return out;
+  }
+  std::string A() const { return name(0); }
+  std::string B() const { return name(1); }
+  std::string C() const { return name(2); }
+  static std::string stranger() { return std::string(32, 'z'); }
+
+  const std::string zone = "example.net.";
+  std::vector<std::vector<std::uint8_t>> zsks;
+  std::set<std::string> absent;
+  bool coordinating = true;
+  std::uint32_t now = 2000;
+  std::vector<std::string> seen;
+};
+
+// C1: a dealing of no commitments, found at the close: refused, never c.front().
+TEST_F(Records, AClosingCoordinatorRefusesADealingWithNoCommitments) {
+  start(1);
+  const std::string n = A();
+  put_raw(*nodes[0], {{"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + n + "], dealers: [" + n + "], from: 0}"},
+                      {"held/" + n, "{generation: 7, public: " + a_point() + ", sealed: " + sealed_hex(one_scalar, box(40).public_key) + "}"},
+                      {"dkg/7/" + n, "{dealer: 1, commitments: [], r: " + a_point() + ", z: " + a_scalar() + ", shares: {}}"}});
+  const auto lines = step(0);
+  EXPECT_EQ(count(lines, "ceremony 7 abandoned: the dealing of " + n + " cannot be used: 0 commitments, not 1"), 1u) << shown(lines);
+  EXPECT_FALSE(get("ksk")) << "a key made of no commitments";
+}
+
+// A ceremony of t 0 reaches the same close; it is refused when read.
+TEST_F(Records, ACeremonyOfNoThresholdIsRefused) {
+  start(1);
+  const std::string n = A();
+  put_raw(*nodes[0], {{"ceremony", "{id: 7, epoch: 0, t: 0, members: [" + n + "], dealers: [" + n + "], from: 0}"},
+                      {"held/" + n, "{generation: 7, public: " + a_point() + ", sealed: " + sealed_hex(one_scalar, box(40).public_key) + "}"},
+                      {"dkg/7/" + n, "{dealer: 1, commitments: [], r: " + a_point() + ", z: " + a_scalar() + ", shares: {}}"}});
+  const auto lines = step(0);
+  EXPECT_EQ(count(lines, "the ceremony cannot be used: t is 0"), 1u) << shown(lines);
+  EXPECT_FALSE(get("ksk"));
+  EXPECT_FALSE(get("ceremony")) << "the ceremony was not removed";
+}
+
+// The harm the count guards against: a dealer whose polynomial is of a higher
+// degree than t - 1 would raise the key's real threshold. Both sides refuse
+// it, the next ceremony makes the key, and two of the three then sign without
+// the third.
+TEST_F(Records, ADealerOfAHigherDegreeCannotRaiseTheThreshold) {
+  start(3);
+  pass({0});  // ceremony 1 opens, 2 of 3; a deals
+  const std::vector<std::uint32_t> recipients{1, 2, 3};
+  const auto dealing = manannan::frost::deal(3, 3, recipients, "manannan ceremony 1", std::nullopt);
+  std::string commitments;
+  for (const auto& c : dealing.commitments) commitments += (commitments.empty() ? "" : ", ") + hex_of(c);
+  std::string shares;
+  for (const auto& [recipient, share] : dealing.shares)
+    shares += (shares.empty() ? "" : ", ") + name(recipient - 1) + ": " + sealed_hex(share, box(static_cast<std::uint8_t>(40 + recipient - 1)).public_key);
+  put_raw(*nodes[0], {{"dkg/1/" + C(), "{dealer: 3, commitments: [" + commitments + "], r: " + hex_of(dealing.proof_r) + ", z: " + hex_of(dealing.proof_z) +
+                                           ", shares: {" + shares + "}}"}});
+  const auto member_lines = pass({1});
+  EXPECT_EQ(count(member_lines, "ceremony 1: the dealing of " + C() + " does not hold: 3 commitments, not 2"), 1u) << shown(member_lines);
+  EXPECT_EQ(count(member_lines, "this node holds its share"), 0u) << shown(member_lines);
+  const auto coordinator_lines = pass({0});
+  EXPECT_EQ(count(coordinator_lines, "ceremony 1 abandoned: the dealing of " + C() + " cannot be used: 3 commitments, not 2"), 1u) << shown(coordinator_lines);
+  // The next ceremony opens and makes the key, 2 of 3.
+  bool made = false;
+  for (int round = 0; round < 14 && !made; ++round) {
+    pass();
+    try {
+      made = members[0].threshold->key().has_value();
+    } catch (const std::exception&) {
+    }
+  }
+  ASSERT_TRUE(made) << "no key after the abandoned ceremony" << shown(seen);
+  EXPECT_GT(members[0].threshold->key()->generation, 1u);
+  EXPECT_EQ(members[0].threshold->key()->t, 2u);
+  absent = {C()};
+  zsks.push_back(new_zsk());
+  EXPECT_TRUE(signs()) << "two of three did not sign" << shown(seen);
+}
+
+// C2, the coordinator's side: a request whose chosen set names a stranger is
+// dropped and asked again, and the next one signs.
+TEST_F(Records, ARequestNamingAStrangerIsDroppedAndTheNextSigns) {
+  keyed(1);
+  zsks.push_back(new_zsk());
+  pass();  // asked; a commits
+  const auto request = get("sign/" + zone);
+  ASSERT_TRUE(request);
+  std::string planted = *request;
+  const auto at = planted.find("set: []");
+  ASSERT_NE(at, std::string::npos) << planted;
+  planted.replace(at, 7, "set: [" + stranger() + "]");
+  put_raw(*nodes[0], {{"sign/" + zone, planted}});
+  const auto lines = pass();
+  EXPECT_EQ(count(lines, "the signing request for " + zone + " cannot be used: the set names " + stranger() + ", who is no holder"), 1u) << shown(lines);
+  EXPECT_TRUE(signs()) << shown(seen);
+}
+
+// C2, the member's side (threshold.cpp's second *frost_id): a set naming a
+// stranger, with a commitment planted for it, is refused and no part signed.
+TEST_F(Records, AMemberSignsNoPartForASetNamingAStranger) {
+  keyed(1);
+  zsks.push_back(new_zsk());
+  pass();  // asked; a commits
+  const auto request = get("sign/" + zone);
+  ASSERT_TRUE(request);
+  std::string planted = *request;
+  const auto at = planted.find("set: []");
+  ASSERT_NE(at, std::string::npos) << planted;
+  planted.replace(at, 7, "set: [" + A() + ", " + stranger() + "]");
+  put_raw(*nodes[0], {{"sign/" + zone, planted},
+                      {"commit/" + zone + "/" + stranger(),
+                       "{request: " + planted.substr(planted.find("id: ") + 4, 16) + ", hiding: " + a_point() + ", binding: " + a_point() + "}"}});
+  coordinating = false;
+  const auto lines = pass();
+  EXPECT_EQ(count(lines, "the signing request for " + zone + " cannot be used: the set names " + stranger() + ", who is no holder"), 1u) << shown(lines);
+  EXPECT_FALSE(get("part/" + zone + "/" + A())) << "a part signed for a set naming a stranger";
+  coordinating = true;
+  EXPECT_TRUE(signs()) << shown(seen);
+}
+
+// C3: a re-sharing whose dealers name one that holds no share of the old key.
+// A dealer that does hold one reads the list to find the others' old
+// identifiers: it refuses the ceremony and deals nothing, and the coordinator
+// abandons it.
+TEST_F(Records, AResharingNamingANonHolderAsDealerIsAbandoned) {
+  start(4);
+  // a, b and c make the key, 2 of 3; d is no holder.
+  const auto three = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.holders = {A(), B(), C()};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1, 2}, three, [&] { return members[0].threshold->key().has_value(); }));
+  const std::string D = name(3);
+  const std::string g = std::to_string(members[0].threshold->key()->generation);
+  const std::string id = std::to_string(members[0].threshold->key()->generation + 1);
+  put_raw(*nodes[0], {{"ceremony", "{id: " + id + ", epoch: " + std::to_string(lease.epoch) + ", t: 3, members: [" + A() + ", " + B() + ", " + C() + ", " + D +
+                                       "], dealers: [" + A() + ", " + D + "], from: " + g + "}"}});
+  coordinating = false;
+  const auto member_lines = pass({0});
+  EXPECT_EQ(count(member_lines, "the ceremony cannot be used: dealer " + D + " is no holder of generation " + g), 1u) << shown(member_lines);
+  EXPECT_FALSE(get("dkg/" + id + "/" + A())) << "a dealing made over a stranger's identifier";
+  coordinating = true;
+  const auto coordinator_lines = pass({0});
+  EXPECT_EQ(count(coordinator_lines, "the ceremony cannot be used: dealer " + D + " is no holder of generation " + g), 1u) << shown(coordinator_lines);
+  const auto left = get("ceremony");
+  EXPECT_FALSE(left && left->find("id: " + id + ",") != std::string::npos) << "the ceremony was left open";
+}
+
+// A re-sharing of another number of dealers than the old key's t is refused.
+TEST_F(Records, AResharingOfAnotherNumberOfDealersIsRefused) {
+  keyed(2);  // 1 of 2
+  const std::string g = std::to_string(members[0].threshold->key()->generation);
+  put_raw(*nodes[0], {{"ceremony", "{id: 9, epoch: " + std::to_string(lease.epoch) + ", t: 1, members: [" + A() + ", " + B() + "], dealers: [" + A() + ", " +
+                                       B() + "], from: " + g + "}"}});
+  const auto lines = pass({0});
+  EXPECT_EQ(count(lines, "the ceremony cannot be used: 2 dealers, not the key's 1"), 1u) << shown(lines);
+  EXPECT_TRUE(signs_again()) << shown(seen);
+}
+
+// An unreadable key-signing key is never replaced: dnssec is wanted and no
+// ceremony is open, which is where a new key would be made; none is, no
+// signature is made over it, and the record is left as it is.
+TEST_F(Records, AnUnreadableKeyIsNeverReplaced) {
+  keyed(1);
+  const auto signed_before = get("rrsig/" + zone);
+  put_raw(*nodes[0], {{"ksk", "{generation: 1, t: 1, holders: [], public: {}, group_key: " + a_point() + "}"}});
+  zsks.push_back(new_zsk());
+  std::vector<std::string> lines;
+  for (int round = 0; round < 6; ++round) {
+    const auto more = pass();
+    if (round == 0) {
+      EXPECT_EQ(count(more, "the key-signing key cannot be read: holders is empty; it is kept as it is, and nothing is signed with it"), 1u) << shown(more);
+    }
+  }
+  EXPECT_FALSE(get("ceremony")) << "a ceremony opened over an unreadable key" << shown(seen);
+  EXPECT_EQ(get("ksk"), "{generation: 1, t: 1, holders: [], public: {}, group_key: " + a_point() + "}") << "the key was replaced";
+  EXPECT_EQ(get("rrsig/" + zone), signed_before) << "a signature over an unreadable key";
+  EXPECT_FALSE(get("sign/" + zone)) << "a signing request over an unreadable key";
+  EXPECT_FALSE(members[0].threshold->holds_share());
+}
+
+// A share that cannot be read is set aside, its bytes kept, never overwritten:
+// the owner says so; the others sign.
+TEST_F(Records, QuarantinesAnUnreadableShareInsteadOfOverwritingIt) {
+  keyed(3);  // 2 of 3
+  put_raw(*nodes[0], {{"held/" + C(), "{generation: 1, public: " + not_a_point() + ", sealed: 00}"}});
+  const auto lines = pass({2});
+  EXPECT_EQ(count(lines, "this node's share cannot be read, and is set aside: public is not a point"), 1u) << shown(lines);
+  const auto aside = keys_under("quarantine/held/" + C() + "/");
+  ASSERT_EQ(aside.size(), 1u) << "nothing set aside";
+  EXPECT_EQ(get(aside.front()), "{generation: 1, public: " + not_a_point() + ", sealed: 00}");
+  EXPECT_FALSE(get("held/" + C())) << "the unreadable share was left in place";
+  EXPECT_FALSE(members[2].threshold->holds_share());
+  EXPECT_TRUE(signs_again()) << shown(seen);
+}
+
+// Only a share's `previous` that cannot be read: it alone is set aside, and
+// the current share stays and signs.
+TEST_F(Records, AMalformedPreviousKeepsTheCurrentShare) {
+  keyed(1);
+  const auto current = get("held/" + A());
+  ASSERT_TRUE(current);
+  std::string planted = *current;
+  ASSERT_EQ(planted.back(), '}');
+  planted.insert(planted.size() - 1, ", previous: {generation: x}");
+  put_raw(*nodes[0], {{"held/" + A(), planted}});
+  const auto lines = pass();
+  EXPECT_EQ(count(lines, "this node's previous share cannot be read, and is set aside: generation is not a number"), 1u) << shown(lines);
+  EXPECT_EQ(get("held/" + A()), current) << "the current share was not kept as it was";
+  ASSERT_EQ(keys_under("quarantine/held/" + A() + "/").size(), 1u);
+  EXPECT_TRUE(members[0].threshold->holds_share());
+  EXPECT_TRUE(signs_again()) << shown(seen);
+}
+
+// A share that cannot be read at the close: the coordinator waits for it, and
+// its owner sets it aside and takes its share again from the open ceremony's
+// dealings; the ceremony closes.
+TEST_F(Records, AShareThatCannotBeReadIsWaitedFor) {
+  start(3);
+  pass();     // opened; all deal; c, the last, takes its share
+  pass({1});  // b takes its share
+  coordinating = false;
+  pass({0});  // a takes its share, not coordinating
+  coordinating = true;
+  ASSERT_TRUE(get("held/" + A()) && get("held/" + B()) && get("held/" + C())) << shown(seen);
+  put_raw(*nodes[0], {{"held/" + B(), "plain"}});
+  const auto coordinator_lines = pass({0});
+  EXPECT_EQ(count(coordinator_lines, "ceremony 1 waits for the share of " + B() + ", unreadable: not a map"), 1u) << shown(coordinator_lines);
+  EXPECT_FALSE(get("ksk"));
+  const auto owner_lines = pass({1});
+  EXPECT_EQ(count(owner_lines, "this node's share cannot be read, and is set aside: not a map"), 1u) << shown(owner_lines);
+  EXPECT_EQ(count(owner_lines, "ceremony 1: this node holds its share"), 1u) << shown(owner_lines);
+  pass({0});
+  ASSERT_TRUE(get("ksk")) << shown(seen);
+  zsks.push_back(new_zsk());
+  EXPECT_TRUE(signs()) << shown(seen);
+}
+
+// A commitment made again after its part was signed: the part, made from the
+// nonces now discarded, goes with the old commitment in the same write, so it
+// is never paired with the new one; no aggregate ever fails for it.
+TEST_F(Records, APartFromNoncesSinceReplacedIsNotCounted) {
+  keyed(1);
+  zsks.push_back(new_zsk());
+  pass();  // asked; a commits
+  pass();  // chosen; a signs its part
+  ASSERT_TRUE(get("part/" + zone + "/" + A())) << shown(seen);
+  put_raw(*nodes[0], {{"commit/" + zone + "/" + A(), "plain"}});
+  const auto lines = pass();
+  EXPECT_EQ(count(lines, "this node's commitment for " + zone + " cannot be read, and is made again: not a map"), 1u) << shown(lines);
+  EXPECT_FALSE(get("part/" + zone + "/" + A())) << "a part from discarded nonces left beside the new commitment";
+  EXPECT_TRUE(signs()) << shown(seen);
+  EXPECT_EQ(count(seen, "did not hold"), 0u) << shown(seen);
+}
+
+// A dealer that keeps dealing badly abandons each ceremony, and each next one
+// opens: a known limit, said once a pass.
+TEST_F(Records, TheNextCeremonyOpensAfterAnAbandonedOne) {
+  start(1);
+  pass();  // ceremony 1 opened; a dealt
+  put_raw(*nodes[0], {{"dkg/1/" + A(), "plain"}});
+  auto lines = pass();
+  EXPECT_EQ(count(lines, "ceremony 1 abandoned: the dealing of " + A() + " cannot be used: not a map"), 1u) << shown(lines);
+  lines = pass();
+  EXPECT_EQ(count(lines, "opened: 1 of 1, a new key"), 1u) << shown(lines);
+}
+
+// One bad record of each kind at once: the DNSKEY set is still signed.
+TEST_F(Records, OneBadRecordOfEachKindNeverStopsDnskeySigning) {
+  keyed(3);
+  put_raw(*nodes[0], {{"ceremony", "plain"},
+                      {"dkg/9/" + C(), "plain"},
+                      {"held/" + C(), "plain"},
+                      {"commit/" + zone + "/" + C(), "plain"},
+                      {"part/" + zone + "/" + B(), "plain"},
+                      {"sign/" + zone, "plain"},
+                      {"rrsig/" + zone, "plain"},
+                      {"box/" + stranger(), "zz"}});
+  EXPECT_TRUE(signs_again()) << shown(seen);
+}
+
+// ---- One bad record at a time, by kind: refused with its reason, said once, and signing goes on ----
+
+struct Planted {
+  std::string name;     // the test's name
+  std::string where;    // the register: ceremony, dkg, held, sign, commit, part, rrsig, box
+  std::string value;    // with A, B, P (a point), S (a scalar), Z (a stranger), ZONE and EPOCH filled in
+  std::string said;     // the line, filled in alike
+  bool member = false;  // seen by a member's step, the coordinator not stepping
+};
+
+std::string fill(std::string text, const std::map<std::string, std::string>& with) {
+  for (const auto& [from, to] : with)
+    for (auto at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) text.replace(at, from.size(), to);
+  return text;
+}
+
+class OneBadRecord : public Records, public ::testing::WithParamInterface<Planted> {};
+
+TEST_P(OneBadRecord, IsRefusedAndSigningGoesOn) {
+  const auto& planted = GetParam();
+  keyed(1);
+  zsks.push_back(new_zsk());
+  const std::map<std::string, std::string> with{{"{A}", A()},           {"{Z}", stranger()}, {"{P}", a_point()},
+                                                {"{S}", a_scalar()},    {"{ZONE}", zone},    {"{EPOCH}", std::to_string(lease.epoch)},
+                                                {"{NP}", not_a_point()}};
+  std::string where = planted.where;
+  if (where == "dkg") where = "dkg/2/" + A();
+  if (where == "held") where = "held/" + A();
+  if (where == "sign" || where == "rrsig") where += "/" + zone;
+  if (where == "commit" || where == "part") where += "/" + zone + "/" + A();
+  if (where == "box") where = "box/" + stranger();
+  put_raw(*nodes[0], {{where, fill(planted.value, with)}});
+  coordinating = !planted.member;
+  pass();
+  coordinating = true;
+  EXPECT_TRUE(signs()) << shown(seen);
+  // Said once it is read, and never twice in one pass.
+  const auto said = fill(planted.said, with);
+  EXPECT_GE(count(seen, said), 1u) << planted.where << ": " << fill(planted.value, with) << shown(seen);
+  for (const auto& lines : passes) EXPECT_LE(count(lines, said), 1u) << shown(lines);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ByKind, OneBadRecord,
+    ::testing::Values(
+        Planted{"NotYaml", "ceremony", "{id: [", "the ceremony cannot be used: not YAML"},
+        Planted{"NotAMap", "ceremony", "plain", "the ceremony cannot be used: not a map"},
+        Planted{"SignNotAMap", "sign", "plain", "the signing request for {ZONE} cannot be used: not a map"},
+        Planted{"SignMemberSide", "sign", "plain", "the signing request for {ZONE} cannot be used: not a map", true},
+        Planted{"SignStalledOverflow", "sign",
+                "{id: 0123456789abcdef, epoch: {EPOCH}, generation: 1, dnskeys: [{P}], inception: 1000, expiration: 2000, ttl: 3600, set: [{A}], asked: "
+                "4294967295}",
+                "the signing request for {ZONE} cannot be used: dnskey 1 is not a DNSKEY"},
+        Planted{"CommitNotAMap", "commit", "plain", "this node's commitment for {ZONE} cannot be read, and is made again: not a map"},
+        Planted{"PartNotAMap", "part", "plain", "the part of {A} for {ZONE} cannot be used: not a map"},
+        Planted{"SignedSetNotAMap", "rrsig", "plain", "the signed DNSKEY set of {ZONE} cannot be used: not a map"},
+        Planted{"SignedSetShortRrsig", "rrsig", "{dnskeys: [{P}], rrsig: abcd, expiration: 5}",
+                "the signed DNSKEY set of {ZONE} cannot be used: dnskey 1 is not a DNSKEY"},
+        Planted{"NoId", "ceremony", "{epoch: 0, t: 1, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: no id"},
+        Planted{"NoEpoch", "ceremony", "{id: 2, t: 1, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: no epoch"},
+        Planted{"NoT", "ceremony", "{id: 2, epoch: 0, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: no t"},
+        Planted{"NoMembers", "ceremony", "{id: 2, epoch: 0, t: 1, dealers: [{A}], from: 0}", "the ceremony cannot be used: no members"},
+        Planted{"NoDealers", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}], from: 0}", "the ceremony cannot be used: no dealers"},
+        Planted{"NoFrom", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}], dealers: [{A}]}", "the ceremony cannot be used: no from"},
+        Planted{"IdZero", "ceremony", "{id: 0, epoch: 0, t: 1, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: id is 0"},
+        Planted{"TNotANumber", "ceremony", "{id: 2, epoch: 0, t: x, members: [{A}], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: t is not a number"},
+        Planted{"TNegative", "ceremony", "{id: 2, epoch: 0, t: -1, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: t is not a number"},
+        Planted{"TPlus", "ceremony", "{id: 2, epoch: 0, t: +1, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: t is not a number"},
+        Planted{"TLeadingZero", "ceremony", "{id: 2, epoch: 0, t: 01, members: [{A}], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: t is not a number"},
+        Planted{"TSpaced", "ceremony", "{id: 2, epoch: 0, t: ' 1', members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: t is not a number"},
+        Planted{"TOverflow", "ceremony", "{id: 2, epoch: 0, t: 4294967296, members: [{A}], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: t is not a number"},
+        Planted{"TZero", "ceremony", "{id: 2, epoch: 0, t: 0, members: [{A}], dealers: [{A}], from: 0}", "the ceremony cannot be used: t is 0"},
+        Planted{"TAboveMembers", "ceremony", "{id: 2, epoch: 0, t: 2, members: [{A}], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: t is 2, above the 1 members"},
+        Planted{"MembersNotAList", "ceremony", "{id: 2, epoch: 0, t: 1, members: {A}, dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: members is not a list of names"},
+        Planted{"MembersEmpty", "ceremony", "{id: 2, epoch: 0, t: 1, members: [], dealers: [{A}], from: 0}", "the ceremony cannot be used: members is empty"},
+        Planted{"MemberTwice", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}, {A}], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: members names {A} twice"},
+        Planted{"DealersEmpty", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}], dealers: [], from: 0}", "the ceremony cannot be used: dealers is empty"},
+        Planted{"DealerNoMember", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}], dealers: [{Z}], from: 0}",
+                "the ceremony cannot be used: dealer {Z} is no member"},
+        Planted{"FromAnotherGeneration", "ceremony", "{id: 6, epoch: 0, t: 1, members: [{A}], dealers: [{A}], from: 5}",
+                "the ceremony cannot be used: from is 5, not the key's generation 1"},
+        Planted{"MemberNameTooLong", "ceremony", "{id: 2, epoch: 0, t: 1, members: [{A}, " + std::string(256, 'n') + "], dealers: [{A}], from: 0}",
+                "the ceremony cannot be used: a name is longer than 255 octets"},
+        Planted{"MemberSideNotAMap", "ceremony", "plain", "the ceremony cannot be used: not a map", true},
+        Planted{"MemberSideTZero", "ceremony", "{id: 2, epoch: {EPOCH}, t: 0, members: [{A}], dealers: [{A}], from: 1}", "the ceremony cannot be used: t is 0",
+                true}),
+    [](const auto& info) { return info.param.name; });
 
 }  // namespace
