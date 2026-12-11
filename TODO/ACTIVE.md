@@ -21,34 +21,21 @@ Branches, on origin and the forge unless the state says local:
 | feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers, with feature/validation-proofs, once the 0.6 work is pushed and their content is compared with it (the owner's word, 2026-12-10) |
 | feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
 | feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | gate passed at a906c2e (COMPLETED.md), docs since; local until 0.5.3 is out |
-| feature/hosted-ci-053 (0e9b2c7, on 43dd112) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
+| feature/hosted-ci-053 (7229d39, on main c3f8b48) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
 | feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| feature/llms-yaml-live (worktree live, one commit on origin/main ac760fb) | LLMS.yaml for 0.5.2 and its README link, for GitHub's main now | local; its push asked of the owner |
 | release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
 
 Next, in order:
 
-0. LLMS.yaml live on main (the owner's order through the coordinator,
-   2026-12-10; steps in lir-develop-cluster/build/llms-yaml-push-order.md):
-   push feature/llms-yaml-live as main, by name, to origin and the forge,
-   once he confirms it here. Then local main, 43dd112, takes it by a merge
-   commit that keeps 0.5.3's text with the new manifest, version and
-   checked_against fields; tag 0.5.3 stays on 43dd112, an ancestor, and the
-   later push is a fast-forward. Tell the coordinator this way of joining
-   first, and report the push to it and to the LLMS.yaml session. develop
-   and feature/hosted-ci-053 follow the new main; so does the 0.6 line.
-1. 0.5.3 is tagged locally (43dd112 on main, not pushed) and staged for
+1. 0.5.3 is tagged locally (43dd112; main is c3f8b48, the tag plus the
+   published LLMS.yaml merged in, a fast-forward from origin/main 022e75c;
+   neither is pushed) and staged for
    arm64; the gate is in COMPLETED.md. It waits for the owner's signature and
    upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
    upload"): push main, develop and the tag to origin and the forge, by
    name. Until then main, the tag, release/0.5.3, this branch and new commits
-   on 227 (feature/validation-0.6) stay local. Then install
-   0.5.3 on the three nodes (his go, 2026-12-10, was given on a wrong
-   reason: TTL 0 came with 0.5.1, and 0.5.3 changes only nodes that recurse,
-   which none does; asked again): simulate first, pin
-   everything else, one node at a time, each seen answering before the next;
-   only Manannan restarts, never Mimir. If a simulation shows anything else
-   moving or restarting, stop and ask.
+   on 227 (feature/validation-0.6) stay local. The nodes
+   stay on 0.5.2 and go to 0.6.0 (Decision 60).
 2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
    But it should work properly."), in ordinary develop commits after 0.5.3.
    Written on feature/hosted-ci: check, release, package, coverage and the
@@ -80,7 +67,7 @@ Next, in order:
    whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
    coordinator clears the file for 0.6.0 once that is in), the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
-   their main branches, and checked_against at the release. CHANGELOG.md
+   their main branches, and version and checked_against at the release. CHANGELOG.md
    has its 0.6.0 section (560a97d): check it again at the release.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
@@ -434,3 +421,7 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 59. Intel packages are built on GitHub's x86-64 runners by a workflow
     started by hand for one version (the owner, 2026-12-10). Reason: no Pi
     can build them and the Mac must not.
+60. The production nodes skip 0.5.3 and go from 0.5.2 to 0.6.0 (the owner,
+    2026-12-11). Reason: 0.5.3 changes only a node whose resolver recurses,
+    and none does. If a node is to recurse before 0.6.0, 0.5.3 goes on it
+    first.

@@ -3,6 +3,14 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## LLMS.yaml live on main, 2026-12-11 (022e75c, pushed)
+
+- One commit on the published main, with the owner's word, on GitHub and the
+  forge: the manifest for 0.5.2 and its README link. It passes the 0.7.0
+  checker, every path exists, and its raw URL answers 200.
+- Joined locally, text only and so no new gate: main c3f8b48, the CI mend
+  7229d39, the 0.6 line 07f5966.
+
 ## 0.5.3 merged into the 0.6 line, 2026-12-10 (feature/merge-0.5.3 a906c2e, local)
 
 - Brings 227, docs/standards.md (226), LLMS.yaml for 0.6.0, the TTL 0 at
