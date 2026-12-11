@@ -577,6 +577,23 @@ class OvertakenChange : public ::testing::Test {
   int decided = 0;
 };
 
+// The second open joined the space the first opened: the store owns it, so
+// the first going takes nothing from the second, which reads and writes on.
+TEST_F(OvertakenChange, ASecondOpenOutlivesTheFirst) {
+  zones.reset();
+  ZoneSettings changed = example;
+  changed.ttl = 77;
+  other->put_zone("example.com", changed);
+  const auto held = other->zone("example.com");
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->settings, changed);
+  zones.emplace(node->api());
+  zones->open();
+  const auto again = zones->zone("example.com");
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->settings, changed);
+}
+
 TEST_F(OvertakenChange, KeepsTheSettingsWrittenMeanwhile) {
   ZoneSettings changed = example;
   changed.ttl = 77;
