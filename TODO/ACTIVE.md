@@ -17,38 +17,36 @@ Branches, all on origin and the forge:
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both |
-| feature/pq-crypto (6e81641) | the 0.6 line with 216, 220, 224 to 231, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 400/400 with 229 to 231 |
+| feature/pq-crypto (0641371) | the 0.6 line with 216, 220, 224 to 231, faults A and B, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | 7229d39 merged (9b65a92); suite 411/411 |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. In hand, on feature/pq-crypto: faults A and B, then the serial (Decision
-   64), all before 0.6.0's full gate.
-   - A and B are written with their tests, uncommitted in the main checkout.
-     First whole suite on corvus-neptune (2026-12-11, 411 tests): 409 passed,
-     and two new tests failed by their own fault (one expected no save at a
-     step that must save; the other's refusal was lifted by Dannan's clock
-     check at each heartbeat); both mended. Running now in
-     /root/manannan-faults: the new tests against 0.5's behaviour (red), then
-     green, then the whole suite and `check`; result in
-     /root/manannan-faults.in/redgreen.log. Then a commit for each, and the
-     counts to the coordinator.
-     B: rollover.h's `turn` saves the state and then moves the counter,
-     through the function port RolloverKeeping; `take_up` goes on from
-     whichever landed; node.cpp switches by the generation it signs with.
-     A: owed_writes.h's OwedWrites tries a write and keeps it until taken. The
-     sealing key is tried at each load of the zones, the import and the
-     administrator's password after each cycle of the service, the
-     zone-signing keys at each load. Tested on a real store whose clock
-     refuses to stamp (daemon_owed_writes_test), not through a running
-     daemon, which cannot be made to refuse from outside.
-   - The serial (Decision 64) is written too, with its tests, docs and
-     changelog entry, uncommitted and not yet compiled: zones.cpp's
-     commit_zone, and zone_serial, which reads the count. The tree on the Pi
-     does not have it; it is sent once A and B have passed and are committed.
-   - docs/running.md and CHANGELOG hold all three; each part goes with its
-     own commit.
+1. In hand, on feature/pq-crypto, all before 0.6.0's full gate. Faults A and
+   B are done (see COMPLETED).
+   - The serial (Decision 64): written with its tests, docs and changelog
+     entry, uncommitted in the main checkout (zones.h, zones.cpp,
+     daemon_zones_test.cpp, the serial's parts of docs/running.md and
+     CHANGELOG). Building and testing on corvus-neptune in
+     /root/manannan-faults; results in /root/manannan-faults.in/serial.log.
+     Green: commit, push, report the counts to the coordinator.
+   - The root test, asked by the coordinator (2026-12-11): the node as
+     run_node builds it, over a store that refuses and then accepts. No code
+     has to move. Design: a small library for tests only, preloaded into the
+     daemon by daemon_node_test.cpp, that fails the rename onto
+     `<state>/identity/counters` while a marker file exists (every stamp goes
+     through that file, so it stands for a full disk), and can set the wall
+     clock back for a run. Two tests. (a) A fresh node refused from its
+     start: it stays up, answers DNS, warns of all four writes; the marker
+     removed, a reload (SIGHUP runs a cycle of the service; the zones load
+     each minute or on a change) sees each taken, and the node then serves.
+     (b) A rollover: a first run with the clock back 91 days makes a zone
+     through the admin API and signs its key set; the second, at the true
+     time, is due to roll while refused: it goes on answering, and rolls once
+     accepted. Each red with the retry's wiring taken out of node.cpp. Not
+     yet known: whether Dannan's or Dagda's own start moves a counter, which
+     the marker would refuse too.
    The rest of 0.6.0 waits on Dagda and Dannan. ci.yml names libdannan-dev 0.15.0 and libdagda-dev
    0.9.0, so hosted CI can pass only once both are published. deb-amd64.yml
    takes Dagda by debian/control's range, tried with stubbed apt and not yet
@@ -76,7 +74,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (6e81641) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
