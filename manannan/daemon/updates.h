@@ -14,7 +14,10 @@
 // to by a node that can open its own, in a register of its own,
 // "tsig-seal/<key name>/<node id>", which stands over the key's own sealing
 // to that node: a key removed meanwhile is not brought back, since a sealing
-// without its key is never read. An update must be signed (TSIG, HMAC-SHA256)
+// without its key is never read. It carries the id of the key it was made for,
+// so that of a key deleted and made again under the same name is not taken for
+// the new one's. A deleted key's register stays, saying so: a store older than
+// the deletion then has nothing to bring back. An update must be signed (TSIG, HMAC-SHA256)
 // by a key for its zone; what it changes is written as record sets that
 // expire after the key's lifetime unless renewed. Responses are signed over
 // the request's MAC. All of it runs off the query path.
@@ -43,6 +46,7 @@ struct UpdateKey {
   std::string subtree;                        // names at or below this
   std::uint32_t lifetime = 3600;              // seconds its records live unless renewed
   std::map<std::string, std::string> sealed;  // node id -> its secret sealed to that node (hex)
+  std::string id = {};                        // of this making of the key (hex), another each time; empty for 0.5's
 };
 
 constexpr const char* update_key_prefix = "tsig/";
