@@ -47,13 +47,15 @@ the 0.6.0 gate, each once (the coordinator: no cores earlier):
   compared deciding;
   DnsRateLimit.LosesNoCountToAnotherThreadsBetweenItsReadAndItsWrite with a
   store in place of count_response's exchange.
-- To write there, since it needs a run to settle: the four writers of the
-  Zones serial test, which start together and force nothing. The seam is
-  Dagda's test fixture, cluster.h's Interpose: node b holds its answer to
-  node a's commit, so the first writer has read the serial and not written
-  it; the second starts; b is released. Without _serial_mutex both write one
-  serial. To find: which request the commit waits on, and that it waits on b.
-  The test stays as it is until then.
+- The four writers of the Zones serial test stay as they are (the
+  coordinator's condition). The seam proposed, node b holding its answer to
+  node a's commit (Interpose in Dagda's cluster.h), does not exist: read at
+  our pin, a register commit waits on no peer. Space::commit_path claims and
+  accepts on this node alone and answers from there, the peers' share owed;
+  only a space with SpaceSpec::majority waits, and a register space does not
+  set it. So the test forces nothing, and may pass with
+  _serial_mutex lost. Dagda's
+  answer may change at 0.9.0: read commit_path again at the repin.
 
 HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
 it (2026-12-11; its nodes are being measured). Push to origin only. On release,
