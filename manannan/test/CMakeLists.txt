@@ -39,6 +39,7 @@ add_executable(manannan_tests
   daemon_plugin_loader_test.cpp
   daemon_rollover_test.cpp
   daemon_service_test.cpp
+  daemon_key_records_test.cpp
   daemon_threshold_test.cpp
   daemon_updates_test.cpp
   daemon_upstream_test.cpp
