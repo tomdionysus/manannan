@@ -17,18 +17,13 @@ Branches, all on origin (the forge is behind: see HOLD):
 | Branch | Holds | State |
 | --- | --- | --- |
 | develop (98f8b86) and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI and CodeQL on, passing on both ; develop also pins libdannan0.14 in ci.yml, without which apt takes 0.14.2 and the install fails: main has it at its next move, and its CI would fail if run before |
-| feature/pq-crypto | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan fef4d9a and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 at 5e33f2e; the commits since are not built |
+| feature/pq-crypto | the 0.6 line with 216, 220, 224 to 231, faults A and B, the serial, the root tests, LLMS.yaml and 0.5.3, on Dannan fef4d9a and Dagda wrap2 8f429dd | develop 98f8b86 merged; suite 415/415 at 5e33f2e; the commits since, to 3d3d74a, are not built |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
 | feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
-In hand: the conditional zone write on feature/pq-crypto (the fault below); it
-needs no cores until the gate. Written there, not committed, since the tree
-does not compile yet: zones.{h,cpp}, with Zones::change (an overtaken change
-holds _serial_mutex from its next read to its commit, so this node's own
-changes cannot use its tries up); updates.{h,cpp}; the admin routes and store
-backend; the tests' memory backend; node.cpp's warning line. Left, in order: the
-tests there are, to the new signatures; the forced tests; docs, CHANGELOG,
-LLMS.yaml. The
+Written, and neither built nor run: the conditional zone write (the fault
+below), 3d3d74a on feature/pq-crypto, with its forced tests, docs, CHANGELOG and
+LLMS.yaml. It is the first thing built in the 0.6.0 gate, red then green. The
 rest waits on Dannan 0.15.0 and Dagda 0.9.0. The
 signed `char` check is answered and closed by the coordinator (2026-12-11):
 Dannan 0.9.0 to 0.14.2, built where `char` is signed (x86-64, macOS), loses
@@ -117,11 +112,23 @@ The rules of it (the coordinator, 2026-12-11):
   configuration (its relaxations) and the clock. Read once for a request, not
   in the condition, and named here as not covered.
 
-Tests, each forced and red once with its condition out: a stale settings write
-beside a record set; a removed zone that must not come back; an update whose key
-changed between its check and its commit, decided again (red with the zone write
-taken out of the key's); a settings change between the read and the commit of a
-key's write; the serial; tries used up.
+Tests, each forced, and seen red once in the gate with its condition out:
+
+- OvertakenChange (daemon_zones_test.cpp), a second Zones over the same store
+  writing from inside the decision: a settings change beside a record set; a
+  removed zone that must not come back; a zone made again told from the one
+  read; the serial; tries used up.
+- OvertakenUpdate (daemon_updates_test.cpp), a MAC that has something happen
+  while it is computed: a settings change during an update; an update whose key
+  changed between its check and its commit, decided again (red with the zone
+  write taken out of the key's removal); tries used up, SERVFAIL; a settings
+  change between the read and the commit of a key's write.
+- AdminRoutes.AChangeDecidedFromAnOlderZoneIsRefused: 412 and 409.
+- The serial's red needs two things out together: the condition, and the count
+  read under _serial_mutex after the decision (read before it instead). With
+  the condition in, that order alone is harmless: nothing lies between the
+  count's read and the commit for a test to step into.
+
 Until 0.6.0 is on the nodes: after a settings change or a removal on a live
 zone, read it back.
 
