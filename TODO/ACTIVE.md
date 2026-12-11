@@ -5,39 +5,68 @@ text is in git history.
 
 ## Resume here
 
-IN HAND (2026-12-11): the maintainer lifted the stop for the Tir laws fix
-("You need to fix all of it, right now"). Next, in order: the key-signing
-key's holders and threshold to requirements (a) to (f) below, on
-feature/tir-laws off feature/pq-crypto, with the forced tests; the docs
-(configuration.md, running.md, the spec) naming t per size and the two-node
-limit; the suite on a claimed Pi. Then the coordinator's 0.5.4 points and the
-maintainer's 0.5.4 question, still unasked. Live cluster: inverbeg joined
-macnessa's cluster on the maintainer's go (port 7449 forwarded at both
-sites). The key-signing key was re-shared to generation 2, 2 of 2, public key
-kept; macnessa's pre-join backup holds the 1-of-1 share of generation 1.
-Nobody turns DNSSEC on for these zones until 0.6.0 is out.
+IN HAND (2026-12-11): the Tir laws fix, on the maintainer's word ("You need to
+fix all of it, right now"); the coordinator agreed the design below. Branch
+feature/tir-laws off feature/pq-crypto 3d3d74a, in the main checkout; no
+code written yet. Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
+agreed with the coordinator because the 0.6 line needs Dannan's crypto ports,
+which 0.14.2 lacks. fef4d9a lacks Dannan's order-87 mend and the signed-char
+mend (23a2a28b), and neither is reached here: Manannan calls neither
+found_on() nor transfer() (read, 2026-12-11), and threshold.cpp uses
+registers and leases only, not 0.15.0 transactions. Repin both when
+released. Nothing goes to a node before both pins are released and the
+suite has passed once on them, with one -fsigned-char run.
 
-The Tir laws (the maintainer, 2026-12-11): no special nodes, no special
-roles; nodes may drop in and out at any time, for any reason, and may never
-come back. They are requirements of 0.6.0's key-signing key design, (e)
-and (f) from the coordinator:
-(a) t at most holders minus one, so a permanent loss never strands the key
-(t = 1 on two nodes); (b) holders follow the agreed roster, so a short
-absence changes nothing; (c) the nodes present retire one gone for good,
-without it; (d) no founder and no fixed bootstrap target; (e) retiring needs a majority
-of the agreed roster, never liveness alone, so a split cannot leave one key
-with two holder sets; (f) the docs name t per size and why: t = 1 on two
-nodes (one compromised node is the whole key), a majority from three up.
-Forced tests, besides the split (no majority: nobody retired; a majority:
-only the other side): a
-holder silent past the window is kept; a holder gone for good is retired
-and the key still signs; a node back after retirement rejoins as new. Two
-nodes cannot agree once one is gone (the coordinator lease needs both), so
-a key that survives a permanent loss needs three or more nodes after 0.6.0.
-Until 0.6.0: no third DNS node (a 0.5.x fence only, not a design: four or
-more holders re-share out a node silent past 30 s; three wait), and DNSSEC
-stays off: today's key is 2 of 2, recoverable only from macnessa's pre-join
-backup if either node is lost.
+The design (requirements (a) to (j); every test red before its code, forced, no
+loops):
+- threshold_for(n): 1 for n of 1 or 2, n/2+1 from 3 up (a, f). Test
+  SizesTheKey, rewritten.
+- Wanted gains absent (holders not active now), gone (holders this node has
+  not heard from for longer than dnssec.retire_after, default 24h), majority
+  (nodes().partition().majority), lease (the coordinator Lease). node.cpp
+  sets holders to nodes().members() intersected with sealers, not active()
+  (b).
+- Every node writes its report gone/<self> (sorted, only when it changes).
+  The coordinator retires X only when wanted.majority holds and more than
+  half of the holders, counting only those present, report X gone (c, e, h).
+  The write is fenced (Dagda docs/guide/leases.md, examples/fenced_write.cpp):
+  standing() checked, a fence register fence/retire holding the Lease, put
+  on RegisterExpect of the version read, and retired/<X> carrying {epoch} in
+  the same commit (i). A reader admits retired/<X> only if
+  dagda::lease::fence(the lease record, epoch) admits it. node.cpp calls
+  nodes().retire(id) for each admitted retired node that is not active. The
+  coordinator removes retired/<X> once X is a holder and present again.
+  Public Threshold::retire(lease, nodes) for the lost-lease test.
+- Holders are wanted.holders minus the retired. A ceremony opens only when
+  every member is present (otherwise "waits for X to be here"). Its dealers
+  are t old holders that are present. It is abandoned only when a member
+  leaves the holders.
+- Re-share also when key->t != threshold_for(holders): the named upgrade step
+  from the live 2 of 2 to 1 of 2 (j), run on the nodes only at the
+  maintainer's go. Test: a raw ceremony with t 2 makes 2 of 2, then re-shared
+  to 1 of 2 with the group key kept.
+- Old shares (g): at a ceremony's close the coordinator removes held/<x> and
+  gone/<x> of every node that is not a new holder; a member that is not a
+  holder removes its own held/; "previous" goes once the key closes (already
+  so). Docs: a backup holds its generation's share and is as sensitive as the
+  key. macnessa's pre-join backup (1 of 1) stays, root only, until 0.6.0 is
+  live; then the maintainer decides.
+- Tests: SizesTheKey; HoldersFollowTheRosterNotLiveness;
+  ACeremonyWaitsForAnAbsentMember; AGoneHolderIsRetiredAndTheKeyStillSigns
+  (3 nodes, then t=1 of 2); EvenSplitRetiresNobody (2|2); MajoritySideRetiresOnlyTheOther
+  (2|1); OneNodesViewRetiresNobody (the coordinator alone cannot hear X);
+  ALostLeaseRetiresNobody; ARetiredNodeRejoinsAsNewHoldingNoOldShare;
+  NoNodeHoldsAPastGenerationsShare; ATwoOfTwoKeyIsResharedToOneOfTwo.
+- Docs: configuration.md (dnssec.retire_after), running.md and the spec: t
+  per size and why (two nodes: either one is the whole key; add a third
+  back after a loss), the two-node limit (one of two gone: no lease, nothing
+  signs or retires, RRSIGs lapse within 30 days), no founder (each
+  bootstrap list names every other node), backups' sensitivity.
+Next: write the tests and code, then the docs, then the suite on a claimed
+Pi (nice 19, CI_JOBS = cores claimed). Then the coordinator's 0.5.4 points
+and the maintainer's 0.5.4 question, still unasked. Live: macnessa and
+inverbeg are one cluster with key generation 2, 2 of 2; nobody turns DNSSEC
+on and no third node joins until 0.6.0 is live.
 
 Done on the maintainer's go (2026-12-11): cv.tomcully.com A records and its
 _acme-challenge zone with three update keys; inverbeg joined as dns2
