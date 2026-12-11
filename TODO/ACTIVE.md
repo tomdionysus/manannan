@@ -5,23 +5,40 @@ text is in git history.
 
 ## Resume here
 
-DONE (2026-12-11), pushed to GitHub: feature/tir-laws 5e3ba5e (off
-feature/pq-crypto 3d3d74a): 9e09b77 Zones::open joins a space already open
-(mends the 9 Overtaken* tests 3d3d74a left red under Dagda 8f429dd);
-0315b27 the key-signing key under the Tir laws (Decision 67); 5e3ba5e docs.
-Release build and suite 436/436 on corvus-neptune. Each mechanism shown red
-by a mutant (old sizing, one report, no majority, no fence), green on the
-code. The certbot fix is done and checked. Next: the coordinator's review of
-feature/tir-laws; merge it into feature/pq-crypto (fast-forward); the 0.6.0
-gate (repin on released Dannan and Dagda, one suite run plus -fsigned-char);
-step (j) on the nodes only at the maintainer's go. Base: Dannan fef4d9a and Dagda 8f429dd (unreleased),
-agreed with the coordinator because the 0.6 line needs Dannan's crypto ports,
-which 0.14.2 lacks. fef4d9a lacks Dannan's order-87 mend and the signed-char
-mend (23a2a28b), and neither is reached here: Manannan calls neither
-found_on() nor transfer() (read, 2026-12-11), and threshold.cpp uses
-registers and leases only, not 0.15.0 transactions. Repin both when
-released. Nothing goes to a node before both pins are released and the
-suite has passed once on them, with one -fsigned-char run.
+IN PROGRESS: 0.5.4, the Tir-laws key fix on the released Dannan 0.14.2 and
+Dagda 0.8.2 (the maintainer's choice, relayed by the coordinator, Decision
+68). Branch feature/tir-laws-0.5, worktree ~/devroot/manannan-0.5.4, off the
+0.5.3 tag. Nothing of fef4d9a or 8f429dd is ever packaged; build only against
+the installed apt -dev packages (MANANNAN_SYSTEM_DEPENDENCIES=ON; pin 0.14.1
+moves to 0.14.2; the Pis hold libdannan-dev 0.14.1, so 0.14.2 is installed
+on the build Pi first). API read: everything (a) to (j) uses exists in
+0.14.2/0.8.2; 0.8.2's registers().open joins, so 9e09b77 is not carried.
+Port by hand into 0.5.3's threshold.cpp, keeping its store format (box/,
+dkg/, commit/, part/; fields only added): the cherry-picks conflict and the
+live nodes hold 0.5.2-format registers. Carry, without the crypto ports:
+5a2b3c0 (unique ceremony ids, ending() removes dkg/<id>/, a request not
+needed removed, !lasts), cb0653f ("previous" share until close), 0641371
+(keep serving when a write at start is refused), then 0315b27 and 85eff0a.
+Sealing stays 0.5.3's crypto_box to the X25519 box key; the 0.5.4 notes
+say so and that nothing weakens 0.5.3. Every 0.6-line threshold test is
+carried under its own name (a test that cannot be carried is reported to
+the coordinator, not dropped), with the same mutant red checks.
+OvertakenChange.ASecondOpenOutlivesTheFirst: owed to the coordinator, in
+two lines, whether 3d3d74a's zone-write fault is present and reachable in
+0.5.3 as deployed; if not, carry the test in a minimal fixture of that name,
+green from the start because 0.8.2 joins. No other fix goes into 0.5.4.
+Step (j): on 0.5.4 the t-mismatch re-share must not start by itself when a
+0.5.4 node takes the lease; it is gated by a setting, off by default, set
+only at the maintainer's go once both nodes run 0.5.4.
+Then: suite once plus one -fsigned-char run on a claimed Pi; tag 0.5.4;
+build-deb from a fresh clone; debs and sha256s to the coordinator (not the
+apt tree until the maintainer signs); install inverbeg then macnessa only on
+the maintainer's own go in this session, one at a time, with backups and
+read-backs, reporting at each node.
+
+feature/tir-laws 85eff0a (the 0.6 line): review closed by the coordinator,
+438/438. It waits on Dannan 0.15.0 for 0.6.0; merge into feature/pq-crypto
+then.
 
 The design (requirements (a) to (j); every test red before its code, forced, no
 loops):
@@ -680,3 +697,10 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
    requirements, and 0.5's 2 of 2 on holders-by-liveness would strand the
    key on one permanent loss. Agreed with the coordinator, (a) to (j) under
    "Resume here".
+68. The Tir-laws key fix ships as 0.5.4 on the released Dannan 0.14.2 and
+    Dagda 0.8.2, not on unreleased trees (the maintainer, 2026-12-11, through
+    the coordinator, replacing "ship on current versions"): fef4d9a and
+    8f429dd are never packaged. Sealing on 0.5 stays crypto_box to the X25519
+    box key, as in 0.5.3. The 0.6 line keeps the same fix for when Dannan
+    0.15.0 is out. The t-mismatch re-share (step (j)) is gated by a setting
+    on 0.5.4, so installing it does not re-size the live key.
