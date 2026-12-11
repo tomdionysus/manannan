@@ -26,7 +26,7 @@ needs no cores until the gate. Written there, not committed, since the tree
 does not compile yet: zones.{h,cpp}, with Zones::change (an overtaken change
 holds _serial_mutex from its next read to its commit, so this node's own
 changes cannot use its tries up); updates.{h,cpp}; the admin routes and store
-backend; the tests' memory backend. Left, in order: node.cpp's warn line; the
+backend; the tests' memory backend; node.cpp's warning line. Left, in order: the
 tests there are, to the new signatures; the forced tests; docs, CHANGELOG,
 LLMS.yaml. The
 rest waits on Dannan 0.15.0 and Dagda 0.9.0. The
