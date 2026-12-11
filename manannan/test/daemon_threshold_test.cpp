@@ -326,8 +326,11 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   Threshold::Wanted wanted;
   wanted.holders = {node};
 
-  // A re-sharing of a generation this node holds no share of.
-  put_raw(a, {{"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"}});
+  // A re-sharing of a generation this node holds no share of: the key's record names it a holder.
+  const manannan::frost::Scalar one{1};
+  const std::string point = hex_of(manannan::frost::base_times(one));
+  put_raw(a, {{"ksk", "{generation: 5, group_key: " + point + ", t: 1, holders: [" + node + "], public: {" + node + ": " + point + "}}"},
+              {"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"}});
   auto lines = threshold.step(wanted);
   EXPECT_TRUE(says(lines, "ceremony 7: this node cannot deal, holding no share of generation 5")) << (lines.empty() ? "no lines" : lines.front());
 
@@ -342,12 +345,12 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   lines = threshold.step(coordinating);
   EXPECT_TRUE(says(lines, "ceremony 7 abandoned: a member is no longer here")) << (lines.empty() ? "no lines" : lines.front());
 
-  // A dealing that gives this node no share does not hold.
-  const manannan::frost::Scalar one{1};
-  put_raw(a, {{"ceremony", "{id: 8, epoch: 0, t: 1, members: [" + node + "], dealers: [" + dealer + "], from: 0}"},
-              {"dkg/8/" + dealer, "{dealer: 1, commitments: [], r: " + hex_of(manannan::frost::base_times(one)) + ", z: " + hex_of(one) + ", shares: {}}"}});
+  // A dealing whose share for this node does not open does not hold.
+  put_raw(a, {{"ceremony", "{id: 8, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"},
+              {"dkg/8/" + node, "{dealer: 1, commitments: [" + point + "], r: " + point + ", z: " + hex_of(one) + ", shares: {" + node + ": " +
+                                    std::string(2 * (32 + crypto_box_SEALBYTES), 'a') + "}}"}});
   lines = threshold.step(wanted);
-  EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + dealer + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + node + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
 }
 
 // A register removed long ago can come back from an old store: a ceremony
@@ -942,14 +945,19 @@ class Records : public Laws {
     zsks.push_back(new_zsk());
     return signs();
   }
-  std::optional<std::string> get(const std::string& register_key) {
-    const auto got = nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), register_key, std::chrono::seconds(10));
+  // Read on node `on`: a node's own write is there at once, and on the others once it has spread.
+  std::optional<std::string> get(const std::string& register_key, std::size_t on = 0) {
+    const auto got = nodes[on]->api().registers().get(nodes[on]->api().heads().id_of(Threshold::space), register_key, std::chrono::seconds(10));
     EXPECT_TRUE(got.finished) << got.why;
     if (!got.value) return std::nullopt;
     return std::string(got.value->value.begin(), got.value->value.end());
   }
-  std::vector<std::string> keys_under(const std::string& prefix) {
-    const auto listed = nodes[0]->api().registers().list(nodes[0]->api().heads().id_of(Threshold::space), prefix, {}, 256, std::chrono::seconds(10));
+  // A plant written on each node named, so each reads it at its next step, whatever has spread.
+  void plant(const std::set<std::size_t>& on, const std::map<std::string, std::string>& values) {
+    for (const auto i : on) put_raw(*nodes[i], values);
+  }
+  std::vector<std::string> keys_under(const std::string& prefix, std::size_t on = 0) {
+    const auto listed = nodes[on]->api().registers().list(nodes[on]->api().heads().id_of(Threshold::space), prefix, {}, 256, std::chrono::seconds(10));
     EXPECT_TRUE(listed.finished) << listed.why;
     std::vector<std::string> out;
     for (const auto& [key, held] : listed.page.items)
@@ -1008,8 +1016,8 @@ TEST_F(Records, ADealerOfAHigherDegreeCannotRaiseTheThreshold) {
   std::string shares;
   for (const auto& [recipient, share] : dealing.shares)
     shares += (shares.empty() ? "" : ", ") + name(recipient - 1) + ": " + sealed_hex(share, box(static_cast<std::uint8_t>(40 + recipient - 1)).public_key);
-  put_raw(*nodes[0], {{"dkg/1/" + C(), "{dealer: 3, commitments: [" + commitments + "], r: " + hex_of(dealing.proof_r) + ", z: " + hex_of(dealing.proof_z) +
-                                           ", shares: {" + shares + "}}"}});
+  plant({0, 1}, {{"dkg/1/" + C(), "{dealer: 3, commitments: [" + commitments + "], r: " + hex_of(dealing.proof_r) + ", z: " + hex_of(dealing.proof_z) +
+                                      ", shares: {" + shares + "}}"}});
   const auto member_lines = pass({1});
   EXPECT_EQ(count(member_lines, "ceremony 1: the dealing of " + C() + " does not hold: 3 commitments, not 2"), 1u) << shown(member_lines);
   EXPECT_EQ(count(member_lines, "this node holds its share"), 0u) << shown(member_lines);
@@ -1139,13 +1147,13 @@ TEST_F(Records, AnUnreadableKeyIsNeverReplaced) {
 // the owner says so; the others sign.
 TEST_F(Records, QuarantinesAnUnreadableShareInsteadOfOverwritingIt) {
   keyed(3);  // 2 of 3
-  put_raw(*nodes[0], {{"held/" + C(), "{generation: 1, public: " + not_a_point() + ", sealed: 00}"}});
+  plant({2}, {{"held/" + C(), "{generation: 1, public: " + not_a_point() + ", sealed: 00}"}});
   const auto lines = pass({2});
   EXPECT_EQ(count(lines, "this node's share cannot be read, and is set aside: public is not a point"), 1u) << shown(lines);
-  const auto aside = keys_under("quarantine/held/" + C() + "/");
+  const auto aside = keys_under("quarantine/held/" + C() + "/", 2);
   ASSERT_EQ(aside.size(), 1u) << "nothing set aside";
-  EXPECT_EQ(get(aside.front()), "{generation: 1, public: " + not_a_point() + ", sealed: 00}");
-  EXPECT_FALSE(get("held/" + C())) << "the unreadable share was left in place";
+  EXPECT_EQ(get(aside.front(), 2), "{generation: 1, public: " + not_a_point() + ", sealed: 00}");
+  EXPECT_FALSE(get("held/" + C(), 2)) << "the unreadable share was left in place";
   EXPECT_FALSE(members[2].threshold->holds_share());
   EXPECT_TRUE(signs_again()) << shown(seen);
 }
@@ -1179,7 +1187,7 @@ TEST_F(Records, AShareThatCannotBeReadIsWaitedFor) {
   pass({0});  // a takes its share, not coordinating
   coordinating = true;
   ASSERT_TRUE(get("held/" + A()) && get("held/" + B()) && get("held/" + C())) << shown(seen);
-  put_raw(*nodes[0], {{"held/" + B(), "plain"}});
+  plant({0, 1}, {{"held/" + B(), "plain"}});
   const auto coordinator_lines = pass({0});
   EXPECT_EQ(count(coordinator_lines, "ceremony 1 waits for the share of " + B() + ", unreadable: not a map"), 1u) << shown(coordinator_lines);
   EXPECT_FALSE(get("ksk"));
@@ -1197,13 +1205,13 @@ TEST_F(Records, AShareThatCannotBeReadIsWaitedFor) {
 // ceremony goes on to make the key, which signs.
 TEST_F(Records, AnUnreadableSealingKeyIsWrittenAgainByItsOwner) {
   start(2);
-  put_raw(*nodes[0], {{"box/" + B(), "zz"}});
+  plant({0, 1}, {{"box/" + B(), "zz"}});
   const auto dealer_lines = pass({0});  // ceremony 1 opens, 1 of 2; a cannot seal to b
   EXPECT_EQ(count(dealer_lines, "ceremony 1: the sealing key of " + B() + " cannot be used: not 32 octets in hex"), 1u) << shown(dealer_lines);
   EXPECT_FALSE(get("dkg/1/" + A())) << "a dealing made with no key to seal to " + B();
   const auto owner_lines = pass({1});
   EXPECT_EQ(count(owner_lines, "this node's sealing key cannot be read, and is written again: not 32 octets in hex"), 1u) << shown(owner_lines);
-  EXPECT_EQ(get("box/" + B()), hex_of(box(41).public_key));
+  EXPECT_EQ(get("box/" + B(), 1), hex_of(box(41).public_key));
   zsks.push_back(new_zsk());
   EXPECT_TRUE(signs()) << shown(seen);
 }
