@@ -3,6 +3,28 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Hosted CI works, 2026-12-11 (7229d39, develop and main)
+
+- CI run 48683268451: check, release, package, coverage and deb pass,
+  383/383 tests, 99.6% of lines. CodeQL run 48683268533 passes. Both
+  workflows are enabled, for pushes to develop and main alone.
+
+## Intel packages of 0.5.2 and 0.5.3 staged, 2026-12-11
+
+- deb-amd64 runs 48683267524 (372/372) and 48683271276 (383/383), lintian
+  clean, on Dannan 0.14.1 and Dagda 0.8.2; sha256s match the runs' own.
+  0.3.0 to 0.5.1 are on apt.
+
+## 0.5.3 released, 2026-12-11
+
+- On apt for arm64: the index matches InRelease and the three packages match
+  the staged files by sha256. main (c3f8b48), develop (7229d39) and the tag
+  (43dd112) pushed to GitHub and the forge.
+- The 0.6 line pushed as feature/pq-crypto 07f5966. feature/cluster-guide
+  and feature/validation-proofs deleted on both servers (the owner's word):
+  the second is in it patch for patch, the first's probe became the whole
+  test in 8f14e91.
+
 ## LLMS.yaml live on main, 2026-12-11 (022e75c, pushed)
 
 - One commit on the published main, with the owner's word, on GitHub and the

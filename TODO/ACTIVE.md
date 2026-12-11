@@ -5,70 +5,37 @@ text is in git history.
 
 ## Resume here
 
-State (2026-12-10). The maintainer, through the coordinator: "Continue with
-everything". 0.5.2 (tag 0.5.2, on apt) runs on the three nodes, each a
-cluster of one. 0.6.0 is the post-quantum work (Decision 37) with the
+State (2026-12-11). The maintainer, through the coordinator: "Continue with
+everything". 0.5.3 is released: on apt for arm64, main and the tag
+on both servers. The three nodes run 0.5.2, each a cluster of one, and go to
+0.6.0 (Decision 60). 0.6.0 is the post-quantum work (Decision 37) with the
 plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
 and what is paused are under "Scope of 0.6.0".
 
-Branches, on origin and the forge unless the state says local:
+Branches, all on origin and the forge:
 
 | Branch | Holds | State |
 | --- | --- | --- |
-| feature/pq-crypto (8f14e91) | 0.6.0 so far, with 216, 220, 224 and 225, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 385/385 |
+| develop and main (7229d39) | 0.5.3 and the hosted CI mend | hosted CI on |
+| feature/pq-crypto (07f5966) | the 0.6 line with 216, 220, 224 to 227, LLMS.yaml and 0.5.3, on Dannan ea4a465 and Dagda wrap2 8f429dd | suite 396/396 at a906c2e, text only since; does not have 7229d39 yet |
 | feature/dannan-0.15-tip | this plan; the code for Dannan crypto-ports' tip (a8cc628, 0d549e6) | cannot compile until Dagda's pair |
-| feature/llms-yaml (78890ba) | 0.6.0's LLMS.yaml | in feature/merge-0.5.3 by content; delete once that is in develop |
-| feature/cluster-guide (887c908) | 225's first probe, public; in 8f14e91 by content | to delete on both servers, with feature/validation-proofs, once the 0.6 work is pushed and their content is compared with it (the owner's word, 2026-12-10) |
-| feature/validation-0.6 (b4692b7, on 8f14e91; gated as cf04a65) | item 227: the five commits of feature/validation-proofs (50eefd0, public), tests first, the same content | gate passed (COMPLETED.md); local until 0.5.3 is out |
-| feature/merge-0.5.3 (worktree merge053; on feature/standards-doc 96e3d23, itself on feature/validation-0.6) | 227, 226, LLMS.yaml and 0.5.3 (43dd112) merged into the 0.6 line | gate passed at a906c2e (COMPLETED.md), docs since; local until 0.5.3 is out |
-| feature/hosted-ci-053 (7229d39, on main c3f8b48) | step 2, the hosted CI mend (feature/hosted-ci's f6d4ec8, moved onto 0.5.3) | local; ready for develop; its commands passed on build-4 as f6d4ec8, on 0.5.2's code |
-| feature/standards-doc (off feature/pq-crypto) | item 226, docs/standards.md | local until 0.5.3 is out |
-| release/0.5.3 (7511642, off tag 0.5.2) | 227 ported to 0.5.2's code, version 0.5.3 | local; tagged and staged |
+| feature/link-siblings, udp-arrival-address, update-value-limit, llms-yaml | in feature/pq-crypto | delete on both servers once it is in develop, after a content check |
 
 Next, in order:
 
-1. 0.5.3 is tagged locally (43dd112; main is c3f8b48, the tag plus the
-   published LLMS.yaml merged in, a fast-forward from origin/main 022e75c;
-   neither is pushed) and staged for
-   arm64; the gate is in COMPLETED.md. It waits for the owner's signature and
-   upload. Once 0.5.3 is seen on apt (his word, 2026-12-10: "After your apt
-   upload"): push main, develop and the tag to origin and the forge, by
-   name. Until then main, the tag, release/0.5.3, this branch and new commits
-   on 227 (feature/validation-0.6) stay local. The nodes
-   stay on 0.5.2 and go to 0.6.0 (Decision 60).
-2. Hosted CI (the owner, 2026-12-10: "There absolutely should be Github CI.
-   But it should work properly."), in ordinary develop commits after 0.5.3.
-   Written on feature/hosted-ci: check, release, package, coverage and the
-   deb job on the arm64 runner against the published packages, CodeQL
-   without a build (Decision 58), pushes to develop and main alone; the
-   causes of the old failures are in its commit message. Its
-   commands passed on build-4, 2026-12-10: check, release and package,
-   coverage 99.6% of lines, the deb job and lintian, 372/372 tests each
-   time. Left: after 0.5.3 fast-forward develop to
-   feature/hosted-ci-053, enable both workflows, push, watch the first runs (CodeQL's is
-   its only test) and report to the coordinator. The order is
-   lir-develop-cluster/build/github-ci-order.md.
-   With it, Intel packages (the owner, 2026-12-10: "all the versions of all
-   the packages"; the order is
-   lir-develop-cluster/build/intel-packages-order.md): one workflow,
-   deb-amd64.yml on feature/hosted-ci, started by hand for a version, which
-   builds its tag. On main since ac760fb (the owner's word, 2026-12-10).
-   0.3.0 to 0.5.1 are staged (COMPLETED.md) and wait for the owner's
-   signature. Left: 0.5.2 and 0.5.3, once Dagda 0.8.2 amd64 is on apt (the
-   coordinator says when) and 0.5.3's tag is on GitHub. Stage only the
-   *_amd64.deb files and send the coordinator the run and the sha256s.
-   The branches order is done (COMPLETED.md). link-siblings,
-   udp-arrival-address and update-value-limit go once feature/pq-crypto
-   is in develop; from now on each merge backs up and cleans out.
-3. feature/merge-0.5.3 holds the 0.6 line with 227, 226, LLMS.yaml and
-   0.5.3 merged, and has passed the release suite and check. Once 0.5.3 is
-   out, fast-forward feature/pq-crypto to it and push. Its LLMS.yaml
+1. Hosted CI is on for develop and main (COMPLETED.md). main was moved to
+   develop, 7229d39, on the owner's word (2026-12-11), so that the weekly
+   CodeQL run uses the mended file.
+2. Intel packages of 0.5.2 and 0.5.3 are staged (COMPLETED.md) and wait for
+   the owner's upload.
+3. feature/pq-crypto: merge develop's CI mend. Its LLMS.yaml
    still needs, at the repin: how the links between nodes are protected and
    whether that is post-quantum, from the tagged Dannan 0.15.0's code (the
    coordinator clears the file for 0.6.0 once that is in), the
    dependencies' manifest and provided_by once Dannan and Dagda have files on
-   their main branches, and version and checked_against at the release. CHANGELOG.md
-   has its 0.6.0 section (560a97d): check it again at the release.
+   their main branches, and version (format 0.8.0) and checked_against at
+   the release. CHANGELOG.md has its 0.6.0 section (560a97d): check it again
+   at the release.
 4. Dannan's feature/crypto-ports is pushed at e2af69d and calls itself
    0.15.0, so at the repin sibling-version.cmake's Dannan half goes. It is
    not a release (no full suite yet): build and test against it, never tag
@@ -78,7 +45,7 @@ Next, in order:
 5. When Dagda sends its pair (asked 2026-12-10: Dannan crypto-ports 5a52e08
    or later, with a wrap2 commit holding 0.8.3's fix; it sends the hash, the
    Dannan commit tested and its suite count): move the pins in
-   tools/siblings.sh, bring pq-crypto (8f14e91) into the tip branch, fix what the compile
+   tools/siblings.sh, bring pq-crypto (07f5966) into the tip branch, fix what the compile
    finds, and run the suite on a claimed Pi. Not started there: it comes
    after Dagda 0.8.4 and DurableStore's release, the coordinator's order.
    Its commit installing the fixture crypto.h comes then too; until the pin
@@ -95,7 +62,7 @@ the coordinator is told when a gate passes and when packages are staged. No ques
 Cautions:
 - Commits from before the rewrite (2026-12-10) must not come back: never
   merge or push a branch made from an old id. Names in a new commit follow
-  Decision 55. CI and CodeQL stay disabled until step 2.
+  Decision 55.
 - Mimir holds tomcully.com's only live data in memory on the three nodes
   until Mimir 0.3.0 (the owner leaves it so): never restart two nodes, or
   two Mimir services, at once. Nothing that restarts Mimir on a node (a
@@ -176,9 +143,8 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| Intel (amd64) packages, 0.3.0 to 0.5.3 (Next, step 2). | Manannan | Dagda 0.8.2 amd64 for 0.5.2 and 0.5.3 (waits for the owner's signature) |
+| Upload the Intel (amd64) packages of 0.5.2 and 0.5.3 | the owner | nothing |
 | The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
-| 226: docs/standards.md, with LLMS.yaml pointing to it, in feature/merge-0.5.3 (local) | Manannan | 227 on feature/pq-crypto |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
