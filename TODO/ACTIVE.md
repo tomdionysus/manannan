@@ -84,6 +84,19 @@ Next, in order:
    three; dunfaire's config gets the cluster key and peers; restart only
    dunfaire (one node at a time, Mimir rule); watch the key re-share; read
    back all three. Anything that empties dunfaire's store is asked first.
+   State: WAITING ON TOM to forward TCP 7449 at dunfaire's site to
+   192.168.0.50 (tested unreachable from both peers; dunfaire reaches both
+   outbound). Firewall: routers only (Tom), no host rules. Procedure: the
+   "Making a cluster" steps (feature/tir-laws docs/running.md): stop, key
+   copy to /etc/manannan/cluster.key 0600 manannan, mv store store.alone,
+   cluster block (name/domain dunfaire, listen 192.168.0.50:7449, advertise
+   80.5.51.143, bootstrap both peers), start. The coordinator's conditions:
+   1/3/4 sent; no apt/dpkg running on any node at the start; ceremony closed
+   within 30 min else stop and report; finish well before the 03:00 London
+   auto-reboots; read-back adds both peers connected and abandoned empty.
+   Rollback: before close the key stays gen 2; after close, retiring
+   dunfaire (24 h) re-shares to gen 4, 1 of 2. Later, Tom's: DNS from
+   dunfaire (dns.listen, port 53 forward, dns3 NS).
    RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
    live): same staged way, definitions and test list to it FIRST, then red
    run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
