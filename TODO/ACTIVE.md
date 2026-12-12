@@ -84,19 +84,26 @@ Next, in order:
    three; dunfaire's config gets the cluster key and peers; restart only
    dunfaire (one node at a time, Mimir rule); watch the key re-share; read
    back all three. Anything that empties dunfaire's store is asked first.
-   State: WAITING ON TOM to forward TCP 7449 at dunfaire's site to
-   192.168.0.50 (tested unreachable from both peers; dunfaire reaches both
-   outbound). Firewall: routers only (Tom), no host rules. Procedure: the
-   "Making a cluster" steps (feature/tir-laws docs/running.md): stop, key
-   copy to /etc/manannan/cluster.key 0600 manannan, mv store store.alone,
-   cluster block (name/domain dunfaire, listen 192.168.0.50:7449, advertise
-   80.5.51.143, bootstrap both peers), start. The coordinator's conditions:
-   1/3/4 sent; no apt/dpkg running on any node at the start; ceremony closed
-   within 30 min else stop and report; finish well before the 03:00 London
-   auto-reboots; read-back adds both peers connected and abandoned empty.
-   Rollback: before close the key stays gen 2; after close, retiring
-   dunfaire (24 h) re-shares to gen 4, 1 of 2. Later, Tom's: DNS from
-   dunfaire (dns.listen, port 53 forward, dns3 NS).
+   DONE 17:51:22Z (Tom's forward in, re-tested from both peers): dunfaire
+   joined (key copy sha-equal, store -> store.alone, config backup
+   config.yaml.bak-pre-join-20261212, cluster block name/domain dunfaire,
+   listen 192.168.0.50:7449, advertise 80.5.51.143, bootstrap both). Backups
+   /root/manannan-backup-pre-dunfaire-join-20261212T1750{51,54,55}Z.tgz on
+   all three. Node ids: macnessa bb3eaf558f8e, inverbeg 252ebaca2127,
+   dunfaire 6eeacbf8053a. Both peers logged dunfaire inbound.
+   IN PROGRESS: background watch b5lka6hd3 for the ceremony (limit 18:21Z;
+   if not closed, stop and tell the coordinator). macnessa logged once at
+   17:51:24Z "metadata author chain cannot be continued ... authoring as a
+   new author" (conflicts=0 around it); the coordinator records it for
+   Dagda (stopped) and wants in the read-back: generation 3, 2 of 3, key
+   readable, both peers connected on each node, abandoned empty, AND the
+   full record list (names, values, bound node) equal on all three, and any
+   macnessa write in the minute before 17:51:24Z present on all three; if
+   anything differs, STOP and tell it first. Only macnessa has the admin API
+   (/root/mn-api.sh METHOD PATH [BODY]); inverbeg by DNS; dunfaire has no
+   API and no DNS. macnessa's journal 17:50:20-17:51:22 shows no writes.
+   Owed Tom: router source limits on all three 7449 forwards (the only
+   filter); later DNS from dunfaire (dns.listen, port 53, dns3 NS).
    RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
    live): same staged way, definitions and test list to it FIRST, then red
    run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
