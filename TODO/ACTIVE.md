@@ -104,12 +104,9 @@ Next, in order:
    the 17:51:24Z author-chain WARN (audit, journal); the coordinator records
    the WARN for Dagda. dunfaire's record sets cannot be read (no API, no DNS;
    keycheck reads only manannan/keys).
-   OPEN with Tom: dunfaire's site has no use for our DNS and its router
-   cannot forward port 53 (firmware). Whether dunfaire holds a key share on
-   0.5.5 (dns.listen on loopback only) or waits for 0.6 (see the 0.6 fault
-   "holder only if DNS-serving" below). Coordinator's order if it goes
-   ahead: forward, dns.listen, NS last; the forward is impossible, so a
-   loopback-only dns.listen needs its agreement too.
+   DECIDED (Decision 73): dunfaire stays a member without DNS; the 0.6
+   line adds the fault "a key share only on a DNS-serving node" (node.cpp:612
+   gates Threshold on _dns): every member holds a share, red test first.
    Owed Tom: router source limits on all three 7449 forwards (the only
    filter); each existing node's bootstrap naming dunfaire (config only,
    no restart).
@@ -800,7 +797,8 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 73. dunfaire stays a member without DNS for now; the 0.6 line makes
     every member a key holder whether or not it serves DNS. Reason: the Tir
     law "no special roles": holding a share must not depend on dns.listen
-    (node.cpp:612 at 85eff0a still gates Threshold on _dns). Pending Tom.
+    (node.cpp:612 at 85eff0a still gates Threshold on _dns). Tom, 2026-12-12:
+    "Member now, holder in 0.6". No port 53 or NS at dunfaire's site.
 72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
