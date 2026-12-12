@@ -75,7 +75,16 @@ Next, in order:
    Installed on Tom's go after his upload: inverbeg then macnessa,
    0.5.5 active on both; backups /root/manannan-backup-pre-0.5.5-*.tgz;
    key 2 of 2, key_state readable, zones answer aa, peers reconnected.
-   RESUME: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
+   dunfaire (2026-12-12, Tom's go): 0.5.2 -> 0.5.5 (key check 0 records,
+   0 refused; backup /root/manannan-backup-pre-0.5.5-20261212T172911Z.tgz;
+   libdannan 0.14.2 came with it; dunfaire.macha.network still 80.5.51.143).
+   IN PROGRESS: Tom's answer "Join now on 0.5.5": dunfaire joins macnessa
+   and inverbeg as one cluster, overriding "no third node until 0.6.0"
+   (Decision 72). Steps: read the join procedure in 0.5.5 docs; back up all
+   three; dunfaire's config gets the cluster key and peers; restart only
+   dunfaire (one node at a time, Mimir rule); watch the key re-share; read
+   back all three. Anything that empties dunfaire's store is asked first.
+   RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
    live): same staged way, definitions and test list to it FIRST, then red
    run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
    live. Definitions drafted from feature/tir-laws 85eff0a threshold.cpp
@@ -759,3 +768,6 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
     stay live, so it has to be right first time; no key material is ever
     destroyed by a reader's refusal.
+72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
+    0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
+    DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
