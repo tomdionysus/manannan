@@ -72,10 +72,10 @@ Next, in order:
    under systemd-run PrivateNetwork=yes with the unit's credential:
    inverbeg and macnessa each 5 records (box x2, held x2, ksk), 0 refused,
    no ceremony; copies shredded, paths gone, services untouched.
-   RESUME: waiting on Tom: the apt upload of 0.5.5, then his go for the
-   install (inverbeg, then macnessa, one at a time: no ceremony open,
-   backup, apt upgrade simulated first, read-back on both incl. key_state).
-   The coordinator's relay is not that go. Step design, from the tests: read_dealing takes the
+   Installed on Tom's go after his upload: inverbeg then macnessa,
+   0.5.5 active on both; backups /root/manannan-backup-pre-0.5.5-*.tgz;
+   key 2 of 2, key_state readable, zones answer aa, peers reconnected.
+   RESUME: the 0.6 line (item 4 below). Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
@@ -85,7 +85,7 @@ Next, in order:
    held quarantined at the top of the step, then retaken from the open
    ceremony; the coordinator says nothing of its own unreadable part or
    commit (the member does), so each line is said once a pass.
-2. Steps 4 and 3 above are done; the install waits on Tom.
+2. 0.5.5 is done: tagged, uploaded by Tom, installed on both nodes.
 4. The 0.6 line (feature/tir-laws, 85eff0a) the same way, tests red first,
    plus Laws.AnAbsentHoldersReportCountsForNothing and running.md's
    retirement wording.
