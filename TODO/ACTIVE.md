@@ -75,7 +75,32 @@ Next, in order:
    Installed on Tom's go after his upload: inverbeg then macnessa,
    0.5.5 active on both; backups /root/manannan-backup-pre-0.5.5-*.tgz;
    key 2 of 2, key_state readable, zones answer aa, peers reconnected.
-   RESUME: the 0.6 line (item 4 below). Step design, from the tests: read_dealing takes the
+   RESUME: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
+   live): same staged way, definitions and test list to it FIRST, then red
+   run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
+   live. Definitions drafted from feature/tir-laws 85eff0a threshold.cpp
+   (sent or to send; not yet accepted):
+   - 0.6 kinds: ceremony, ksk (no algorithm field; the scheme's), deal/<id>/
+     <dealer> {published hex, shares{member: sealed hex}}, held/<node>
+     {generation, public, sealed, previous{same}}, kem/<node> (hex, the
+     sealer's key), sign/<zone>, round1/<zone>/<holder> {request,
+     commitment}, round2/<zone>/<holder> {request, part}, rrsig/<zone>,
+     gone/<node> {gone: [names]}, retired/<node> {epoch}, fence/retire.
+     No abandoned and no quarantine register on 0.6 yet (0.5.5 has both):
+     port them with the readers.
+   - Faults on 0.6 (line numbers at 85eff0a): every decode throws and ends
+     the step (:508 ksk, :514 ceremony, :661/:666/:670 deal and held,
+     :720 rrsig, :725/:917 sign, :747/:770/:775 round1/2, :859/:870-872,
+     :908-909, :921, :933, :938; next_ceremony's load of a non-map held);
+     C2 *member_id over a request set naming a non-holder (:767 coordinator,
+     :938 member); C3 *member_id over dealers not holders (:824, :825);
+     .at() on a public share the close lacks (:685); u32 overflow of
+     asked + answer_within (:727); ceremony/key t of 0 or above the members;
+     the count fault: whether ThresholdScheme::check_dealing
+     (threshold_scheme.h:71) and close refuse a published of other than t
+     coefficients: read the scheme before writing the test.
+   - Readers as 0.5.5 (key_records.h): same bounds and rulings, with kem/,
+     deal/, round1/, round2/ shapes; the sealer still judges a kem key. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
    "commitments is empty" (C1's line); key-relative checks in step on both
    sides (from is the key's generation, dealers count is the key's t,
