@@ -91,19 +91,28 @@ Next, in order:
    /root/manannan-backup-pre-dunfaire-join-20261212T1750{51,54,55}Z.tgz on
    all three. Node ids: macnessa bb3eaf558f8e, inverbeg 252ebaca2127,
    dunfaire 6eeacbf8053a. Both peers logged dunfaire inbound.
-   IN PROGRESS: background watch b5lka6hd3 for the ceremony (limit 18:21Z;
-   if not closed, stop and tell the coordinator). macnessa logged once at
-   17:51:24Z "metadata author chain cannot be continued ... authoring as a
-   new author" (conflicts=0 around it); the coordinator records it for
-   Dagda (stopped) and wants in the read-back: generation 3, 2 of 3, key
-   readable, both peers connected on each node, abandoned empty, AND the
-   full record list (names, values, bound node) equal on all three, and any
-   macnessa write in the minute before 17:51:24Z present on all three; if
-   anything differs, STOP and tell it first. Only macnessa has the admin API
-   (/root/mn-api.sh METHOD PATH [BODY]); inverbeg by DNS; dunfaire has no
-   API and no DNS. macnessa's journal 17:50:20-17:51:22 shows no writes.
+   READ-BACK DONE, accepted by the coordinator: no ceremony, by design.
+   0.5.5 builds Threshold and publishes a sealing key only on a node with
+   dns.listen (node.cpp:457 serve_zones under _dns; :638-643), and holders
+   are members with a sealing key (wanted_from, threshold.cpp:992). dunfaire
+   has no dns.listen, so it is a member, not a holder: key generation 2,
+   2 of 2 (macnessa, inverbeg), unchanged; key_state readable. All three
+   connected (both peers logged dunfaire inbound; /nodes lists 3 active).
+   Records: macnessa API and inverbeg DNS equal for all four zones (SOA,
+   NS, A, TXT); registry records bound as before (macnessa 3, inverbeg 2,
+   dunfaire 1), public answers right. No macnessa write in the minute before
+   the 17:51:24Z author-chain WARN (audit, journal); the coordinator records
+   the WARN for Dagda. dunfaire's record sets cannot be read (no API, no DNS;
+   keycheck reads only manannan/keys).
+   OPEN with Tom: dunfaire's site has no use for our DNS and its router
+   cannot forward port 53 (firmware). Whether dunfaire holds a key share on
+   0.5.5 (dns.listen on loopback only) or waits for 0.6 (see the 0.6 fault
+   "holder only if DNS-serving" below). Coordinator's order if it goes
+   ahead: forward, dns.listen, NS last; the forward is impossible, so a
+   loopback-only dns.listen needs its agreement too.
    Owed Tom: router source limits on all three 7449 forwards (the only
-   filter); later DNS from dunfaire (dns.listen, port 53, dns3 NS).
+   filter); each existing node's bootstrap naming dunfaire (config only,
+   no restart).
    RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
    live): same staged way, definitions and test list to it FIRST, then red
    run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
@@ -788,6 +797,10 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
     stay live, so it has to be right first time; no key material is ever
     destroyed by a reader's refusal.
+73. dunfaire stays a member without DNS for now; the 0.6 line makes
+    every member a key holder whether or not it serves DNS. Reason: the Tir
+    law "no special roles": holding a share must not depend on dns.listen
+    (node.cpp:612 at 85eff0a still gates Threshold on _dns). Pending Tom.
 72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
