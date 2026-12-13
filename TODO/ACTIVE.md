@@ -59,7 +59,13 @@ only when they answer this request), 0b? "Tests: the reader fixtures ..."
 (two old Threshold fixtures wrote keys/ceremonies no coordinator writes).
 Venus run once at that head: Holders/Laws/Decode/FROST/Threshold all green
 (46 + 8). Daemon.ANonServing* and Updates.ANodeThatStopsServing* still red,
-awaiting node.cpp and updates.cpp. NEXT, in hand: node.cpp. Found: live
+then green with node.cpp: e6a0093 (a stopped node's update-key sealings
+dropped, added and embedded, by a serving opener, never its own) and the
+node commit (members without DNS load zones and hold a share, no ZSK/update
+keys/serves advert/acks; RosterView serving/refusing/retired, new advert
+manannan/refuses-signing; update keys sealed to serving nodes only; a load
+whose key sets changed asks one more). Targeted run green (53). Full suite
+running. NEXT: the roll's red tests (section below). Superseded notes: Found: live
 update keys carry every sealer's sealing INSIDE the key register (made at
 creation), so the drop must rewrite the key register (a zone change with
 RegisterExpect at its version) as well as remove tsig-seal/<k>/<node>;
@@ -87,6 +93,50 @@ backups; DNS record deletions; the order of the failover design (below).
 Then: the amd64 workflow once tags are pushed; owed-writes guard checks;
 remove $S/w3d and the dannan-0.14.2 worktree
 (git -C ~/devroot/dannan worktree remove).
+
+### The explicit update-key roll (agreed with the coordinator, Decision 74)
+
+   - Routes, administrator only: POST /zones/{zone}/keys/{name}/roll,
+     POST .../roll/commit (external keys), POST .../roll/abort,
+     GET .../roll; POST /keys/roll rolls every key.
+   - 1 Stage: a new secret and id sealed only to the serving, non-retired
+     nodes as the key's "next". While it stands Updates accepts both secrets.
+   - 2 Rewrite: config `update_keys: {<key name>: {certbot_ini: <path>}}`;
+     at start a node writes the claim "tsig-ini/<key>/<node>". Seeing a next
+     for a key it claims, it opens the next secret and rewrites the ini's
+     dns_rfc2136_secret line only, through a new SecretFiles port (real
+     adapter from node.cpp's replace_file: staged beside it, 0600 before the
+     text, rename; fake in tests), reads back, compares sha256, and writes
+     "tsig-roll/<key>/<node> = <next id>: done" or "<next id>: failed: <why>".
+   - 3 Commit: once every non-retired claimant said done for this id, the
+     coordinator makes the next the only secret and removes the old
+     sealings. A failure, or a claimant silent 10 minutes (injected clock):
+     no commit; the roll call and GET .../roll answer 409 naming each node
+     and why; both secrets still sign.
+   - 4 Abort: claimants rewrite their inis back and say so; the next is
+     dropped only once every claimant that wrote it has written the current
+     back (GET names who is outstanding). A key no node claims is refused
+     with 409 unless the call says external: true; the next secret is then
+     returned once and both sign until POST .../roll/commit or the lifetime.
+   - A staged roll has a lifetime (config, default 1 h, injected clock) and
+     aborts by itself past it. SecretFiles refuses a symlink, a file or
+     directory not owned by root, or one group/other-writable: a roll
+     failure. No secret in any log line, status key or 409 body.
+   - Known limit (0.6 notes): while staged the old secret still signs; a
+     node that stopped serving knows the old secret until the next roll.
+   - Red tests (Updates unless named): ARollSealsTheNextSecretOnlyToServingNodes,
+     BothSecretsSignWhileARollIsStaged,
+     ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret,
+     AnIniThatCannotBeWrittenStopsTheRollAndNamesTheNode,
+     AClaimantSilentPastTheWindowStopsTheRoll, ARetiredNodesClaimIsNotWaitedFor,
+     AnAbortedRollPutsEveryIniBack, ACommittedRollLeavesTheOldSecretSigningNothing,
+     AKeyNoNodeClaimsIsRolledOnlyAsExternal (admin route),
+     CertbotIni.ARewriteChangesOnlyTheSecretLine (lines, order, comments
+     kept; replaced whole, 0600), CertbotIni.AnIniWithoutASecretLineIsAFailure;
+     and the amendments' AStagedRollPastItsLifetimeAborts,
+     AnAbortWaitsForEveryIniThatTookTheNextSecret,
+     AnExternalRollCommitsOnlyWhenTold, CertbotIni refusals (symlink, owner,
+     mode), one no-secret test over a whole roll's log and store writes.
 
 ### 0.6 definitions (agreed with the coordinator)
 
