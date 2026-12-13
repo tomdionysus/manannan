@@ -684,6 +684,8 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     boost::beast::http::response<boost::beast::http::string_body> answer;
     boost::beast::http::read(stream, buffer, answer);
     std::string out = std::to_string(answer.result_int()) + " " + answer.body();
+    if (const auto cache = answer.find(boost::beast::http::field::cache_control); cache != answer.end())
+      out += "\nCache-Control: " + std::string(cache->value());
     if (const auto set = answer.find(boost::beast::http::field::set_cookie); set != answer.end()) out += "\nSet-Cookie: " + std::string(set->value());
     return out;
   } catch (const std::exception& error) {
@@ -1253,6 +1255,6 @@ TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
   EXPECT_TRUE(contains(external, R"("state":"waiting")")) << external << "\n" << output;
   EXPECT_TRUE(contains(external, R"("secret":")")) << external << "\n" << output;
   // The answer that carries a secret is never cached.
-  EXPECT_TRUE(contains(external, "Cache-Control: no-store\r\n")) << external;
+  EXPECT_TRUE(contains(external, "\nCache-Control: no-store")) << external;
 }
 }  // namespace
