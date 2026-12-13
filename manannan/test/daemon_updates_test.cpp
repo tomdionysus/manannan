@@ -232,6 +232,38 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   EXPECT_EQ(sealer.reseal(sealers), 0u);
 }
 
+// The update keys are sealed to the serving nodes alone (Decision 73): one
+// that stops serving is left out of the map, and its sealing goes.
+TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string first(32, 'a'), second(32, 'b');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer_first = adapters.hybrid(1);
+  const auto sealer_second = adapters.hybrid(2);
+  const std::string name = key.name.to_text();
+  create_update_key(
+      zones,
+      {name, "example.com.", "example.com.", 600, {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))}}});
+  Updates serving(zones, first, sealer_first, hmac);
+  Updates stopped(zones, second, sealer_second, hmac);
+  ASSERT_EQ(serving.reseal({{first, sealer_first.public_key()}, {second, sealer_second.public_key()}}), 1u);
+  const auto add =
+      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
+  ASSERT_EQ(read(stopped.handle(add, now)).header.rcode, dns::rcode::noerror);
+  serving.reseal({{first, sealer_first.public_key()}});
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
+  EXPECT_TRUE(zones.values(std::string(update_seal_prefix) + name + "/" + second).empty());
+  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now))), dns::tsig_error::badkey);
+}
+
 // A store older than a removal can bring a register back (docs/running.md). A
 // deleted key is kept as deleted, so that the old one never stands over it,
 // and an old key's sealing is never taken for that of a key made again.

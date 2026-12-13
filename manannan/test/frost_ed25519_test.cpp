@@ -233,4 +233,46 @@ TEST(FrostEd25519, RefusesWhatDoesNotParse) {
   EXPECT_FALSE(scheme.verify(key, message, Octets(signature->begin(), signature->end() - 1)));
 }
 
+// A dealer that publishes more coefficients than the threshold raises the
+// signers the key needs; fewer lowers its degree. Either is refused.
+TEST(FrostEd25519, ADealingOfOtherThanTCommitmentsFailsItsCheck) {
+  manannan::test::CountingEntropy entropy;
+  const FrostEd25519 scheme(entropy);
+  const std::vector<std::uint32_t> members{1, 2, 3};
+  const auto right = scheme.deal(1, 2, members, context);
+  const auto higher = scheme.deal(1, 3, members, context);
+  const auto lower = scheme.deal(1, 1, members, context);
+  EXPECT_TRUE(scheme.check_dealing(2, right.secrets.at(2), right.published, 2, 3, context));
+  EXPECT_FALSE(scheme.check_dealing(2, higher.secrets.at(2), higher.published, 2, 3, context));
+  EXPECT_FALSE(scheme.check_dealing(2, lower.secrets.at(2), lower.published, 2, 3, context));
+}
+
+TEST(FrostEd25519, CloseRefusesADealingOfOtherThanTCommitments) {
+  manannan::test::CountingEntropy entropy;
+  const FrostEd25519 scheme(entropy);
+  const std::vector<std::uint32_t> members{1, 2, 3};
+  const std::vector<Octets> right{scheme.deal(1, 2, members, context).published, scheme.deal(2, 2, members, context).published,
+                                  scheme.deal(3, 2, members, context).published};
+  EXPECT_TRUE(scheme.close(right, 2, members));
+  auto raised = right;
+  raised[2] = scheme.deal(3, 3, members, context).published;
+  EXPECT_FALSE(scheme.close(raised, 2, members));
+  auto lowered = right;
+  lowered[2] = scheme.deal(3, 1, members, context).published;
+  EXPECT_FALSE(scheme.close(lowered, 2, members));
+}
+
+TEST(FrostEd25519, ADealingWithTZeroOrAboveNFailsItsCheck) {
+  manannan::test::CountingEntropy entropy;
+  const FrostEd25519 scheme(entropy);
+  const std::vector<std::uint32_t> members{1, 2};
+  const auto dealing = scheme.deal(1, 2, members, context);
+  EXPECT_TRUE(scheme.check_dealing(1, dealing.secrets.at(1), dealing.published, 2, 2, context));
+  EXPECT_FALSE(scheme.check_dealing(1, dealing.secrets.at(1), dealing.published, 0, 2, context));
+  EXPECT_FALSE(scheme.check_dealing(1, dealing.secrets.at(1), dealing.published, 2, 1, context));
+  const std::vector<Octets> published{dealing.published};
+  EXPECT_FALSE(scheme.close(published, 0, members));
+  EXPECT_FALSE(scheme.close(published, 3, members));
+}
+
 }  // namespace

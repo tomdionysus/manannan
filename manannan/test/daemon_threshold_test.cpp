@@ -539,6 +539,70 @@ TEST(Threshold, HoldersFollowTheRosterNotLiveness) {
   EXPECT_EQ(manannan::daemon::wanted_from(view).gone, (std::set<std::string>{"c"}));
 }
 
+// The holders (Decision 73): the serving nodes with a sealing key, topped up
+// to three by the others in node-id order, by membership, not presence.
+manannan::daemon::RosterView roster_of(std::vector<std::string> members, std::vector<std::string> serving) {
+  manannan::daemon::RosterView view;
+  view.members = members;
+  view.active = members;
+  view.sealers = members;
+  view.serving = std::move(serving);
+  return view;
+}
+
+TEST(Holders, ThreeServingNodesHoldAlone) {
+  const auto wanted = manannan::daemon::wanted_from(roster_of({"a", "b", "c", "d"}, {"b", "c", "d"}));
+  EXPECT_EQ(wanted.holders, (std::vector<std::string>{"b", "c", "d"}));
+}
+
+TEST(Holders, TwoServingNodesAreToppedUpByTheLowestNonServingId) {
+  const auto wanted = manannan::daemon::wanted_from(roster_of({"d", "c", "b", "a"}, {"b", "d"}));
+  EXPECT_EQ(wanted.holders, (std::vector<std::string>{"a", "b", "d"}));
+}
+
+TEST(Holders, AnAbsentHolderStaysAHolder) {
+  auto view = roster_of({"a", "b", "c", "d"}, {"a", "b"});
+  view.active = {"a", "b", "d"};
+  view.absent_for = {{"c", std::chrono::hours(2)}};
+  const auto wanted = manannan::daemon::wanted_from(view);
+  EXPECT_EQ(wanted.holders, (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(wanted.absent, (std::set<std::string>{"c"}));
+}
+
+TEST(Holders, ANonServingHolderStepsDownWhenAThirdNodeServes) {
+  EXPECT_EQ(manannan::daemon::wanted_from(roster_of({"a", "b", "c", "d"}, {"a", "b"})).holders, (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(manannan::daemon::wanted_from(roster_of({"a", "b", "c", "d"}, {"a", "b", "d"})).holders, (std::vector<std::string>{"a", "b", "d"}));
+}
+
+TEST(Holders, ANodeWithoutASealingKeyNeverHolds) {
+  auto view = roster_of({"a", "b", "c", "d"}, {"a", "b", "c"});
+  view.sealers = {"a", "b", "d"};
+  EXPECT_EQ(manannan::daemon::wanted_from(view).holders, (std::vector<std::string>{"a", "b", "d"}));
+  view.sealers = {"a", "b"};
+  EXPECT_EQ(manannan::daemon::wanted_from(view).holders, (std::vector<std::string>{"a", "b"}));
+}
+
+// A node refusing "dnssec.sign" takes no part, serving or not, sealing key or not.
+TEST(Holders, ANodeRefusingDnssecSignNeverHolds) {
+  auto view = roster_of({"a", "b", "c", "d", "e"}, {"a", "b", "c"});
+  view.refusing = {"c", "d"};
+  EXPECT_EQ(manannan::daemon::wanted_from(view).holders, (std::vector<std::string>{"a", "b", "e"}));
+}
+
+// Gone, a holder stays one and is reported; retired, the next node in order takes its place.
+TEST(Holders, AGoneOrRetiredHolderIsReplacedAtTheNextReshare) {
+  auto view = roster_of({"a", "b", "c", "d"}, {"a", "b"});
+  view.active = {"a", "b", "d"};
+  view.absent_for = {{"c", std::chrono::hours(30)}};
+  const auto gone = manannan::daemon::wanted_from(view);
+  EXPECT_EQ(gone.holders, (std::vector<std::string>{"a", "b", "c"}));
+  EXPECT_EQ(gone.gone, (std::set<std::string>{"c"}));
+  view.retired = {"c"};
+  const auto retired = manannan::daemon::wanted_from(view);
+  EXPECT_EQ(retired.holders, (std::vector<std::string>{"a", "b", "d"}));
+  EXPECT_TRUE(retired.gone.empty());
+}
+
 // A cluster of members on loopback, the first coordinating under the lease.
 class Laws : public ::testing::Test {
  protected:
@@ -853,6 +917,298 @@ TEST_F(Laws, ATwoOfTwoKeyIsResharedToOneOfTwo) {
   ASSERT_TRUE(run_views({0, 1}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key()->t == 1; })) << "never re-shared";
   EXPECT_EQ(members[0].threshold->key()->group_key, before.group_key);
   EXPECT_EQ(members[0].threshold->key()->holders.size(), 2u);
+}
+
+// FROST as given, but each dealing is made at one above the threshold asked.
+class RaisingScheme final : public manannan::daemon::ThresholdScheme {
+ public:
+  explicit RaisingScheme(const ThresholdScheme& real) : _real(real) {}
+  std::uint8_t dnskey_algorithm() const override { return _real.dnskey_algorithm(); }
+  Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context) const override {
+    return _real.deal(dealer, t + 1, recipients, context);
+  }
+  Dealing reshare(std::uint32_t dealer, std::span<const std::uint32_t> dealers, const Secret& share, std::uint32_t t, std::span<const std::uint32_t> recipients,
+                  std::string_view context) const override {
+    return _real.reshare(dealer, dealers, share, t + 1, recipients, context);
+  }
+  bool check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t t, std::uint32_t n,
+                     std::string_view context) const override {
+    return _real.check_dealing(recipient, secret, published, t, n, context);
+  }
+  std::optional<Secret> combine(std::span<const Secret> secrets) const override { return _real.combine(secrets); }
+  std::optional<Octets> public_share(const Secret& share) const override { return _real.public_share(share); }
+  std::optional<Closed> close(std::span<const Octets> published, std::uint32_t t, std::span<const std::uint32_t> members) const override {
+    return _real.close(published, t, members);
+  }
+  RoundOne commit(std::uint32_t id, const Secret& share) const override { return _real.commit(id, share); }
+  std::optional<Octets> sign(std::uint32_t id, const Secret& share, const Secret& nonces, std::span<const std::uint8_t> message,
+                             const std::map<std::uint32_t, Octets>& commitments, std::span<const std::uint8_t> group_key) const override {
+    return _real.sign(id, share, nonces, message, commitments, group_key);
+  }
+  bool check_part(std::uint32_t id, std::span<const std::uint8_t> public_share, std::span<const std::uint8_t> part, std::span<const std::uint8_t> message,
+                  const std::map<std::uint32_t, Octets>& commitments, std::span<const std::uint8_t> group_key) const override {
+    return _real.check_part(id, public_share, part, message, commitments, group_key);
+  }
+  std::optional<Octets> aggregate(std::span<const std::uint8_t> message, const std::map<std::uint32_t, Octets>& commitments,
+                                  const std::map<std::uint32_t, Octets>& parts, std::span<const std::uint8_t> group_key) const override {
+    return _real.aggregate(message, commitments, parts, group_key);
+  }
+  bool verify(std::span<const std::uint8_t> group_key, std::span<const std::uint8_t> message, std::span<const std::uint8_t> signature) const override {
+    return _real.verify(group_key, message, signature);
+  }
+
+ private:
+  const ThresholdScheme& _real;
+};
+
+// c deals at 3 where the ceremony asks 2 of 3: its dealing is refused, and no
+// key is made that two holders could not sign with.
+TEST_F(Laws, ADealerRaisingTheThresholdIsRefused) {
+  start(3);
+  const RaisingScheme raising(frost);
+  members[2].threshold = std::make_unique<Threshold>(nodes[2]->api(), members[2].node, *members[2].sealer, raising, entropy);
+  members[2].threshold->open();
+  std::vector<std::string> lines;
+  for (int round = 0; round < 10; ++round)
+    for (std::size_t i = 0; i < 3; ++i) {
+      Threshold::Wanted w = whole();
+      if (i == 0) {
+        w.coordinator_epoch = lease.epoch;
+        w.lease = lease;
+      }
+      const auto said = members[i].threshold->step(w);
+      if (i != 2) lines.insert(lines.end(), said.begin(), said.end());
+    }
+  EXPECT_FALSE(members[0].threshold->key()) << "a key was made from a raised dealing";
+  EXPECT_TRUE(says(lines, "the dealing of " + members[2].node + " does not hold"));
+}
+
+// A signing request whose chosen set is smaller than the key's t: no holder signs its part.
+TEST_F(Laws, FewerThanTPartsSignNothing) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  ASSERT_EQ(key.t, 2u);
+  const std::string zone = "example.com.";
+  Threshold::Wanted wanted = whole();
+  const manannan::test::DnssecAdapters dnssec;
+  wanted.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  wanted.window = {1000, 0x7fffffff};
+  // The request is asked and every holder commits; nobody is chosen yet.
+  Threshold::Wanted coordinating = wanted;
+  coordinating.coordinator_epoch = lease.epoch;
+  coordinating.lease = lease;
+  members[0].threshold->step(coordinating);
+  for (std::size_t i = 0; i < 3; ++i) members[i].threshold->step(wanted);
+  const auto space = nodes[0]->api().heads().id_of(Threshold::space);
+  const auto got = nodes[0]->api().registers().get(space, "sign/" + zone, std::chrono::seconds(10));
+  ASSERT_TRUE(got.value);
+  std::string request(got.value->value.begin(), got.value->value.end());
+  const auto at = request.find("set: []");
+  ASSERT_NE(at, std::string::npos) << request;
+  request.replace(at, 7, "set: [" + members[1].node + "]");
+  put_raw(*nodes[0], {{"sign/" + zone, request}});
+  for (std::size_t i = 0; i < 3; ++i) EXPECT_FALSE(says(members[i].threshold->step(wanted), "signed its part")) << members[i].node;
+  EXPECT_FALSE(nodes[1]->api().registers().get(space, "round2/" + zone + "/" + members[1].node, std::chrono::seconds(10)).value);
+}
+
+// e, absent, left a report naming d; a and b report d too. Of five holders,
+// the two present reports are not more than half: d is not retired.
+TEST_F(Laws, AnAbsentHoldersReportCountsForNothing) {
+  start(5);
+  make_key();
+  put_raw(*nodes[0], {{"gone/" + members[4].node, "{gone: [" + members[3].node + "]}"}});
+  const auto view = [&](std::size_t i) {
+    Threshold::Wanted w = whole();
+    w.absent = {members[3].node, members[4].node};
+    if (i < 2) w.gone = {members[3].node};
+    return w;
+  };
+  run_views({0, 1, 2}, view, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+}
+
+// A register any writer can put that does not decode ends no step: it is
+// said, and the rest of the step goes on.
+class Decode : public Laws {
+ protected:
+  // Steps every member `rounds` times, each with a key set for example.com and
+  // example.net, the first coordinating; every line said, and whether any step threw.
+  std::vector<std::string> steps(int rounds = 12) {
+    std::vector<std::string> lines;
+    for (int round = 0; round < rounds; ++round)
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        Threshold::Wanted w = whole();
+        for (const auto& zone : {std::string("example.com."), std::string("example.net.")}) w.key_sets[zone] = {zsk};
+        w.window = {1000, 0x7fffffff};
+        w.now = now;
+        if (i == 0) {
+          w.coordinator_epoch = lease.epoch;
+          w.lease = lease;
+        }
+        try {
+          const auto said = members[i].threshold->step(w);
+          lines.insert(lines.end(), said.begin(), said.end());
+        } catch (const std::exception& error) {
+          ADD_FAILURE() << members[i].node << "'s step threw: " << error.what();
+          return lines;
+        }
+      }
+    return lines;
+  }
+  bool signs(const std::string& zone) { return members[0].threshold->signed_set(zone).has_value(); }
+  // A signing request for example.com's set as the coordinator wants it, chosen `set`, asked at `asked`.
+  std::string request_of(const std::vector<std::string>& set, std::uint64_t asked) {
+    const auto key = *members[0].threshold->key();
+    std::set<std::string> dnskeys{hex_of(zsk), hex_of(key.dnskey())};
+    std::string out = "{id: x, epoch: " + std::to_string(lease.epoch) + ", generation: " + std::to_string(key.generation) + ", dnskeys: [";
+    for (const auto& k : dnskeys) out += k + ", ";
+    out += "], inception: 1000, expiration: 2147483647, ttl: 3600, set: [";
+    for (const auto& s : set) out += s + ", ";
+    return out + "], asked: " + std::to_string(asked) + "}";
+  }
+  // A ceremony opened by the coordinator, nobody having dealt.
+  void open_ceremony() {
+    Threshold::Wanted w = whole();
+    w.coordinator_epoch = lease.epoch;
+    w.lease = lease;
+    ASSERT_TRUE(says(members[0].threshold->step(w), "ceremony 1 opened"));
+  }
+
+  const manannan::test::DnssecAdapters dnssec;
+  const std::vector<std::uint8_t> zsk = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key());
+  std::uint32_t now = 0;
+};
+
+TEST_F(Decode, AnUnreadableKeyIsSaidOnceAPassAndNothingIsSigned) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"ksk", "["}});
+  const auto lines = steps(2);
+  EXPECT_TRUE(says(lines, "the key-signing key cannot be read"));
+  EXPECT_FALSE(signs("example.com."));
+}
+
+TEST_F(Decode, AnUnreadableCeremonyIsEnded) {
+  start(3);
+  put_raw(*nodes[0], {{"ceremony", "["}});
+  steps();
+  EXPECT_TRUE(members[0].threshold->key());
+}
+
+TEST_F(Decode, AnUnreadableDealingDoesNotHold) {
+  start(3);
+  open_ceremony();
+  put_raw(*nodes[0], {{"deal/1/" + members[1].node, "["}});
+  const auto lines = steps(1);
+  EXPECT_TRUE(says(lines, "the dealing of " + members[1].node + " does not hold"));
+}
+
+TEST_F(Decode, AnotherNodesUnreadableShareIsWaitedFor) {
+  start(3);
+  open_ceremony();
+  put_raw(*nodes[0], {{"held/" + members[2].node, "["}});
+  steps(1);
+  EXPECT_FALSE(members[0].threshold->key());
+}
+
+TEST_F(Decode, ItsOwnUnreadableShareIsTakenAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"held/" + members[1].node, "["}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+TEST_F(Decode, AnUnreadableSignatureIsSignedAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"rrsig/example.com.", "["}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+TEST_F(Decode, AnUnreadableRequestIsAskedAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"sign/example.com.", "["}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+TEST_F(Decode, AnUnreadableCommitmentIsLeftOut) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"round1/example.com./" + members[2].node, "["}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+TEST_F(Decode, AnUnreadablePartIsLeftOut) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"round2/example.com./" + members[2].node, "["}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+// C2: a request whose set names a node that holds no share.
+TEST_F(Decode, ARequestNamingANonHolderIsAskedAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"sign/example.com.", request_of({std::string(32, 'z'), members[1].node}, 0)}});
+  steps();
+  EXPECT_TRUE(signs("example.com.") && signs("example.net."));
+}
+
+// C3: a re-sharing ceremony whose dealers are not holders of the key.
+TEST_F(Decode, ACeremonyWhoseDealersAreNotHoldersIsEnded) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  const std::string all = members[0].node + ", " + members[1].node + ", " + members[2].node;
+  put_raw(*nodes[0], {{"ceremony", "{id: " + std::to_string(key.generation + 1) + ", epoch: " + std::to_string(lease.epoch) + ", t: 2, members: [" + all +
+                                       "], dealers: [" + std::string(32, 'z') + ", " + members[1].node + "], from: " + std::to_string(key.generation) + "}"}});
+  steps();
+  EXPECT_EQ(members[0].threshold->key()->group_key, key.group_key);
+  EXPECT_TRUE(signs("example.com."));
+}
+
+// A request asked so late that asked + the answer window passes 2^32: still asked again in time.
+TEST_F(Decode, ARequestAskedNearTheEndOfTimeIsAskedAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"sign/example.com.", request_of({members[1].node, members[2].node}, 4294967000u)}});
+  now = 4294967295u;
+  const auto lines = steps(1);
+  EXPECT_TRUE(says(lines, "a chosen holder did not answer in time"));
+}
+
+TEST_F(Decode, ACeremonyOfTZeroOrAboveItsMembersIsEnded) {
+  start(3);
+  const std::string all = members[0].node + ", " + members[1].node + ", " + members[2].node;
+  for (const char* t : {"0", "4"}) {
+    put_raw(*nodes[0],
+            {{"ceremony", "{id: 1, epoch: " + std::to_string(lease.epoch) + ", t: " + t + ", members: [" + all + "], dealers: [" + all + "], from: 0}"}});
+    steps(1);
+  }
+  steps();
+  ASSERT_TRUE(members[0].threshold->key());
+  EXPECT_EQ(members[0].threshold->key()->t, 2u);
+}
+
+TEST_F(Decode, AKeyOfTZeroOrAboveItsHoldersSignsNothing) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  for (const std::uint32_t t : {0u, 4u}) {
+    std::string encoded = "{generation: " + std::to_string(key.generation) + ", group_key: " + hex_of(key.group_key) + ", t: " + std::to_string(t) +
+                          ", holders: [" + key.holders[0] + ", " + key.holders[1] + ", " + key.holders[2] + "], public: {";
+    for (const auto& [holder, share] : key.public_shares) encoded += holder + ": " + hex_of(share) + ", ";
+    encoded += "}}";
+    put_raw(*nodes[0], {{"ksk", encoded}});
+    EXPECT_TRUE(says(steps(1), "the key-signing key cannot be read")) << t;
+  }
 }
 
 }  // namespace

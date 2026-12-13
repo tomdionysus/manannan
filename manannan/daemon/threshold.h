@@ -195,6 +195,11 @@ struct RosterView {
   std::vector<std::string> members;
   std::vector<std::string> active;
   std::vector<std::string> sealers;
+  // The members that serve DNS, those that refuse DNSSEC signing, and those
+  // retired for good.
+  std::vector<std::string> serving;
+  std::set<std::string> refusing;
+  std::set<std::string> retired;
   std::map<std::string, std::chrono::milliseconds> absent_for;
   std::chrono::milliseconds retire_after{std::chrono::hours(24)};
 };

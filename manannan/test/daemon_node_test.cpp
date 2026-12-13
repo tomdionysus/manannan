@@ -927,6 +927,12 @@ class FaultyNode {
                       in_turn(std::move(acts)));
   }
 
+  // As run, with no DNS listener: a member that serves nothing.
+  std::pair<int, std::string> run_without_dns(int seconds, std::vector<Act> acts) {
+    return run_daemon(arguments({"--node-seconds", std::to_string(seconds), "--admin-listen", "127.0.0.1:" + std::to_string(_admin)}),
+                      in_turn(std::move(acts)));
+  }
+
   void refuse() const { write_file(_counters.string() + ".refuse", ""); }
   void accept() const { std::filesystem::remove(_counters.string() + ".refuse"); }
   // The writes refused so far, as the preloaded library counted them.
@@ -1081,5 +1087,36 @@ TEST(Daemon, RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites) {
   EXPECT_TRUE(contains(output, rolled)) << output;
   EXPECT_EQ(times(output, "rolled to generation"), 1) << output;
   EXPECT_EQ(after, 0) << output;
+}
+
+// A node that serves no DNS still holds its share (Decision 73): it publishes
+// its sealing key and makes the key of a cluster of one, but holds no
+// zone-signing key.
+TEST(Daemon, ANonServingNodePublishesItsSealingKeyAndNoZoneSigningKey) {
+  FaultyNode node("daemon-non-serving");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::tie(status, output) = node.run_without_dns(
+      40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); }, [](pid_t child) { ::kill(child, SIGTERM); }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "key-signing key: ceremony 1 closed: the key-signing key, generation 1, 1 of 1")) << output;
+  EXPECT_FALSE(contains(output, "zone-signing key is published")) << output;
+}
+
+// Its share signs: a signed zone's DNSKEY set is signed by the key a
+// non-serving node holds alone.
+TEST(Daemon, ANonServingHolderSignsItsPart) {
+  FaultyNode node("daemon-non-serving-signs");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string zone;
+  std::tie(status, output) =
+      node.run_without_dns(60, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+                                 [&](pid_t) { zone = node.make_zone("example.com.", true); }},
+                                {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
+                                 [](pid_t child) { ::kill(child, SIGTERM); }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
+  EXPECT_TRUE(contains(output, "signed its part of the DNSKEY set of example.com.")) << output;
 }
 }  // namespace
