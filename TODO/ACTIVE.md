@@ -18,27 +18,15 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS (feature/tir-laws, main worktree; pushed to 47e914c): the
-coordinator's three asks on the non-serving mend (2026-12-13), then the
-explicit roll.
-- Ask 1: the extra zone load on changed key sets must settle. KeySetFollowUp
-  (threshold.h/.cpp, written, uncommitted): asks a follow-up only when the
-  sets changed, at most most_follow_ups (4) in a row; a load matching the
-  last ends the run. Still to do: wire it into node.cpp load_zones in place of
-  `snapshot.key_sets != _key_sets`, and its tests (matching sets ask nothing;
-  a run stops once the sets stop changing; the bound).
-- Ask 2: adverts are peer input. said_of (threshold.h/.cpp, written,
-  uncommitted): an advert counts only as exactly "1"; any other value counts
-  as absent and is named in a line (its size, never its text). Still to do:
-  node.cpp adverts_of uses it and logs the lines when they change (mutex: the
-  zone thread and the admin workers), and its tests (unknown, oversized,
-  malformed). Goes into the input-handling read.
-- Ask 3: docs/running.md, what a non-serving holder does when no node serves.
-  As the code is: it keeps its share and still signs its part of a DNSKEY set
-  when asked, but with no serving node nothing is served or asked. Say so;
-  tell the coordinator its wording ("holds and signs nothing") differs from
-  the code.
-- Then one build and test run on a claimed Pi; commit one per concern; push.
+IN PROGRESS (feature/tir-laws, main worktree; pushed to ea10433): the
+explicit roll. The coordinator's three asks are done: ab02519 adverts read as
+peer input through said_of (only "1" counts; a line names node, advert and
+size, said when the set changes); c45a585 admin-made update keys sealed only
+to serving nodes (found while doing ask 2; Daemon.ANodeWithoutDnsMakesNoUpdateKey);
+13df9f9 KeySetFollowUp, at most 4 follow-up loads in a row; ea10433 docs (no
+serving node: the others keep their shares and ceremonies, serve nothing; the
+coordinator told this differs from its wording). Venus once: targeted 27/27,
+full suite 473/473.
 - Then the roll's red tests (section below), the roll, the gate, the diff by
   parts to the coordinator with an input-handling read of every changed
   reader, the live read-only check, docs (the roll and its known limit).
