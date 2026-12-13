@@ -82,9 +82,12 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      instead of returning -1.
      Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
      that moves with every answer change (bound/service/expiry/re-sign),
-     secondary zones. Design note SENT (TODO/design-f-transfers.md):
-     waiting on the coordinator's answers (cross-node conditional write;
-     every node's RRSIGs in the store; catalog zones and XoT as (g)).
+     secondary zones. Design note in the repo, TODO/design-f-transfers.md
+     (feature/tir-laws). Coordinator: order C+D, E, A+B, F, G, H agreed;
+     catalog zones and XoT are (g) in 0.6 after (f). WAITING: Dannan's
+     answer on a cross-node conditional write (through the coordinator)
+     before C+D; the coordinator's word on B(iii), one stored RRSIG per set
+     (B(i) dropped: four Ed25519 signers push denials past 1232 octets).
   Waiting on lower layers (named, not ours): record sets above Dagda's
   64 KiB value cap (sent to Dagda as a defect); batches beyond one
   transaction's inline limit (Dannan 0.16.0 carries transactions of any
