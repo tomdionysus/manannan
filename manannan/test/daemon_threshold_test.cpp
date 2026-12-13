@@ -67,7 +67,7 @@ struct Member {
 
 // Node `id` on `on`, its sealer's custody filled with `fill`, its space open.
 Member member(const manannan::test::SealingAdapters& adapters, dagda::test::ClusterNode& on, const std::string& id, std::uint8_t fill,
-              const manannan::frost::FrostEd25519& frost, dannan::crypto::Entropy& entropy) {
+              const manannan::daemon::ThresholdScheme& frost, dannan::crypto::Entropy& entropy) {
   Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), nullptr};
   m.threshold = std::make_unique<Threshold>(on.api(), id, *m.sealer, frost, entropy);
   m.threshold->open();
@@ -610,7 +610,8 @@ class Laws : public ::testing::Test {
     for (std::size_t i = 0; i < count; ++i) nodes.push_back(&cluster.add(std::string(1, static_cast<char>('a' + i))));
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
-    for (std::size_t i = 0; i < count; ++i) members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i), frost, entropy));
+    for (std::size_t i = 0; i < count; ++i)
+      members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i), other && i == other_at ? *other : frost, entropy));
     const auto acquired = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
     ASSERT_TRUE(acquired.lease);
     lease = *acquired.lease;
@@ -656,6 +657,9 @@ class Laws : public ::testing::Test {
   manannan::test::CountingEntropy entropy;
   const manannan::frost::FrostEd25519 frost{entropy};
   const manannan::test::SealingAdapters adapters;
+  // The scheme member `other_at` runs on, when not FROST as given: set before start.
+  std::unique_ptr<manannan::daemon::ThresholdScheme> other;
+  std::size_t other_at = 0;
   std::vector<dagda::test::ClusterNode*> nodes;
   std::vector<Member> members;
   dagda::lease::Lease lease;
@@ -964,10 +968,9 @@ class RaisingScheme final : public manannan::daemon::ThresholdScheme {
 // c deals at 3 where the ceremony asks 2 of 3: its dealing is refused, and no
 // key is made that two holders could not sign with.
 TEST_F(Laws, ADealerRaisingTheThresholdIsRefused) {
+  other = std::make_unique<RaisingScheme>(frost);
+  other_at = 2;
   start(3);
-  const RaisingScheme raising(frost);
-  members[2].threshold = std::make_unique<Threshold>(nodes[2]->api(), members[2].node, *members[2].sealer, raising, entropy);
-  members[2].threshold->open();
   std::vector<std::string> lines;
   for (int round = 0; round < 10; ++round)
     for (std::size_t i = 0; i < 3; ++i) {
@@ -1144,10 +1147,11 @@ TEST_F(Decode, AnUnreadableCommitmentIsLeftOut) {
   EXPECT_TRUE(signs("example.com.") && signs("example.net."));
 }
 
+// Put while a request choosing b and c stands, so both the coordinator and c read it.
 TEST_F(Decode, AnUnreadablePartIsLeftOut) {
   start(3);
   make_key();
-  put_raw(*nodes[0], {{"round2/example.com./" + members[2].node, "["}});
+  put_raw(*nodes[0], {{"sign/example.com.", request_of({members[1].node, members[2].node}, 0)}, {"round2/example.com./" + members[2].node, "["}});
   steps();
   EXPECT_TRUE(signs("example.com.") && signs("example.net."));
 }
@@ -1174,14 +1178,15 @@ TEST_F(Decode, ACeremonyWhoseDealersAreNotHoldersIsEnded) {
   EXPECT_TRUE(signs("example.com."));
 }
 
-// A request asked so late that asked + the answer window passes 2^32: still asked again in time.
-TEST_F(Decode, ARequestAskedNearTheEndOfTimeIsAskedAgain) {
+// A request asked so late that asked + the answer window passes 2^32: a
+// second later its signers still have their ten minutes, and it is not asked again.
+TEST_F(Decode, ARequestAskedNearTheEndOfTimeIsNotAskedAgainEarly) {
   start(3);
   make_key();
   put_raw(*nodes[0], {{"sign/example.com.", request_of({members[1].node, members[2].node}, 4294967000u)}});
-  now = 4294967295u;
+  now = 4294967001u;
   const auto lines = steps(1);
-  EXPECT_TRUE(says(lines, "a chosen holder did not answer in time"));
+  EXPECT_FALSE(says(lines, "a chosen holder did not answer in time"));
 }
 
 TEST_F(Decode, ACeremonyOfTZeroOrAboveItsMembersIsEnded) {
