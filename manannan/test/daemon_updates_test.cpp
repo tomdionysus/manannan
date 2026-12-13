@@ -479,7 +479,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   manannan::daemon::OlderForms counts;
   count_forms(zones, first, sealing, counts);
   EXPECT_EQ(counts, (manannan::daemon::OlderForms{.custody_v1 = 1, .box = 0}));
-  EXPECT_EQ(Updates(zones, second, other, hmac).reseal(sealers), 0u);
+  EXPECT_EQ(Updates(zones, second, other, ports.tsig).reseal(sealers), 0u);
   EXPECT_EQ(updates.reseal(sealers), 1u);
   EXPECT_EQ(updates.reseal(sealers), 0u);
   counts = {};
