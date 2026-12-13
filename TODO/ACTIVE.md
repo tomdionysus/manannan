@@ -108,9 +108,23 @@ Next, in order:
    holders are the serving nodes topped up to three (dunfaire now), and
    non-serving nodes get no zone-signing or update keys; red tests first.
    Tom declined the keycheck run on the nodes; dropped.
-   Owed Tom: router source limits on all three 7449 forwards (the only
-   filter); each existing node's bootstrap naming dunfaire (config only,
-   no restart).
+   2026-12-13 (Tom): step (j) WITHDRAWN (key stays 2 of 2 until 0.6
+   re-shares 2 of 3); 7449 forwards stay open (Dannan's pre-auth gate is
+   the only filter); dunfaire added to inverbeg's and macnessa's bootstrap
+   and each restarted alone (09:43:52Z, 09:44:44Z; backups
+   config.yaml.bak-pre-bootstrap-20261213); both back, all connected. The
+   cluster is a full mesh (inverbeg-dunfaire live).
+   Transport: Dannan 0.14.2 v1 sessions are AES-256-GCM under keys from an
+   ephemeral X25519, HKDF-salted with the cluster key's secret. No ML-KEM
+   in Dannan's channel (0.14.2 nor the dev tree): quantum resistance rests on
+   the cluster key staying secret. For Tom (P0).
+   Failover design from the tomcully.com session (Tom agreed, 2026-12-12):
+   four core nameserver domains at four providers (blackraven .co.nz,
+   .co.uk, .org, .es), each node keeping its own address there by
+   reconcile; every other domain fully on Manannan; site health checks per
+   node acting on their own results, all addresses when all fail; a Spain
+   node. Needs three new registry plugins and site checks. To scope after
+   0.6.0, order Tom's.
    RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
    live): same staged way, definitions and test list to it FIRST, then red
    run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
@@ -155,9 +169,8 @@ Next, in order:
 
 Waiting on Tom: the live TSIG write test (TXT under
 _acme-challenge.tomcully.com from macnessa); pushing the 0.5.4 tag and
-branches; step (j) (dnssec.resize_key on both nodes, re-sharing the live 2 of
-2 to 1 of 2). No third DNS node and no DNSSEC on these zones until 0.6.0 is
-live; macnessa's pre-join backup stays.
+branches; No DNSSEC on these zones until 0.6.0 is live; macnessa's pre-join backup
+and the 0.5.5 backups stay until 0.6 is live.
 
 ### The 0.6 line
 
