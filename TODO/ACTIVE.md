@@ -47,14 +47,24 @@ as a roll failure (CertbotIni tests); (5) no secret in any log line, status
 key or 409 body, one test over a whole roll. The 10-minute claimant window
 also steps on the injected clock. Roll tests are written red with the rest.
 Send the coordinator the mend diff by parts, with an input-handling read of
-every changed reader. Mend, one commit per fault, none compiled yet (build
-once on a claimed Pi when the threshold.cpp mends are in): 0f4c038 H1
-(wanted_from), 25dfcff FROST t checks, 46a42cd sound_set (set-size and C2,
-coordinator re-asks, member signs nothing), b60bf41 the u32 window. NEXT:
-the decode guards in Threshold::step (key/ceremony/dealing/share/rrsig/
-request/round1/round2 each per its Decode test; C3 dealers not holders and
-ceremony t range end the ceremony; key t range is "cannot be read"; the
-.at() at ~:685 guarded); then node.cpp (Threshold without _dns, serving/
+every changed reader. Mend, one commit per fault: 0f4c038 H1 (wanted_from),
+25dfcff FROST t checks, 46a42cd sound_set (set-size and C2), b60bf41 the u32
+window, ff24d31 decode guards (decoders return optional; a key that cannot
+be read, t out of 1..holders, a holder twice or without a public share:
+said, step returns, nothing signed and no new key; a ceremony that cannot
+be read, t out of range, a member twice, a new key's dealers not its
+members, a re-sharing's dealers not t holders of the key, or a new key
+while one exists: ended by the coordinator with every deal/; rounds read
+only when they answer this request), 0b? "Tests: the reader fixtures ..."
+(two old Threshold fixtures wrote keys/ceremonies no coordinator writes).
+Venus run once at that head: Holders/Laws/Decode/FROST/Threshold all green
+(46 + 8). Daemon.ANonServing* and Updates.ANodeThatStopsServing* still red,
+awaiting node.cpp and updates.cpp. NEXT, in hand: node.cpp. Found: live
+update keys carry every sealer's sealing INSIDE the key register (made at
+creation), so the drop must rewrite the key register (a zone change with
+RegisterExpect at its version) as well as remove tsig-seal/<k>/<node>;
+only a node in the serving map that opens the key drops others, and
+never its own or the last serving sealing. Then node.cpp (Threshold without _dns, serving/
 refusing/retired into RosterView, key sets on non-serving nodes, update-key
 reseal map of serving nodes only); the roll's red tests (with the five
 amendments) and its build; then the gate, docs, the diff by parts to the
