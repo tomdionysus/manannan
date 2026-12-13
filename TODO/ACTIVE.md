@@ -58,8 +58,12 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      least one node") and (d) (b never converged to see a's entry). Fixed in
      e7771f5: the journal (advert, registers, Journal) is built only where
      agreement().table().genesis is not empty; (d) converges b on each poll.
-     NEXT: build e7771f5 and the suite once; push; the gate to the
-     coordinator with the two OPEN questions below. A declined try does NOT
+     GATE: e7771f5, whole suite once on venus, 518 passed, 0 failed; pushed;
+     sent to the coordinator with both OPEN questions. CHANGELOG 51b205b.
+     The real-Agreement adapter test waits on OPEN (2) too (Dagda's
+     ClusterNode sets no genesis; Dannan's sim is single-threaded and the
+     adapter blocks), reported. NEXT: D's red tests (IXFR from the journal),
+     on the fake agreed registers. A declined try does NOT
      delete its own entry (an identical change commits the same name); the
      sweep alone removes it.
      Then: an adapter test against a real Agreement (ClusterNode
