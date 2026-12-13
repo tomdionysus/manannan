@@ -53,20 +53,21 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      the Dannan 0.16 transaction item.
      Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix.
   e. WRITTEN on feature/tir-laws (local, not pushed past 1b92190); the
-     gate is RUNNING on neptune (claim held, task bcxlter2g): red builds
-     at 8e0f4bd and 8e3dcaa must fail to compile, then green at 9a0c717
-     and the suite once. Then push to both remotes, release the claim,
+     gate is RUNNING on neptune (claim held, task bah27ewp8): red builds
+     failed to compile as expected; first green suite 507 passed, 1
+     failed (ServesTheZonesInItsStore: the CH queries used IDs ask_udp
+     drops; test mended in de70567). Green and suite once at b1242f0. Then push to both remotes, release the claim,
      report (e) with the number and the split below.
-     - CHAOS: red 0407fe7 (failed to compile, as expected), fix 1c2f750.
+     - CHAOS: red de70567 (failed to compile, as expected), fix c2a3a3e.
        dns.version (version.bind, version.server), dns.hostname
        (hostname.bind), dns.server_id (id.server), one TXT each, at most
        255 octets, TTL 0, AA; unset is REFUSED (Knot's default), as is
        every other CH query. EngineLimits renamed EngineSettings. The
        first green build failed (Name::from_text is optional; mended in
-       1c2f750): its 505 was a stale binary and does not count.
-     - Change-retry bound: red 8e0f4bd, fix 02b916f. dns.change_tries
+       c2a3a3e): its 505 was a stale binary and does not count.
+     - Change-retry bound: red 6a980e4, fix 76c9c59. dns.change_tries
        (1..1048576, default 8) into Zones' 5th argument.
-     - $INCLUDE: red 8e3dcaa, fix 9a0c717. parse_zone_file takes an
+     - $INCLUDE: red 9ac5cf5, fix b1242f0. parse_zone_file takes an
        IncludeReader (std::function, path in, text or none out); RFC 1035
        5.1 origin argument; origin, owner and $TTL restored after; faults
        in an included file name the file; max_include_depth 16; the octet
