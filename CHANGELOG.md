@@ -64,6 +64,12 @@ Upgrading).
   time early.
 - A zone's SOA serial rises with every change written to the zone, two in one
   second too; it was the time of the latest change alone.
+- A cluster whose agreement can agree, and whose every member keeps the zone
+  journal, journals each change that moves a zone's serial: written first,
+  its serial agreed by the cluster second, and applied by any node third, so
+  one serial names one content on every node and none is reused. Entries a
+  failed try left are swept; a lost agreed serial is founded again past
+  every serial served. Until then, a node keeps the serial above.
 - A change of a zone's settings is no longer lost to a change of its records
   made at the same time on the same node, nor is a removed zone brought back
   by one: each change is written only on the zone it was decided from, and
