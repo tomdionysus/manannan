@@ -18,75 +18,36 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS: the 0.6 line's RED TESTS (feature/tir-laws, main worktree).
-Definitions and test list AGREED with the coordinator (below, "AGREED").
-Done: ab5025b, the signature-only commit (check_dealing takes t and n,
-close takes t; the adapter ignores them); e8876d3, every red test written,
-not yet compiled or run (RosterView gains serving, refusing, retired).
-Names differ from AGREED where a suite clashed: Laws.ADealerRaising...,
-Laws.FewerThanTParts..., Holders.ANodeRefusingDnssecSignNeverHolds (a
-RosterView.refusing set, not a daemon test), Daemon.ANonServing... (node
-tests), Updates.ANodeThatStopsServingDropsItsUpdateKeys (the reseal map
-drops a node's sealing; "sealed only to serving" is node.cpp wiring, no
-unit test), Decode.* (14 decode/C2/C3/t-range/overflow tests). The :685
-.at() is unreachable with the FROST adapter (close returns every id).
-Red run done (venus): all red for the right reason, report sent; test fixes
-da7e3d8, efca56d. Decision 74 (Tom, "Change on retire"): a node that stops
-serving loses its sealed copy, nothing rolls; an explicit roll (stage a
-next secret sealed to serving nodes, each claimed certbot ini rewritten,
-commit only when all say done, else stop and name the node; abort puts
-inis back) on retire or suspicion. Roll design agreed with amendments: (1) a staged roll has a lifetime
-(config, default 1 h, injected clock) and aborts by itself past it,
-AStagedRollPastItsLifetimeAborts; (2) an abort drops the next secret only
-once every claimant that wrote it wrote the current back, GET .../roll names
-who is outstanding, AnAbortWaitsForEveryIniThatTookTheNextSecret; (3) an
-external roll returns the next secret once and commits only on POST
-.../roll/commit, AnExternalRollCommitsOnlyWhenTold; (4) SecretFiles refuses
-a symlink, a file or directory not owned by root, or group/other-writable,
-as a roll failure (CertbotIni tests); (5) no secret in any log line, status
-key or 409 body, one test over a whole roll. The 10-minute claimant window
-also steps on the injected clock. Roll tests are written red with the rest.
-Send the coordinator the mend diff by parts, with an input-handling read of
-every changed reader. Mend, one commit per fault: 0f4c038 H1 (wanted_from),
-25dfcff FROST t checks, 46a42cd sound_set (set-size and C2), b60bf41 the u32
-window, ff24d31 decode guards (decoders return optional; a key that cannot
-be read, t out of 1..holders, a holder twice or without a public share:
-said, step returns, nothing signed and no new key; a ceremony that cannot
-be read, t out of range, a member twice, a new key's dealers not its
-members, a re-sharing's dealers not t holders of the key, or a new key
-while one exists: ended by the coordinator with every deal/; rounds read
-only when they answer this request), 0b? "Tests: the reader fixtures ..."
-(two old Threshold fixtures wrote keys/ceremonies no coordinator writes).
-Venus run once at that head: Holders/Laws/Decode/FROST/Threshold all green
-(46 + 8). Daemon.ANonServing* and Updates.ANodeThatStopsServing* still red,
-then green with node.cpp: e6a0093 (a stopped node's update-key sealings
-dropped, added and embedded, by a serving opener, never its own) and the
-node commit (members without DNS load zones and hold a share, no ZSK/update
-keys/serves advert/acks; RosterView serving/refusing/retired, new advert
-manannan/refuses-signing; update keys sealed to serving nodes only; a load
-whose key sets changed asks one more): d5cf41d; docs a7464ab; unit
-time-sync 47e914c. Venus once: targeted 53/53, full suite 469/469; pushed;
-the coordinator told. NEXT: the roll's red tests (section below). Superseded notes: Found: live
-update keys carry every sealer's sealing INSIDE the key register (made at
-creation), so the drop must rewrite the key register (a zone change with
-RegisterExpect at its version) as well as remove tsig-seal/<k>/<node>;
-only a node in the serving map that opens the key drops others, and
-never its own or the last serving sealing. Then node.cpp (Threshold without _dns, serving/
-refusing/retired into RosterView, key sets on non-serving nodes, update-key
-reseal map of serving nodes only); the roll's red tests (with the five
-amendments) and its build; then the gate, docs, the diff by parts to the
-coordinator with an input-handling read of each changed reader. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
-Laws.AnAbsentHoldersReport... (threshold.cpp:550 already skips them).
-Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
-daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
-threshold.cpp:207), daemon_updates_test.cpp, daemon_node_test.cpp. Holder
-code: node.cpp:612 (Threshold only under _dns), :1073 (step needs
-_zone_signing), :1169 reseal, serves advert at :960.
-NEXT, in order: write the red tests; red run ONCE on a claimed Pi (Dannan
-fef4d9a, Dagda 8f429dd trees; tests only, no package), send the
-coordinator each test's red line; mend one commit per reader/fault; gate;
-live read-only check. Then repin to Dannan 0.15.0 (wire v3 hybrid: GATES
-0.6.0, Tom) and Dagda 0.9.0.
+IN PROGRESS (feature/tir-laws, main worktree; pushed to 47e914c): the
+coordinator's three asks on the non-serving mend (2026-12-13), then the
+explicit roll.
+- Ask 1: the extra zone load on changed key sets must settle. KeySetFollowUp
+  (threshold.h/.cpp, written, uncommitted): asks a follow-up only when the
+  sets changed, at most most_follow_ups (4) in a row; a load matching the
+  last ends the run. Still to do: wire it into node.cpp load_zones in place of
+  `snapshot.key_sets != _key_sets`, and its tests (matching sets ask nothing;
+  a run stops once the sets stop changing; the bound).
+- Ask 2: adverts are peer input. said_of (threshold.h/.cpp, written,
+  uncommitted): an advert counts only as exactly "1"; any other value counts
+  as absent and is named in a line (its size, never its text). Still to do:
+  node.cpp adverts_of uses it and logs the lines when they change (mutex: the
+  zone thread and the admin workers), and its tests (unknown, oversized,
+  malformed). Goes into the input-handling read.
+- Ask 3: docs/running.md, what a non-serving holder does when no node serves.
+  As the code is: it keeps its share and still signs its part of a DNSKEY set
+  when asked, but with no serving node nothing is served or asked. Say so;
+  tell the coordinator its wording ("holds and signs nothing") differs from
+  the code.
+- Then one build and test run on a claimed Pi; commit one per concern; push.
+- Then the roll's red tests (section below), the roll, the gate, the diff by
+  parts to the coordinator with an input-handling read of every changed
+  reader, the live read-only check, docs (the roll and its known limit).
+- Then the repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0, Tom) and Dagda
+  0.9.0.
+
+Done on this line (details in COMPLETED.md): the red tests and their red
+run; the mend 0f4c038, 25dfcff, 46a42cd, b60bf41, ff24d31, f09ef6a; e6a0093,
+d5cf41d, a7464ab, 47e914c. Venus once: 53/53 targeted, 469/469 full.
 
 Waiting on Tom: the live TSIG write test; pushing the 0.5.4/0.5.5 tags,
 main and develop; EC2/CloudFront, inverbeg port 80, RSA ACM certs; old
@@ -147,64 +108,6 @@ remove $S/w3d and the dannan-0.14.2 worktree
      AnExternalRollCommitsOnlyWhenTold, CertbotIni refusals (symlink, owner,
      mode), one no-secret test over a whole roll's log and store writes.
 
-### 0.6 definitions (agreed with the coordinator)
-
-   - 0.6 kinds: ceremony, ksk (no algorithm field; the scheme's), deal/<id>/
-     <dealer> {published hex, shares{member: sealed hex}}, held/<node>
-     {generation, public, sealed, previous{same}}, kem/<node> (hex, the
-     sealer's key), sign/<zone>, round1/<zone>/<holder> {request,
-     commitment}, round2/<zone>/<holder> {request, part}, rrsig/<zone>,
-     gone/<node> {gone: [names]}, retired/<node> {epoch}, fence/retire.
-     No abandoned and no quarantine register on 0.6 yet (0.5.5 has both):
-     port them with the readers.
-   - Faults on 0.6 (line numbers at 85eff0a): every decode throws and ends
-     the step (:508 ksk, :514 ceremony, :661/:666/:670 deal and held,
-     :720 rrsig, :725/:917 sign, :747/:770/:775 round1/2, :859/:870-872,
-     :908-909, :921, :933, :938; next_ceremony's load of a non-map held);
-     C2 *member_id over a request set naming a non-holder (:767 coordinator,
-     :938 member); C3 *member_id over dealers not holders (:824, :825);
-     .at() on a public share the close lacks (:685); u32 overflow of
-     asked + answer_within (:727); ceremony/key t of 0 or above the members;
-     the count fault: whether ThresholdScheme::check_dealing
-     (threshold_scheme.h:71) and close refuse a published of other than t
-     coefficients: read the scheme before writing the test.
-   - AGREED with the coordinator (2026-12-13), H and C4 plus its four
-     changes: H1 holders = serving nodes with sealing keys, topped up to
-     three by non-serving ones in node-id order, by membership not presence;
-     H2 a non-serving node runs Threshold (kem key, ceremony, signing), no
-     zone-signing key, no zone serving; a node refusing dnssec.sign takes
-     no part; H3 update keys sealed only to serving nodes; a node seen to
-     stop serving deletes what was sealed to it and the update keys roll at
-     once. C4 check_dealing and close take t, refuse other than t
-     commitments, t = 0 and t > n; fewer than t parts sign nothing.
-     Red tests: FrostEd25519.ADealingOfOtherThanTCommitmentsFailsItsCheck,
-     .CloseRefusesADealingOfOtherThanTCommitments,
-     .ADealingWithTZeroOrAboveNFailsItsCheck;
-     Threshold.ADealerRaisingTheThresholdIsRefused, .FewerThanTPartsSignNothing;
-     Holders.ThreeServingNodesHoldAlone,
-     .TwoServingNodesAreToppedUpByTheLowestNonServingId,
-     .AnAbsentHolderStaysAHolder, .ANonServingHolderStepsDownWhenAThirdNodeServes,
-     .ANodeWithoutASealingKeyNeverHolds,
-     .AGoneOrRetiredHolderIsReplacedAtTheNextReshare;
-     Node.ANonServingNodePublishesItsSealingKeyAndNoZoneSigningKey,
-     .ANonServingHolderSignsItsPart, .ANodeRefusingDnssecSignNeverHolds;
-     Updates.UpdateKeysAreSealedOnlyToServingNodes,
-     .ANodeThatStopsServingDropsItsUpdateKeysAndTheyRoll;
-     Laws.AnAbsentHoldersReportCountsForNothing; one per decode fault.
-     Red run once on a claimed Pi from Dannan fef4d9a / Dagda 8f429dd (tests
-     only, no package); each test's red line to the coordinator.
-   - Readers as 0.5.5 (key_records.h): same bounds and rulings, with kem/,
-     deal/, round1/, round2/ shapes; the sealer still judges a kem key. Step design, from the tests: read_dealing takes the
-   ceremony's t, so a count fault reads "N commitments, not t" before
-   "commitments is empty" (C1's line); key-relative checks in step on both
-   sides (from is the key's generation, dealers count is the key's t,
-   dealers are holders, the dealer field is its FROST id, shares name exactly
-   the members; a request's set names holders only); with an unreadable ksk
-   the step does nothing but its own box and held, and says so once; own
-   held quarantined at the top of the step, then retaken from the open
-   ceremony; the coordinator says nothing of its own unreadable part or
-   commit (the member does), so each line is said once a pass.
-
 ### Notes
 
    Transport: Dannan 0.14.2 v1 sessions are AES-256-GCM under keys from an
@@ -225,10 +128,8 @@ remove $S/w3d and the dannan-0.14.2 worktree
 
 ### The 0.6 line
 
-State (2026-12-11). The maintainer, through the coordinator: "Continue with
-everything". 0.5.3 is released: on apt for arm64, main and the tag
-on both servers. The three nodes run 0.5.2, each a cluster of one, and go to
-0.6.0 (Decision 60). 0.6.0 is the post-quantum work (Decision 37) with the
+Background from 2026-12-11; for the nodes' state today see "Resume here"
+(0.5.5, one cluster). The nodes go to 0.6.0 (Decision 60). 0.6.0 is the post-quantum work (Decision 37) with the
 plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
 and what is paused are under "Scope of 0.6.0".
 
@@ -509,7 +410,6 @@ throws.
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
-| The production nodes become one cluster (Decision 25), by docs/running.md's "Making a cluster": every node on 0.6 first, the node holding the zones founds, the others join one at a time. Needs TCP 7437 reachable at each site (or the relay), so a port forward or a check of each router | Owner, each step | 0.6.0 installed on every node |
 
 git.tomcully.com on site A's packaged service (since 2026-12-08, moved
 from manannan-dev on the owner's go): SOA and NS dns1.tomcully.com, the
@@ -859,6 +759,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
     stay live, so it has to be right first time; no key material is ever
     destroyed by a reader's refusal.
+75. The unit starts after time-sync.target and wants it, never requires it
+    (Dagda via the coordinator, 2026-12-13). Reason: a node whose clock
+    jumped writes future stamps that Dannan 0.8.6's refusal would lock out;
+    if sync never comes the node still starts and Dannan's clock-offset
+    refusal guards it. The wait service is enabled per node at 0.6's deploy.
 74. Update keys (0.6): change on retire. A node that stops serving loses
     its sealed copy and nothing rolls; the keys roll in one explicit,
     two-phase step (staged next secret sealed to serving nodes, each claimed

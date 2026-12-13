@@ -1054,3 +1054,81 @@ _acme-challenge.tomcully.com from macnessa); pushing the 0.5.4 tag and
 branches; No DNSSEC on these zones until 0.6.0 is live; macnessa's pre-join backup
 and the 0.5.5 backups stay until 0.6 is live.
 
+## 0.6 line: the Tir laws mend (feature/tir-laws, 2026-12-13)
+
+Red tests written (e8876d3) and run red once on venus for the right reason;
+fixes da7e3d8, efca56d. Mend, one commit per fault: 0f4c038 H1 wanted_from;
+25dfcff FROST t checks; 46a42cd sound_set (set size and C2); b60bf41 the u32
+window; ff24d31 decode guards (decoders return optional; unreadable keys and
+ceremonies said, step returns, coordinator ends a bad ceremony); f09ef6a
+reader fixtures. e6a0093: a node that stops serving has its update-key
+sealings dropped (added and embedded) by a serving opener, never its own.
+d5cf41d: a member without DNS loads zones and holds its share, nothing else;
+RosterView serving/refusing/retired; advert manannan/refuses-signing; update
+keys sealed only to serving nodes; a load whose key sets changed asks one
+more. a7464ab docs; 47e914c unit after time-sync.target (Dagda via the
+coordinator). Gate: venus once, targeted 53/53, full suite 469/469. The
+coordinator accepted all of it.
+
+The agreed definitions it was built to (moved from the plan):
+
+
+   - 0.6 kinds: ceremony, ksk (no algorithm field; the scheme's), deal/<id>/
+     <dealer> {published hex, shares{member: sealed hex}}, held/<node>
+     {generation, public, sealed, previous{same}}, kem/<node> (hex, the
+     sealer's key), sign/<zone>, round1/<zone>/<holder> {request,
+     commitment}, round2/<zone>/<holder> {request, part}, rrsig/<zone>,
+     gone/<node> {gone: [names]}, retired/<node> {epoch}, fence/retire.
+     No abandoned and no quarantine register on 0.6 yet (0.5.5 has both):
+     port them with the readers.
+   - Faults on 0.6 (line numbers at 85eff0a): every decode throws and ends
+     the step (:508 ksk, :514 ceremony, :661/:666/:670 deal and held,
+     :720 rrsig, :725/:917 sign, :747/:770/:775 round1/2, :859/:870-872,
+     :908-909, :921, :933, :938; next_ceremony's load of a non-map held);
+     C2 *member_id over a request set naming a non-holder (:767 coordinator,
+     :938 member); C3 *member_id over dealers not holders (:824, :825);
+     .at() on a public share the close lacks (:685); u32 overflow of
+     asked + answer_within (:727); ceremony/key t of 0 or above the members;
+     the count fault: whether ThresholdScheme::check_dealing
+     (threshold_scheme.h:71) and close refuse a published of other than t
+     coefficients: read the scheme before writing the test.
+   - AGREED with the coordinator (2026-12-13), H and C4 plus its four
+     changes: H1 holders = serving nodes with sealing keys, topped up to
+     three by non-serving ones in node-id order, by membership not presence;
+     H2 a non-serving node runs Threshold (kem key, ceremony, signing), no
+     zone-signing key, no zone serving; a node refusing dnssec.sign takes
+     no part; H3 update keys sealed only to serving nodes; a node seen to
+     stop serving deletes what was sealed to it and the update keys roll at
+     once. C4 check_dealing and close take t, refuse other than t
+     commitments, t = 0 and t > n; fewer than t parts sign nothing.
+     Red tests: FrostEd25519.ADealingOfOtherThanTCommitmentsFailsItsCheck,
+     .CloseRefusesADealingOfOtherThanTCommitments,
+     .ADealingWithTZeroOrAboveNFailsItsCheck;
+     Threshold.ADealerRaisingTheThresholdIsRefused, .FewerThanTPartsSignNothing;
+     Holders.ThreeServingNodesHoldAlone,
+     .TwoServingNodesAreToppedUpByTheLowestNonServingId,
+     .AnAbsentHolderStaysAHolder, .ANonServingHolderStepsDownWhenAThirdNodeServes,
+     .ANodeWithoutASealingKeyNeverHolds,
+     .AGoneOrRetiredHolderIsReplacedAtTheNextReshare;
+     Node.ANonServingNodePublishesItsSealingKeyAndNoZoneSigningKey,
+     .ANonServingHolderSignsItsPart, .ANodeRefusingDnssecSignNeverHolds;
+     Updates.UpdateKeysAreSealedOnlyToServingNodes,
+     .ANodeThatStopsServingDropsItsUpdateKeysAndTheyRoll;
+     Laws.AnAbsentHoldersReportCountsForNothing; one per decode fault.
+     Red run once on a claimed Pi from Dannan fef4d9a / Dagda 8f429dd (tests
+     only, no package); each test's red line to the coordinator.
+   - Readers as 0.5.5 (key_records.h): same bounds and rulings, with kem/,
+     deal/, round1/, round2/ shapes; the sealer still judges a kem key. Step design, from the tests: read_dealing takes the
+   ceremony's t, so a count fault reads "N commitments, not t" before
+   "commitments is empty" (C1's line); key-relative checks in step on both
+   sides (from is the key's generation, dealers count is the key's t,
+   dealers are holders, the dealer field is its FROST id, shares name exactly
+   the members; a request's set names holders only); with an unreadable ksk
+   the step does nothing but its own box and held, and says so once; own
+   held quarantined at the top of the step, then retaken from the open
+   ceremony; the coordinator says nothing of its own unreadable part or
+   commit (the member does), so each line is said once a pass.
+
+
+The cluster row from Open items: the production nodes became one cluster on
+0.5.5 (dunfaire joined 2026-12-12 17:51Z), ahead of 0.6 (Decision 72).
