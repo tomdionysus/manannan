@@ -379,10 +379,14 @@ TEST(AdminMount, RefusesSignInsThatAreWrongTooManyOrOff) {
 TEST(AdminMount, BoundsABodyAsTheOperatorSays) {
   // Past the default 1 MiB of a change batch, and within the 4 MiB told.
   const std::string two_mib(2 * 1024 * 1024, ' ');
+  {
+    Mounted defaults;
+    EXPECT_EQ(defaults.ask("POST", "/api/v1/zones/example.com/changes", two_mib).result_int(), 413);
+  }
   Mounted told(256, std::pair<std::uint64_t, std::uint64_t>{1024, 4 * 1024 * 1024});
-  // Read whole, then asked who calls: nobody.
-  EXPECT_EQ(told.ask("POST", "/api/v1/zones/example.com/changes", two_mib).result_int(), 401);
-  EXPECT_EQ(told.ask("POST", "/api/v1/zones", std::string(1024, ' ')).result_int(), 401);
+  // Read whole, then found not to be JSON: within the bound.
+  EXPECT_EQ(code_of(told.ask("POST", "/api/v1/zones/example.com/changes", two_mib)), "invalid_json");
+  EXPECT_EQ(code_of(told.ask("POST", "/api/v1/zones", std::string(1024, ' '))), "invalid_json");
   const auto large = told.ask("POST", "/api/v1/zones", std::string(1025, ' '));
   EXPECT_EQ(large.result_int(), 413);
   EXPECT_EQ(code_of(large), "too_large");
