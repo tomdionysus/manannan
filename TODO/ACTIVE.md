@@ -900,4 +900,19 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     and losing a serving node would leave one copy. Before any node leaves
     after the deploy, dunfaire is seen to hold the 5 keys records and 12
     update keys. The store's v19 to v20 migration is a hand step after the
-    start and the reseal, rehearsed on copies, never in a postinst.
+    start and the reseal, rehearsed on copies, never in a postinst.81. Dannan 0.15.0 at the 0.6 deploy (coordinator, 2026-12-13): one repin,
+    to Dannan 0.15.0 and Dagda 0.9.0 together (0.9.0 is Dagda's first on
+    0.15 and carries wrap/2). Manannan proves by the cluster key, so no
+    certificates. Custody moves with "manannan upgrade-custody" on each node
+    while all are stopped; the clock-ceiling read uses dannan-custody
+    unpacked from the served dannan-tools 0.15.0 deb, with no Depends.
+    Reason: one process links one libdannan; the package carries no tool it
+    never runs.
+82. admin.certificate (coordinator, 2026-12-13): the admin listener offers
+    X25519MLKEM768 only and accepts its ES256 browser certificate under a
+    refusable relaxation that WARNs per handshake. Retirement: refuse by
+    default and the ECDSA sigalg dropped once browsers negotiate an ML-DSA
+    certificate, read from a per-certificate handshake count, which comes
+    with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
+    there). Nothing counted before then. Reason: with one certificate the
+    count is the total; no log-line counting.
