@@ -1212,7 +1212,8 @@ TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
   EXPECT_EQ(serials, (std::set<std::uint64_t>{1, 2, 4}));
 }
 
-// (e) Two nodes reseeding at once: one wins, the other is decided again.
+// (e) Two nodes reseeding at once: one wins, the other is decided again. The
+// winner seeds past the loser's entry (3), the loser then takes the next (4).
 TEST(Zones, OneOfTwoReseedsWins) {
   Journalled j;
   Zones first(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -1223,9 +1224,9 @@ TEST(Zones, OneOfTwoReseedsWins) {
   j.agreed.lose();
   j.agreed.before_change = [&] { second.put_record_set("example.com", mail); };
   first.put_record_set("example.com", www);
-  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_EQ(j.agreed_serial(), 4u);
   const auto snapshot = first.load();
-  EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }

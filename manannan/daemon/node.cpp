@@ -10,6 +10,7 @@
 #include <dagda/domain/wrap.h>
 #include <dagda/lease/keeper.h>
 #include <dagda/node.h>
+#include <dannan/agree/registers.h>
 #include <dannan/config/config.h>
 #include <dannan/config/node_settings.h>
 #include <dannan/context.h>
@@ -837,9 +838,16 @@ class Serving {
     // Every node reads a record set stored in wire form, and says so; one is
     // written only while every member says it (Decision 88).
     _program.context().nodes().advertise(reads_wire_advert, dannan::net::Bytes{'1'});
+    // Every node keeps a zone's changes in its journal under a serial the
+    // cluster agrees on, and says so; changes are journalled only while
+    // every member says it (design (f) C).
+    _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
+    _serials.emplace(_program.context().agreement(), "manannan.serials", &_time);
+    _agreed.emplace(*_serials, _program.io().get_executor());
     _zones = std::make_unique<Zones>(
         _store->context(), zone_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
-        _dns_settings.change_tries);
+        _dns_settings.change_tries,
+        Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }});
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
@@ -1344,6 +1352,8 @@ class Serving {
         log.warn(std::string("the values sealed in an older form could not be counted: ") + error.what());
       }
     }
+    // A change agreed and not yet applied here (its node lost on the way) is applied first.
+    for (const auto& line : _zones->settle_pending()) log.warn(line);
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
@@ -1601,6 +1611,9 @@ class Serving {
   std::unique_ptr<dns::Recursor> _recursor;
   std::shared_ptr<UpdateQueue> _recursion_queue;
   std::vector<std::thread> _recursion_threads;
+  // The zones' agreed serials, over the node's agreement; before the zones, which hold them.
+  std::optional<dannan::agree::Registers> _serials;
+  std::optional<DannanAgreedRegisters> _agreed;
   std::unique_ptr<Zones> _zones;
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
   std::thread _zone_thread;

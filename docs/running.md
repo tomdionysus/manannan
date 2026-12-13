@@ -236,6 +236,23 @@ wraps, as RFC 1982 orders serials. Three limits:
 - After more changes than seconds, two such changes may leave the serial a
   little lower than one of those nodes had already served.
 
+Once every member runs a version that keeps the zone journal (each says so
+in its advert, `manannan/journal`), the last two limits go: each change to
+what a zone answers is written first to the zone's journal, then given the
+zone's next serial by the cluster's agreement (a majority of the nodes that
+vote), naming that entry, and then applied, by the node that made it or by
+any other that finds it agreed and not applied. So a serial names one
+content on every node, and no serial is used again for other content. The
+first agreed serial is one more than the one served. A change whose serial
+cannot be agreed (a node cut off from the majority) is refused, and
+nothing it wrote is served; entries no serial
+names are swept once a later serial passes them. Should the agreement lose
+every serial (the whole cluster restarted at once), the next change takes a
+serial past every entry the journal holds. A node that starts applies first
+any change agreed and not yet applied. A change that does not alter what is
+answered (an update key's, a key roll's) is not journalled and keeps the
+serial.
+
 A change to a zone is written only on the zone it was decided from. Where
 the zone, or the key that signed an update, changed in between, the change is
 decided again from what the store holds then, so a change of settings and a

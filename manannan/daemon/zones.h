@@ -36,8 +36,20 @@
 //
 // A node serves from its own replica: reading never waits for the cluster,
 // so a restarted node serves its saved zones at once (spec 5.4).
+//
+// Journalled (design (f) C, once every member says it keeps the journal):
+// one serial names one content on every node. A counted change is written
+// first as an entry of "journal/<origin>/", keyed by its serial and the
+// SHA-256 of its text, naming the entry before it; its serial is agreed
+// second, through the agreed register "zone-serial/<origin>", which then
+// names the entry; and it is applied third, by any node, with
+// "applied/<origin>" naming the entry applied. A node serves the applied
+// serial exactly, never a stamp's seconds, so no serial names content that
+// is not there and none is used again for other content. An entry whose
+// serial was never agreed is swept once the agreed serial passes it.
 #pragma once
 #include <dagda/context.h>
+#include <dannan/crypto/ports.h>
 
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
@@ -52,6 +64,7 @@
 #include <string>
 #include <vector>
 
+#include "manannan/daemon/agreed_registers.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/zone.h"
@@ -325,6 +338,21 @@ constexpr const char* serves_advert = "manannan/serves";
 // written only when every member of the cluster, live or not, says it reads it.
 constexpr const char* reads_wire_advert = "manannan/rrset-wire";
 bool every_member_reads_wire(const std::map<std::string, std::map<std::string, std::string>>& adverts);
+// Every node from 0.6 advertises `journal_advert` ("1"): it keeps the zones'
+// journal and serves the applied serial. Changes are journalled only while
+// every member, live or not, says it.
+constexpr const char* journal_advert = "manannan/journal";
+// Whether every member's roster record holds `advert` as "1"; false for none.
+bool every_member_advertises(const std::map<std::string, std::map<std::string, std::string>>& adverts, const char* advert);
+
+// What a node journals its changes with: the agreed registers, SHA-256 for
+// the entries' digests, and whether every member keeps the journal now.
+// Without all three, nothing is journalled.
+struct Journal {
+  AgreedRegisters* agreed = nullptr;
+  const dannan::crypto::Hash* sha256 = nullptr;
+  std::function<bool()> every_member{};
+};
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
 // What a batch commits beside its changes: its id (32 lowercase hex digits)
@@ -358,8 +386,9 @@ class Zones {
   // is asked at each write whether a set past the YAML's bound may be stored
   // in wire form; none: it never is. `tries` is how often a change is
   // decided before it is given up, at least 1.
+  // `journal`: what the changes are journalled with (none: they never are).
   explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
-                 std::function<bool()> every_member_reads_wire = {}, int tries = default_tries);
+                 std::function<bool()> every_member_reads_wire = {}, int tries = default_tries, Journal journal = {});
   ~Zones();
   Zones(const Zones&) = delete;
   Zones& operator=(const Zones&) = delete;
@@ -435,6 +464,16 @@ class Zones {
   // snapshot's batches), in one commit, expiring with the batches; returns
   // how many. Writes nothing when none is owed.
   std::size_t acknowledge(const std::string& node, const std::vector<std::string>& keys, std::int64_t now_ns);
+  // Brings a journalled zone to its agreed serial: each entry the agreed
+  // serial's chain names past the one applied is applied, in order, and the
+  // entries at or below the agreed serial that it does not name are swept.
+  // Does nothing without an agreed serial. Throws std::runtime_error when the
+  // agreed serial cannot be read or an entry it names is not here.
+  void settle(const std::string& origin);
+  // settle() for each zone whose journal holds an entry past the one
+  // applied: a look at this node's replica, the agreement read only then.
+  // Returns a line for each zone it could not settle.
+  std::vector<std::string> settle_pending();
   // Calls `moved` on `executor` each time the space's head moves here. One
   // watch at a time; unwatch() withdraws it, and the destructor too.
   void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
@@ -452,12 +491,35 @@ class Zones {
   bool commit_zone(const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what);
   // Commits `ops` as a change to a zone that is there.
   void commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what);
+  // Whether a change is journalled now.
+  bool journalled() const;
+  // One try of a change while journalled: decided from this node's replica
+  // at the entry applied; a counted change's entry written, its serial
+  // agreed on that entry being the agreed serial still, and applied. True
+  // when done (or nothing was to be written); false when overtaken. Called
+  // with _serial_mutex held.
+  // `reseed`: the agreed serial was found absent, so this try seeds it past
+  // the journal (in), and the next must (out).
+  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed);
+  // Brings the zone to `head` (the agreed register's value), sweeping, and on
+  // while the agreed serial moves; with _serial_mutex held.
+  void settle_to(const std::string& zone, std::string head);
+  // Applies one entry, named "<serial> <digest>", unless one at or past its
+  // serial is applied already.
+  void apply_entry(const std::string& zone, const std::string& name, const std::string& text);
+  // An entry's text by its name; none when this node does not hold it.
+  std::optional<std::string> entry_text(const std::string& zone, const std::string& name);
+  // The registers under journal/<zone>/ after `after` (none: from the
+  // start), in key order, while `more` says so of each key.
+  std::vector<StoredRegister> journal_from(const std::string& zone, const std::optional<std::string>& after,
+                                           const std::function<bool(const std::string&)>& more);
 
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;
   std::function<void(const std::string&)> _warn;
   int _tries;
   std::function<bool()> _every_member_reads_wire;
+  Journal _journal;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
   // Held from reading a zone's serial to committing the next, and by a change

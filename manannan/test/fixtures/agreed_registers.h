@@ -30,26 +30,26 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
     if (auto first = std::exchange(before_change, nullptr)) first();
     std::lock_guard lock(_mutex);
     ++changes;
-    if (std::exchange(fail_next, false)) return {.why = "no majority"};
+    if (std::exchange(fail_next, false)) return refused("no majority");
     const auto current = held(name);
     auto next = fn(current);
-    if (!next) return {.declined = true, .value = current};
+    if (!next) return declined(current);
     if (std::exchange(hold_next, false)) {
       _held = std::pair(name, *next);
-      return {.unknown = true, .why = "the deadline"};
+      return unknown();
     }
     _values[name] = *next;
-    if (std::exchange(unknown_next, false)) return {.unknown = true, .why = "the deadline"};
-    return {.committed = true, .value = next};
+    if (std::exchange(unknown_next, false)) return unknown();
+    return committed(next);
   }
 
   daemon::Agreed read(const std::string& name, std::chrono::milliseconds) override {
     std::lock_guard lock(_mutex);
     if (fail_reads > 0) {
       --fail_reads;
-      return {.why = "no majority"};
+      return refused("no majority");
     }
-    return {.committed = true, .value = held(name)};
+    return committed(held(name));
   }
 
   // The change held by hold_next takes effect now.
@@ -76,6 +76,28 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   int changes = 0;
 
  private:
+  static daemon::Agreed refused(const std::string& why) {
+    daemon::Agreed out;
+    out.why = why;
+    return out;
+  }
+  static daemon::Agreed declined(const std::optional<std::string>& value) {
+    daemon::Agreed out;
+    out.declined = true;
+    out.value = value;
+    return out;
+  }
+  static daemon::Agreed unknown() {
+    daemon::Agreed out = refused("the deadline");
+    out.unknown = true;
+    return out;
+  }
+  static daemon::Agreed committed(const std::optional<std::string>& value) {
+    daemon::Agreed out;
+    out.committed = true;
+    out.value = value;
+    return out;
+  }
   std::optional<std::string> held(const std::string& name) const {
     const auto found = _values.find(name);
     if (found == _values.end()) return std::nullopt;

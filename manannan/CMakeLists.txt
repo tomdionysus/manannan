@@ -16,6 +16,7 @@ target_link_libraries(manannan_api INTERFACE yaml-cpp::yaml-cpp)
 add_library(manannan_core STATIC
   daemon/admin_certificate.cpp
   daemon/admin_log.cpp
+  daemon/agreed_registers.cpp
   daemon/clock.cpp
   daemon/config.cpp
   daemon/dns_server.cpp
