@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -28,6 +29,7 @@
 #include "manannan/dns/engine.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/writer.h"
+#include "manannan/test/fixtures/agreed_registers.h"
 #include "manannan/test/fixtures/crypto.h"
 
 namespace {
@@ -38,6 +40,8 @@ using manannan::daemon::encode_record_set;
 using manannan::daemon::encode_record_set_wire;
 using manannan::daemon::encode_zone;
 using manannan::daemon::every_member_reads_wire;
+using manannan::daemon::Journal;
+using manannan::daemon::journal_advert;
 using manannan::daemon::key_name;
 using manannan::daemon::reads_wire_advert;
 using manannan::daemon::RecordSet;
@@ -976,4 +980,271 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
   });
   EXPECT_TRUE(zones.record_sets("example.com").empty());
   EXPECT_TRUE(zones.zone("example.com")->sets.empty());
+}
+
+// Design (f) C: one serial names one content on every node. Each change is
+// written to the journal first, its serial agreed second (naming the entry),
+// and applied third, by any node; so no serial ever names content that is
+// not there, and none is reused for other content.
+namespace {
+
+struct Journalled {
+  dagda::test::Cluster cluster;
+  dagda::test::ClusterNode& a = cluster.add("a");
+  dagda::test::ClusterNode& b = cluster.add("b");
+  manannan::test::FakeAgreedRegisters agreed;
+  manannan::test::Sha256Ports hashes;
+  bool every_member = true;
+  Journal journal() {
+    return Journal{&agreed, &hashes.sha256, [this] { return every_member; }};
+  }
+  Journalled() {
+    cluster.start_all();
+    EXPECT_TRUE(cluster.converged());
+  }
+  std::uint32_t served(Zones& zones) { return serial_of(zones.load(), "example.com."); }
+  // The agreed serial, from the agreed register's "<serial> <digest>".
+  std::uint64_t agreed_serial() {
+    const auto held = agreed.value("zone-serial/example.com.");
+    return held ? std::stoull(held->substr(0, held->find(' '))) : 0;
+  }
+  // The journal's entries, each as "<serial>/<digest>".
+  static std::set<std::string> entries(Zones& zones) {
+    std::set<std::string> found;
+    const std::string prefix = "journal/example.com./";
+    for (const auto& [key, value] : zones.values(prefix)) {
+      const auto rest = key.substr(prefix.size());
+      found.insert(rest.substr(0, rest.rfind('/')));
+    }
+    return found;
+  }
+  static std::uint64_t serial_part(const std::string& entry) { return std::stoull(entry.substr(0, entry.find('/'))); }
+};
+
+const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
+const RecordSet mail{"mail.example.com.", "A", 60, {"192.0.2.25"}};
+const RecordSet ftp{"ftp.example.com.", "A", 60, {"192.0.2.21"}};
+
+}  // namespace
+
+TEST(Zones, JournalsEachChangeUnderAnAgreedSerial) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  // A new zone's first serial is 1, each change one more, served exactly.
+  zones.put_zone("example.com", example);
+  EXPECT_EQ(j.agreed_serial(), 1u);
+  EXPECT_EQ(j.served(zones), 1u);
+  zones.put_record_set("example.com", www);
+  zones.apply_batch("example.com", {mail}, {});
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_EQ(j.served(zones), 3u);
+  EXPECT_EQ(ask(zones.load(), "mail.example.com.", rr_type::a).answers.size(), 1u);
+  // Every entry is on the chain: one per serial.
+  const auto held = Journalled::entries(zones);
+  ASSERT_EQ(held.size(), 3u);
+  std::set<std::uint64_t> serials;
+  for (const auto& entry : held) serials.insert(Journalled::serial_part(entry));
+  EXPECT_EQ(serials, (std::set<std::uint64_t>{1, 2, 3}));
+  // A change that is not counted (an update key's) is not journalled.
+  zones.change("example.com", "a value of its own", [](const std::optional<StoredRegister>&) {
+    return std::optional(manannan::daemon::ZoneChange{.ops = {dagda::heads::RegisterOp::put("key/x", {'1'})}, .counted = false});
+  });
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_EQ(zones.values("key/x").size(), 1u);
+  // Removed and made again, it goes on from its last.
+  zones.remove_zone("example.com");
+  EXPECT_FALSE(zones.zone("example.com"));
+  zones.put_zone("example.com", example);
+  EXPECT_EQ(j.served(zones), 5u);
+}
+
+TEST(Zones, ServesTheAppliedSerialExactlyWhateverTheStamps) {
+  const auto served = [](const std::string& count, const std::string& applied) {
+    return build_snapshot({zone_register("example.com.", example, stamp_at(1700000200)),
+                           {"serial/example.com.", count, stamp_at(1700000200), ""},
+                           {"applied/example.com.", applied, stamp_at(1700000200), ""}});
+  };
+  // Applied names the count: exactly it, though the stamps' seconds are later.
+  EXPECT_EQ(serial_of(served("1700000105", "1700000105 " + std::string(64, 'a')), "example.com."), 1700000105u);
+  // A count past it (a node counting as 0.5 counts wrote since): as 0.5 serves it.
+  EXPECT_EQ(serial_of(served("1700000106", "1700000105 " + std::string(64, 'a')), "example.com."), 1700000200u);
+  // One that cannot be read: as 0.5 serves it.
+  EXPECT_EQ(serial_of(served("1700000105", "x"), "example.com."), 1700000200u);
+}
+
+TEST(Zones, JournalsOnlyWhileEveryMemberKeepsIt) {
+  using Adverts = std::map<std::string, std::map<std::string, std::string>>;
+  EXPECT_TRUE(manannan::daemon::every_member_advertises(Adverts{{"a", {{journal_advert, "1"}}}, {"b", {{journal_advert, "1"}}}}, journal_advert));
+  EXPECT_FALSE(manannan::daemon::every_member_advertises(Adverts{{"a", {{journal_advert, "1"}}}, {"b", {}}}, journal_advert));
+  EXPECT_FALSE(manannan::daemon::every_member_advertises(Adverts{}, journal_advert));
+
+  Journalled j;
+  j.every_member = false;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", www);
+  EXPECT_EQ(j.agreed.changes, 0);
+  EXPECT_TRUE(Journalled::entries(zones).empty());
+  // Counted as 0.5 counts (past the stamps' seconds); the first agreed serial is past it.
+  const std::uint32_t counted = j.served(zones);
+  EXPECT_GT(counted, 1000000000u);
+  j.every_member = true;
+  zones.put_record_set("example.com", mail);
+  EXPECT_EQ(j.agreed_serial(), std::uint64_t{counted} + 1);
+  EXPECT_EQ(j.served(zones), counted + 1);
+}
+
+// (a) Lost after the entry is written, before its serial is agreed: the entry
+// names nothing, the old serial still serves the old content, and the entry
+// is swept once an agreed serial passes it.
+TEST(Zones, AnEntryNoSerialNamesIsSweptOnceTheAgreedSerialPassesIt) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  j.agreed.fail_next = true;
+  EXPECT_THROW(zones.put_record_set("example.com", www), std::runtime_error);
+  EXPECT_EQ(Journalled::entries(zones).size(), 2u);
+  EXPECT_EQ(j.served(zones), 1u);
+  EXPECT_TRUE(ask(zones.load(), "www.example.com.", rr_type::a).answers.empty());
+  // Above the agreed serial it is kept: its change may land yet.
+  zones.settle("example.com");
+  EXPECT_EQ(Journalled::entries(zones).size(), 2u);
+  zones.put_record_set("example.com", mail);
+  EXPECT_EQ(j.served(zones), 2u);
+  zones.settle("example.com");
+  const auto held = Journalled::entries(zones);
+  EXPECT_EQ(held.size(), 2u);
+  for (const auto& entry : held) EXPECT_LE(Journalled::serial_part(entry), 2u);
+  EXPECT_TRUE(ask(zones.load(), "www.example.com.", rr_type::a).answers.empty());
+}
+
+// (b) Lost after the serial is agreed, before it is applied: another node
+// rolls it forward from the entry, and serves it.
+TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  j.agreed.unknown_next = true;  // agreed, and not known to be
+  j.agreed.fail_reads = 1;       // nor found out
+  EXPECT_THROW(on_a.put_record_set("example.com", www), std::runtime_error);
+  EXPECT_EQ(j.agreed_serial(), 2u);
+  EXPECT_EQ(j.served(on_a), 1u);  // not applied: the old serial, the old content
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.settle("example.com");
+    return j.served(on_b) == 2u;
+  }));
+  EXPECT_EQ(ask(on_b.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_TRUE(dagda::test::wait_until([&] { return j.served(on_a) == 2u; }));
+}
+
+// (c) Two changes at once: one is agreed, the other declined and decided
+// again under the next serial.
+TEST(Zones, ConcurrentChangesEachGetASerialOfTheirOwn) {
+  Journalled j;
+  Zones first(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones second(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  first.open();
+  second.open();
+  first.put_zone("example.com", example);
+  j.agreed.before_change = [&] { second.put_record_set("example.com", mail); };
+  first.put_record_set("example.com", www);
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_EQ(j.served(first), 3u);
+  const auto snapshot = first.load();
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  first.settle("example.com");
+  EXPECT_EQ(Journalled::entries(first).size(), 3u);  // the declined entry swept
+}
+
+// (d) A change ends unknown, the sweep runs, and the change turns out agreed:
+// its entry is still there, and it is applied.
+TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  j.agreed.hold_next = true;
+  j.agreed.fail_reads = 1;
+  EXPECT_THROW(on_a.put_record_set("example.com", www), std::runtime_error);
+  EXPECT_TRUE(dagda::test::wait_until([&] { return Journalled::entries(on_b).size() == 2u; }));
+  on_b.settle("example.com");
+  EXPECT_EQ(Journalled::entries(on_b).size(), 2u);
+  j.agreed.land();
+  on_b.settle("example.com");
+  EXPECT_EQ(j.served(on_b), 2u);
+  EXPECT_EQ(ask(on_b.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+// (e) The agreed serial lost (a whole-cluster restart on memory-held votes):
+// the next change reseeds past every entry in the journal, so no serial is
+// used again for other content; entries never applied are passed and swept.
+TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", www);
+  // Serial 3 agreed and never applied, then every vote lost.
+  j.agreed.unknown_next = true;
+  j.agreed.fail_reads = 1;
+  EXPECT_THROW(zones.put_record_set("example.com", ftp), std::runtime_error);
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  j.agreed.lose();
+  EXPECT_EQ(j.served(zones), 2u);
+  zones.put_record_set("example.com", mail);
+  EXPECT_EQ(j.agreed_serial(), 4u);
+  EXPECT_EQ(j.served(zones), 4u);
+  const auto snapshot = zones.load();
+  EXPECT_TRUE(ask(snapshot, "ftp.example.com.", rr_type::a).answers.empty());
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  zones.settle("example.com");
+  std::set<std::uint64_t> serials;
+  for (const auto& entry : Journalled::entries(zones)) serials.insert(Journalled::serial_part(entry));
+  EXPECT_EQ(serials, (std::set<std::uint64_t>{1, 2, 4}));
+}
+
+// (e) Two nodes reseeding at once: one wins, the other is decided again.
+TEST(Zones, OneOfTwoReseedsWins) {
+  Journalled j;
+  Zones first(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones second(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  first.open();
+  second.open();
+  first.put_zone("example.com", example);
+  j.agreed.lose();
+  j.agreed.before_change = [&] { second.put_record_set("example.com", mail); };
+  first.put_record_set("example.com", www);
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  const auto snapshot = first.load();
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+// (e) A restart that keeps the agreed serial (a minority restarted, or a
+// durable store) does not reseed: the next serial is the agreed one's next,
+// though the journal holds an entry past it that no serial names.
+TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
+  Journalled j;
+  {
+    Zones before(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    before.open();
+    before.put_zone("example.com", example);
+    j.agreed.fail_next = true;
+    EXPECT_THROW(before.put_record_set("example.com", www), std::runtime_error);
+  }
+  Zones after(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  after.open();
+  after.put_record_set("example.com", mail);
+  EXPECT_EQ(j.agreed_serial(), 2u);
+  EXPECT_EQ(j.served(after), 2u);
 }

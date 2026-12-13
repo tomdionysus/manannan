@@ -1,0 +1,90 @@
+//
+// Manannan - distributed DNS backend
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+// The agreed registers in memory, with the outcomes a real agreement can
+// give: a change not taken (a minority side), one ending unknown that took
+// effect or that lands only later, a read refused, and every value lost (a
+// whole-cluster restart while the acceptors keep their votes in memory).
+
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "manannan/daemon/agreed_registers.h"
+
+namespace manannan::test {
+
+class FakeAgreedRegisters final : public daemon::AgreedRegisters {
+ public:
+  daemon::Agreed change(const std::string& name, const Fn& fn, std::chrono::milliseconds) override {
+    // What another proposer does first, outside the lock: it may change a name itself.
+    if (auto first = std::exchange(before_change, nullptr)) first();
+    std::lock_guard lock(_mutex);
+    ++changes;
+    if (std::exchange(fail_next, false)) return {.why = "no majority"};
+    const auto current = held(name);
+    auto next = fn(current);
+    if (!next) return {.declined = true, .value = current};
+    if (std::exchange(hold_next, false)) {
+      _held = std::pair(name, *next);
+      return {.unknown = true, .why = "the deadline"};
+    }
+    _values[name] = *next;
+    if (std::exchange(unknown_next, false)) return {.unknown = true, .why = "the deadline"};
+    return {.committed = true, .value = next};
+  }
+
+  daemon::Agreed read(const std::string& name, std::chrono::milliseconds) override {
+    std::lock_guard lock(_mutex);
+    if (fail_reads > 0) {
+      --fail_reads;
+      return {.why = "no majority"};
+    }
+    return {.committed = true, .value = held(name)};
+  }
+
+  // The change held by hold_next takes effect now.
+  void land() {
+    std::lock_guard lock(_mutex);
+    if (_held) _values[_held->first] = _held->second;
+    _held.reset();
+  }
+  // Every value gone.
+  void lose() {
+    std::lock_guard lock(_mutex);
+    _values.clear();
+  }
+  std::optional<std::string> value(const std::string& name) {
+    std::lock_guard lock(_mutex);
+    return held(name);
+  }
+
+  std::function<void()> before_change;  // run once, at the start of the next change
+  bool fail_next = false;               // the next change is not taken
+  bool hold_next = false;               // the next change ends unknown, and lands at land()
+  bool unknown_next = false;            // the next change takes effect and ends unknown
+  int fail_reads = 0;                   // so many reads are refused
+  int changes = 0;
+
+ private:
+  std::optional<std::string> held(const std::string& name) const {
+    const auto found = _values.find(name);
+    if (found == _values.end()) return std::nullopt;
+    return found->second;
+  }
+
+  std::mutex _mutex;
+  std::map<std::string, std::string> _values;
+  std::optional<std::pair<std::string, std::string>> _held;
+};
+
+}  // namespace manannan::test
