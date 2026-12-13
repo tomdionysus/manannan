@@ -277,7 +277,7 @@ combine with internal record sets.
 ## Self-registration
 
 A zone, or a subtree of it, can be opened to signed dynamic updates
-(RFC 2136 with TSIG, HMAC-SHA256 only) by a key the cluster holds, its
+(RFC 2136 with TSIG, HMAC-SHA256, HMAC-SHA384 or HMAC-SHA512) by a key the cluster holds, its
 secret sealed to each node so that any node takes an update. An update must
 be signed by a key for its zone and may change only names in the key's
 subtree; what it writes lives for the key's lifetime and is gone unless the
@@ -301,16 +301,18 @@ the admin API moves with it, and its SOA serial may rise.
 
 An administrator makes a key through the admin API, for a zone and
 optionally a subtree of it, with the lifetime its records get (an hour by
-default, from a minute to a week):
+default, from a minute to a week) and its algorithm (`hmac-sha256` by
+default, `hmac-sha384` or `hmac-sha512`; HMAC-SHA1 and HMAC-MD5 are not
+taken):
 
 ```
 POST /api/v1/zones/example.com/keys
 {"name": "acme.example.com", "subtree": "_acme-challenge.www.example.com", "lifetime": 3600}
 ```
 
-The answer gives the secret, base64, once: it is sealed to each node that
+The answer gives the secret, base64, once, as long as the algorithm's hash: it is sealed to each node that
 serves the zones and held in clear nowhere. Give it to the client, such as
-`nsupdate -y hmac-sha256:acme.example.com:SECRET` or certbot's
+`nsupdate -y hmac-sha256:acme.example.com:SECRET` (the key's algorithm) or certbot's
 `dns-rfc2136` plugin, with any node that answers DNS as the server.
 `GET /api/v1/zones/example.com/keys` lists the zone's keys and the nodes
 each is sealed to; `DELETE /api/v1/zones/example.com/keys/acme.example.com`

@@ -238,7 +238,11 @@ std::optional<std::vector<std::uint8_t>> stage_roll(Zones& zones, const std::str
   const std::string zone = key_name(origin);
   if (!external && claimants(zones, name).empty())
     throw RollRefused("no node claims a certbot ini for the update key " + name + ": it can be rolled only as external");
-  std::vector<std::uint8_t> secret(32), id(16);
+  // The next secret as long as the key's hash. A key of the name made again
+  // meanwhile is caught by change_key's read; its secret's length only follows.
+  const auto keys = read_update_keys(zones);
+  const auto held = keys.find(name);
+  std::vector<std::uint8_t> secret(held == keys.end() ? 32 : update_key_secret_size(held->second)), id(16);
   entropy.fill(secret);
   entropy.fill(id);
   UpdateKeyNext next;

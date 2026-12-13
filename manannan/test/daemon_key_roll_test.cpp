@@ -109,7 +109,7 @@ class Roll : public ::testing::Test {
   // The TSIG error of an update signed with `secret`, taken by node a.
   std::uint16_t signs(const std::vector<std::uint8_t>& secret) {
     const manannan::test::Sha256Ports ports;
-    Updates updates(*zones, a, sealer_a, ports.hmac_sha256);
+    Updates updates(*zones, a, sealer_a, ports.tsig);
     dns::Writer writer;
     writer.header().id = 0x1234;
     writer.header().opcode = dns::opcode_update;
@@ -153,6 +153,19 @@ TEST_F(Roll, ARollSealsTheNextSecretOnlyToServingNodes) {
   EXPECT_NE(next, current);
   // One roll at a time.
   EXPECT_THROW(stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false), RollRefused);
+}
+
+TEST_F(Roll, ARollKeepsTheKeysAlgorithmAndAHashLongSecret) {
+  const std::string wide = "wide.example.com.";
+  UpdateKey made{wide, "example.com.", "example.com.", 600, {}, "44556677"};
+  made.algorithm = "hmac-sha512";
+  const std::vector<std::uint8_t> secret(64, 0x66);
+  for (const auto& n : {a, b}) made.sealed[n] = *seal_secret(sealer(n), secret, sealer(n).public_key(), update_key_context(wide, n));
+  create_update_key(*zones, made);
+  const auto next = stage_roll(*zones, "example.com", wide, sealer_a, serving(), entropy, now, true);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next->size(), 64u);
+  EXPECT_EQ(read_update_keys(*zones).at(wide).algorithm, "hmac-sha512");
 }
 
 TEST_F(Roll, BothSecretsSignWhileARollIsStaged) {

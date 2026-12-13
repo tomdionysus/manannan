@@ -68,6 +68,7 @@ std::string encode_update_key(const UpdateKey& key) {
   n["subtree"] = key.subtree;
   n["lifetime"] = key.lifetime;
   if (!key.id.empty()) n["id"] = key.id;
+  if (!key.algorithm.empty()) n["algorithm"] = key.algorithm;
   for (const auto& [node, sealed] : key.sealed) n["sealed"][node] = sealed;
   if (key.next) {
     YAML::Node next;
@@ -93,6 +94,11 @@ UpdateKey decode_update_key(const std::string& text) {
     key.subtree = n["subtree"].as<std::string>();
     key.lifetime = n["lifetime"].as<std::uint32_t>();
     key.id = n["id"].as<std::string>("");
+    if (const auto algorithm = n["algorithm"]; algorithm) {
+      const auto named = dns::tsig_algorithm(algorithm.as<std::string>());
+      if (!named) throw std::runtime_error("an update key's algorithm is not taken");
+      key.algorithm = stored_algorithm(*named);
+    }
     for (const auto& entry : n["sealed"]) key.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
     if (const auto next = n["next"]; next) {
       if (!next.IsMap()) throw std::runtime_error("an update key's next is a map");
@@ -110,6 +116,22 @@ UpdateKey decode_update_key(const std::string& text) {
   } catch (const YAML::Exception& error) {
     throw std::runtime_error(std::string("not an update key: ") + error.what());
   }
+}
+
+std::string stored_algorithm(const dns::Name& algorithm) {
+  if (algorithm.lowered() == dns::hmac_sha256()) return "";
+  const auto text = algorithm.lowered().to_text();
+  return text.substr(0, text.size() - 1);
+}
+
+dns::Name update_key_algorithm(const UpdateKey& key) {
+  const auto named = key.algorithm.empty() ? std::nullopt : dns::tsig_algorithm(key.algorithm);
+  return named ? *named : dns::hmac_sha256();
+}
+
+std::size_t update_key_secret_size(const UpdateKey& key) {
+  const auto algorithm = update_key_algorithm(key);
+  return algorithm == dns::hmac_sha512() ? 64 : algorithm == dns::hmac_sha384() ? 48 : 32;
 }
 
 std::string update_key_context(const std::string& name, const std::string& node) { return "update-key/" + name + "/" + node; }
@@ -304,8 +326,8 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
   return writes.size() + dropped_count;
 }
 
-Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dannan::crypto::Mac& hmac_sha256)
-    : _zones(zones), _node(std::move(node)), _sealer(sealer), _hmac_sha256(hmac_sha256) {}
+Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs)
+    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs) {}
 
 std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers) { return reseal_update_keys(_zones, _node, _sealer, sealers); }
 
@@ -331,7 +353,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   std::optional<Signing> signing;
   std::vector<std::uint8_t> answer;
   const auto sign = [&](std::uint16_t rcode) {
-    return dns::append_tsig(response(request, rcode), signing->key, _hmac_sha256, now, signing->fudge, signing->mac);
+    return dns::append_tsig(response(request, rcode), signing->key, *_macs.find(signing->key.algorithm), now, signing->fudge, signing->mac);
   };
 
   // The whole request judged from the zone as it is now, its key included:
@@ -348,12 +370,15 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
       if (sealed == key.sealed.end() || !name) continue;
       const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
       if (!secret) continue;
+      const auto algorithm = update_key_algorithm(key);
       if (key.next) {
         const auto next_sealed = key.next->sealed.find(_node);
         const auto next = next_sealed == key.next->sealed.end() ? std::nullopt : open_secret(_sealer, next_sealed->second, update_key_context(key.name, _node));
-        if (next) nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end())});
+        if (next)
+          nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end()), algorithm});
       }
-      keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end())}};
+      keys[name->lowered().to_text()] = {std::move(key),
+                                         dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end()), algorithm}};
     }
     const auto check = [&] {
       auto first = dns::check_tsig(
@@ -362,7 +387,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
             const auto found = keys.find(name.lowered().to_text());
             return found == keys.end() ? nullptr : &found->second.second;
           },
-          now, _hmac_sha256);
+          now, _macs);
       if (first.outcome != dns::TsigCheck::Outcome::refused || first.error != dns::tsig_error::badsig || nexts.empty()) return first;
       auto again = dns::check_tsig(
           message,
@@ -370,7 +395,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
             const auto found = nexts.find(name.lowered().to_text());
             return found == nexts.end() ? nullptr : &found->second;
           },
-          now, _hmac_sha256);
+          now, _macs);
       return again.outcome == dns::TsigCheck::Outcome::verified ? again : first;
     }();
     switch (check.outcome) {
@@ -385,8 +410,8 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
           // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
           std::vector<std::uint8_t> server_time;
           for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
-          answer = dns::append_tsig(response(request, dns::rcode::notauth), *check.key, _hmac_sha256, check.record->time_signed, check.record->fudge,
-                                    check.record->mac, dns::tsig_error::badtime, server_time);
+          answer = dns::append_tsig(response(request, dns::rcode::notauth), *check.key, *_macs.find(check.key->algorithm), check.record->time_signed,
+                                    check.record->fudge, check.record->mac, dns::tsig_error::badtime, server_time);
         } else {
           answer = dns::append_error_tsig(response(request, dns::rcode::notauth), *check.record, check.error);
         }

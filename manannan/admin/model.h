@@ -156,13 +156,15 @@ json::object audit_json(const AuditEntry& entry);
 // A key for signed dynamic updates to a zone (spec 8.4): {"name", "zone",
 // "subtree", "lifetime", "algorithm", "nodes"}, nodes being those its secret
 // is sealed to; never the secret. Asked for as {"name", "subtree",
-// "lifetime"}: the name is the TSIG key's; the subtree, at or below the zone,
-// defaults to the zone; the lifetime its records get defaults to 3600
-// seconds, from 60 to 604800.
+// "lifetime", "algorithm"}: the name is the TSIG key's; the subtree, at or
+// below the zone, defaults to the zone; the lifetime its records get defaults
+// to 3600 seconds, from 60 to 604800; the algorithm, "hmac-sha256" (the
+// default), "hmac-sha384" or "hmac-sha512", in any case.
 struct UpdateKeyRequest {
   std::string name;
   std::string subtree;
   std::uint32_t lifetime = 3600;
+  std::string algorithm{};  // as UpdateKey stores it
 };
 UpdateKeyRequest read_update_key_request(const json::value& value, const std::string& origin);
 json::object update_key_json(const daemon::UpdateKey& key);

@@ -607,6 +607,19 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   ASSERT_EQ(plain.status, 201);
   EXPECT_EQ(plain.body.at("subtree"), "example.com.");
   EXPECT_EQ(plain.body.at("lifetime").to_number<int>(), 3600);
+  // The algorithm as asked, any case: the secret as long as its hash (RFC 8945 6); HMAC-SHA1 and MD5 are not taken.
+  const auto wide = call("POST", "/{zone}/keys", zone, R"({"name":"wide.example.com","algorithm":"HMAC-SHA384"})");
+  ASSERT_EQ(wide.status, 201);
+  EXPECT_EQ(wide.body.at("algorithm"), "hmac-sha384");
+  std::string wide_secret;
+  for (int i = 0; i < 16; ++i) wide_secret += "Wlpa";  // 48 octets of 0x5a
+  EXPECT_EQ(wide.body.at("secret"), wide_secret);
+  EXPECT_EQ(backend.keys.at("wide.example.com.").algorithm, "hmac-sha384");
+  EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"widest.example.com","algorithm":"hmac-sha512."})").body.at("algorithm"), "hmac-sha512");
+  EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"plain256.example.com","algorithm":"hmac-sha256"})").body.at("algorithm"), "hmac-sha256");
+  EXPECT_EQ(backend.keys.at("plain256.example.com.").algorithm, "");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-sha1"})")), "invalid_algorithm");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-md5.sig-alg.reg.int"})")), "invalid_algorithm");
 
   // Refused: a name taken, a subtree outside the zone, a lifetime out of bounds, a field unknown, no zone.
   EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com."})")), "exists");

@@ -43,7 +43,7 @@ the relaxation `dnssec.sign`.
 | Standard | Covered | Not covered |
 | --- | --- | --- |
 | RFC 2136 | Prerequisites, the prescan and the updates, answered by any node | An update must be signed. A key changes only names in its own subtree. Changes to the apex SOA and NS are ignored. Records last for the key's record lifetime, not for ever |
-| RFC 8945 (TSIG) | HMAC-SHA256, with truncated MACs down to half its length | Other algorithms, HMAC-MD5 and HMAC-SHA1 among them, are BADKEY |
+| RFC 8945 (TSIG) | HMAC-SHA256, HMAC-SHA384 and HMAC-SHA512, each key with its own, with truncated MACs down to half the hash | HMAC-MD5 and HMAC-SHA1 are BADKEY, as is a MAC under an algorithm not the key's |
 
 ## Resolving
 

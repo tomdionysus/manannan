@@ -115,7 +115,7 @@ integration:
     documentation: docs/running.md
     requirements:
       - A TSIG key for the zone, made by an administrator through the admin API, which shows the secret once.
-      - A client that signs with HMAC-SHA256, and renews what it writes within the key's lifetime.
+      - A client that signs with the key's algorithm (HMAC-SHA256, -SHA384 or -SHA512), and renews what it writes within the key's lifetime.
   - kind: service
     name: Admin API
     description: Manage zones, record sets, update keys and DNSSEC, and read the cluster's status and change log, over HTTPS and JSON.
@@ -314,7 +314,7 @@ standards:
     identifier: RFC 8945
     url: https://www.rfc-editor.org/rfc/rfc8945
     relationship: implements
-    conformance: HMAC-SHA256 only, for dynamic updates. Queries are not signed.
+    conformance: HMAC-SHA256, HMAC-SHA384 and HMAC-SHA512, for dynamic updates; not HMAC-SHA1 or MD5. Queries are not signed.
   - name: DNSSEC
     title: Protocol Modifications for the DNS Security Extensions
     publisher: IETF

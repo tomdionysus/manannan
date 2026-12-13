@@ -20,8 +20,11 @@
 namespace {
 using namespace manannan::dns;
 
-// This harness's root: the real HMAC-SHA256, built once and never changed.
-const dannan::crypto::openssl::EvpHmac hmac{dannan::crypto::algorithm::sha256};
+// This harness's root: the real HMACs, built once and never changed.
+const dannan::crypto::openssl::EvpHmac hmac_sha256{dannan::crypto::algorithm::sha256};
+const dannan::crypto::openssl::EvpHmac hmac_sha384{dannan::crypto::algorithm::sha384};
+const dannan::crypto::openssl::EvpHmac hmac_sha512{dannan::crypto::algorithm::sha512};
+const TsigMacs macs{hmac_sha256, hmac_sha384, hmac_sha512};
 const Name origin = *Name::from_text("f.test");
 const Name subtree = *Name::from_text("hosts.f.test");
 const TsigKey key{*Name::from_text("k.f.test"), std::vector<std::uint8_t>(32, 1)};
@@ -30,7 +33,7 @@ const TsigKey key{*Name::from_text("k.f.test"), std::vector<std::uint8_t>(32, 1)
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   const std::span<const std::uint8_t> message(data, size);
-  (void)check_tsig(message, [](const Name& name) -> const TsigKey* { return name.lowered() == key.name ? &key : nullptr; }, 1700000000, hmac);
+  (void)check_tsig(message, [](const Name& name) -> const TsigKey* { return name.lowered() == key.name ? &key : nullptr; }, 1700000000, macs);
   Message parsed;
   if (parse_message(message, parsed, ParseLimits{.max_records = 256}) != ParseError::none) return 0;
   RecordSets sets;

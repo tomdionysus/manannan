@@ -167,7 +167,7 @@
         }
       },
       "post": {
-        "summary": "Make a key for signed dynamic updates (TSIG, HMAC-SHA256) to the zone or a subtree of it, sealed to every node; its secret is given here once",
+        "summary": "Make a key for signed dynamic updates (TSIG, HMAC-SHA256, -SHA384 or -SHA512) to the zone or a subtree of it, sealed to every node; its secret is given here once",
         "x-role": "administrator",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKeyRequest"}}}},
         "responses": {
@@ -308,14 +308,15 @@
         "properties": {
           "name": {"type": "string", "description": "The TSIG key's name"},
           "subtree": {"type": "string", "description": "The names at or below this the key may change; the zone by default"},
-          "lifetime": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 3600, "description": "Seconds what it writes lives unless written again"}
+          "lifetime": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 3600, "description": "Seconds what it writes lives unless written again"},
+          "algorithm": {"type": "string", "default": "hmac-sha256", "description": "The TSIG algorithm, in any case: hmac-sha256, hmac-sha384 or hmac-sha512 (400 invalid_algorithm for any other); the secret is as long as its hash"}
         }
       },
       "UpdateKey": {
         "type": "object",
         "properties": {
           "name": {"type": "string"}, "zone": {"type": "string"}, "subtree": {"type": "string"}, "lifetime": {"type": "integer"},
-          "algorithm": {"enum": ["hmac-sha256"]},
+          "algorithm": {"enum": ["hmac-sha256", "hmac-sha384", "hmac-sha512"]},
           "nodes": {"type": "array", "items": {"type": "string"}, "description": "The nodes its secret is sealed to"}
         }
       },
@@ -332,11 +333,11 @@
         }
       },
       "RollStaged": {
-        "allOf": [{"$ref": "#/components/schemas/Roll"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "An external roll's next secret, 32 octets, base64: given once, never again"}}}]
+        "allOf": [{"$ref": "#/components/schemas/Roll"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "An external roll's next secret, as long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
       "RollsStaged": {"type": "object", "required": ["keys"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}}},
       "UpdateKeyMade": {
-        "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "32 octets, base64: given once, never again"}}}]
+        "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "As long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
       "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}}}}},
       "Zone": {

@@ -325,8 +325,9 @@ Reply create_update_key(const Call& call, Backend& backend) {
     throw ApiError(409, "exists", "the key " + request.name + " exists, for the zone " + held->second.zone);
   const auto sealers = backend.sealing_keys();
   if (sealers.empty()) throw ApiError(503, "no_sealing_key", "no node has published a sealing key yet: one with key custody serving the zones does");
-  auto secret = backend.random_octets(32);
   daemon::UpdateKey key{request.name, origin, request.subtree, request.lifetime, {}};
+  key.algorithm = request.algorithm;
+  auto secret = backend.random_octets(daemon::update_key_secret_size(key));
   key.id = dannan::encoding::base64(backend.random_octets(16));
   for (const auto& [node, public_key] : sealers)
     if (auto sealed = backend.seal(secret, public_key, daemon::update_key_context(key.name, node))) key.sealed[node] = std::move(*sealed);

@@ -71,6 +71,47 @@ std::uint16_t tsig_error_of(const dns::Message& m) {
   return static_cast<std::uint16_t>(r[at + 4 + mac] << 8 | r[at + 5 + mac]);
 }
 
+TEST(Updates, TakesAKeyOfItsOwnAlgorithmAndSignsWithItRfc8945Section6) {
+  const manannan::test::Sha256Ports ports;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string node(32, 'a');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::vector<std::uint8_t> wide_secret(64, 0x66);
+  const dns::TsigKey wide{dns_name("wide-key.example.com"), wide_secret, dns::hmac_sha512()};
+  const std::string name = wide.name.to_text();
+  UpdateKey stored{name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, wide_secret, sealer.public_key(), update_key_context(name, node))}}};
+  stored.algorithm = "hmac-sha512";
+  EXPECT_EQ(decode_update_key(encode_update_key(stored)).algorithm, "hmac-sha512");
+  // HMAC-SHA256 stored as none, as 0.5 stored every key; an algorithm not taken is not a key.
+  EXPECT_EQ(decode_update_key("{zone: example.com., subtree: example.com., lifetime: 600, algorithm: HMAC-SHA256.}").algorithm, "");
+  EXPECT_THROW(decode_update_key("{zone: example.com., subtree: example.com., lifetime: 600, algorithm: hmac-sha1}"), std::runtime_error);
+  zones.put_value("tsig/" + name, encode_update_key(stored));
+  Updates updates(zones, node, sealer, ports.tsig);
+
+  // Signed with HMAC-SHA512: written, and answered under HMAC-SHA512, its whole MAC.
+  const auto add = update("example.com", {{dns_name("wide.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(4)}});
+  const dns::Message m = read(updates.handle(dns::append_tsig(add, wide, ports.hmac_sha512, now, 300, {}), now));
+  EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(zones.record_sets("example.com").count({"wide.example.com.", dns::rr_type::a}), 1u);
+  ASSERT_FALSE(m.additionals.empty());
+  const auto& r = m.additionals.back().rdata;
+  const auto& algorithm = dns::hmac_sha512().wire();
+  ASSERT_GT(r.size(), algorithm.size() + 10);
+  EXPECT_TRUE(std::equal(algorithm.begin(), algorithm.end(), r.begin()));
+  EXPECT_EQ(std::size_t{r[algorithm.size() + 8]} << 8 | r[algorithm.size() + 9], 64u);
+  EXPECT_EQ(tsig_error_of(m), 0);
+  // Its name and secret under HMAC-SHA256: not the key, BADKEY.
+  const dns::TsigKey narrow{wide.name, wide_secret};
+  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, narrow, ports.hmac_sha256, now, 300, {}), now))), dns::tsig_error::badkey);
+}
+
 // The key taken away and made again as `k`.
 void make_again(Zones& zones, const UpdateKey& k) {
   remove_update_key(zones, k.zone, k.name);
@@ -95,7 +136,7 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
       name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}};
   EXPECT_EQ(decode_update_key(encode_update_key(stored)).sealed, stored.sealed);
   zones.put_value("tsig/" + name, encode_update_key(stored));
-  Updates updates(zones, node, sealer, hmac);
+  Updates updates(zones, node, sealer, ports.tsig);
 
   // Signed, in the key's subtree: written, and the response signed.
   const auto add = update("example.com", {{dns_name("pc.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
@@ -201,13 +242,13 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   ASSERT_EQ(read_update_keys(zones).size(), 1u);
 
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
-  Updates joined(zones, second, sealer_second, hmac);
+  Updates joined(zones, second, sealer_second, ports.tsig);
   EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
 
   // The second node cannot seal what it cannot open; the first can, once.
   const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
   EXPECT_EQ(joined.reseal(sealers), 0u);
-  Updates sealer(zones, first, sealer_first, hmac);
+  Updates sealer(zones, first, sealer_first, ports.tsig);
   EXPECT_EQ(sealer.reseal(sealers), 1u);
   EXPECT_EQ(sealer.reseal(sealers), 0u);
   ASSERT_EQ(read_update_keys(zones).at(name).sealed.size(), 2u);
@@ -215,7 +256,7 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
 
   // A node sealed to under a key it does not hold cannot help.
   const auto sealer_third = adapters.hybrid(3);
-  Updates stranger(zones, first, sealer_third, hmac);
+  Updates stranger(zones, first, sealer_third, ports.tsig);
   EXPECT_EQ(stranger.reseal({{std::string(32, 'c'), sealer_third.public_key()}}), 0u);
 
   // Made again: the sealings added go, so the second node no longer opens it.
@@ -252,8 +293,8 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   create_update_key(
       zones,
       {name, "example.com.", "example.com.", 600, {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))}}});
-  Updates serving(zones, first, sealer_first, hmac);
-  Updates stopped(zones, second, sealer_second, hmac);
+  Updates serving(zones, first, sealer_first, ports.tsig);
+  Updates stopped(zones, second, sealer_second, ports.tsig);
   ASSERT_EQ(serving.reseal({{first, sealer_first.public_key()}, {second, sealer_second.public_key()}}), 1u);
   const auto add =
       dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
@@ -287,8 +328,8 @@ TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
                             600,
                             {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))},
                              {second, *seal_secret(sealer_first, secret, sealer_second.public_key(), update_key_context(name, second))}}});
-  Updates serving(zones, first, sealer_first, hmac);
-  Updates stopped(zones, second, sealer_second, hmac);
+  Updates serving(zones, first, sealer_first, ports.tsig);
+  Updates stopped(zones, second, sealer_second, ports.tsig);
   const auto add =
       dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
   ASSERT_EQ(read(stopped.handle(add, now)).header.rcode, dns::rcode::noerror);
@@ -325,8 +366,8 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
     return k;
   };
   const std::vector<std::uint8_t> old_secret(secret.begin(), secret.end());
-  Updates updates(zones, first, sealer_first, hmac);
-  Updates joined(zones, second, sealer_second, hmac);
+  Updates updates(zones, first, sealer_first, ports.tsig);
+  Updates joined(zones, second, sealer_second, ports.tsig);
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
   const auto signed_add = dns::append_tsig(add, key, hmac, now, 300, {});
 
@@ -407,7 +448,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   count_forms(zones, first, sealing, boxed);
   EXPECT_EQ(boxed, (manannan::daemon::OlderForms{.custody_v1 = 0, .box = 1}));
   EXPECT_EQ(asked, 0);
-  Updates updates(zones, first, sealing, hmac);
+  Updates updates(zones, first, sealing, ports.tsig);
   // Refused: the key signs nothing here, and nothing is sealed.
   EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
   EXPECT_EQ(updates.reseal(sealers), 0u);
@@ -424,7 +465,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   asked = 0;
   EXPECT_EQ(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(asked, 0);
-  Updates joined(zones, second, other, hmac);
+  Updates joined(zones, second, other, ports.tsig);
   EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
 
   // This node's sealing made to its previous hybrid key (0.5's derivation):
@@ -506,7 +547,7 @@ TEST(Updates, RefusesARecordSetPastTheStoresBound) {
   const std::string name = key.name.to_text();
   create_update_key(
       zones, {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
-  Updates updates(zones, node, sealer, hmac);
+  Updates updates(zones, node, sealer, ports.tsig);
   const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
 
   // One byte past the bound, beside a set that fits: REFUSED, neither written.
@@ -553,7 +594,7 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   EXPECT_THROW(create_update_key(zones, left), NoZone);
   EXPECT_THROW(remove_update_key(zones, "example.net.", name), NoZone);
   zones.put_value(update_key_prefix + name, encode_update_key(left));
-  Updates updates(zones, node, sealer, hmac);
+  Updates updates(zones, node, sealer, ports.tsig);
 
   const auto add = update("example.net", {{dns_name("pc.example.net"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
   const dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now));
@@ -592,7 +633,8 @@ class OvertakenUpdate : public ::testing::Test {
   dns::Message answer(const std::function<void()>& meanwhile) {
     const auto add = update("example.com", {{dns_name("pc.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
     const manannan::test::InterruptedMac mac(meanwhile);
-    Updates updates(*zones, node, sealer, mac);
+    const dns::TsigMacs macs{mac, ports.hmac_sha384, ports.hmac_sha512};
+    Updates updates(*zones, node, sealer, macs);
     return read(updates.handle(dns::append_tsig(add, key, ports.hmac_sha256, now, 300, {}), now));
   }
 

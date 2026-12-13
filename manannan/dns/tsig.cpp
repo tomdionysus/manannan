@@ -149,8 +149,34 @@ const Name& hmac_sha256() {
   return name;
 }
 
-TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<const TsigKey*(const Name&)>& keys, std::uint64_t now,
-                     const dannan::crypto::Mac& mac) {
+const Name& hmac_sha384() {
+  static const Name name = *Name::from_text("hmac-sha384.");
+  return name;
+}
+
+const Name& hmac_sha512() {
+  static const Name name = *Name::from_text("hmac-sha512.");
+  return name;
+}
+
+std::optional<Name> tsig_algorithm(std::string_view text) {
+  const auto name = Name::from_text(text);
+  if (!name) return std::nullopt;
+  const Name lowered = name->lowered();
+  for (const Name* taken : {&hmac_sha256(), &hmac_sha384(), &hmac_sha512()})
+    if (lowered == *taken) return lowered;
+  return std::nullopt;
+}
+
+const dannan::crypto::Mac* TsigMacs::find(const Name& algorithm) const {
+  const Name lowered = algorithm.lowered();
+  if (lowered == hmac_sha256()) return &sha256;
+  if (lowered == hmac_sha384()) return &sha384;
+  if (lowered == hmac_sha512()) return &sha512;
+  return nullptr;
+}
+
+TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<const TsigKey*(const Name&)>& keys, std::uint64_t now, const TsigMacs& macs) {
   TsigCheck out;
   const auto walked = records(message);
   if (!walked) {
@@ -172,13 +198,21 @@ TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<
     return out;
   }
   const TsigRecord& t = *out.record;
+  // 5.2.1: an algorithm not taken is a key not known.
+  const dannan::crypto::Mac* found = macs.find(t.algorithm);
+  if (found == nullptr) {
+    out.outcome = TsigCheck::Outcome::refused;
+    out.error = tsig_error::badkey;
+    return out;
+  }
+  const dannan::crypto::Mac& mac = *found;
   // 5.2.2.1: longer than the hash, or shorter than half of it: FORMERR.
   if (t.mac.size() > mac.size() || t.mac.size() < mac.size() / 2) {
     out.outcome = TsigCheck::Outcome::malformed;
     return out;
   }
   out.key = keys(t.key);
-  if (out.key == nullptr || !(t.algorithm.lowered() == hmac_sha256())) {
+  if (out.key == nullptr || !(t.algorithm.lowered() == out.key->algorithm.lowered())) {
     out.outcome = TsigCheck::Outcome::refused;
     out.error = tsig_error::badkey;
     out.key = nullptr;
@@ -218,8 +252,8 @@ std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, con
     data.insert(data.end(), request_mac.begin(), request_mac.end());
   }
   data.insert(data.end(), message.begin(), message.end());
-  variables(data, key.name, hmac_sha256(), time_signed, fudge, error, other);
-  return with_rr(message, tsig_rr(key.name, hmac_sha256(), time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), error, other));
+  variables(data, key.name, key.algorithm, time_signed, fudge, error, other);
+  return with_rr(message, tsig_rr(key.name, key.algorithm, time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), error, other));
 }
 
 std::vector<std::uint8_t> append_error_tsig(std::span<const std::uint8_t> message, const TsigRecord& request, std::uint16_t error) {

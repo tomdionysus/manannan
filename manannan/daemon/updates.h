@@ -21,7 +21,8 @@
 // its zone's register too, as the zone has it, so all that is decided from a
 // zone's keys is decided again when they change (Zones::change).
 //
-// An update must be signed (TSIG, HMAC-SHA256) by a key for its zone; what it
+// An update must be signed (TSIG, under the key's own algorithm: HMAC-SHA256,
+// -SHA384 or -SHA512) by a key for its zone; what it
 // changes is written as record sets that expire after the key's lifetime
 // unless renewed. Its key, its prerequisites and its changes are judged from
 // one read of the zone and written on that zone being unchanged; otherwise it
@@ -42,6 +43,8 @@
 #include "dannan/crypto/ports.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/zones.h"
+#include "manannan/dns/name.h"
+#include "manannan/dns/tsig.h"
 
 namespace manannan::daemon {
 
@@ -67,7 +70,14 @@ struct UpdateKey {
   std::map<std::string, std::string> sealed;  // node id -> its secret sealed to that node (hex)
   std::string id = {};                        // of this making of the key (hex), another each time; empty for 0.5's
   std::optional<UpdateKeyNext> next = {};     // a staged roll, as "next"
+  std::string algorithm = {};                 // "hmac-sha384" or "hmac-sha512"; empty for HMAC-SHA256, as 0.5 made every key
 };
+
+// What `algorithm` is stored as in UpdateKey::algorithm.
+std::string stored_algorithm(const dns::Name& algorithm);
+// The key's TSIG algorithm, and how many octets its secret is made of: its hash's (RFC 8945 6).
+dns::Name update_key_algorithm(const UpdateKey& key);
+std::size_t update_key_secret_size(const UpdateKey& key);
 
 constexpr const char* update_key_prefix = "tsig/";
 constexpr const char* update_seal_prefix = "tsig-seal/";
@@ -109,9 +119,9 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
 
 class Updates {
  public:
-  // `sealer` opens this node's sealings and seals to the others; `hmac_sha256`
-  // signs and checks the TSIGs. Both outlive this.
-  Updates(Zones& zones, std::string node, const Sealer& sealer, const dannan::crypto::Mac& hmac_sha256);
+  // `sealer` opens this node's sealings and seals to the others; `macs`
+  // sign and check the TSIGs. Both outlive this.
+  Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs);
 
   // The response to `message`, an update, at `now` (unix seconds): empty
   // when none should be sent. Waits on the store; never on an io thread.
@@ -123,7 +133,7 @@ class Updates {
   Zones& _zones;
   std::string _node;
   const Sealer& _sealer;
-  const dannan::crypto::Mac& _hmac_sha256;
+  const dns::TsigMacs& _macs;
 };
 
 }  // namespace manannan::daemon

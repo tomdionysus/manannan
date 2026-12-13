@@ -19,6 +19,7 @@
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "manannan/daemon/sealing.h"
+#include "manannan/dns/tsig.h"
 #include "manannan/dns/validator.h"
 
 namespace manannan::test {
@@ -44,10 +45,13 @@ class CountingEntropy final : public dannan::crypto::Entropy {
   int _calls = 0;
 };
 
-// SHA-256 and HMAC-SHA256.
+// SHA-256, HMAC-SHA256, -SHA384 and -SHA512, and TSIG's MACs of them.
 struct Sha256Ports {
   dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac hmac_sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHmac hmac_sha384{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpHmac hmac_sha512{dannan::crypto::algorithm::sha512};
+  manannan::dns::TsigMacs tsig{hmac_sha256, hmac_sha384, hmac_sha512};
 };
 
 // HMAC-SHA256 that calls `before` ahead of each tag it computes: what happens

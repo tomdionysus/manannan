@@ -818,7 +818,7 @@ class Serving {
       _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
-      if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
+      if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig);
       _threshold->open();
       if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
@@ -1496,10 +1496,14 @@ class Serving {
   // The local administrator's password check (Argon2id, RFC 9106).
   dannan::crypto::openssl::Argon2id _argon2id{_entropy};
   // SHA-256 and HMAC-SHA256, which the protocols using them fix: SigV4's
-  // (AWS, for Route 53 alone) and TSIG's (RFC 8945, the updates). Declared
-  // before everything that holds them.
+  // (AWS, for Route 53 alone) and TSIG's (RFC 8945, the updates), with
+  // HMAC-SHA384 and HMAC-SHA512, TSIG's other algorithms. Declared before
+  // everything that holds them.
   dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHmac _hmac_sha384{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpHmac _hmac_sha512{dannan::crypto::algorithm::sha512};
+  dns::TsigMacs _tsig{_hmac_sha256, _hmac_sha384, _hmac_sha512};
   // SHA-1, for NSEC3 alone (RFC 5155): the relaxation "dnssec.nsec3"
   // (Decision 40); none when it is refused.
   // Its relaxation, "dnssec.nsec3": admitted (WARN) at each use, or refused.

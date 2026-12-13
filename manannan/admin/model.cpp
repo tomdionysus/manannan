@@ -11,6 +11,7 @@
 #include <optional>
 #include <tuple>
 
+#include "manannan/dns/tsig.h"
 #include "manannan/dns/zone_file.h"
 
 namespace manannan::admin {
@@ -308,6 +309,11 @@ UpdateKeyRequest read_update_key_request(const json::value& value, const std::st
   request.subtree = origin;
   if (auto subtree = reader.optional_string("subtree")) request.subtree = stored_name(*subtree, "the key's subtree");
   if (auto lifetime = reader.optional_uint32("lifetime")) request.lifetime = *lifetime;
+  if (auto algorithm = reader.optional_string("algorithm")) {
+    const auto named = dns::tsig_algorithm(*algorithm);
+    if (!named) throw ApiError(400, "invalid_algorithm", "the key's algorithm is not hmac-sha256, hmac-sha384 or hmac-sha512");
+    request.algorithm = daemon::stored_algorithm(*named);
+  }
   reader.done();
   if (request.subtree != origin && origin != "." && !request.subtree.ends_with("." + origin))
     throw ApiError(400, "invalid_subtree", "the key's subtree " + request.subtree + " is not in the zone " + origin);
@@ -320,8 +326,13 @@ UpdateKeyRequest read_update_key_request(const json::value& value, const std::st
 json::object update_key_json(const daemon::UpdateKey& key) {
   json::array nodes;
   for (const auto& [node, sealed] : key.sealed) nodes.emplace_back(node);
-  return {{"name", key.name},         {"zone", key.zone},           {"subtree", key.subtree},
-          {"lifetime", key.lifetime}, {"algorithm", "hmac-sha256"}, {"nodes", std::move(nodes)}};
+  const auto algorithm = daemon::update_key_algorithm(key).to_text();
+  return {{"name", key.name},
+          {"zone", key.zone},
+          {"subtree", key.subtree},
+          {"lifetime", key.lifetime},
+          {"algorithm", algorithm.substr(0, algorithm.size() - 1)},
+          {"nodes", std::move(nodes)}};
 }
 
 }  // namespace manannan::admin
