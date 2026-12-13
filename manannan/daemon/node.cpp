@@ -128,6 +128,8 @@ void add_settings(dannan::config::Reader& reader) {
       "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
   add(reader, "relaxations.sealing.x25519.refuse", Kind::toggle,
       "refuse opening what 0.5 sealed with X25519 alone: those update keys and shares are not read (default false; Decision 44)");
+  add(reader, "relaxations.admin.certificate.refuse", Kind::toggle,
+      "refuse the admin API's ECDSA certificate for browsers: the admin API does not start (default false)");
   add(reader, "relaxations.sealing.custody_v1.refuse", Kind::toggle,
       "refuse opening what was sealed to custody version 1's key: those update keys and shares are not read (default false; Decision 79)");
 }
@@ -140,6 +142,7 @@ struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_sign;
   dannan::crypto::Relaxation sealing_x25519;
   dannan::crypto::Relaxation sealing_custody_v1;
+  dannan::crypto::Relaxation admin_certificate;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
@@ -157,7 +160,11 @@ RelaxationSettings relaxation_settings(const dannan::config::Settings& settings)
           {"sealing.custody_v1",
            "a value sealed to custody version 1's key (0.5's derivation), opened to be sealed again; set relaxations.sealing.custody_v1.refuse to leave it "
            "unread",
-           settings.toggle("relaxations.sealing.custody_v1.refuse").value_or(false)}};
+           settings.toggle("relaxations.sealing.custody_v1.refuse").value_or(false)},
+          {"admin.certificate",
+           "the admin API's ECDSA P-256 certificate, for browsers that take no ML-DSA certificate yet; set relaxations.admin.certificate.refuse to "
+           "refuse it, and the admin API does not start",
+           settings.toggle("relaxations.admin.certificate.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -560,6 +567,7 @@ class Serving {
     _sign = std::move(relaxations.dnssec_sign);
     _sealing_x25519 = std::move(relaxations.sealing_x25519);
     _sealing_custody_v1 = std::move(relaxations.sealing_custody_v1);
+    _admin_certificate = std::move(relaxations.admin_certificate);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -924,6 +932,13 @@ class Serving {
       config.port = port;
       config.certificates = certificates;
       config.tls.alpn = {"http/1.1"};
+      // Dannan 0.15.0: the groups and signature algorithms are the Suite's (X25519MLKEM768,
+      // ML-DSA-65). The admin certificate is ECDSA P-256 for browsers, which take no ML-DSA yet:
+      // its signature is accepted under the relaxation admin.certificate, WARNed per handshake.
+      config.tls.tuning.groups = _suite.tls.groups;
+      config.tls.tuning.signature_algorithms = _suite.tls.signature_algorithms + ":ecdsa_secp256r1_sha256";
+      config.tls.tuning.classical.logger.emplace(_program.logger("tls"));
+      config.tls.tuning.classical.certificate = _admin_certificate;
       auto& listener = _admin_listeners.emplace_back(std::make_unique<dannan::listen::StreamListener>(_program.io(), std::move(config), &_time));
       try {
         _admin_server->serve(*listener);
@@ -1560,6 +1575,7 @@ class Serving {
   // "sealing.x25519". Declared before what holds them.
   dannan::crypto::Relaxation _sealing_x25519;
   dannan::crypto::Relaxation _sealing_custody_v1;
+  dannan::crypto::Relaxation _admin_certificate;
   std::optional<HybridSealer> _hybrid_sealer;
   std::optional<HybridSealer> _previous_sealer;
   std::optional<SodiumBoxSealer> _box_sealer;
