@@ -27,8 +27,8 @@ Pins, settled by the coordinator (2026-12-13, correcting its earlier line):
 NO repin to Dagda 0.8.5, which has wrap/1 only; going back would weaken
 post-quantum (P0). 0.6 stays on Dagda 0.9.0 (wrap/2 and the storage_key_v1
 bridge, Dagda feature/wrap2) and Dannan 0.15.0; 0.6.0 waits for both tags.
-At 0.7, 409 roll_refused becomes manannan.roll_refused (note in the 0.7
-entry). After the repin, the release gate once more: full suite, ASan/UBSan
+In the backlog: 409 roll_refused becomes manannan.roll_refused (the Tir
+Admin entry). After the repin, the release gate once more: full suite, ASan/UBSan
 once, hybrid v3 wire in use, whether v3 needs node certificates; then the
 mend diff to the coordinator.
 Tom's go (2026-12-13, AskUserQuestion): run the live read-only check on
@@ -67,7 +67,7 @@ retired). Rulings for 0.6, all accepted:
   before reads clean and serves, rollback named per node, never in a
   postinst; once every count is zero, set both sealing refuse settings true
   on each node. Then the time-sync wait service and the ini move (Decision
-  78) as below. 0.6.x makes refusal the default; 0.7 removes the code.
+  78) as below. Backlog: refusal by default, then the code removed.
 - External, kept classical, listed: DNSSEC signing (Ed25519, FROST KSK) and
   validation; NSEC3 SHA-1 (RFC 5155, iterations 0, no salt, no retirement
   step); the admin certificate ES256 for browsers (an ML-DSA second
@@ -97,13 +97,15 @@ Next, in order:
 4. VERSION HOLD (the coordinator, at Tom's word): no tag, bump, package
    build, staging or announcement without the coordinator's fresh yes,
    asked when the work is done, with what it carries and why it cannot be
-   folded into a later one. No 0.5.x patch; 0.6.0 only on that yes.
+   folded into a later one. No 0.5.x patch; 0.6.0 only on that yes. Only the version in work is
+   numbered (0.6); everything else is unnumbered backlog that joins the
+   minor in work when its turn comes (the maintainer).
    A release only for new functionality or something that needs it (the
    maintainer), or one patch batching bug fixes to a version in use, never
    one patch per bug. 0.6.0 qualifies (post-quantum transport
    and sealing, signed zones, every member keeping the keys; the live
    nodes take it).
-4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
+4. Backlog, unnumbered (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
    common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
@@ -185,7 +187,7 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
-   - Admin routes, DONE (a0b6929; for 0.7 the scopes manannan:keys.write for
+   - Admin routes, DONE (a0b6929; with the Tir Admin work, the scopes manannan:keys.write for
      stage/abort/every-key, manannan:keys.commit with step-up for commit):
      POST /zones/{zone}/keys/{name}/roll {external?} -> 202, the next secret
      only when external (once); GET .../roll -> the report (state, outstanding
@@ -867,7 +869,8 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
 
-76. Tir Admin integration is 0.7, on Dannan 0.16.0 (Tom, 2026-12-13): a
+76. Tir Admin integration, backlog (unnumbered; it needs Dannan 0.16.0)
+    (Tom, 2026-12-13): a
     Manannan admin plugin (one ES module on tir-admin-ui 0.1.6, manifest at
     /.well-known/tir-admin.json {contract: 1, version, entry}), Lugh bearer
     tokens with a scope per route (manannan:read, :records.write,
@@ -881,7 +884,7 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     every route (Tom, 2026-12-13); deployed on Tom's go, one node at a time.
     Reason: browsers take no ML-DSA certificate; the hybrid key exchange
     keeps the session post-quantum.
-    Tir Admin's notes for 0.7: take tir-admin-ui at its newest tag then and
+    Tir Admin's notes for that work: take tir-admin-ui at its newest tag then and
     check the lock file's commit equals the tag's; manannan:read responses
     carry no TSIG secret or private key material at all.
 78. The certbot inis a roll rewrites live in a directory the service's own
@@ -898,11 +901,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Each remaining fallback is a named Relaxation with WARN, a refuse
     setting, a count and a retirement step: sealing.x25519 (0.5's box) and
     the new sealing.custody_v1 (the previous HybridSealer) are resealed
-    and then refused in the 0.6 deploy itself; refusal becomes the default
-    in 0.6.x and the code goes in 0.7. Kept classical, because an external
+    and then refused in the 0.6 deploy itself; refusal by default and then
+    the code removed are backlog. Kept classical, because an external
     system forces it: DNSSEC signing and validation, NSEC3 SHA-1 (RFC 5155,
     iterations 0, no salt), the admin certificate ES256 for browsers (ML-DSA
-    alongside comes with Dannan 0.16.0's kit at 0.7), outgoing HTTPS,
+    alongside comes with Dannan 0.16.0's kit, in the backlog), outgoing HTTPS,
     systemd credentials. Reason: P0 plus the maintainer's "PQE ASAP with
     minimal fallbacks, then retire the fallbacks".
 80. Every member opens the zones and keys spaces (0.6, node.cpp:619), so
