@@ -94,6 +94,14 @@ Then: the amd64 workflow once tags are pushed; owed-writes guard checks;
 remove $S/w3d and the dannan-0.14.2 worktree
 (git -C ~/devroot/dannan worktree remove).
 
+### 0.6 deploy steps owed (besides the upgrade itself)
+
+   - Clock (Dagda via the coordinator, 2026-12-13): the unit now has
+     Wants/After=time-sync.target. At 0.6's deploy, on each of macnessa,
+     inverbeg and dunfaire, see which time daemon runs and enable its wait
+     service (chrony-wait.service or systemd-time-wait-sync.service), on
+     Tom's go, one node at a time. Nothing on the live nodes before then.
+
 ### The explicit update-key roll (agreed with the coordinator, Decision 74)
 
    - Routes, administrator only: POST /zones/{zone}/keys/{name}/roll,
