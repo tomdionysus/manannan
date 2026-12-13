@@ -49,7 +49,45 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
      change, exact serial in build_snapshot, gating, (a) to (e)) and
      test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
-     hold_next+land, unknown_next, fail_reads, lose, before_change). RED
+     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN REFINED while tracing the tests (supersedes the
+     "change()" and "settle" bullets below where they differ):
+     - No head read before a change: propose on this node's applied/<zone>
+       (expected = applied name; applied absent -> reseed at once). Decline
+       -> its value is the head: delete our entry (a declined attempt never
+       lands), settle_to(value), retry; value absent -> reseed. Tests (b),
+       (d) need this (their one refused read is the post-unknown read).
+     - Fn: current == ours -> ours; current == expected -> ours; else
+       decline. Adapter sets Changed::repeatable = true.
+     - Unknown -> read: fails -> throw; == ours -> settle_to(ours); ==
+       expected -> throw (may yet land; no double apply); serial >= ours ->
+       settle_to(v), our entry still there -> done (on chain), else retry;
+       absent/lower -> retry. Not decided, not unknown -> throw, entry kept.
+     - settle_to(head): walk head back to applied (missing -> converge
+       once, then throw); apply oldest first (each: ops, zone register
+       put|rewrite current value for keep|remove, serial=s, applied=name,
+       conditional on applied's version; conflict -> re-read, skip if
+       applied >= s); sweep entries with serial in [applied, head] off the
+       walk (never above head); then read head again and go on while it
+       moved (bounded by tries). Window listing via Cursor{after}, so a
+       change costs O(window), not O(journal).
+     - Non-counted changes keep the old commit_zone path (conditional on
+       the zone register, which every apply rewrites).
+     - serial_now = applied serial when it equals the count, else the 0.5
+       formula. Reseed prev = applied only when applied's serial is the one
+       served, else none.
+     - Test fix: OneOfTwoReseedsWins expects 4, not 3 (the second's reseed
+       must pass the first's unnamed entry 2; the first then takes 4).
+     - Adapter test against a real Agreement: dagda::test ClusterNode
+       context().agreement().
+     - settle_pending() in load_zones before load (zones with an entry past
+       applied), lines logged.
+     OPEN, for the coordinator with the gate: Dagda's RegisterExpect holds
+     on the committing node's view only, so a lagging node can apply entry k
+     after another applied k+1 and win by stamp; the settle loop (re-read
+     head, apply on) heals it within one apply, but a reader can catch the
+     mixed state for that window. Ask whether Dagda 0.9.0 gives a cluster-
+     wide condition, or accept with the window documented.
+     RED
      BUILT on corvus-venus (/root/mn-red, same Dagda/Dannan headers as
      neptune): fails only on the missing daemon/agreed_registers.h. NOW:
      the green (agreed_registers.h written, uncommitted), then its build
