@@ -75,26 +75,12 @@ retired). Rulings for 0.6, all accepted:
   (Route 53, check-ip, trace); systemd credentials. TSIG HMAC-SHA256 is
   symmetric, both ends ours, unchanged.
 Next, in order:
-1. sealing.custody_v1 WRITTEN (b891c83, pushed, not yet built): Sealing's
-   Admit names the fallback (Sealing::Form custody_v1 or box); admit_under
-   in sealing.cpp is the root's (both Relaxations, one logger); Sealing::form
-   and OlderForms count without asking; Threshold::count_forms and
-   updates.h count_forms; node.cpp load_zones counts each load (INFO when
-   the counts change) into _older_forms, shown as sealed_older {custody_v1,
-   box} in GET /api/v1/status (openapi.json, configuration.md, CHANGELOG).
-   Tests: Sealing.EachFallbackIsAdmittedOrRefusedUnderItsOwnRelaxation
-   (RecordingSink, all four refuse combinations), counts in the sealing,
-   threshold and updates tests, admin_test status_json, the daemon admin
-   test's sealed_older. keycheck prints a relaxed line per form.
-   STILL TO WRITE: the Decision 80 test in daemon_node_test.cpp (after
-   ask_https): a with --dns-listen and --admin-listen founds; on "serving the
-   admin API over HTTPS" it makes example.com with dnssec true through the
-   admin API (FaultyNode::make_zone's body and admin_post's csrf pattern);
-   b joins with no dns.listen; b's log "ceremony N: this node holds its
-   share" shows manannan/keys, and "signed its part of the DNSKEY set of
-   example.com." (only if chosen) or b's admin GET /api/v1/zones listing it
-   shows the zones space. Holders: a serves, b tops up, so 1 of 2.
-   Then build and run the suite once on a claimed Pi (also runs 5201f88).
+1. DONE (feature/tir-laws a273c3b, pushed; venus, one run, 497/497,
+   build clean): sealing.custody_v1 (b891c83: Admit names the fallback,
+   admit_under, OlderForms counts, sealed_older in status), the Decision 80
+   test (e142a0b, Daemon.AMemberWithoutDnsKeepsTheZonesAndTheKeys), and
+   a273c3b (ask_https passes Cache-Control on: 5201f88's assertion now
+   sees the server's no-store).
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
