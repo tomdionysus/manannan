@@ -18,20 +18,28 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS (feature/tir-laws, main worktree; pushed to 6839004): the
-explicit update-key roll (Decision 74). Done and built: the roll itself
-(key_roll.h/.cpp, PosixSecretFiles, Updates accepting the next secret), the
-node wiring (update_keys.<key>.certbot_ini, claims kept to the configured
-inis, step_rolls on every load), docs/configuration.md update_keys. Venus
-once at 6839004: Roll/UpdateKeyInis/IocCheck/CertbotIni 24/24 (the first run
-caught a parser fault, fixed in 6839004). Full suite last run at f8ae6e6:
-490 passed, IocCheck failed and was fixed in ceb46a5; the gate runs it again.
-Also on the branch, built: 8184ce0 (KeySetFollowUp bound warning), 27fefc3
-(CHANGELOG).
+IN PROGRESS (feature/tir-laws, main worktree; pushed to ebbb7f9, local
+after it: the OpenAPI commit): the explicit update-key roll (Decision 74).
+Done and built: the roll (key_roll.h/.cpp, PosixSecretFiles, Updates taking
+the next secret); the node wiring (update_keys.<key>.certbot_ini, claims kept
+to the configured inis, step_rolls every load); docs/configuration.md
+update_keys; the admin routes (a0b6929, ebbb7f9: GET/POST .../keys/{name}/roll,
+.../roll/commit and .../roll/abort with If-Match on the roll's ETag "roll-<next
+id>", POST /api/v1/keys/roll never external; RollRefused -> 409
+roll_refused; Backend gains stage_roll/commit_roll/abort_roll/roll_report;
+NodeSources gains stage_roll, retired, roll_settings; MemoryBackend fakes
+them; Daemon.RollsAnUpdateKeyThroughTheAdminApi). Venus once: roll/ini/IocCheck
+24/24 at 6839004; AdminRoutes/AdminStore/Roll/the daemon test/IocCheck 34/34
+at ebbb7f9 (one test fault fixed: an administrator's grant covers every
+zone by design, so the forbidden case is an editor). NOT YET BUILT: the
+OpenAPI commit (four roll paths, Roll/RollStaged/RollRequest/RollsStaged;
+AdminRouteTable count 17 -> 22): run AdminOpenApi.* and AdminRouteTable.*
+with the gate.
+Full suite last run at f8ae6e6 (490 passed, IocCheck fixed since).
 Next, in order:
-1. Admin routes (section below), tested.
-2. docs/running.md "Rolling an update key" (with the known limit and moving
-   the inis, Decision 78); CHANGELOG; the OpenAPI document.
+1. docs/running.md "Rolling an update key" (with the known limit and moving
+   the inis, Decision 78); CHANGELOG.
+2. Push the OpenAPI commit with the docs.
 3. The gate (full suite once); the diff by parts to the coordinator, with an
    input-handling read of said_of, roll_status_of and update_key_inis; the
    live read-only check; push; tell the coordinator.
@@ -89,8 +97,8 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
-   - Admin routes, still to write (plain JSON under /api/v1, the admin
-     password, nested errors as the other routes; scopes for 0.7 noted):
+   - Admin routes, DONE (a0b6929; for 0.7 the scopes manannan:keys.write for
+     stage/abort/every-key, manannan:keys.commit with step-up for commit):
      POST /zones/{zone}/keys/{name}/roll {external?} -> 202, the next secret
      only when external (once); GET .../roll -> the report (state, outstanding
      node -> why) with an ETag; POST .../roll/commit (external only) and
@@ -798,4 +806,4 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     not root's /root (2026-12-13, mine, under Decision 74). Reason: the unit
     runs as manannan with ProtectHome/ProtectSystem=strict; loosening it to
     write /root would widen every node for one file. Moving each node's ini
-    there, and pointing certbot at it, is part of the 0.6 deploy, Tom's go.
+    there, and pointing certbot at it, is part of the 0.6 deploy, Tom's go Accepted by the coordinator 2026-12-13; Tom to be told in the next report..
