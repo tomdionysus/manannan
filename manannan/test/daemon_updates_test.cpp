@@ -569,6 +569,45 @@ TEST(Updates, RefusesARecordSetPastTheStoresBound) {
   EXPECT_EQ(sets.at({"at.hosts.example.com.", dns::rr_type::txt}).rdatas.front(), at);
 }
 
+// RFC 2136 2: an update is a DNS message, and any number of its records that
+// fit in one is read. Past the operator's bound (dns.update_records), it is
+// FORMERR.
+TEST(Updates, ReadsAsManyRecordsAsAMessageHoldsAndNoMoreThanItIsToldRfc2136Section2) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string node(32, 'a');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string name = key.name.to_text();
+  create_update_key(
+      zones, {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+
+  // The most a message of 65535 octets holds: twelve of header, and five for each root-named question.
+  EXPECT_EQ(default_update_records, (65535u - 12u) / 5u);
+
+  // 1100 deletions of names not there (RFC 2136 2.5.2): more than the 1024 once read, every one taken.
+  std::vector<dns::Record> deletions;
+  for (int i = 0; i < 1100; ++i) deletions.push_back({dns_name("n" + std::to_string(i) + ".hosts.example.com"), dns::rr_type::any, 255, 0, {}});
+  const auto many = update("example.com", deletions);
+  EXPECT_LT(many.size(), 65535u);
+  Updates updates(zones, node, sealer, ports.tsig);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(many, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+
+  // Told four: the question, three deletions and the TSIG are five records, FORMERR.
+  Updates bounded(zones, node, sealer, ports.tsig, 4);
+  const auto five = update("example.com", {deletions[0], deletions[1], deletions[2]});
+  EXPECT_EQ(read(bounded.handle(dns::append_tsig(five, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::formerr);
+  const auto four = update("example.com", {deletions[0], deletions[1]});
+  EXPECT_EQ(read(bounded.handle(dns::append_tsig(four, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+}
+
 // A store that cannot be read; an update signed twice (FORMERR); and one for
 // a zone that is not stored, though its key is (NOTAUTH, signed).
 TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
