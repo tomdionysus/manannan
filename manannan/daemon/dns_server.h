@@ -53,6 +53,9 @@ struct DnsServerSettings {
   // (dns.update_queue). The node reads them; the server does not.
   std::size_t update_records = 13104;
   std::size_t update_queue = 64;
+  // How often a zone change is decided before it is given up
+  // (dns.change_tries). The node reads it; the server does not.
+  int change_tries = 8;
 };
 
 // A network as dns.internal_networks names it.

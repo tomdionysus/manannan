@@ -346,8 +346,9 @@ class Zones {
  public:
   static constexpr const char* space = "manannan/zones";
 
-  // How often a change is decided before it is given up.
-  static constexpr int most_tries = 8;
+  // How often a change is decided before it is given up, unless the
+  // constructor is told otherwise (dns.change_tries).
+  static constexpr int default_tries = 8;
   // Decides a change from the zone's register as it is now, none when there is
   // no such zone; none: nothing is to be written. What else it goes by it reads
   // itself, after that register, each time it is called.
@@ -355,9 +356,10 @@ class Zones {
 
   // `warn` is told, as one line, of a change given up. `every_member_reads_wire`
   // is asked at each write whether a set past the YAML's bound may be stored
-  // in wire form; none: it never is.
+  // in wire form; none: it never is. `tries` is how often a change is
+  // decided before it is given up, at least 1.
   explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
-                 std::function<bool()> every_member_reads_wire = {});
+                 std::function<bool()> every_member_reads_wire = {}, int tries = default_tries);
   ~Zones();
   Zones(const Zones&) = delete;
   Zones& operator=(const Zones&) = delete;
@@ -383,8 +385,8 @@ class Zones {
   // nothing is written, and the whole is decided again from a new read, with
   // this node's other changes held off. `decide` writes nothing itself. What
   // `decide` throws is thrown on, with nothing written. Throws
-  // std::runtime_error, naming `what`, with nothing written, when most_tries
-  // of them have each been overtaken.
+  // std::runtime_error, naming `what`, with nothing written, when as many
+  // tries as the constructor was given have each been overtaken.
   void change(const std::string& origin, const std::string& what, const Decide& decide);
   // The register `key` as it is now: its value and its version.
   std::optional<dagda::heads::Register> held(const std::string& key);
@@ -454,6 +456,7 @@ class Zones {
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;
   std::function<void(const std::string&)> _warn;
+  int _tries;
   std::function<bool()> _every_member_reads_wire;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;

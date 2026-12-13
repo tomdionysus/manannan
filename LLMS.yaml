@@ -193,6 +193,10 @@ interfaces:
         value: 30
         unit: seconds
         description: BIND's tcp-idle-timeout; dns.tcp_timeout sets it.
+      - name: Zone change tries
+        value: 8
+        unit: tries
+        description: How often a change to a zone overtaken by another node's is decided again before it is given up; dns.change_tries sets it (BIND and Knot have one writer and no such bound).
       - name: CHAOS identity answers
         value: 255
         unit: octets

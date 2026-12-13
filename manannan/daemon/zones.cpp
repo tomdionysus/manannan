@@ -850,8 +850,8 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
 }
 
 Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn,
-             std::function<bool()> every_member_reads_wire)
-    : _store(store), _deadline(deadline), _warn(std::move(warn)), _every_member_reads_wire(std::move(every_member_reads_wire)) {}
+             std::function<bool()> every_member_reads_wire, int tries)
+    : _store(store), _deadline(deadline), _warn(std::move(warn)), _tries(std::max(tries, 1)), _every_member_reads_wire(std::move(every_member_reads_wire)) {}
 
 Zones::~Zones() { unwatch(); }
 
@@ -915,7 +915,7 @@ dns::RecordSets Zones::record_sets(const std::string& origin) {
 
 void Zones::change(const std::string& origin, const std::string& what, const Decide& decide) {
   const std::string zone = key_name(origin);
-  for (int tries = 0; tries < most_tries; ++tries) {
+  for (int tries = 0; tries < _tries; ++tries) {
     std::unique_lock lock(_serial_mutex, std::defer_lock);
     if (tries > 0) {
       converge();   // what overtook the last try is in this one's read
@@ -929,7 +929,7 @@ void Zones::change(const std::string& origin, const std::string& what, const Dec
     if (!lock) lock.lock();
     if (commit_zone(zone, read, std::move(*decided), what)) return;
   }
-  const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(most_tries) + " tries";
+  const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(_tries) + " tries";
   if (_warn) _warn(gave_up);
   throw std::runtime_error(gave_up);
 }

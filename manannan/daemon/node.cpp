@@ -114,6 +114,8 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.tcp_connections", Kind::value, "DNS connections over TCP held at once, 1 to 1048576 (default 256)");
   add(reader, "dns.tcp_per_client", Kind::value, "DNS connections over TCP one address may hold, 1 to 1048576 (default 8)");
   add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 30s)");
+  add(reader, "dns.change_tries", Kind::value,
+      "how often a change to a zone, overtaken by another, is decided again before it is given up, 1 to 1048576 (default 8)");
   add(reader, "dns.version", Kind::value, "the TXT answered in class CH at version.bind and version.server, at most 255 octets (default: refused)");
   add(reader, "dns.hostname", Kind::value, "the TXT answered in class CH at hostname.bind, at most 255 octets (default: refused)");
   add(reader, "dns.server_id", Kind::value, "the TXT answered in class CH at id.server, at most 255 octets (default: refused)");
@@ -299,6 +301,7 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
   if (const auto queue = settings.number("dns.update_queue", 1, 1048576)) dns.update_queue = static_cast<std::size_t>(*queue);
   if (const auto held = settings.number("dns.tcp_connections", 1, 1048576)) dns.tcp_connections = static_cast<std::size_t>(*held);
   if (const auto held = settings.number("dns.tcp_per_client", 1, 1048576)) dns.tcp_per_client = static_cast<std::size_t>(*held);
+  if (const auto tries = settings.number("dns.change_tries", 1, 1048576)) dns.change_tries = static_cast<int>(*tries);
   if (const auto text = settings.text("dns.tcp_timeout")) {
     try {
       dns.tcp_timeout = parse_duration(*text);
@@ -834,8 +837,9 @@ class Serving {
     // Every node reads a record set stored in wire form, and says so; one is
     // written only while every member says it (Decision 88).
     _program.context().nodes().advertise(reads_wire_advert, dannan::net::Bytes{'1'});
-    _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings(),
-                                     [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); });
+    _zones = std::make_unique<Zones>(
+        _store->context(), zone_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
+        _dns_settings.change_tries);
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
