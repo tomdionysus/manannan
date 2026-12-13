@@ -21,8 +21,19 @@ keycheck on nodes.
 IN PROGRESS: the 0.6 line's RED TESTS (feature/tir-laws, main worktree).
 Definitions and test list AGREED with the coordinator (below, "AGREED").
 Done: ab5025b, the signature-only commit (check_dealing takes t and n,
-close takes t; the adapter ignores them). The three FrostEd25519 C4 tests
-are written (uncommitted); the Threshold, holder, node and update tests next.
+close takes t; the adapter ignores them); e8876d3, every red test written,
+not yet compiled or run (RosterView gains serving, refusing, retired).
+Names differ from AGREED where a suite clashed: Laws.ADealerRaising...,
+Laws.FewerThanTParts..., Holders.ANodeRefusingDnssecSignNeverHolds (a
+RosterView.refusing set, not a daemon test), Daemon.ANonServing... (node
+tests), Updates.ANodeThatStopsServingDropsItsUpdateKeys (the reseal map
+drops a node's sealing; "sealed only to serving" is node.cpp wiring, no
+unit test), Decode.* (14 decode/C2/C3/t-range/overflow tests). The :685
+.at() is unreachable with the FROST adapter (close returns every id).
+OPEN, to raise with the coordinator: "the update keys roll at once" would
+change TSIG secrets the outside client (certbot) holds; the test drops the
+sealing only. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
+Laws.AnAbsentHoldersReport... (threshold.cpp:550 already skips them).
 Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
 daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
 threshold.cpp:207), daemon_updates_test.cpp, daemon_node_test.cpp. Holder
