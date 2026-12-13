@@ -102,7 +102,8 @@ class StoreBackend : public Backend {
   void put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) override;
   void remove_zone(const std::string& origin, std::uint64_t read) override;
   // Refuses a batch whose record would pass most_batch_record, or holding a
-  // set the store cannot hold even in wire form (400 "too_large").
+  // set the store cannot hold: past the YAML's bound while not every member
+  // reads wire form, or past it even in wire form (400 "too_large").
   void submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) override;
   std::optional<Batch> batch(const std::string& origin, const std::string& id) override;
   std::string new_id() override;

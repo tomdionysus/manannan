@@ -27,9 +27,10 @@ std::string hex(const unsigned char* octets, std::size_t size) {
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-// A digest of a record set as `origin` stores it (SHA-256): the same on every node.
+// A digest of a record set as `origin` holds it (SHA-256 of its YAML, whichever
+// form it is stored in): the same on every node, whatever the members read.
 std::string digest(const dannan::crypto::Hash& sha256, const std::string& origin, const daemon::RecordSet& set) {
-  const std::string value = daemon::stored_record_set(origin, set).value;
+  const std::string value = daemon::canonical_record_set(origin, set).value;
   const auto out = sha256.digest({reinterpret_cast<const std::uint8_t*>(value.data()), value.size()});
   return hex(out.data(), out.size());
 }
@@ -217,16 +218,15 @@ void StoreBackend::remove_zone(const std::string& origin, std::uint64_t read) {
 }
 
 void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) {
-  std::string record;
-  try {
-    record = encode_batch_record(batch, resolved, _sha256);
-  } catch (const daemon::RecordSetTooLarge& error) {
-    throw ApiError(400, "too_large", error.what());
-  }
+  std::string record = encode_batch_record(batch, resolved, _sha256);
   if (record.size() > most_batch_record)
     throw ApiError(400, "too_large",
                    "the change batch's record would be " + std::to_string(record.size()) + " bytes, past " + std::to_string(most_batch_record) + ": split it");
-  _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns, read);
+  try {
+    _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns, read);
+  } catch (const daemon::RecordSetTooLarge& error) {
+    throw ApiError(400, "too_large", error.what());
+  }
 }
 
 std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::string& id) {

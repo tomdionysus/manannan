@@ -170,9 +170,10 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
 std::string encode_record_set_wire(const std::string& origin, const RecordSet& set);
 // What a record set is stored as in `origin`: its YAML whenever that fits the
 // store's bound on a value, which every 0.5 and later node reads; past it, its
-// wire form, which holds any set one DNS message carries. Throws
-// RecordSetTooLarge when even the wire form passes the bound.
-std::string stored_value(const std::string& origin, const RecordSet& set);
+// wire form, which holds any set one DNS message carries, when `wire` (every
+// member reads it: every_member_reads_wire). Throws RecordSetTooLarge when
+// the YAML passes the bound and `wire` is false, or even the wire form does.
+std::string stored_value(const std::string& origin, const RecordSet& set, bool wire);
 
 // A zone's serial, from the newest stamp of its registers and the value of its
 // "serial/" register (none: one 0.5 wrote, or never changed). In 64 bits, so
@@ -251,9 +252,13 @@ struct ZoneState {
   std::vector<Stored> sets;  // in key order; one that cannot be read is left out
 };
 
-// The register a record set is stored as in `origin`: its key and value.
-// Throws std::invalid_argument for a set the zone cannot hold on its own.
-StoredRegister stored_record_set(const std::string& origin, const RecordSet& set);
+// The register a record set is stored as in `origin`: its key and value,
+// the value as stored_value gives it. Throws std::invalid_argument for a set
+// the zone cannot hold on its own.
+StoredRegister stored_record_set(const std::string& origin, const RecordSet& set, bool wire);
+// The same register with its value always the YAML, however long: what a set
+// is, whichever form it is stored in (a change batch's digest is taken over it).
+StoredRegister canonical_record_set(const std::string& origin, const RecordSet& set);
 
 // The record set an update's change puts (`change.set` is given): its RDATA
 // in presentation form, the zone-file line after owner, TTL, class and type.
@@ -296,8 +301,9 @@ struct ZoneChange {
 
 // The registers an update's changes write in the zone `origin`: each record
 // set put to expire at `expires_ns` (wall nanoseconds), or removed. Throws
-// RecordSetTooLarge when any set put would pass the store's bound.
-std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns);
+// RecordSetTooLarge when any set put would pass the store's bound (stored_value, with `wire`).
+std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns,
+                                                    bool wire);
 
 // What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
 // with `puts` written and `removes` removed, later than every register, that
@@ -313,6 +319,12 @@ std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, co
 // "batch/<origin>/<id>/ack/<node>": a batch is in sync when every live
 // serving node has acknowledged it (spec 11.1).
 constexpr const char* serves_advert = "manannan/serves";
+// Every node from 0.6 advertises `reads_wire_advert` ("1") in its roster
+// record: it reads a record set stored in wire form. A node before 0.6 reads
+// only YAML and would answer as if such a set were not there, so wire form is
+// written only when every member of the cluster, live or not, says it reads it.
+constexpr const char* reads_wire_advert = "manannan/rrset-wire";
+bool every_member_reads_wire(const std::map<std::string, std::map<std::string, std::string>>& adverts);
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
 // What a batch commits beside its changes: its id (32 lowercase hex digits)
@@ -341,8 +353,11 @@ class Zones {
   // itself, after that register, each time it is called.
   using Decide = std::function<std::optional<ZoneChange>(const std::optional<StoredRegister>& zone)>;
 
-  // `warn` is told, as one line, of a change given up.
-  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {});
+  // `warn` is told, as one line, of a change given up. `every_member_reads_wire`
+  // is asked at each write whether a set past the YAML's bound may be stored
+  // in wire form; none: it never is.
+  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
+                 std::function<bool()> every_member_reads_wire = {});
   ~Zones();
   Zones(const Zones&) = delete;
   Zones& operator=(const Zones&) = delete;
@@ -395,6 +410,8 @@ class Zones {
   // goes on from it. With no such zone and no `read`, does nothing.
   void remove_zone(const std::string& origin, std::optional<std::uint64_t> read = std::nullopt,
                    const std::function<std::vector<dagda::heads::RegisterOp>()>& also = {});
+  // Whether a set past the YAML's bound may be stored in wire form now.
+  bool writes_wire() const { return _every_member_reads_wire && _every_member_reads_wire(); }
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
   void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
@@ -437,6 +454,7 @@ class Zones {
   dagda::Context& _store;
   std::chrono::milliseconds _deadline;
   std::function<void(const std::string&)> _warn;
+  std::function<bool()> _every_member_reads_wire;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
   // Held from reading a zone's serial to committing the next, and by a change

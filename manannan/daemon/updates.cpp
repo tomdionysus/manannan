@@ -436,7 +436,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     for (auto& change : result.changes)
       if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
     const auto expires = static_cast<std::int64_t>(now + key.lifetime) * 1000000000LL;
-    auto ops = update_writes(key.zone, result.changes, expires);
+    auto ops = update_writes(key.zone, result.changes, expires, _zones.writes_wire());
     answer = sign(dns::rcode::noerror);
     if (ops.empty()) return std::nullopt;
     return ZoneChange{.ops = std::move(ops)};
@@ -455,8 +455,10 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     else
       decide(std::nullopt);
   } catch (const RecordSetTooLarge&) {
-    // Kept for the store's sake: the wire form holds any set one message carries, so no update reaches it.
-    return sign(dns::rcode::refused);  // LCOV_EXCL_LINE: an update's sets always fit in wire form
+    // A set past the YAML's bound while not every member reads wire form (no
+    // set one message carries passes the bound in wire form): the cluster's
+    // to refuse, and nothing is written.
+    return sign(dns::rcode::refused);
   } catch (const std::exception&) {
     if (!signing) throw;  // the store cannot be read, so there is no key to sign with
     return sign(dns::rcode::servfail);

@@ -215,7 +215,7 @@ interfaces:
       - name: One record set
         value: 65536
         unit: octets stored
-        description: Any set one DNS message carries is stored, as text while it fits and in wire form past that; the bound is the store's on a value.
+        description: Any set one DNS message carries is stored, as text while it fits and in wire form past that once every member reads wire form (refused before); the bound is the store's on a value.
       - name: Updates waiting
         value: 64
         unit: updates

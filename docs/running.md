@@ -287,7 +287,12 @@ A record set is stored in presentation form while that fits the store's
 64 KiB bound on a value, which every node reads; one whose text passes it
 (escaped TXT octets are four times their length as text) is stored in wire
 form, which holds any set one DNS message carries. A node older than 0.6
-leaves such a set out of what it serves.
+cannot read wire form, so it is written only while every member of the
+cluster, running or not, says in its roster record that it reads it; until
+then such a set is refused (an update REFUSED, the admin API 400
+`too_large`), as before 0.6. A member that has gone for good keeps it
+refused until it leaves the membership. Do not add a node older than 0.6
+to a cluster that holds such a set.
 
 Records an update writes at an `_acme-challenge` name are kept with TTL 0,
 whatever TTL the client sent, so a CA's resolver never answers one

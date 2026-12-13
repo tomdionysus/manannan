@@ -472,10 +472,13 @@ std::string encode_record_set_wire(const std::string& origin, const RecordSet& s
   return out;
 }
 
-std::string stored_value(const std::string& origin, const RecordSet& set) {
+std::string stored_value(const std::string& origin, const RecordSet& set, bool wire) {
   const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
   std::string value = encode_record_set(set);
   if (value.size() <= bound) return value;
+  if (!wire)
+    throw RecordSetTooLarge(set.owner + " " + set.type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
+                            std::to_string(bound) + ", and not every member of the cluster reads the wire form that would hold it");
   value = encode_record_set_wire(origin, set);
   if (value.size() > bound)
     throw RecordSetTooLarge(set.owner + " " + set.type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
@@ -721,7 +724,21 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   return snapshot;
 }
 
-StoredRegister stored_record_set(const std::string& origin, const RecordSet& set) {
+bool every_member_reads_wire(const std::map<std::string, std::map<std::string, std::string>>& adverts) {
+  if (adverts.empty()) return false;
+  for (const auto& [node, said] : adverts) {
+    const auto found = said.find(reads_wire_advert);
+    if (found == said.end() || found->second != "1") return false;
+  }
+  return true;
+}
+
+namespace {
+
+// A record set checked as `origin` holds it: its key and the set with its
+// owner and type as keyed. Throws std::invalid_argument for one the zone
+// cannot hold on its own.
+std::pair<std::string, RecordSet> checked_record_set(const std::string& origin, const RecordSet& set) {
   const std::string zone = key_name(origin);
   const std::string owner = key_name(set.owner);
   const auto name = dns::Name::from_text(origin);
@@ -737,8 +754,20 @@ StoredRegister stored_record_set(const std::string& origin, const RecordSet& set
   }
   const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
-  return {set_key(zone, owner, stored.type, set.view), stored_value(origin, stored), 0, ""};
+  RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
+  return {set_key(zone, owner, stored.type, set.view), std::move(stored)};
+}
+
+}  // namespace
+
+StoredRegister canonical_record_set(const std::string& origin, const RecordSet& set) {
+  const auto [key, stored] = checked_record_set(origin, set);
+  return {key, encode_record_set(stored), 0, ""};
+}
+
+StoredRegister stored_record_set(const std::string& origin, const RecordSet& set, bool wire) {
+  const auto [key, stored] = checked_record_set(origin, set);
+  return {key, stored_value(origin, stored, wire), 0, ""};
 }
 
 RecordSet update_record_set(const dns::UpdateChange& change) {
@@ -747,7 +776,8 @@ RecordSet update_record_set(const dns::UpdateChange& change) {
   return set;
 }
 
-std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns) {
+std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns,
+                                                    bool wire) {
   const std::string zone = key_name(origin);
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& change : changes) {
@@ -758,7 +788,7 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
       continue;
     }
     // Refused here, before anything is committed, rather than by the store's own check.
-    const std::string value = stored_value(origin, update_record_set(change));
+    const std::string value = stored_value(origin, update_record_set(change), wire);
     ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(value), {}, expires_ns));
   }
   return ops;
@@ -784,7 +814,8 @@ std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, co
     after.erase(removed);
   }
   for (const auto& set : puts) {
-    auto stored = stored_record_set(origin, set);
+    // Whichever form it is stored in, the zone it makes is the same.
+    auto stored = canonical_record_set(origin, set);
     touch(stored.key);
     stored.stamp = stamp;
     after[stored.key] = std::move(stored);
@@ -818,8 +849,9 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
   return owed;
 }
 
-Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn)
-    : _store(store), _deadline(deadline), _warn(std::move(warn)) {}
+Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn,
+             std::function<bool()> every_member_reads_wire)
+    : _store(store), _deadline(deadline), _warn(std::move(warn)), _every_member_reads_wire(std::move(every_member_reads_wire)) {}
 
 Zones::~Zones() { unwatch(); }
 
@@ -983,7 +1015,7 @@ void Zones::remove_zone(const std::string& origin, std::optional<std::uint64_t> 
 }
 
 void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
-  const auto stored = stored_record_set(origin, set);
+  const auto stored = stored_record_set(origin, set, writes_wire());
   commit_with_zone(key_name(origin), {dagda::heads::RegisterOp::put(stored.key, bytes(stored.value))}, "the record set " + stored.key);
 }
 
@@ -1024,7 +1056,7 @@ void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>&
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& key : removes) ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, key_name(key.owner), key_type(key.type), key.view)));
   for (const auto& set : puts) {
-    const auto stored = stored_record_set(origin, set);
+    const auto stored = stored_record_set(origin, set, writes_wire());
     ops.push_back(dagda::heads::RegisterOp::put(stored.key, bytes(stored.value)));
   }
   if (record)

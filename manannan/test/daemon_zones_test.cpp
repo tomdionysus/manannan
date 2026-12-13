@@ -736,7 +736,7 @@ class OvertakenChange : public ::testing::Test {
       ++decided;
       if (!zone) throw manannan::daemon::NoZone("example.com.");
       if (each || decided == 1) meanwhile();
-      const auto set = manannan::daemon::stored_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}});
+      const auto set = manannan::daemon::stored_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2.1"}}, false);
       manannan::daemon::ZoneChange change;
       change.ops.push_back(dagda::heads::RegisterOp::put(set.key, dagda::store::Bytes(set.value.begin(), set.value.end())));
       return std::optional(std::move(change));
@@ -955,7 +955,7 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
 
   const manannan::dns::UpdateChange removal{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt};
   zones.change("example.com", "an update", [&](const std::optional<StoredRegister>&) {
-    return std::optional(manannan::daemon::ZoneChange{.ops = manannan::daemon::update_writes("example.com.", {removal}, 0)});
+    return std::optional(manannan::daemon::ZoneChange{.ops = manannan::daemon::update_writes("example.com.", {removal}, 0, false)});
   });
   EXPECT_TRUE(zones.record_sets("example.com").empty());
   EXPECT_TRUE(zones.zone("example.com")->sets.empty());

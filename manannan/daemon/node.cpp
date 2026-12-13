@@ -820,7 +820,11 @@ class Serving {
   // when it is chosen (Decision 73), and nothing else: no zone-signing key,
   // no update key, no acknowledgement of a batch.
   void serve_zones() {
-    _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
+    // Every node reads a record set stored in wire form, and says so; one is
+    // written only while every member says it (Decision 88).
+    _program.context().nodes().advertise(reads_wire_advert, dannan::net::Bytes{'1'});
+    _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings(),
+                                     [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); });
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
@@ -1110,18 +1114,23 @@ class Serving {
   }
   bool admit_nsec3(std::string_view peer, std::string_view accepted) { return admit_relaxation(_nsec3, peer, accepted); }
 
+  // Every member's adverts, live or not: node id to key to value.
+  static std::map<std::string, std::map<std::string, std::string>> advert_map(const dannan::RosterSnapshot& roster) {
+    std::map<std::string, std::map<std::string, std::string>> adverts;
+    for (const auto& record : roster.all) {
+      auto& of = adverts[dannan::identity::to_string(record.id)];
+      for (const auto& [key, value] : record.adverts) of[key] = std::string(value.begin(), value.end());
+    }
+    return adverts;
+  }
+
   // What the members say in their roster records (threshold.h, said_of),
   // with this node serving at once when it has DNS. An advert that is not
   // what it should be counts as absent; its line is said whenever the set of
   // such lines changes, never thrown. The zone thread and the admin API's
   // workers both ask.
   Said adverts_of(const dannan::RosterSnapshot& roster) {
-    std::map<std::string, std::map<std::string, std::string>> adverts;
-    for (const auto& record : roster.all) {
-      auto& of = adverts[dannan::identity::to_string(record.id)];
-      for (const auto& [key, value] : record.adverts) of[key] = std::string(value.begin(), value.end());
-    }
-    auto said = said_of(adverts);
+    auto said = said_of(advert_map(roster));
     if (_dns) said.serving.insert(_node_id);
     std::lock_guard lock(_advert_lines_mutex);
     if (said.lines != _advert_lines)
