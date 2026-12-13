@@ -162,8 +162,8 @@ Both are reported here before anything is done:
 - Catalog zones (RFC 9432).
 - Zone transfer over TLS (RFC 9103).
 
-Both BIND and Knot have them, so under the principle they are gaps. I
-propose them as (g) after (f), unless you rule otherwise.
+Both BIND and Knot have them, so under the principle they are gaps. The
+coordinator ruled them (g), in 0.6, after (f).
 
 ## Order, red first each
 
@@ -181,4 +181,3 @@ Each step is built and run once on a claimed Pi.
 
 1. C: is there a cross-node conditional write on 0.15 / 0.9?
 2. B(iii): one stored RRSIG per set, written by whichever node signs it first?
-3. Catalog zones and XoT: (g), or inside (f)?
