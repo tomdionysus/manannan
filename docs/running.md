@@ -645,19 +645,21 @@ serving, with the same packages.
    repository and unpacked aside, never installed and never a local build:
 
    ```sh
-   cd "$(mktemp -d)" && chmod 755 . && apt-get download dannan-tools=0.15.0
-   dpkg-deb -x dannan-tools_*.deb tools
+   d=$(mktemp -d /var/tmp/dannan-custody.XXXXXX) && chmod 755 "$d"
+   (cd "$d" && apt-get download dannan-tools=0.15.0)
+   dpkg-deb -x "$d"/dannan-tools_0.15.0_*.deb "$d/tools"
    sudo systemd-run --wait --pipe --collect -p User=manannan \
        -p LoadCredentialEncrypted=manannan-custody:/etc/credstore.encrypted/manannan-custody \
-       "$PWD/tools/usr/bin/dannan-custody" ceiling --state /var/lib/manannan \
+       "$d/tools/usr/bin/dannan-custody" ceiling --state /var/lib/manannan \
        --credential manannan-custody
-   cd / && rm -rf "$OLDPWD"
+   case "$d" in /var/tmp/dannan-custody.?*) rm -rf -- "$d" ;; esac
    ```
 
    Nothing secret is printed or left on disk: the read prints the node's id
    and clock values only, and systemd decrypts the credential into the
    transient unit's own credentials directory, in memory, removed when the
-   unit ends (`--collect`). The last line removes the unpacked package.
+   unit ends (`--collect`). The last line removes the unpacked package,
+   and only the directory the first line made.
 
    `apt-get download` checks the file against the signed index. The command
    only reads: it takes no lock and writes nothing, so it runs beside the
