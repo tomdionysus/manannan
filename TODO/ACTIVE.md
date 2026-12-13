@@ -47,8 +47,18 @@ as a roll failure (CertbotIni tests); (5) no secret in any log line, status
 key or 409 body, one test over a whole roll. The 10-minute claimant window
 also steps on the injected clock. Roll tests are written red with the rest.
 Send the coordinator the mend diff by parts, with an input-handling read of
-every changed reader. Mend, one commit per fault: H1 done (wanted_from);
-next node.cpp wiring, FROST t checks, the set-size check, the decode guards. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
+every changed reader. Mend, one commit per fault, none compiled yet (build
+once on a claimed Pi when the threshold.cpp mends are in): 0f4c038 H1
+(wanted_from), 25dfcff FROST t checks, 46a42cd sound_set (set-size and C2,
+coordinator re-asks, member signs nothing), b60bf41 the u32 window. NEXT:
+the decode guards in Threshold::step (key/ceremony/dealing/share/rrsig/
+request/round1/round2 each per its Decode test; C3 dealers not holders and
+ceremony t range end the ceremony; key t range is "cannot be read"; the
+.at() at ~:685 guarded); then node.cpp (Threshold without _dns, serving/
+refusing/retired into RosterView, key sets on non-serving nodes, update-key
+reseal map of serving nodes only); the roll's red tests (with the five
+amendments) and its build; then the gate, docs, the diff by parts to the
+coordinator with an input-handling read of each changed reader. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
 Laws.AnAbsentHoldersReport... (threshold.cpp:550 already skips them).
 Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
 daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
