@@ -40,6 +40,12 @@ Upgrading).
   serving has its copies dropped by the others.
 - Fixed: an update key made through the admin API was sealed to non-serving
   nodes.
+- An update key can be rolled through the admin API, as when a node is
+  retired: a new secret sealed to the serving nodes, the certbot credentials
+  files the nodes name under `update_keys` rewritten, and the roll committed
+  once each has; both secrets sign meanwhile. A key no node keeps a file for
+  rolls as external, its new secret given once. Every key can be rolled at
+  once (docs/running.md).
 - What a node says of itself in the cluster's roster (that it serves, or
   refuses DNSSEC signing) counts only when well formed; anything else counts
   as absent and is logged.

@@ -319,8 +319,63 @@ serving later is sealed to by the others once it publishes its own sealing
 key, and a node that stops serving has its sealings dropped by the others
 (the log says `sealed the update keys to the serving nodes`). A node
 without DNS is never sealed to. A dropped node, or one removed from the
-cluster, may still know a secret it once opened: to shut it out, make the
-key again under a new name and remove the old.
+cluster, may still know a secret it once opened: to shut it out, roll the
+key.
+
+### Rolling an update key
+
+Nothing rolls by itself. When a node is retired, or suspected, an
+administrator rolls the keys it may know; the clients keep working through
+the roll.
+
+Each node that keeps a certbot credentials file for a key names it in its
+configuration (`update_keys`, docs/configuration.md). The file lives in a
+directory the `manannan` user owns, such as `/var/lib/manannan/certbot`,
+owned by that user and writable by no one else: the service cannot reach
+`/root`. Point certbot's renewal configuration (`dns_rfc2136_credentials`)
+at it; certbot runs as root and still reads it. A node with such a file
+claims the key in the store, and a roll waits for every node that claims it.
+
+```
+POST /api/v1/zones/example.com/keys/acme.example.com/roll
+GET  /api/v1/zones/example.com/keys/acme.example.com/roll
+```
+
+Staging makes a new secret, sealed only to the serving nodes that are not
+retired; while it stands, both secrets sign. Each claiming node opens the
+new secret, rewrites the `dns_rfc2136_secret` line of its file and nothing
+else, reads it back, and says so in the store. Once every claiming node
+that is not retired has, the roll commits by itself: the new secret is the
+only one, and the old signs nothing. The report says `waiting`, with the
+nodes not yet heard from.
+
+A node whose rewrite fails, or that is silent for ten minutes, stops the
+roll: the report says `stopped` and names each node and why, and both
+secrets still sign. Mend it and the roll goes on, or abort:
+
+```
+POST /api/v1/zones/example.com/keys/acme.example.com/roll/abort
+If-Match: <the ETag of the roll's report>
+```
+
+The nodes that took the new secret write the old one back, and the roll is
+dropped once they all have (`aborting`, with the nodes outstanding). A
+staged roll aborts by itself after an hour.
+
+A key no node keeps a file for is refused (409 `roll_refused`) unless the
+roll is external: `{"external": true}` gives the new secret in the answer,
+once. Put it in the client, then commit with the report's ETag:
+
+```
+POST /api/v1/zones/example.com/keys/acme.example.com/roll/commit
+If-Match: <the ETag of the roll's report>
+```
+
+`POST /api/v1/keys/roll` stages a roll of every key, as after a node is
+retired; it is never external, and names each key it refused, and why.
+
+While a roll is staged the old secret still signs, and a node that stopped
+serving before the roll may still know the old secret until it commits.
 
 Secrets are sealed with X25519 and ML-KEM-768 together, so that breaking
 either alone opens nothing. 0.5 sealed them with X25519 alone: a 0.6 node
