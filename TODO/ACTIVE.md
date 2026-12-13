@@ -18,22 +18,21 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge to d4f6896; the
-(c) commits local until their suite passes). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge, at e954e90). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
 (coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
   a. DONE (TSIG hmac-sha384/512), b. DONE (update and queue bounds): one
      gate, 501/501 at d4f6896 on venus (TODO/COMPLETED.md).
-  c. IN PROGRESS, built; the full suite running once on venus at e954e90.
+  c. DONE, feature/tir-laws e954e90 (pushed): suite 503/503 on venus.
      admin.body_limit (64 KiB) and admin.batch_limit (1 MiB, the change
      batch route) through MountOptions; dns.tcp_connections (256),
      dns.tcp_per_client (8, ours) and dns.tcp_timeout (30 s, was 10 s)
      (Decision 86). Red at c721624 failed as expected; the admin test's
      expectation corrected (a body of spaces is read whole, then
-     invalid_json). Docs, CHANGELOG and LLMS.yaml limits done. On a pass:
-     push, report the whole-suite number to the coordinator, then (d).
+     invalid_json). Docs, CHANGELOG and LLMS.yaml limits done. Reported
+     to the coordinator. NEXT: (d).
      Still open inside the batch: most_batch_record (60000 octets, the
      store's value bound) caps a batch through the store; it goes with (d)
      and the lower-layer item below, not raised here.
