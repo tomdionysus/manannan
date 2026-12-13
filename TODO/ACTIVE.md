@@ -1017,6 +1017,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+96. C+D's release waits for Dagda 0.9.0 (the coordinator, from dagda-ee,
+    2026-12-13): journal entries and the applying commit are written with
+    0.9.0's majority option; the reseed (absent agreed register) takes
+    max(journal, applied, counted) + 1 with prev = applied. Reason: on 0.9
+    as built a commit is durable on one node only, so after a whole-cluster
+    power loss the journal bound could miss a served serial; majority
+    writes make it sound, and the reseed keeps the IXFR chain.
 95. Catalog zones (RFC 9432) and zone transfer over TLS (RFC 9103) are
     capability gaps, so defects, in 0.6 as (g) after (f) (the coordinator,
     2026-12-13). Reason: BIND and Knot both have them.
