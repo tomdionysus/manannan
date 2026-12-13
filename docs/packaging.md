@@ -24,6 +24,22 @@ The packages are written to `build-deb/`. The tests run inside the build;
 `DEB_BUILD_OPTIONS=nocheck` skips them. CI builds the packages on
 arm64 and fails on any lintian error or warning.
 
+## The clock
+
+The unit starts the daemon after `time-sync.target`, so that a node whose
+clock jumped at boot writes no stamps from the future, which other nodes
+would then refuse. The target waits for nothing unless the time daemon's
+wait service is enabled; enable the one for the daemon the host runs:
+
+| Time daemon | Enable |
+| --- | --- |
+| chrony | `systemctl enable chrony-wait.service` |
+| systemd-timesyncd | `systemctl enable systemd-time-wait-sync.service` |
+
+The unit wants the target and does not require it: if the clock never
+synchronises the node still starts, and Dannan refuses peers whose clocks
+are too far from its own.
+
 ## Versions
 
 The version comes from `git describe`. The tag `0.4.0` gives `0.4.0`; a build

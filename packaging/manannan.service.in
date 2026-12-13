@@ -7,8 +7,12 @@
 [Unit]
 Description=Manannan distributed DNS backend
 Documentation=man:manannan(8)
-After=network-online.target
-Wants=network-online.target
+# Started once the clock is synchronised, so a node whose clock jumped writes
+# no stamps from the future. Wants, not Requires: without sync it still
+# starts, and Dannan refuses a clock too far off. time-sync.target waits only
+# when the time daemon's wait service is enabled (docs/packaging.md).
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
 
 [Service]
 Type=simple
