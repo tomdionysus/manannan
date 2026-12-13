@@ -125,7 +125,7 @@ integration:
     documentation: [docs/running.md, docs/configuration.md]
     requirements:
       - A node with key custody whose admin.listen setting names an address. There is none by default.
-      - A signed-in session with the role the route needs, and its CSRF token on every change.
+      - A session from signing in with a user name and password (POST /api/v1/session), with the role the route needs and its CSRF token on every change. Manannan serves no web page, and none takes a pasted token.
       - A client that trusts the node's certificate, which is self-signed unless the operator supplies one.
   - kind: protocol
     name: Internal resolver
@@ -186,7 +186,9 @@ interfaces:
     role: primary server
     description: >-
       Signed updates to a zone, taken by any node that serves DNS. A key may
-      change only names in its own subtree, and what it writes expires.
+      change only names in its own subtree, and what it writes expires. Each
+      key has its own algorithm. An administrator can roll a key, and both
+      secrets sign until the roll commits.
     transports: [udp, tcp]
     specification:
       path: docs/running.md
@@ -210,13 +212,18 @@ interfaces:
     direction: provides
     role: server
     description: >-
-      Zones, record sets, atomic change batches, update keys, DNSSEC state,
-      nodes, status and the change log, under /api/v1/. Every node serves it,
-      and a session works on any node. Changes to a
-      zone are refused unless they name its current ETag, which moves with
-      its records, settings and update keys.
+      Zones, record sets, atomic change batches, update keys and their rolls,
+      DNSSEC state, nodes, status (with what each node still holds sealed in
+      an older form) and the change log, under /api/v1/. Every node serves it,
+      and a session works on any node. Changes to a zone are refused unless
+      they name its current ETag, which moves with its records, settings and
+      update keys.
     versions: ["v1"]
     transports: [https]
+    authentication: >-
+      A session cookie from a password sign-in, with a CSRF token on every
+      change; or a bearer token verified by an authentication plugin, of which
+      none is built in.
     specification:
       path: manannan/admin/openapi.json
       authority: normative
@@ -227,7 +234,8 @@ interfaces:
     description: >-
       A YAML file and a separate secrets file that only the service's user may
       read. Single values can be overridden by environment variables and
-      command-line flags.
+      command-line flags. Per-node sealing settings refuse each older sealed
+      form once every node has resealed.
     specification:
       - path: docs/configuration.md
         authority: reference
@@ -525,7 +533,11 @@ verification:
     path: manannan/test/ioc_check_test.cpp
     kind: tests
     description: Fails when anything outside the composition root and the listed adapters names a clock, a socket, a thread or randomness.
+  - title: The key check
+    path: tools/keycheck/
+    kind: tests
+    description: Built with MANANNAN_BUILD_KEYCHECK. Before an upgrade it reads a copy of a node's store, never the node's own, and opens every key with that node's sealing.
   - title: Fuzz targets
     path: manannan/fuzz/
-    kind: tests
+    kind: fuzzing
     description: DNS messages, queries, updates, zone files, signatures and recursion, the admin API's bodies and the plugins' responses.
