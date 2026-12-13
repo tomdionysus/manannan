@@ -18,44 +18,25 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws at bf4dcaf (pushed, origin and forge), gate
-497/497 at a273c3b on venus; since then docs only (the 0.6 runbook, accepted
-at bf4dcaf). draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
+IN PROGRESS: feature/tir-laws (pushed, origin and forge to d4f6896; the
+(c) commits local until their suite passes). draft/dannan-0.15.0 (local,
+unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
-each built and run once on a claimed Pi:
-  a. DONE, feature/tir-laws a869b04 (fast-forwarded from feature/tsig-sha2):
-     suite 499 of 500 on venus, the one failure the listing count the new
-     keys raised, fixed and passed alone. LLMS.yaml brought current (sign-in
-     by password only, no pasted token; algorithms; rolls; key check).
-     Limits go into LLMS.yaml's interfaces as (b), (c) and (e) land.
-     TSIG hmac-sha384 and hmac-sha512 (no SHA-1, no MD5). Design:
-     dns/tsig.h gets hmac_sha384()/hmac_sha512() names and
-     `struct TsigMacs {const Mac& sha256, sha384, sha512; find(algorithm)}`;
-     TsigKey gets its algorithm; check_tsig takes TsigMacs: an algorithm
-     with no Mac, or not the key's own, is BADKEY; the 5.2.2.1 size check
-     uses the found Mac. append_tsig signs with the key's algorithm.
-     UpdateKey stores `algorithm` (absent = hmac-sha256, so stored keys
-     read as before); the admin API takes it at create and shows it; a roll
-     keeps it; a generated secret is the hash's length (32/48/64). The root
-     makes EvpHmac(sha384), EvpHmac(sha512); the fuzz target follows. Tests
-     red first: a SHA-384 and a SHA-512 signed update verified and its
-     answer signed with the same algorithm; a key of one algorithm with a
-     request of another BADKEY; hmac-sha1 BADKEY; an old stored key with
-     no algorithm still verifies as SHA-256.
-  b. DONE, feature/tir-laws d4f6896: suite 501/501 on venus (the gate for
-     (a) too). dns.update_records (default 13104, what 64 KiB holds; was
-     1024 fixed), dns.update_queue (64), resolver.queue (256). LLMS.yaml
-     limits added. Open gap reported: DNS TCP bounds (256 connections, 8 per
-     client, 10 s) are fixed.
-  c. IN PROGRESS (nothing written yet). Admin body bound configurable,
-     sized for real zones. Where: admin/routes.h Route::body_limit (64 KiB,
-     a change batch larger), admin/mount.cpp mount() reads it; sign-in 4096
-     (keep). Plan: MountOptions gains the bounds from admin.body_limit /
-     admin.batch_limit settings read in node.cpp; red test in
-     admin_mount_test (GivesTheCoresOwnAnswersTheApisErrorBody area) and the
-     daemon settings test. Asked the coordinator (yes/no pending): fold the
-     DNS TCP bounds (dns.tcp_connections, tcp_per_client, tcp_timeout) into
-     (c).
+each built and run once on a claimed Pi; gates are whole-suite numbers
+(coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
+  a. DONE (TSIG hmac-sha384/512), b. DONE (update and queue bounds): one
+     gate, 501/501 at d4f6896 on venus (TODO/COMPLETED.md).
+  c. IN PROGRESS, built; the full suite running once on venus at e954e90.
+     admin.body_limit (64 KiB) and admin.batch_limit (1 MiB, the change
+     batch route) through MountOptions; dns.tcp_connections (256),
+     dns.tcp_per_client (8, ours) and dns.tcp_timeout (30 s, was 10 s)
+     (Decision 86). Red at c721624 failed as expected; the admin test's
+     expectation corrected (a body of spaces is read whole, then
+     invalid_json). Docs, CHANGELOG and LLMS.yaml limits done. On a pass:
+     push, report the whole-suite number to the coordinator, then (d).
+     Still open inside the batch: most_batch_record (60000 octets, the
+     store's value bound) caps a batch through the store; it goes with (d)
+     and the lower-layer item below, not raised here.
   d. Record sets stored in wire form (presentation form escapes up to 4x);
      the old form still read, resealed-style migration on load.
   e. CHAOS answers (version.bind, id.server, hostname.bind); $INCLUDE behind
@@ -984,6 +965,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+86. DNS TCP bounds configurable inside (c) (the coordinator, 2026-12-13):
+    defaults none below BIND's (rule 3): 256 connections (BIND's tcp-clients
+    150), idle wait 30 s (BIND's tcp-idle-timeout; 10 s cut off clients BIND
+    serves), 8 per client kept only because it is configurable, recorded in
+    LLMS.yaml as Manannan's own protective bound (BIND has none).
 85. Capability (the maintainer's principle, through the coordinator,
     2026-12-13; CLAUDE.md, local, on Tom's yes): Manannan's reference is an
     RFC-complete authoritative server (BIND 9, Knot) plus RFC 2136. The

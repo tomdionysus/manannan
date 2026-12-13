@@ -3,6 +3,20 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6 capability (a) and (b): TSIG SHA-2 and the update bounds, 2026-12-13 (feature/tir-laws a869b04, d4f6896)
+
+- (a) TSIG hmac-sha384 and hmac-sha512 beside hmac-sha256 (no SHA-1, no
+  MD5): each update key has its own algorithm (absent reads as SHA-256), a
+  generated secret the hash's length, a roll keeps it; an algorithm not the
+  key's own is BADKEY. LLMS.yaml brought current (password sign-in only, no
+  pasted token; algorithms; rolls; the key check; fuzzing kind).
+- (b) An update read up to what a 64 KiB message holds (13104 records,
+  `dns.update_records` sets fewer; was 1024 fixed); `dns.update_queue` (64)
+  and `resolver.queue` (256) settings. LLMS.yaml limits added.
+- Gate, for both (the coordinator's ruling: whole-suite numbers only):
+  full suite 501/501 at d4f6896 on venus, exit 0. The earlier 499 of 500 at
+  d356669 does not count.
+
 ## The 0.6 live read-only check on copies, 2026-12-13 (feature/tir-laws beb36db, 74640e6)
 
 - tools/keycheck (its own root, MANANNAN_BUILD_KEYCHECK, not installed) and
