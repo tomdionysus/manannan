@@ -88,7 +88,17 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
-   - API drafted (2026-12-13, not yet written): UpdateKey gains
+   - DONE 2026-12-13: signatures stubbed and 16 red tests written
+     (dab85bc, f31bd71, 5c68435, pushed). Venus, once: full suite 473 passed,
+     and the 16 Roll.*/CertbotIni.* failed red, nothing else; 8184ce0 (bound
+     warning) and 27fefc3 (CHANGELOG) green. Red lines sent to the coordinator.
+     NEXT: the mend, one commit per fault (rewrite_certbot_secret,
+     PosixSecretFiles, encode/decode next, stage/claim/commit/abort, report,
+     step_rolls, Updates::handle accepting the next secret), then node.cpp
+     wiring (config update_keys.<name>.certbot_ini, root uid), the admin
+     routes (stage, commit, abort, report; the 409 on an unclaimed key that is
+     not external), the docs, the gate, and the diff by parts.
+   - API as drafted: UpdateKey gains
      optional<UpdateKeyNext{id, sealed, staged (unix s), external, aborting}>
      encoded under "next" in tsig/<name>. New manannan/daemon/key_roll.h/.cpp
      (add to manannan/CMakeLists.txt:31 beside updates.cpp) and
