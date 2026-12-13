@@ -691,6 +691,88 @@ std::string ask_https(int port, const std::string& target, const std::string& me
   }
 }
 
+// Signed in on the admin API at `port` as the local administrator: the session's cookie and CSRF token, empty when refused.
+std::pair<std::string, std::string> admin_session(int port) {
+  const auto session = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+  const auto between = [&](const std::string& from, char to) {
+    const auto at = session.find(from);
+    if (at == std::string::npos) return std::string();
+    const auto start = at + from.size();
+    return session.substr(start, session.find(to, start) - start);
+  };
+  return {between("Set-Cookie: ", ';'), between(R"("csrf_token":")", '"')};
+}
+
+// Decision 80: a member without dns.listen opens the zones space and the key-signing key's
+// (manannan/keys), so both are kept on it: it holds its share of the key, and reads the zones
+// the serving node made.
+TEST(Daemon, AMemberWithoutDnsKeepsTheZonesAndTheKeys) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto directory = work_directory("daemon-member-without-dns");
+  const auto key = write_file(directory / "cluster.key", std::string(64, 'e') + "\n");
+  std::filesystem::permissions(key, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+  const int cluster_a = free_port(), cluster_b = free_port(), admin_a = free_port(), admin_b = free_port();
+  const auto node_config = [&](const std::string& name, int port, const std::string& bootstrap) {
+    std::filesystem::create_directories(directory / name);
+    return write_file(directory / name / "config.yaml", "cluster:\n  key: " + key.string() + "\n  listen: {address: 127.0.0.1, port: " + std::to_string(port) +
+                                                            ", advertise: 127.0.0.1}\n" + bootstrap + services.config());
+  };
+  const auto config_a = node_config("a", cluster_a, "");
+  const auto config_b = node_config("b", cluster_b, "  bootstrap: [127.0.0.1:" + std::to_string(cluster_a) + "]\n");
+  const auto arguments = [&](const std::filesystem::path& config, std::vector<std::string> extra) {
+    std::vector<std::string> words{"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()};
+    words.insert(words.end(), extra.begin(), extra.end());
+    for (const auto* word : {"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"}) words.emplace_back(word);
+    return words;
+  };
+  for (const auto& config : {config_a, config_b}) {
+    auto [status, output] = run_daemon(arguments(config, {"--init-custody"}));
+    ASSERT_EQ(status, 0) << output;
+    std::tie(status, output) = run_daemon(
+        {"admin-password", "admin", "--config", config.string(), "--cluster-state", (config.parent_path() / "state").string()}, {}, "correct horse battery\n");
+    ASSERT_EQ(status, 0) << output;
+  }
+
+  // a serves DNS, and makes a signed zone through its admin API.
+  std::promise<void> made;
+  std::string made_answer;
+  auto a = std::async(std::launch::async, [&, asked = false]() mutable {
+    return run_daemon(arguments(config_a, {"--node-seconds", "40", "--dns-listen", "127.0.0.1:" + std::to_string(free_port()), "--admin-listen",
+                                           "127.0.0.1:" + std::to_string(admin_a)}),
+                      [&](pid_t, const std::string& output) {
+                        if (asked || !contains(output, "serving the admin API over HTTPS")) return;
+                        asked = true;
+                        const auto [cookie, csrf] = admin_session(admin_a);
+                        made_answer = ask_https(admin_a, "/api/v1/zones", "POST",
+                                                R"({"name":"example.com","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,)"
+                                                R"("ns":["ns1.example.com."],"dnssec":true})",
+                                                cookie, csrf);
+                        made.set_value();
+                      });
+  });
+  ASSERT_EQ(made.get_future().wait_for(std::chrono::seconds(60)), std::future_status::ready) << "a never served its admin API";
+  ASSERT_TRUE(contains(made_answer, "201 ")) << made_answer;
+
+  // b joins without dns.listen. Once it holds its share, its admin API reads the zones space as
+  // b keeps it; asked again at each line it writes until the zone is there or b stops.
+  std::string zones_b;
+  const auto [status_b, output_b] = run_daemon(arguments(config_b, {"--node-seconds", "25", "--admin-listen", "127.0.0.1:" + std::to_string(admin_b)}),
+                                               [&](pid_t, const std::string& output) {
+                                                 if (contains(zones_b, "example.com.") || !contains(output, "this node holds its share")) return;
+                                                 const auto [cookie, csrf] = admin_session(admin_b);
+                                                 zones_b = ask_https(admin_b, "/api/v1/zones", "GET", {}, cookie);
+                                               });
+  const auto [status_a, output_a] = a.get();
+  EXPECT_EQ(status_a, 0) << output_a;
+  EXPECT_EQ(status_b, 0) << output_b;
+  EXPECT_FALSE(contains(output_b, "answering DNS")) << output_b;
+  EXPECT_TRUE(contains(output_b, "this node holds its share")) << output_b << output_a;
+  EXPECT_TRUE(contains(zones_b, "200 ")) << zones_b;
+  EXPECT_TRUE(contains(zones_b, "\"example.com.\"")) << zones_b << output_b;
+}
+
 TEST(Daemon, UpgradesAZeroFiveCustodyOnceAndThenStartsOnIt) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
