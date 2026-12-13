@@ -207,6 +207,10 @@ struct RosterView {
   std::chrono::milliseconds retire_after{std::chrono::hours(24)};
 };
 
+// The advert a node refusing "dnssec.sign" carries in its roster record: no
+// coordinator chooses it to hold a share.
+inline constexpr const char* refuses_signing_advert = "manannan/refuses-signing";
+
 // The fewest holders that both resist the theft of one share and survive the loss of one holder.
 inline constexpr std::size_t holders_wanted = 3;
 

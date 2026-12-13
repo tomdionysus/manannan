@@ -609,7 +609,8 @@ class Serving {
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
-      if (_dns) serve_zones();
+      // Every member keeps the zones, for its part in the key-signing key and the admin API; only one with DNS serves them.
+      serve_zones();
       if (!_admin_settings.listen.empty()) serve_admin();
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
@@ -767,9 +768,12 @@ class Serving {
     return [this](const std::string& line) { _program.logger("manannan").warn(line); };
   }
 
-  // Serves the store's zones from this node's replica at once, whether or
+  // Loads the store's zones from this node's replica at once, whether or
   // not the cluster can be reached, and again each time they change, on a
-  // thread of its own (the store is not read on an io thread).
+  // thread of its own (the store is not read on an io thread); with DNS, it
+  // serves them. Without, it still holds its share of the key-signing key
+  // when it is chosen (Decision 73), and nothing else: no zone-signing key,
+  // no update key, no acknowledgement of a batch.
   void serve_zones() {
     _zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
     _zones->open();
@@ -777,11 +781,14 @@ class Serving {
     // sent: only its public half is published, for every zone's DNSKEY set.
     // It signs under the relaxation "dnssec.sign"; refused, there is none.
     if (_program.context().identity().has_custody()) {
-      if (admit_relaxation(_sign, {}, "this node's Ed25519 zone-signing key")) {
+      _signs = admit_relaxation(_sign, {}, _dns ? "this node's Ed25519 zone-signing key" : "this node's Ed25519 share of the key-signing key");
+      if (_signs && _dns) {
         const auto state = take_up(rollover_keeping(), wall_seconds());
         _zone_signing = derived_key(state.generation, state);
         _zone_generation = state.generation;
       }
+      // Refusing, it is said in its roster record, so no coordinator chooses it to hold a share.
+      if (!_signs) _program.context().nodes().advertise(refuses_signing_advert, dannan::net::Bytes{'1'});
       // Its sealing key (Decision 44), for its share of the threshold
       // key-signing key and the update keys: the Suite's KEM (X25519 +
       // ML-KEM-768), KDF and AEAD, the key pair from its custody. The same
@@ -796,8 +803,8 @@ class Serving {
         return admit_relaxation(_sealing_x25519, context, "a value 0.5 sealed with X25519 alone, to be sealed again");
       });
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
-      // Signed dynamic updates, whose keys are sealed to the same sealing key.
-      _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
+      // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
+      if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
       _threshold->open();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
@@ -808,7 +815,7 @@ class Serving {
     _roster_watch = _program.context().nodes().watch(_program.io().get_executor(), [reload = _zone_reload](dannan::RosterChange) { reload->request(); });
     load_zones();
     // Its change batches' acknowledgements count from now on (spec 11.1).
-    _program.context().nodes().advertise(serves_advert, dannan::net::Bytes{'1'});
+    if (_dns) _program.context().nodes().advertise(serves_advert, dannan::net::Bytes{'1'});
     _zone_thread = std::thread([this] {
       while (_zone_reload->next()) load_zones();
     });
@@ -819,12 +826,8 @@ class Serving {
   // sessions (the local administrator's, until the authentication plugin).
   void serve_admin() {
     const auto log = _program.logger("manannan");
-    // The zones the DNS server reads, when it runs: a space is opened once per node.
-    if (!_zones) {
-      _admin_zones = std::make_unique<Zones>(_store->context(), zone_deadline, zone_warnings());
-      _admin_zones->open();
-    }
-    Zones& zones = _zones ? *_zones : *_admin_zones;
+    // The zones the node loads: a space is opened once per node.
+    Zones& zones = *_zones;
     _admin_log = std::make_unique<AdminLog>(_store->context());
     _admin_log->open();
     admin::NodeSources sources;
@@ -945,7 +948,6 @@ class Serving {
       _admin_store.reset();
     }
     _admin_log.reset();
-    _admin_zones.reset();
   }
 
   // The cluster's nodes as the API shows them: the roster's, with the
@@ -1048,6 +1050,23 @@ class Serving {
   }
   bool admit_nsec3(std::string_view peer, std::string_view accepted) { return admit_relaxation(_nsec3, peer, accepted); }
 
+  // What the members say in their roster records: who serves the zones (this
+  // node too, at once, with DNS), and who refuses DNSSEC signing.
+  struct Said {
+    std::set<std::string> serving;
+    std::set<std::string> refusing;
+  };
+  Said adverts_of(const dannan::RosterSnapshot& roster) const {
+    Said said;
+    for (const auto& record : roster.all) {
+      const auto name = dannan::identity::to_string(record.id);
+      if (record.adverts.count(serves_advert)) said.serving.insert(name);
+      if (record.adverts.count(refuses_signing_advert)) said.refusing.insert(name);
+    }
+    if (_dns) said.serving.insert(_node_id);
+    return said;
+  }
+
   SigningKeys signing_keys() {
     SigningKeys keys;
     keys.nsec3_sha1 = nsec3_sha1();  // for serving too
@@ -1068,9 +1087,10 @@ class Serving {
   // majority's view, here and in Dannan's roster. Each signed zone's DNSKEY
   // set is every published zone-signing key and the key's own, signed for
   // thirty days and asked again at half that. A node refusing "dnssec.sign"
-  // holds no zone-signing key and takes no part.
+  // holds no zone-signing key and takes no part. The holders are the serving
+  // nodes, topped up to three by the others in node-id order (Decision 73).
   void step_threshold() {
-    if (!_threshold || !_zone_signing) return;
+    if (!_threshold || !_signs) return;
     const auto log = _program.logger("manannan");
     auto& nodes = _program.context().nodes();
     RosterView view;
@@ -1085,6 +1105,10 @@ class Serving {
     }
     for (const auto& record : nodes.active()) view.active.push_back(dannan::identity::to_string(record.id));
     view.sealers = _threshold->sealers();
+    const auto said = adverts_of(nodes.snapshot());
+    view.serving.assign(said.serving.begin(), said.serving.end());
+    view.refusing = said.refusing;
+    view.retired = _threshold->retired();
     Threshold::Wanted wanted = wanted_from(view);
     wanted.majority = nodes.partition().majority;
     const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
@@ -1164,9 +1188,13 @@ class Serving {
     }
     // The update keys sealed to each node that has joined since they were
     // made, and again to each whose sealing is in an older form.
+    // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
     if (_updates && _threshold) {
       try {
-        if (const auto sealed = _updates->reseal(_threshold->sealing_keys()))
+        auto serving = _threshold->sealing_keys();
+        const auto said = adverts_of(_program.context().nodes().snapshot());
+        std::erase_if(serving, [&](const auto& entry) { return !said.serving.count(entry.first); });
+        if (const auto sealed = _updates->reseal(serving))
           log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
                    " sealings");
       } catch (const std::exception& error) {
@@ -1175,7 +1203,11 @@ class Serving {
     }
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
+      // The step above went by the key sets as they were: changed, it is taken again with these.
+      if (snapshot.key_sets != _key_sets) _zone_reload->request();
       _key_sets = snapshot.key_sets;
+      // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
+      if (!_dns) return;
       std::vector<DnsServer::ViewCatalogs> views;
       for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal});
       if (_resolver) _resolver->serve(snapshot.catalog, snapshot.internal, views);
@@ -1423,6 +1455,7 @@ class Serving {
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
   std::uint64_t _zone_generation = 0;  // the generation of _zone_signing
   bool _zone_key_published = false;    // said once
+  bool _signs = false;                 // "dnssec.sign" admitted: it takes part in the key-signing key
   // What the start still owes the store: tried again at each load of the zones, on their thread, and after each cycle of the service, on its own.
   OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
   OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
@@ -1447,7 +1480,6 @@ class Serving {
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
   KeySettings _key_settings;
-  std::unique_ptr<Zones> _admin_zones;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
   std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
