@@ -34,28 +34,60 @@ mend diff to the coordinator.
 Tom's go (2026-12-13, AskUserQuestion): run the live read-only check on
 COPIES of each node's state; the certbot ini move (Decision 78) is part of
 the 0.6 deploy, one node at a time with a certbot dry run each.
-The live check (the coordinator's terms): built against Dagda 8f429dd39585
-(feature/wrap2) and Dannan fef4d9a3c76d, the prefix /root/mn-red-prefix on
-venus. Per node, one at a time, hostname first: copy /var/lib/manannan to
-/var/tmp/kc06 (manannan, 0700); run 0.6's upgrade-custody on the copy (it
-writes only identity/custody and renames revocations inside the state
-directory it is given) then the keycheck, each under systemd-run with
-User=manannan, PrivateNetwork=yes and the unit's LoadCredentialEncrypted,
-binary and libdannan/libdagda/Boost 1.92 beside it; shred the copy; the
-services untouched. Prints kinds, names and verdicts, never a value.
-Results line by line per node to the coordinator. At the Dagda 0.9.0 tag:
-diff dagda/domain/wrap.*, storage_key.* and the store-open path from
-8f429dd to the tag; any format or bridge change means running it once more
-on the shipped binary.
+The live check: DONE 2026-12-13 on copies, accepted by the coordinator.
+Built against Dagda 8f429dd39585 (feature/wrap2) and Dannan fef4d9a3c76d
+(venus /root/mn-red-prefix); tool tools/keycheck at beb36db, runner
+tools/keycheck/run-on-copy.sh (74640e6). macnessa and inverbeg: upgrade-custody
+to v2 with node ids unchanged; 5 records (box x2 left alone; held x2, ksk);
+ksk generation 2, 2 of 2; own share opens; 12 update keys, 12 open; 13
+values opened under sealing.x25519; exit 0. dunfaire: 0 records, 0 update
+keys: 0.5.5 opens the zones and keys spaces only with dns.listen; 0.6 opens
+them on every member (node.cpp:619), and Dagda's every_node policy then puts
+both spaces on it. Copies shredded; services untouched. At the Dagda 0.9.0
+tag: diff dagda/domain/wrap.*, storage_key.* and the store-open path from
+8f429dd; any format or bridge change means running it again on the shipped
+binary.
+
+Post-quantum (the maintainer's direction via the coordinator, 2026-12-13:
+everything both ends ours post-quantum in the next minor, fallbacks named,
+retired). Rulings for 0.6, all accepted:
+- No wire fallback: Dannan 0.15.0 refuses v2. The deploy stops all three
+  and starts all three on 0.6 (a named DNS outage, with rollback, on Tom's
+  go). At the repin: a test that v3 refuses v2; whether v3 needs node
+  certificates.
+- Write in 0.6: Relaxation "sealing.custody_v1" for the previous
+  HybridSealer (custody v1 derivation): WARN, relaxations.sealing.custody_v1
+  .refuse, and the box-sealed and custody-v1 counts in the admin status.
+  Test: with each refuse setting on, a box-sealed and a custody-v1 value
+  are each refused, the line naming the relaxation.
+- Deploy runbook order: stop all; start all on 0.6; reseal_held and
+  reseal_update_keys run; check dunfaire holds manannan/keys (5 records, 12
+  update keys); v19 to v20 by hand (dagda-migrate --to-v20), one node at a
+  time, rehearsed first on copies with the keycheck, each only once the one
+  before reads clean and serves, rollback named per node, never in a
+  postinst; once every count is zero, set both sealing refuse settings true
+  on each node. Then the time-sync wait service and the ini move (Decision
+  78) as below. 0.6.x makes refusal the default; 0.7 removes the code.
+- External, kept classical, listed: DNSSEC signing (Ed25519, FROST KSK) and
+  validation; NSEC3 SHA-1 (RFC 5155, iterations 0, no salt, no retirement
+  step); the admin certificate ES256 for browsers (an ML-DSA second
+  certificate comes with Dannan 0.16.0's kit, taken at 0.7); outgoing HTTPS
+  (Route 53, check-ip, trace); systemd credentials. TSIG HMAC-SHA256 is
+  symmetric, both ends ours, unchanged.
 Next, in order:
-1. The live check on copies (above), then the readings to the coordinator.
+1. Write sealing.custody_v1, the counts and the refusal test (0.6, on this
+   branch); build and run once on a claimed Pi.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
-   when tagged; the wrap diff; the release gate (above).
-3. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
+   when tagged; the wrap diff; the release gate (above); the v2-refused
+   test.
+3. The deploy runbook (docs/running.md "Upgrading" plus a plan section) with
+   the order above, for Tom's go.
+4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
    common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
-   Ping Tir Admin when the plugin builds.
+   409 roll_refused becomes manannan.roll_refused. Ping Tir Admin when the
+   plugin builds.
 
 Waiting on Tom: the live TSIG write test; pushing the 0.5.4/0.5.5 tags,
 main and develop; EC2/CloudFront, inverbeg port 80, RSA ACM certs; old
