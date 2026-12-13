@@ -213,6 +213,37 @@ when the nodes that see it gone are a majority of the roster and more than
 half of the key's holders, counting only those present, report it so (see
 docs/running.md). Set it alike on every node.
 
+### `update_keys`
+
+| Setting | Default | |
+| --- | --- | --- |
+| `update_keys.<key>.certbot_ini` | none | The certbot RFC 2136 credentials file this node keeps for the update key `<key>` through the key's rolls: an absolute path |
+
+```yaml
+update_keys:
+  acme.example.com.:
+    certbot_ini: /var/lib/manannan/certbot/acme.example.com.ini
+```
+
+A node that serves DNS and names an ini here claims it. Each roll of that
+key then waits for this node to write the next secret into the ini's
+`dns_rfc2136_secret` line before the roll commits. No other line of the
+file changes (docs/running.md, "Rolling an update key"). Key names are matched
+case-insensitively, with or without the final dot. Two keys cannot name one
+ini.
+
+The service runs as the `manannan` user and cannot reach `/root` or most of
+`/etc`, so the ini goes in a directory that user owns, such as
+`/var/lib/manannan/certbot`. The ini and its directory must be owned by
+that user and must not be writable by its group or by anyone else. The ini
+must not be a symlink. A file that fails these checks, or has no
+`dns_rfc2136_secret` line or more than one, is named in a warning at start
+and not kept. certbot runs as root, so it still reads the file.
+
+A node without DNS holds no update keys, so it keeps no ini. Remove an entry
+and restart: the node withdraws its claim, and later rolls stop waiting for
+it.
+
 ### `relaxations`
 
 Where a standard leaves no post-quantum or modern choice, Manannan relaxes
