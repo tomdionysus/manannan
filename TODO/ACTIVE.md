@@ -18,7 +18,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190; (e) commits local). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190; (e) written, local, gate running). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
@@ -52,30 +52,29 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      default when the record cap is lifted; most_batch_record stays under
      the Dannan 0.16 transaction item.
      Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix.
-  e. IN PROGRESS on feature/tir-laws (local, not pushed past 1b92190):
-     - CHAOS: red 0407fe7, fix 937765d. dns.version (version.bind,
-       version.server), dns.hostname (hostname.bind), dns.server_id
-       (id.server), one TXT each, at most 255 octets, TTL 0, AA; unset is
-       REFUSED (Knot's default), as is every other CH query.
-       EngineLimits renamed EngineSettings (field chaos). Docs,
-       CHANGELOG, LLMS.yaml done. Red and green build plus suite RUNNING
-       on neptune (claim held, task bm9ifn4u2): check red failed to
-       compile, then the number; release the claim.
-     - Change-retry bound: red 573c08e (test IsGivenUpAfterTheTriesItIsGiven;
-       Zones::most_tries renamed default_tries; a 5th ctor argument, the
-       tries; daemon flag --dns-change-tries 1..1048576, default 8).
-       Fix next: zones.h/.cpp (_tries member, message counts it),
-       node.cpp setting dns.change_tries into Zones at serve_zones,
-       configuration.md, CHANGELOG, LLMS.yaml.
-     - $INCLUDE and the parser bounds: nothing reads a whole zone file
-       before (f)'s import route (parse_zone_file is used per record
-       only). Plan: the parser gains $INCLUDE <file> [origin] (RFC 1035
-       5.1) through a reader port (std::function, path text in, text or
-       none out), a nesting bound and the octet bound over all text; the
-       allow-list adapter in the daemon (canonical path under a listed
-       directory, a relative path under the first); the settings
-       (include directories, zone file bounds) wire with the import route
-       in (f). Tell the coordinator this split when reporting (e).
+  e. WRITTEN on feature/tir-laws (local, not pushed past 1b92190); the
+     gate is RUNNING on neptune (claim held, task bcxlter2g): red builds
+     at 8e0f4bd and 8e3dcaa must fail to compile, then green at 9a0c717
+     and the suite once. Then push to both remotes, release the claim,
+     report (e) with the number and the split below.
+     - CHAOS: red 0407fe7 (failed to compile, as expected), fix 1c2f750.
+       dns.version (version.bind, version.server), dns.hostname
+       (hostname.bind), dns.server_id (id.server), one TXT each, at most
+       255 octets, TTL 0, AA; unset is REFUSED (Knot's default), as is
+       every other CH query. EngineLimits renamed EngineSettings. The
+       first green build failed (Name::from_text is optional; mended in
+       1c2f750): its 505 was a stale binary and does not count.
+     - Change-retry bound: red 8e0f4bd, fix 02b916f. dns.change_tries
+       (1..1048576, default 8) into Zones' 5th argument.
+     - $INCLUDE: red 8e3dcaa, fix 9a0c717. parse_zone_file takes an
+       IncludeReader (std::function, path in, text or none out); RFC 1035
+       5.1 origin argument; origin, owner and $TTL restored after; faults
+       in an included file name the file; max_include_depth 16; the octet
+       and record bounds count over every file. No reader: refused.
+       Split (tell the coordinator): the allow-list adapter (canonical
+       path under a listed directory) and the settings (include
+       directories, zone file bounds) come with (f)'s import route, the
+       first whole-file reader; nothing calls them before.
   f. Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
      that moves with every answer change (bound/service/expiry/re-sign),
      secondary zones. The largest; design note first, to the coordinator.
