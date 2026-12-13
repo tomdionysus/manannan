@@ -17,6 +17,9 @@ namespace manannan::daemon {
 
 namespace {
 
+using dagda::heads::RegisterExpect;
+using dagda::heads::RegisterOp;
+
 constexpr std::string_view certbot_secret = "dns_rfc2136_secret";
 
 // Whether `line` sets certbot's secret: the name, then optional blanks, then
