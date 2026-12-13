@@ -112,7 +112,8 @@ const std::set<std::string> kAdapters = {
     "manannan/daemon/forwarder_network.cpp",  // the recursor's sockets and their deadlines
     "manannan/daemon/sealing.h",              // HybridSealer and SodiumBoxSealer, behind the Sealer port
     "manannan/daemon/sealing.cpp",
-    "manannan/frost/frost.cpp",  // FROST on libsodium's Edwards25519, behind ThresholdScheme
+    "manannan/daemon/secret_files.cpp",  // PosixSecretFiles: the certbot inis, behind the SecretFiles port
+    "manannan/frost/frost.cpp",          // FROST on libsodium's Edwards25519, behind ThresholdScheme
     "manannan/frost/frost_ed25519.h",
     "manannan/frost/frost_ed25519.cpp",
     "manannan/include/manannan/exchange.h",  // ClientRequester: Dannan's HTTP client behind the Requester port
