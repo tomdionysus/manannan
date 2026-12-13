@@ -648,7 +648,13 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
                                          "--dns-tcp-per-client",
                                          "64",
                                          "--dns-tcp-timeout",
-                                         "2m"});
+                                         "2m",
+                                         "--dns-version",
+                                         "Manannan",
+                                         "--dns-hostname",
+                                         "node-a",
+                                         "--dns-server-id",
+                                         "a"});
   EXPECT_EQ(status, 0) << output;
   for (const auto& [flag, setting, value] :
        std::vector<std::tuple<std::string, std::string, std::string>>{{"--dns-update-records", "dns.update_records", "0"},
@@ -660,7 +666,10 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
                                                                       {"--dns-tcp-per-client", "dns.tcp_per_client", "0"},
                                                                       {"--dns-tcp-timeout", "dns.tcp_timeout", "0s"},
                                                                       {"--dns-tcp-timeout", "dns.tcp_timeout", "soon"},
-                                                                      {"--admin-batch-limit", "admin.batch_limit", "1073741825"}}) {
+                                                                      {"--admin-batch-limit", "admin.batch_limit", "1073741825"},
+                                                                      {"--dns-version", "dns.version", std::string(256, 'v')},
+                                                                      {"--dns-hostname", "dns.hostname", std::string(256, 'h')},
+                                                                      {"--dns-server-id", "dns.server_id", std::string(256, 'i')}}) {
     std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
                                            "127.0.0.1:" + std::to_string(free_port()), flag, value});
     EXPECT_EQ(status, 2) << flag << " " << value << ": " << output;
@@ -685,8 +694,11 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   const int port = free_port();
   int rcode = -1;
   int update = -1;
+  int hostname = -1;
+  int version = -1;
   std::vector<std::string> run{
-      "--config", config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", "127.0.0.1:" + std::to_string(port)};
+      "--config",       config.string(), "--cluster-state", state, "--node-seconds", "2", "--dns-listen", "127.0.0.1:" + std::to_string(port),
+      "--dns-hostname", "node-a"};
   run.insert(run.end(), custody.begin(), custody.end());
   std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving 0 zones")) {
@@ -694,6 +706,9 @@ TEST(Daemon, ServesTheZonesInItsStore) {
       rcode = ask_udp(port);
       // An UPDATE (opcode 5) for example.com, a zone it does not serve, through the update queue.
       update = ask_udp(port, {0x12, 0x34, 0x28, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1});
+      // TXT in class CH at hostname.bind, configured, and at version.bind, not.
+      hostname = ask_udp(port, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 8, 'h', 'o', 's', 't', 'n', 'a', 'm', 'e', 4, 'b', 'i', 'n', 'd', 0, 0, 16, 0, 3});
+      version = ask_udp(port, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'v', 'e', 'r', 's', 'i', 'o', 'n', 4, 'b', 'i', 'n', 'd', 0, 0, 16, 0, 3});
     }
   });
   EXPECT_EQ(status, 0) << output;
@@ -705,6 +720,9 @@ TEST(Daemon, ServesTheZonesInItsStore) {
   // The store holds no zone yet: every query REFUSED, and an update answered NOTAUTH or REFUSED.
   EXPECT_EQ(rcode, 5) << output;
   EXPECT_TRUE(update == 5 || update == 9) << update << "\n" << output;
+  // dns.hostname reaches the engine: hostname.bind answered, version.bind still refused.
+  EXPECT_EQ(hostname, 0) << output;
+  EXPECT_EQ(version, 5) << output;
 }
 
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line

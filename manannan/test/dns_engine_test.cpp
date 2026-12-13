@@ -26,6 +26,8 @@
 //   answered with the server's, a valid server cookie recognised and kept,
 //   one this server did not make answered as a client cookie alone.
 // - RFC 8482 4.2: ANY answered with one RRset.
+// - RFC 4892 2 and 3: the server's identity in class CH (id.server,
+//   hostname.bind, version.bind, version.server), only where configured.
 // - RFC 9471 3: glue below the cut is required; other glue is not.
 
 #include <gtest/gtest.h>
@@ -45,7 +47,7 @@
 namespace {
 using manannan::dns::Catalog;
 using manannan::dns::Edns;
-using manannan::dns::EngineLimits;
+using manannan::dns::EngineSettings;
 using manannan::dns::Message;
 using manannan::dns::parse_message;
 using manannan::dns::ParseError;
@@ -145,7 +147,7 @@ std::vector<std::uint8_t> query_octets(const Ask& ask) {
   return writer.finish();
 }
 
-Message answer_bytes(const std::vector<std::uint8_t>& query, Transport transport = Transport::udp, const EngineLimits& limits = {}) {
+Message answer_bytes(const std::vector<std::uint8_t>& query, Transport transport = Transport::udp, const EngineSettings& limits = {}) {
   const std::vector<std::uint8_t> response = respond(catalog(), query, transport, limits);
   Message message;
   EXPECT_EQ(parse_message(response, message), ParseError::none);
@@ -153,7 +155,7 @@ Message answer_bytes(const std::vector<std::uint8_t>& query, Transport transport
   return message;
 }
 
-Message ask(const Ask& request, Transport transport = Transport::udp, const EngineLimits& limits = {}) {
+Message ask(const Ask& request, Transport transport = Transport::udp, const EngineSettings& limits = {}) {
   return answer_bytes(query_octets(request), transport, limits);
 }
 
@@ -222,7 +224,7 @@ TEST(DnsEngine, CnameChainsEnd) {
   Message m = ask({"loop1.example.com"});
   EXPECT_EQ(owners(m.answers), (std::vector<std::string>{"loop1.example.com. 5", "loop2.example.com. 5"}));
   EXPECT_EQ(m.header.rcode, rcode::noerror);
-  EngineLimits one;
+  EngineSettings one;
   one.max_cname_chain = 1;
   m = ask({"chain1.example.com"}, Transport::udp, one);
   EXPECT_EQ(owners(m.answers), (std::vector<std::string>{"chain1.example.com. 5"}));
@@ -305,6 +307,46 @@ TEST(DnsEngine, AnyRfc8482Section4_2) {
   m = ask({"b.example.com", rr_type::any});
   EXPECT_TRUE(m.answers.empty());
   EXPECT_EQ(m.authorities[0].type, rr_type::soa);
+}
+
+TEST(DnsEngine, AnswersItsIdentityInChaosOnlyWhereConfigured) {
+  constexpr std::uint16_t ch = 3;
+  // Nothing configured: every query in class CH is refused, as before.
+  for (const char* name : {"version.bind", "version.server", "hostname.bind", "id.server"})
+    EXPECT_EQ(ask({name, rr_type::txt, ch}).header.rcode, rcode::refused);
+  EngineSettings settings;
+  settings.chaos = {.version = "Manannan 0.6.0", .hostname = "node-a", .server_id = ""};
+  const auto txt = [](const std::string& text) {
+    std::vector<std::uint8_t> rdata{static_cast<std::uint8_t>(text.size())};
+    rdata.insert(rdata.end(), text.begin(), text.end());
+    return rdata;
+  };
+  for (const auto& [name, text] : std::vector<std::pair<std::string, std::string>>{
+           {"version.bind", "Manannan 0.6.0"}, {"VERSION.Server", "Manannan 0.6.0"}, {"hostname.bind", "node-a"}}) {
+    for (const std::uint16_t type : {rr_type::txt, rr_type::any}) {
+      const Message m = ask({name, type, ch}, Transport::udp, settings);
+      EXPECT_EQ(m.header.rcode, rcode::noerror) << name;
+      EXPECT_TRUE(m.header.aa) << name;
+      ASSERT_EQ(m.answers.size(), 1u) << name;
+      EXPECT_EQ(m.answers[0].name.to_text(), dns_name(name).to_text());  // as asked
+      EXPECT_EQ(m.answers[0].type, rr_type::txt);
+      EXPECT_EQ(m.answers[0].klass, ch);
+      EXPECT_EQ(m.answers[0].ttl, 0u);
+      EXPECT_EQ(m.answers[0].rdata, txt(text)) << name;
+    }
+    // Another type at the name: no data.
+    const Message m = ask({name, rr_type::a, ch}, Transport::udp, settings);
+    EXPECT_EQ(m.header.rcode, rcode::noerror) << name;
+    EXPECT_TRUE(m.header.aa);
+    EXPECT_TRUE(m.answers.empty());
+  }
+  // One not configured, any other name in CH, and these names in IN, are refused.
+  EXPECT_EQ(ask({"id.server", rr_type::txt, ch}, Transport::udp, settings).header.rcode, rcode::refused);
+  EXPECT_EQ(ask({"www.example.com", rr_type::txt, ch}, Transport::udp, settings).header.rcode, rcode::refused);
+  EXPECT_EQ(ask({"bind", rr_type::txt, ch}, Transport::udp, settings).header.rcode, rcode::refused);
+  EXPECT_EQ(ask({"version.bind", rr_type::txt}, Transport::udp, settings).header.rcode, rcode::refused);
+  // Not a query: NOTIMP, as for any class.
+  EXPECT_EQ(ask({"version.bind", rr_type::txt, ch, std::nullopt, 2}, Transport::udp, settings).header.rcode, rcode::notimp);
 }
 
 TEST(DnsEngine, RefusesWhatItDoesNotServe) {
