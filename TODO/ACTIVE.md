@@ -98,6 +98,10 @@ Next, in order:
    build, staging or announcement without the coordinator's fresh yes,
    asked when the work is done, with what it carries and why it cannot be
    folded into a later one. No 0.5.x patch; 0.6.0 only on that yes.
+   A release only for new functionality or something that needs it (the
+   maintainer); fixes alone wait. 0.6.0 qualifies (post-quantum transport
+   and sealing, signed zones, every member keeping the keys; the live
+   nodes take it).
 4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
