@@ -24,13 +24,27 @@ Upgrading).
 - A re-sharing of the key-signing key that is abandoned, because a node left
   in the middle of it, no longer costs the other nodes the key.
 - The key-signing key no longer needs every node. Its holders are the
-  cluster's agreed members, up or not, and any t of them sign, t always
+  cluster's members that serve DNS, topped up to three by those that do not,
+  in node-id order, up or not; a node refusing `dnssec.sign` never holds. Any
+  t of them sign, t always
   fewer than the holders (1 of 2, 2 of 3, 3 of 5), so losing one node never
   stops signing. A holder unheard for `dnssec.retire_after` (24 hours) is
   retired, from the key and the cluster's roster, by the majority's view
   alone, under the coordinator's lease; one that returns joins as new. A
   live 2 of 2 key is re-shared to 1 of 2. Shares of a past generation are
   deleted from every node.
+- A node without DNS holds its share of the key-signing key and signs its
+  part, and nothing else: no zone-signing key, no update key, no batch
+  acknowledgements. If every node with DNS is gone, the others keep the key.
+- Update keys are sealed only to the nodes that serve DNS. A node that stops
+  serving has its copies dropped by the others.
+- Fixed: an update key made through the admin API was sealed to non-serving
+  nodes.
+- What a node says of itself in the cluster's roster (that it serves, or
+  refuses DNSSEC signing) counts only when well formed; anything else counts
+  as absent and is logged.
+- The systemd unit starts the daemon once the clock is synchronised, when the
+  time daemon's wait service is enabled (docs/packaging.md).
 - A deleted update key, or a key ceremony already closed, is not brought back
   by a node that rejoins with an old store.
 - A node whose store refuses a write while it starts (a clock that will not
