@@ -79,24 +79,62 @@ Options:
   DNSKEY set until then (the rollover rule we already keep), and the next
   re-sign is done by another node.
 
+Answering queries under B(iii) (the coordinator accepted it): our nodes
+answer from the stored signatures too, so one signature model holds
+everywhere and nothing is signed per query. Today each node signs the whole
+zone with its own key when it builds its catalog: NSEC or NSEC3 chain and
+every set. Under B(iii) a node signs only the sets whose stored signature
+is missing or due, and writes those. For signed zones, a dynamic set
+(bound to nodes, a service, an expiry) answers with its stored value, the
+one its signature covers; its live view reaches answers through the
+materialiser, one pass later, and that lag is the price of signed answers
+matching the transfers. Signed online, and kept to these:
+- the internal view: record sets answered only to dns.internal_networks
+  change the names and types at a name, so that view's denials and sets
+  are signed by the answering node's key, as now. Internal sets are never
+  transferred: a transfer carries the outside view.
+Nothing else is signed online. The signing stays behind a port
+(dns::Ed25519Key today, behind the signer the root hands in), so a
+post-quantum DNSSEC algorithm is added the day IANA assigns one. Ed25519 is
+used only because none is assigned: an external constraint, under the P0
+crypto order.
+
 ### C. A serial unique across the cluster
 
-Two concurrent changes must not share a serial. Zones::change already
-writes the zone register only on the version it read, but only on one
-node. A cluster-wide compare-and-set on "serial/<origin>" is needed.
+Today's Zones::commit_zone writes through Dagda's register commit, whose
+condition holds on this node's view only; across nodes the later stamp
+wins. Dannan answered (through the coordinator): 0.15.0 has the cross-node
+conditional write. agree::Registers::change (one name, since 0.13.0) and
+agree::Registers::transact (several names, 0.15.0, with a TxnClock) lock
+the names, read them at the majority-agreed state, run a pure fn once over
+them and write all or none; done is posted once, never inline; the outcome
+is committed, declined, or not committed with a reason (unknown: read
+again). No stopgap, then:
 
-- Question for you: does Dannan 0.15 / Dagda 0.9 offer a conditional write
-  that holds across nodes (a transaction with a read set)? If yes, the
-  serial write uses it and the second-limit goes away.
-- If not, it is a lower-layer gap, named and sent on.
-- The safe stopgap: IXFR answers only from a journal chain the node can
-  verify, so a serial that names two contents falls back to a full AXFR
-  answer rather than a wrong diff.
+- "zone-serial/<origin>" becomes an agreed register holding the serial and
+  a digest of the zone's content at that serial.
+- A change to a zone runs one transact over that register: fn declines
+  unless the serial is the one the change was decided from, and answers
+  serial + 1 with the new digest. The change's record sets and its journal
+  entry (D) are then written to the store under that serial, so two nodes
+  can never give two contents one serial: the second is declined and
+  decides again (dns.change_tries).
+- Until Dannan 0.16.0, an accept over 16 MiB never commits, so the agreed
+  value stays small (serial, digest, the journal entry's key), and the
+  zone's content stays in Dagda's registers in pieces, named by the serial.
+- Open question for Dagda (through you): Manannan runs as a Dagda-hosted
+  system and reaches the store through dagda::Context, which exposes
+  Registers (HLC, this node's view) but not agree::Registers. Does Dagda
+  0.9.0 hand a hosted system the node's agree::Registers (or a TxnClock),
+  or does the root build one over the node's transport? It is wired in
+  node.cpp either way, behind a port with a fake for the tests.
 
 ### D. IXFR journal
 
-- "journal/<origin>/<serial>" holds the diff (removed and added RRs),
-  written in the same commit as the change.
+- "journal/<origin>/<serial>" holds the diff (removed and added RRs). It is
+  written after the agreed serial commits (C), under that serial, in the
+  same Dagda commit as the record sets; a serial whose journal entry is not
+  there yet is answered with the whole zone, never a guess.
 - It is bounded by octets per zone, with the oldest entries dropped.
 - The default must be no lower than the references'. Knot's journal-max-usage
   is 100 MiB; BIND's max-journal-size I check before the default is set
@@ -179,5 +217,4 @@ Each step is built and run once on a claimed Pi.
 
 ## Questions for you
 
-1. C: is there a cross-node conditional write on 0.15 / 0.9?
-2. B(iii): one stored RRSIG per set, written by whichever node signs it first?
+1. C: how a Dagda-hosted system reaches agree::Registers (for Dagda).
