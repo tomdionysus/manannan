@@ -46,6 +46,17 @@ namespace manannan::daemon {
 
 inline constexpr std::uint32_t acme_challenge_ttl = 0;
 
+// A roll staged for a key (key_roll.h): the next secret, sealed to the
+// serving nodes, beside the current one until it commits or aborts.
+struct UpdateKeyNext {
+  std::string id;                             // of the next secret (hex)
+  std::map<std::string, std::string> sealed;  // node id -> the next secret sealed to that node (hex)
+  std::uint64_t staged = 0;                   // unix seconds
+  bool external = false;                      // no node claims it: commits only when told
+  bool aborting = false;
+  bool operator==(const UpdateKeyNext&) const = default;
+};
+
 struct UpdateKey {
   std::string name;                           // the TSIG key's name
   std::string zone;                           // the zone it may change
@@ -53,6 +64,7 @@ struct UpdateKey {
   std::uint32_t lifetime = 3600;              // seconds its records live unless renewed
   std::map<std::string, std::string> sealed;  // node id -> its secret sealed to that node (hex)
   std::string id = {};                        // of this making of the key (hex), another each time; empty for 0.5's
+  std::optional<UpdateKeyNext> next = {};     // a staged roll, as "next"
 };
 
 constexpr const char* update_key_prefix = "tsig/";
