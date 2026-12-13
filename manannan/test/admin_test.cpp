@@ -639,7 +639,10 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   ASSERT_EQ(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"other.example.org"})").status, 201);
   const auto listed = call("GET", "/{zone}/keys", zone);
   ASSERT_EQ(listed.status, 200);
-  ASSERT_EQ(listed.body.at("keys").as_array().size(), 2u);
+  ASSERT_EQ(listed.body.at("keys").as_array().size(), 5u);  // acme, host, and the three of each algorithm
+  std::set<std::string> algorithms;
+  for (const auto& listed_key : listed.body.at("keys").as_array()) algorithms.insert(std::string(listed_key.at("algorithm").as_string()));
+  EXPECT_EQ(algorithms, (std::set<std::string>{"hmac-sha256", "hmac-sha384", "hmac-sha512"}));
   EXPECT_FALSE(listed.body.at("keys").as_array()[0].as_object().contains("secret"));
   const auto got = call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "Acme.Example.com"}});
   ASSERT_EQ(got.status, 200);
