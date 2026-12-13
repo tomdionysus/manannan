@@ -84,8 +84,11 @@ Next, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
-3. The deploy runbook (docs/running.md "Upgrading" plus a plan section) with
-   the order above, for Tom's go.
+3. The deploy runbook WRITTEN: docs/running.md "From 0.5 to 0.6: the whole
+   cluster at once" (feature/tir-laws 92b9944), twelve steps, each with its
+   read and way back; with the coordinator for review, then Tom. Open with
+   the coordinator: mask the unit or let the postinst start each node; v20
+   only if Dagda 0.9.0 brings it; the ini move as a step 13 or not.
 4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
