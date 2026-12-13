@@ -120,6 +120,13 @@ struct Request {
 // How long the chosen signers have to answer before a request is asked again.
 constexpr std::uint32_t answer_within = 600;
 
+// Whether a chosen set can sign under a key of `t` held by `holders`: exactly t distinct holders.
+bool sound_set(const std::vector<std::string>& set, std::uint32_t t, const std::vector<std::string>& holders) {
+  const std::set<std::string> distinct(set.begin(), set.end());
+  return set.size() == t && distinct.size() == set.size() &&
+         std::all_of(set.begin(), set.end(), [&](const std::string& s) { return std::find(holders.begin(), holders.end(), s) != holders.end(); });
+}
+
 std::string encode(const Request& r) {
   YAML::Node n;
   n["id"] = r.id;
@@ -732,12 +739,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
         const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
-        if (needed && (!request || request->dnskeys != desired || request->generation != key->generation || !lasts(request->expiration) || stalled)) {
+        // A set no t distinct holders make, written by no coordinator of this key: asked again.
+        const bool unsound = request && !request->set.empty() && !sound_set(request->set, key->t, key->holders);
+        if (needed &&
+            (!request || request->dnskeys != desired || request->generation != key->generation || !lasts(request->expiration) || stalled || unsound)) {
           request =
               Request{random_id(_entropy), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
-          lines.push_back(stalled ? "asked again for the DNSKEY set of " + zone + ": a chosen holder did not answer in time"
-                                  : "asked the key's holders to sign the DNSKEY set of " + zone);
+          lines.push_back(stalled   ? "asked again for the DNSKEY set of " + zone + ": a chosen holder did not answer in time"
+                          : unsound ? "asked again for the DNSKEY set of " + zone + ": its chosen signers are not t of the key's holders"
+                                    : "asked the key's holders to sign the DNSKEY set of " + zone);
           continue;
         }
         if (!request) continue;
@@ -937,6 +948,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         continue;
       }
       if (std::find(request.set.begin(), request.set.end(), _node) == request.set.end()) continue;
+      // Fewer than t parts, or a part for a set some non-holder is in, signs nothing (and spends no nonce).
+      if (!sound_set(request.set, key->t, key->holders)) continue;
       const auto* p = value("round2/" + zone + "/" + _node);
       if (p != nullptr && load(*p)["request"].as<std::string>() == request.id) continue;
       std::map<std::uint32_t, Octets> chosen;
