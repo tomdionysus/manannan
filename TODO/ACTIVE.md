@@ -77,7 +77,10 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
        path under a listed directory) and the settings (include
        directories, zone file bounds) come with (f)'s import route, the
        first whole-file reader; nothing calls them before.
-  f. Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
+  f. First commit with (f)'s first build (coordinator's suggestion): ask_udp
+     fails the test with a clear message when a query's ID is not 0x1234,
+     instead of returning -1.
+     Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
      that moves with every answer change (bound/service/expiry/re-sign),
      secondary zones. The largest; design note first, to the coordinator.
   Waiting on lower layers (named, not ours): record sets above Dagda's
