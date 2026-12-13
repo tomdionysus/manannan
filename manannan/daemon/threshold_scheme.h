@@ -67,7 +67,8 @@ class ThresholdScheme {
   virtual Dealing reshare(std::uint32_t dealer, std::span<const std::uint32_t> dealers, const Secret& share, std::uint32_t t,
                           std::span<const std::uint32_t> recipients, std::string_view context) const = 0;
   // Whether `published` holds for `context` as a dealing at threshold `t` to
-  // `n` recipients, and `secret`, sent to `recipient`, agrees with it.
+  // `n` recipients, and `secret`, sent to `recipient`, agrees with it; never
+  // for a `t` that is not from 1 to `n`.
   virtual bool check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t t, std::uint32_t n,
                              std::string_view context) const = 0;
   // A member's share from what every dealer sent it; none when one is not
@@ -77,7 +78,8 @@ class ThresholdScheme {
   // value that opened, but to something else).
   virtual std::optional<Octets> public_share(const Secret& share) const = 0;
   // The group key and `members`' public shares of dealings at threshold
-  // `t`; none when a dealing does not parse.
+  // `t`; none when a dealing does not parse or is not at `t`, or `t` is not
+  // from 1 to the members.
   virtual std::optional<Closed> close(std::span<const Octets> published, std::uint32_t t, std::span<const std::uint32_t> members) const = 0;
 
   virtual RoundOne commit(std::uint32_t id, const Secret& share) const = 0;

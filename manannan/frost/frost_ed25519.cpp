@@ -118,11 +118,14 @@ daemon::ThresholdScheme::Dealing FrostEd25519::reshare(std::uint32_t dealer, std
   return hand_out(dealing);
 }
 
-bool FrostEd25519::check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t /*t*/,
-                                 std::uint32_t /*n*/, std::string_view context) const {
+bool FrostEd25519::check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t t, std::uint32_t n,
+                                 std::string_view context) const {
+  if (t == 0 || t > n) return false;
   const auto dealing = parse_dealing(published);
   Wiped value;
-  return dealing && read_into(secret.reveal(), value.value) && check_proof(*dealing, context) && check_share(recipient, value.value, dealing->commitments);
+  // A polynomial of degree t - 1 has t coefficients: a dealer publishing more would raise the threshold.
+  return dealing && dealing->commitments.size() == t && read_into(secret.reveal(), value.value) && check_proof(*dealing, context) &&
+         check_share(recipient, value.value, dealing->commitments);
 }
 
 std::optional<Secret> FrostEd25519::combine(std::span<const Secret> secrets) const {
@@ -143,14 +146,14 @@ std::optional<Octets> FrostEd25519::public_share(const Secret& share) const {
   return octets(base_times(value.value));
 }
 
-std::optional<daemon::ThresholdScheme::Closed> FrostEd25519::close(std::span<const Octets> published, std::uint32_t /*t*/,
+std::optional<daemon::ThresholdScheme::Closed> FrostEd25519::close(std::span<const Octets> published, std::uint32_t t,
                                                                    std::span<const std::uint32_t> members) const {
-  if (published.empty()) return std::nullopt;
+  if (published.empty() || t == 0 || t > members.size()) return std::nullopt;
   std::vector<std::vector<Element>> commitments;
   std::vector<Element> constants;
   for (const auto& p : published) {
     const auto dealing = parse_dealing(p);
-    if (!dealing) return std::nullopt;
+    if (!dealing || dealing->commitments.size() != t) return std::nullopt;
     constants.push_back(dealing->commitments.front());
     commitments.push_back(dealing->commitments);
   }
