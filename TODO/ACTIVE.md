@@ -115,9 +115,13 @@ Next, in order:
    config.yaml.bak-pre-bootstrap-20261213); both back, all connected. The
    cluster is a full mesh (inverbeg-dunfaire live).
    Transport: Dannan 0.14.2 v1 sessions are AES-256-GCM under keys from an
-   ephemeral X25519, HKDF-salted with the cluster key's secret. No ML-KEM
-   in Dannan's channel (0.14.2 nor the dev tree): quantum resistance rests on
-   the cluster key staying secret. For Tom (P0).
+   ephemeral X25519, HKDF-salted with the cluster key's secret; recorded
+   traffic rests on that secret. Dannan 0.15.0 (feature/crypto-ports
+   2159426e, gate closed, not yet tagged) has wire v3: X25519MLKEM768 and
+   ML-DSA-65. fef4d9a has the adapters (ebd0223b) but not the v3 docs
+   commits. Tom, 2026-12-13: hybrid transport GATES 0.6.0, i.e. 0.6.0 ships
+   only pinned to Dannan 0.15.0 with v3 in use; check at the repin whether v3
+   needs certificates or works with the cluster key alone.
    Failover design from the tomcully.com session (Tom agreed, 2026-12-12):
    four core nameserver domains at four providers (blackraven .co.nz,
    .co.uk, .org, .es), each node keeping its own address there by
@@ -149,6 +153,31 @@ Next, in order:
      the count fault: whether ThresholdScheme::check_dealing
      (threshold_scheme.h:71) and close refuse a published of other than t
      coefficients: read the scheme before writing the test.
+   - AGREED with the coordinator (2026-12-13), H and C4 plus its four
+     changes: H1 holders = serving nodes with sealing keys, topped up to
+     three by non-serving ones in node-id order, by membership not presence;
+     H2 a non-serving node runs Threshold (kem key, ceremony, signing), no
+     zone-signing key, no zone serving; a node refusing dnssec.sign takes
+     no part; H3 update keys sealed only to serving nodes; a node seen to
+     stop serving deletes what was sealed to it and the update keys roll at
+     once. C4 check_dealing and close take t, refuse other than t
+     commitments, t = 0 and t > n; fewer than t parts sign nothing.
+     Red tests: FrostEd25519.ADealingOfOtherThanTCommitmentsFailsItsCheck,
+     .CloseRefusesADealingOfOtherThanTCommitments,
+     .ADealingWithTZeroOrAboveNFailsItsCheck;
+     Threshold.ADealerRaisingTheThresholdIsRefused, .FewerThanTPartsSignNothing;
+     Holders.ThreeServingNodesHoldAlone,
+     .TwoServingNodesAreToppedUpByTheLowestNonServingId,
+     .AnAbsentHolderStaysAHolder, .ANonServingHolderStepsDownWhenAThirdNodeServes,
+     .ANodeWithoutASealingKeyNeverHolds,
+     .AGoneOrRetiredHolderIsReplacedAtTheNextReshare;
+     Node.ANonServingNodePublishesItsSealingKeyAndNoZoneSigningKey,
+     .ANonServingHolderSignsItsPart, .ANodeRefusingDnssecSignNeverHolds;
+     Updates.UpdateKeysAreSealedOnlyToServingNodes,
+     .ANodeThatStopsServingDropsItsUpdateKeysAndTheyRoll;
+     Laws.AnAbsentHoldersReportCountsForNothing; one per decode fault.
+     Red run once on a claimed Pi from Dannan fef4d9a / Dagda 8f429dd (tests
+     only, no package); each test's red line to the coordinator.
    - Readers as 0.5.5 (key_records.h): same bounds and rulings, with kem/,
      deal/, round1/, round2/ shapes; the sealer still judges a kem key. Step design, from the tests: read_dealing takes the
    ceremony's t, so a count fault reads "N commitments, not t" before
