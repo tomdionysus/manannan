@@ -42,8 +42,11 @@ each built and run once on a claimed Pi:
      answer signed with the same algorithm; a key of one algorithm with a
      request of another BADKEY; hmac-sha1 BADKEY; an old stored key with
      no algorithm still verifies as SHA-256.
-  b. UPDATE parse cap and the 64-waiting queue configurable, defaults from
-     the 64 KiB message.
+  b. DONE, feature/tir-laws d4f6896: suite 501/501 on venus (the gate for
+     (a) too). dns.update_records (default 13104, what 64 KiB holds; was
+     1024 fixed), dns.update_queue (64), resolver.queue (256). LLMS.yaml
+     limits added. Open gap reported: DNS TCP bounds (256 connections, 8 per
+     client, 10 s) are fixed.
   c. Admin body bound configurable, sized for real zones.
   d. Record sets stored in wire form (presentation form escapes up to 4x);
      the old form still read, resealed-style migration on load.
