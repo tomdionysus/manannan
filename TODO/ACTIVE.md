@@ -18,7 +18,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190; (e) written, local, gate running). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190; (e) done at b1242f0). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
@@ -52,8 +52,9 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      default when the record cap is lifted; most_batch_record stays under
      the Dannan 0.16 transaction item.
      Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix.
-  e. WRITTEN on feature/tir-laws (local, not pushed past 1b92190); the
-     gate is RUNNING on neptune (claim held, task bah27ewp8): red builds
+  e. DONE, feature/tir-laws b1242f0 (pushed, both remotes): suite
+     508/508 once on neptune, reported to the coordinator. NEXT: (f),
+     design note to the coordinator first. History: red builds
      failed to compile as expected; first green suite 507 passed, 1
      failed (ServesTheZonesInItsStore: the CH queries used IDs ask_udp
      drops; test mended in de70567). Green and suite once at b1242f0. Then push to both remotes, release the claim,
