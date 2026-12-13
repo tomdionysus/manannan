@@ -24,9 +24,12 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "fixtures/crypto.h"
@@ -78,10 +81,12 @@ struct Mounted {
   dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
-  // `in_flight`: the requests the server takes at once.
-  explicit Mounted(std::size_t in_flight = 256) {
+  // `in_flight`: the requests the server takes at once. `bodies`: the
+  // bounds on a request's body (admin.body_limit, admin.batch_limit).
+  explicit Mounted(std::size_t in_flight = 256, std::optional<std::pair<std::uint64_t, std::uint64_t>> bodies = std::nullopt) {
     http::Router router;
     MountOptions options;
+    if (bodies) std::tie(options.body_limit, options.batch_limit) = *bodies;
     // "Bearer admin" is the administrator; "Bearer broken", a plugin that fails; anything else, nobody.
     options.authenticate = [](const http::Exchange& exchange) -> std::optional<Identity> {
       const auto found = exchange.head().find(bhttp::field::authorization);
@@ -367,6 +372,20 @@ TEST(AdminMount, RefusesSignInsThatAreWrongTooManyOrOff) {
   mounted.full = true;
   for (const auto* method : {"POST", "GET", "DELETE"})
     EXPECT_EQ(code_of(mounted.ask(method, "/api/v1/session", std::string(method) == "POST" ? right : "")), "busy") << method;
+}
+
+// The bounds on a body are the operator's: a zone's whole change batch can be
+// sent at once, and a node can be held to less.
+TEST(AdminMount, BoundsABodyAsTheOperatorSays) {
+  // Past the default 1 MiB of a change batch, and within the 4 MiB told.
+  const std::string two_mib(2 * 1024 * 1024, ' ');
+  Mounted told(256, std::pair<std::uint64_t, std::uint64_t>{1024, 4 * 1024 * 1024});
+  // Read whole, then asked who calls: nobody.
+  EXPECT_EQ(told.ask("POST", "/api/v1/zones/example.com/changes", two_mib).result_int(), 401);
+  EXPECT_EQ(told.ask("POST", "/api/v1/zones", std::string(1024, ' ')).result_int(), 401);
+  const auto large = told.ask("POST", "/api/v1/zones", std::string(1025, ' '));
+  EXPECT_EQ(large.result_int(), 413);
+  EXPECT_EQ(code_of(large), "too_large");
 }
 
 TEST(AdminMount, GivesTheCoresOwnAnswersTheApisErrorBody) {

@@ -623,15 +623,34 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   EXPECT_EQ(status, 2) << output;
   EXPECT_TRUE(contains(output, "resolver.validate")) << output;
   // The bounds on what waits for a thread, and on an update's records: each set, and none of them nothing.
-  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen",
-                                         "127.0.0.1:" + std::to_string(free_port()), "--dns-update-records", "13104", "--dns-update-queue", "4096",
-                                         "--resolver-listen", "127.0.0.1:" + std::to_string(free_port()), "--resolver-queue", "4096"});
+  std::tie(status, output) = run_daemon({"--config",
+                                         config.string(),
+                                         "--cluster-state",
+                                         state,
+                                         "--node-seconds",
+                                         "1",
+                                         "--dns-listen",
+                                         "127.0.0.1:" + std::to_string(free_port()),
+                                         "--dns-update-records",
+                                         "13104",
+                                         "--dns-update-queue",
+                                         "4096",
+                                         "--resolver-listen",
+                                         "127.0.0.1:" + std::to_string(free_port()),
+                                         "--resolver-queue",
+                                         "4096",
+                                         "--admin-body-limit",
+                                         "1048576",
+                                         "--admin-batch-limit",
+                                         "67108864"});
   EXPECT_EQ(status, 0) << output;
   for (const auto& [flag, setting, value] :
        std::vector<std::tuple<std::string, std::string, std::string>>{{"--dns-update-records", "dns.update_records", "0"},
                                                                       {"--dns-update-records", "dns.update_records", "13105"},
                                                                       {"--dns-update-queue", "dns.update_queue", "0"},
-                                                                      {"--resolver-queue", "resolver.queue", "0"}}) {
+                                                                      {"--resolver-queue", "resolver.queue", "0"},
+                                                                      {"--admin-body-limit", "admin.body_limit", "1023"},
+                                                                      {"--admin-batch-limit", "admin.batch_limit", "1073741825"}}) {
     std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
                                            "127.0.0.1:" + std::to_string(free_port()), flag, value});
     EXPECT_EQ(status, 2) << flag << " " << value << ": " << output;
