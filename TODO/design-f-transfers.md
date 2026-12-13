@@ -40,16 +40,44 @@ The zone as written, with every dynamic set taken from the store too:
 ### B. DNSSEC signatures
 
 Each node signs with its own zone-signing key, so two nodes' signatures
-over one serial differ. That breaks rule 1 for signed zones. Options:
+over one serial differ. That breaks rule 1 for signed zones.
 
-- (i) Recommended. Every node writes its RRSIGs for a zone to the store when
-  it signs or re-signs. A transfer carries every node's signatures, so the
-  content at a serial is the same from any node, and a re-sign is a write
-  that moves the serial. The cost is RRSIGs times the number of signing
-  nodes, which validating resolvers accept (any one valid signature
-  suffices). Store writes happen at re-sign cadence only.
-- (ii) Each node transfers its own signatures. This breaks IXFR across
-  primaries and SOA checks across primaries. Not proposed.
+Sizes. DNSSEC here is Ed25519 (algorithm 15) only: each node's
+zone-signing key, and the key-signing key as a FROST threshold key. No
+post-quantum DNSSEC algorithm has an IANA number yet. One RRSIG costs 107
+octets for a zone such as example.com.: 12 for the RR header with a
+compressed owner, 18 of fixed RDATA, 13 for the signer, 64 for the
+signature. Signature octets per answer:
+
+| Answer | Signed sets | 1 signer | 4 signers |
+| --- | --- | --- | --- |
+| positive A | 1 | 107 | 428 |
+| positive, NS in authority | 2 | 214 | 856 |
+| NXDOMAIN (SOA, two NSEC) | 3 | 321 | 1284 |
+| wildcard denial | 4 | 428 | 1712 |
+
+Against the usual 1232-octet EDNS size, four signers' RRSIGs push every
+denial past it, before any records, so those answers go to TCP.
+
+Answers to queries from our nodes carry only the answering node's RRSIG, as
+they do now: one valid signature is enough. Transfers are the problem: a
+secondary serves whatever RRSIGs it was given, so storing every node's
+RRSIGs (the earlier B(i)) would make the secondaries' denials truncate.
+Options:
+
+- (i) Every node's RRSIGs in the store and in transfers. Rejected for the
+  sizes above.
+- (ii) Each node transfers its own signatures. Breaks rule 1. Rejected.
+- (iii) Recommended. One stored RRSIG per signed set: whichever node signs
+  a set, or re-signs it near expiry, first writes its signature,
+  conditional on what it read; the others find a current one and write
+  nothing. Every node transfers that one, so the content at a serial is the
+  same from any node and a secondary's answers are as large as ours. A
+  re-sign is a write and moves the serial. No node is special: any node
+  that serves DNS signs. A signer gone for good leaves signatures that stay
+  valid until they expire, because its zone-signing key stays in the
+  DNSKEY set until then (the rollover rule we already keep), and the next
+  re-sign is done by another node.
 
 ### C. A serial unique across the cluster
 
@@ -152,5 +180,5 @@ Each step is built and run once on a claimed Pi.
 ## Questions for you
 
 1. C: is there a cross-node conditional write on 0.15 / 0.9?
-2. B(i): are you content with storing every node's RRSIGs?
+2. B(iii): one stored RRSIG per set, written by whichever node signs it first?
 3. Catalog zones and XoT: (g), or inside (f)?
