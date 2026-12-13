@@ -30,9 +30,13 @@ tests), Updates.ANodeThatStopsServingDropsItsUpdateKeys (the reseal map
 drops a node's sealing; "sealed only to serving" is node.cpp wiring, no
 unit test), Decode.* (14 decode/C2/C3/t-range/overflow tests). The :685
 .at() is unreachable with the FROST adapter (close returns every id).
-OPEN, to raise with the coordinator: "the update keys roll at once" would
-change TSIG secrets the outside client (certbot) holds; the test drops the
-sealing only. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
+Red run done (venus): all red for the right reason, report sent; test fixes
+da7e3d8, efca56d. Decision 74 (Tom, "Change on retire"): a node that stops
+serving loses its sealed copy, nothing rolls; an explicit roll (stage a
+next secret sealed to serving nodes, each claimed certbot ini rewritten,
+commit only when all say done, else stop and name the node; abort puts
+inis back) on retire or suspicion. Roll design sent to the coordinator;
+its red tests wait for agreement. Mend now, one commit per fault: H1. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
 Laws.AnAbsentHoldersReport... (threshold.cpp:550 already skips them).
 Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
 daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
