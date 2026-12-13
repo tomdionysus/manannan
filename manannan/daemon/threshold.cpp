@@ -307,15 +307,27 @@ Said said_of(const std::map<std::string, std::map<std::string, std::string>>& ad
 
 bool KeySetFollowUp::after(const KeySets& now) {
   const bool changed = _last != now;
+  if (changed && _run >= most_follow_ups && !_warned) {
+    _warned = true;
+    std::set<std::string> zones;
+    for (const auto& [zone, set] : now)
+      if (const auto was = _last.find(zone); was == _last.end() || was->second != set) zones.insert(zone);
+    for (const auto& [zone, set] : _last)
+      if (!now.count(zone)) zones.insert(zone);
+    _unsettled.assign(zones.begin(), zones.end());
+  }
   _last = now;
   if (!changed) {
     _run = 0;
+    _warned = false;
     return false;
   }
   if (_run >= most_follow_ups) return false;
   ++_run;
   return true;
 }
+
+std::vector<std::string> KeySetFollowUp::unsettled() { return std::exchange(_unsettled, {}); }
 
 Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
                      std::chrono::milliseconds deadline)

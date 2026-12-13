@@ -235,16 +235,21 @@ Said said_of(const std::map<std::string, std::map<std::string, std::string>>& ad
 // Whether a zone load whose key sets were `now` asks for one more, so the
 // step that went by the sets before sees these: only when they changed, and
 // at most most_follow_ups times in a row; a load whose sets match the last
-// ends the run.
+// ends the run. Stopped at the bound while the sets still change, it names
+// the zones whose sets changed, once a run, through unsettled().
 class KeySetFollowUp {
  public:
   using KeySets = std::map<std::string, std::vector<std::vector<std::uint8_t>>>;
   static constexpr int most_follow_ups = 4;
   bool after(const KeySets& now);
+  // The zones to warn of, once: empty but for the load that first met the bound.
+  std::vector<std::string> unsettled();
 
  private:
   KeySets _last;  // none before the first load
   int _run = 0;
+  bool _warned = false;
+  std::vector<std::string> _unsettled;
 };
 
 }  // namespace manannan::daemon

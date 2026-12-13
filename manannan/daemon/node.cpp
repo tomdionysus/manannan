@@ -1215,6 +1215,12 @@ class Serving {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
       if (_follow_up.after(snapshot.key_sets)) _zone_reload->request();
+      if (const auto zones = _follow_up.unsettled(); !zones.empty()) {
+        std::string named;
+        for (const auto& zone : zones) named += (named.empty() ? "" : ", ") + zone;
+        log.warn("the zone-signing key sets kept changing over " + std::to_string(KeySetFollowUp::most_follow_ups) +
+                 " loads in a row; no more loads are asked for them until they settle: " + named);
+      }
       _key_sets = snapshot.key_sets;
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
       if (!_dns) return;

@@ -644,11 +644,19 @@ TEST(KeySetFollowUp, ARunOfChangingLoadsStopsAtTheBound) {
   using manannan::daemon::KeySetFollowUp;
   KeySetFollowUp follow_up;
   const auto sets = [](std::uint8_t n) { return KeySetFollowUp::KeySets{{"example.", {{n}}}}; };
-  for (int i = 0; i < KeySetFollowUp::most_follow_ups; ++i) EXPECT_TRUE(follow_up.after(sets(static_cast<std::uint8_t>(i + 1))));
+  for (int i = 0; i < KeySetFollowUp::most_follow_ups; ++i) {
+    EXPECT_TRUE(follow_up.after(sets(static_cast<std::uint8_t>(i + 1))));
+    EXPECT_TRUE(follow_up.unsettled().empty());
+  }
+  // At the bound, still changing: refused, and the zones named once.
   EXPECT_FALSE(follow_up.after(sets(100)));
+  EXPECT_EQ(follow_up.unsettled(), (std::vector<std::string>{"example."}));
+  EXPECT_TRUE(follow_up.unsettled().empty());
   EXPECT_FALSE(follow_up.after(sets(101)));
+  EXPECT_TRUE(follow_up.unsettled().empty());
   EXPECT_FALSE(follow_up.after(sets(101)));
   EXPECT_TRUE(follow_up.after(sets(102)));
+  EXPECT_TRUE(follow_up.unsettled().empty());
 }
 
 // A cluster of members on loopback, the first coordinating under the lease.
