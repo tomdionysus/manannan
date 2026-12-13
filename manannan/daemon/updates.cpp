@@ -69,6 +69,15 @@ std::string encode_update_key(const UpdateKey& key) {
   n["lifetime"] = key.lifetime;
   if (!key.id.empty()) n["id"] = key.id;
   for (const auto& [node, sealed] : key.sealed) n["sealed"][node] = sealed;
+  if (key.next) {
+    YAML::Node next;
+    next["id"] = key.next->id;
+    next["staged"] = key.next->staged;
+    if (key.next->external) next["external"] = true;
+    if (key.next->aborting) next["aborting"] = true;
+    for (const auto& [node, sealed] : key.next->sealed) next["sealed"][node] = sealed;
+    n["next"] = next;
+  }
   YAML::Emitter out;
   out << YAML::Flow << n;
   return out.c_str();
@@ -84,6 +93,17 @@ UpdateKey decode_update_key(const std::string& text) {
     key.lifetime = n["lifetime"].as<std::uint32_t>();
     key.id = n["id"].as<std::string>("");
     for (const auto& entry : n["sealed"]) key.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
+    if (const auto next = n["next"]; next) {
+      if (!next.IsMap()) throw std::runtime_error("an update key's next is a map");
+      UpdateKeyNext staged;
+      staged.id = next["id"].as<std::string>();
+      if (staged.id.empty()) throw std::runtime_error("an update key's next has no id");
+      staged.staged = next["staged"].as<std::uint64_t>();
+      staged.external = next["external"].as<bool>(false);
+      staged.aborting = next["aborting"].as<bool>(false);
+      for (const auto& entry : next["sealed"]) staged.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
+      key.next = std::move(staged);
+    }
     return key;
   } catch (const YAML::Exception& error) {
     throw std::runtime_error(std::string("not an update key: ") + error.what());
