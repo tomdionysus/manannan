@@ -935,6 +935,11 @@ class Serving {
       // Dannan 0.15.0: the groups and signature algorithms are the Suite's (X25519MLKEM768,
       // ML-DSA-65). The admin certificate is ECDSA P-256 for browsers, which take no ML-DSA yet:
       // its signature is accepted under the relaxation admin.certificate, WARNed per handshake.
+      // Retirement (agreed with the coordinator): refuse becomes the default and the ECDSA
+      // sigalg is dropped once the browsers served negotiate an ML-DSA certificate, read from a
+      // count of handshakes per certificate in the admin status. That count needs a listener
+      // holding both certificates, Dannan 0.16.0's: on it this relaxation folds into Dannan's,
+      // and the count comes with it (0.15.0 has no per-handshake hook to count from).
       config.tls.tuning.groups = _suite.tls.groups;
       config.tls.tuning.signature_algorithms = _suite.tls.signature_algorithms + ":ecdsa_secp256r1_sha256";
       config.tls.tuning.classical.logger.emplace(_program.logger("tls"));
