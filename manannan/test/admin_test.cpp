@@ -613,7 +613,7 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   EXPECT_EQ(wide.body.at("algorithm"), "hmac-sha384");
   std::string wide_secret;
   for (int i = 0; i < 16; ++i) wide_secret += "Wlpa";  // 48 octets of 0x5a
-  EXPECT_EQ(wide.body.at("secret"), wide_secret);
+  EXPECT_EQ(wide.body.at("secret").as_string(), wide_secret);
   EXPECT_EQ(backend.keys.at("wide.example.com.").algorithm, "hmac-sha384");
   EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"widest.example.com","algorithm":"hmac-sha512."})").body.at("algorithm"), "hmac-sha512");
   EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"plain256.example.com","algorithm":"hmac-sha256"})").body.at("algorithm"), "hmac-sha256");
