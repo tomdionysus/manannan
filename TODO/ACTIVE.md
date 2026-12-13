@@ -924,14 +924,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
-83. One repin, onto Dannan 0.16.0 and Dagda 0.9.0 (coordinator, at the
-    maintainer's word, 2026-12-13; supersedes 81's version and 82's interim
-    step): no release on Dannan 0.15. 0.6 ships on Dannan 0.16.0 and Dagda
-    0.9.0 (cut on 0.16.0). admin.certificate lands directly on 0.16's dual
-    listener with its per-certificate handshake count; the ML-DSA admin
-    certificate (dannan-ca listener certificates, the admin kit) comes in
-    0.6 too, not 0.7. Development goes on against packaged 0.15.0 and
-    Dannan develop's headers for 0.16 types. At 0.16.0's serving, check
-    dannan-custody's ceiling command line and runbook step 2's version
-    strings. Reason: every Dannan minor has its own SONAME, so a 0.15 build
-    would be rebuilt and re-released for 0.16.
+83. Release on Dannan 0.15.0 (the maintainer, through the coordinator,
+    2026-12-13, overruling the coordinator's own "repin once onto 0.16.0"):
+    0.6 ships on Dannan 0.15.0 and Dagda 0.9.0 as soon as it is ready.
+    Decisions 81 and 82 stand as written. No 0.16-only feature is needed:
+    admin.certificate works on 0.15's ClassicalTls; its per-certificate
+    count and the ML-DSA admin certificate come with Dannan 0.16.0 when a
+    later release takes it (a rebuild, as each minor's SONAME differs).
+    Reason: "They should release on 0.15 now because it exists. They wait
+    for 0.16 if they need 0.16 features."
