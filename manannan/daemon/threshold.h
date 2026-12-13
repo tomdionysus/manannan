@@ -221,4 +221,15 @@ inline constexpr std::size_t holders_wanted = 3;
 // longer than retire_after.
 Threshold::Wanted wanted_from(const RosterView& view);
 
+// What the members say in their roster records (peer input): who serves the
+// zones and who refuses DNSSEC signing. An advert counts only when its value
+// is exactly "1"; any other value counts as absent and is named in `lines`.
+struct Said {
+  std::set<std::string> serving;
+  std::set<std::string> refusing;
+  std::vector<std::string> lines;
+};
+// `adverts` is each member's adverts, by node id, as its roster record holds them.
+Said said_of(const std::map<std::string, std::map<std::string, std::string>>& adverts);
+
 }  // namespace manannan::daemon

@@ -955,11 +955,12 @@ class Serving {
   std::vector<admin::NodeInfo> admin_nodes() {
     std::map<std::string, admin::NodeInfo> nodes;
     const auto roster = _program.context().nodes().snapshot();
+    const auto said = adverts_of(roster);
     for (const auto& record : roster.all) {
       auto& node = nodes[dannan::identity::to_string(record.id)];
       node.id = dannan::identity::to_string(record.id);
       node.public_path = record.path_class == dannan::membership::PathClass::public_path;
-      node.serves = record.adverts.find(serves_advert) != record.adverts.end();
+      node.serves = said.serving.count(node.id) > 0;
       node.health = static_cast<std::uint8_t>(dannan::status::health_of(record));
     }
     for (const auto& record : roster.active) {
@@ -1050,21 +1051,33 @@ class Serving {
   }
   bool admit_nsec3(std::string_view peer, std::string_view accepted) { return admit_relaxation(_nsec3, peer, accepted); }
 
-  // What the members say in their roster records: who serves the zones (this
-  // node too, at once, with DNS), and who refuses DNSSEC signing.
-  struct Said {
-    std::set<std::string> serving;
-    std::set<std::string> refusing;
-  };
-  Said adverts_of(const dannan::RosterSnapshot& roster) const {
-    Said said;
+  // What the members say in their roster records (threshold.h, said_of),
+  // with this node serving at once when it has DNS. An advert that is not
+  // what it should be counts as absent; its line is said whenever the set of
+  // such lines changes, never thrown. The zone thread and the admin API's
+  // workers both ask.
+  Said adverts_of(const dannan::RosterSnapshot& roster) {
+    std::map<std::string, std::map<std::string, std::string>> adverts;
     for (const auto& record : roster.all) {
-      const auto name = dannan::identity::to_string(record.id);
-      if (record.adverts.count(serves_advert)) said.serving.insert(name);
-      if (record.adverts.count(refuses_signing_advert)) said.refusing.insert(name);
+      auto& of = adverts[dannan::identity::to_string(record.id)];
+      for (const auto& [key, value] : record.adverts) of[key] = std::string(value.begin(), value.end());
     }
+    auto said = said_of(adverts);
     if (_dns) said.serving.insert(_node_id);
+    std::lock_guard lock(_advert_lines_mutex);
+    if (said.lines != _advert_lines)
+      for (const auto& line : said.lines) _program.logger("manannan").warn(line);
+    _advert_lines = said.lines;
     return said;
+  }
+
+  // The sealing keys of the serving nodes: only they hold update keys (Decision 73).
+  std::map<std::string, Sealer::Octets> serving_sealing_keys() {
+    if (!_threshold) return {};
+    auto keys = _threshold->sealing_keys();
+    const auto said = adverts_of(_program.context().nodes().snapshot());
+    std::erase_if(keys, [&](const auto& entry) { return !said.serving.count(entry.first); });
+    return keys;
   }
 
   SigningKeys signing_keys() {
@@ -1191,10 +1204,7 @@ class Serving {
     // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
     if (_updates && _threshold) {
       try {
-        auto serving = _threshold->sealing_keys();
-        const auto said = adverts_of(_program.context().nodes().snapshot());
-        std::erase_if(serving, [&](const auto& entry) { return !said.serving.count(entry.first); });
-        if (const auto sealed = _updates->reseal(serving))
+        if (const auto sealed = _updates->reseal(serving_sealing_keys()))
           log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
                    " sealings");
       } catch (const std::exception& error) {
@@ -1453,9 +1463,11 @@ class Serving {
   std::thread _zone_thread;
   std::optional<std::uint64_t> _roster_watch;
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
-  std::uint64_t _zone_generation = 0;  // the generation of _zone_signing
-  bool _zone_key_published = false;    // said once
-  bool _signs = false;                 // "dnssec.sign" admitted: it takes part in the key-signing key
+  std::uint64_t _zone_generation = 0;      // the generation of _zone_signing
+  bool _zone_key_published = false;        // said once
+  std::vector<std::string> _advert_lines;  // the malformed adverts last said
+  std::mutex _advert_lines_mutex;
+  bool _signs = false;  // "dnssec.sign" admitted: it takes part in the key-signing key
   // What the start still owes the store: tried again at each load of the zones, on their thread, and after each cycle of the service, on its own.
   OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
   OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};

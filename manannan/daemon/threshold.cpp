@@ -16,6 +16,7 @@
 
 #include "dagda/lease/fence.h"
 #include "dannan/net/codec.h"
+#include "manannan/daemon/zones.h"
 
 namespace manannan::daemon {
 namespace {
@@ -284,6 +285,24 @@ Threshold::Wanted wanted_from(const RosterView& view) {
     if (gone_for != view.absent_for.end() && gone_for->second > view.retire_after) wanted.gone.insert(h);
   }
   return wanted;
+}
+
+Said said_of(const std::map<std::string, std::map<std::string, std::string>>& adverts) {
+  Said said;
+  const auto take = [&](const std::string& node, const std::map<std::string, std::string>& of, const char* key, std::set<std::string>& into) {
+    const auto found = of.find(key);
+    if (found == of.end()) return;
+    if (found->second == "1") {
+      into.insert(node);
+      return;
+    }
+    said.lines.push_back("node " + node + "'s advert " + key + " holds " + std::to_string(found->second.size()) + " octets, not \"1\": counted as absent");
+  };
+  for (const auto& [node, of] : adverts) {
+    take(node, of, serves_advert, said.serving);
+    take(node, of, refuses_signing_advert, said.refusing);
+  }
+  return said;
 }
 
 Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,

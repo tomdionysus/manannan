@@ -608,6 +608,26 @@ TEST(Holders, AGoneOrRetiredHolderIsReplacedAtTheNextReshare) {
   EXPECT_TRUE(retired.gone.empty());
 }
 
+// Adverts are peer input: only "1" counts; anything else counts as absent and
+// is named by its size, never its text; an advert of another name is not ours.
+TEST(Adverts, AnAdvertCountsOnlyWhenItSaysOne) {
+  const std::string big(4096, 'x');
+  const auto said = manannan::daemon::said_of({
+      {"a", {{"manannan/serves", "1"}, {"manannan/refuses-signing", "1"}}},
+      {"b", {{"manannan/serves", ""}}},
+      {"c", {{"manannan/serves", "yes"}, {"manannan/refuses-signing", "0"}}},
+      {"d", {{"manannan/serves", big}, {"other/advert", "1"}}},
+  });
+  EXPECT_EQ(said.serving, (std::set<std::string>{"a"}));
+  EXPECT_EQ(said.refusing, (std::set<std::string>{"a"}));
+  ASSERT_EQ(said.lines.size(), 4u);
+  EXPECT_EQ(said.lines[3], "node d's advert manannan/serves holds 4096 octets, not \"1\": counted as absent");
+  for (const auto& line : said.lines) {
+    EXPECT_EQ(line.find("yes"), std::string::npos);
+    EXPECT_EQ(line.find("xxxx"), std::string::npos);
+  }
+}
+
 // A cluster of members on loopback, the first coordinating under the lease.
 class Laws : public ::testing::Test {
  protected:
