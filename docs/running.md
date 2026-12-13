@@ -314,11 +314,13 @@ serves the zones and held in clear nowhere. Give it to the client, such as
 `dns-rfc2136` plugin, with any node that answers DNS as the server.
 `GET /api/v1/zones/example.com/keys` lists the zone's keys and the nodes
 each is sealed to; `DELETE /api/v1/zones/example.com/keys/acme.example.com`
-removes one, and removing the zone removes its keys. A node that joins
-later is sealed to by the others once it publishes its own sealing key
-(the log says `sealed the update keys to the nodes that joined`). A node
-removed from the cluster can still open a key sealed to it: to shut it
-out, make the key again under a new name and remove the old.
+removes one, and removing the zone removes its keys. A node that starts
+serving later is sealed to by the others once it publishes its own sealing
+key, and a node that stops serving has its sealings dropped by the others
+(the log says `sealed the update keys to the serving nodes`). A node
+without DNS is never sealed to. A dropped node, or one removed from the
+cluster, may still know a secret it once opened: to shut it out, make the
+key again under a new name and remove the old.
 
 Secrets are sealed with X25519 and ML-KEM-768 together, so that breaking
 either alone opens nothing. 0.5 sealed them with X25519 alone: a 0.6 node
@@ -338,9 +340,13 @@ Dagda lease); every node logs its part, each line beginning
 `key-signing key:`, including what a step waits for.
 
 No node is special. The key's holders are the cluster's agreed members
-that can take part, whether or not each is up at the moment, and t is
-always less than their number, so a holder can be lost and the key still
-signs:
+that serve DNS, topped up to three by the members that do not, in node-id
+order, whether or not each is up at the moment; a member without a sealing
+key, or refusing the relaxation `dnssec.sign`, never holds. A holder that
+does not serve DNS steps down once a third member serves. A member without
+DNS holds its share and signs its part, and holds no zone-signing key and
+no update key. t is always less than the number of holders, so a holder
+can be lost and the key still signs:
 
 | Holders | t |
 | --- | --- |
