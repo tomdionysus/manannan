@@ -242,10 +242,17 @@ int hex_value(char c) {
 
 class Reader {
  public:
-  Reader(const Name& origin, const ZoneFileLimits& limits) : _origin(origin), _limits(limits) {}
+  Reader(const Name& origin, const ZoneFileLimits& limits, const IncludeReader& include) : _origin(origin), _limits(limits), _include(include) {}
 
   std::vector<Record> read(std::string_view text) {
-    if (text.size() > _limits.max_octets) fail(0, "longer than " + std::to_string(_limits.max_octets) + " octets");
+    read_text(text);
+    return std::move(_records);
+  }
+
+ private:
+  void read_text(std::string_view text) {
+    _octets += text.size();
+    if (_octets > _limits.max_octets) fail(0, "longer than " + std::to_string(_limits.max_octets) + " octets");
     Lexer lexer(text);
     Line line;
     while (lexer.next(line)) {
@@ -258,10 +265,39 @@ class Reader {
       if (_records.size() >= _limits.max_records) fail(_line, "more than " + std::to_string(_limits.max_records) + " records");
       entry(line);
     }
-    return std::move(_records);
   }
 
- private:
+  // RFC 1035 5.1: $INCLUDE <file> [<origin>].
+  void include(const std::vector<Token>& tokens) {
+    if (!_include) fail(_line, "$INCLUDE is not supported");
+    if (tokens.size() < 2 || tokens.size() > 3) fail(_line, "$INCLUDE takes a file and an optional origin");
+    if (_depth >= _limits.max_include_depth) fail(_line, "$INCLUDE nested more than " + std::to_string(_limits.max_include_depth) + " deep");
+    const std::string path = tokens[1].text;
+    Name origin = tokens.size() == 3 ? name(tokens[2]) : _origin;
+    const std::optional<std::string> text = _include(path);
+    if (!text) fail(_line, "$INCLUDE " + path + " cannot be read");
+    const Name origin_was = std::exchange(_origin, std::move(origin));
+    const std::size_t line_was = _line;
+    const std::optional<Name> owner_was = std::exchange(_owner, std::nullopt);
+    const auto default_ttl_was = _default_ttl;
+    const auto last_ttl_was = _last_ttl;
+    ++_depth;
+    try {
+      read_text(*text);
+    } catch (const std::invalid_argument& error) {
+      // A fault on one of the file's own lines is named with the file.
+      const std::string what = error.what();
+      if (what.starts_with("line ")) throw std::invalid_argument(path + " " + what);
+      throw;
+    }
+    --_depth;
+    _origin = origin_was;
+    _line = line_was;
+    _owner = owner_was;
+    _default_ttl = default_ttl_was;
+    _last_ttl = last_ttl_was;
+  }
+
   Name name(const Token& token) const {
     if (token.quoted) fail(_line, "a name cannot be quoted");
     const std::string& text = token.text;
@@ -278,7 +314,7 @@ class Reader {
 
   void directive(const std::vector<Token>& tokens) {
     const std::string& word = tokens[0].text;
-    if (equals_ignoring_case(word, "$INCLUDE")) fail(_line, "$INCLUDE is not supported");
+    if (equals_ignoring_case(word, "$INCLUDE")) return include(tokens);
     if (tokens.size() != 2) fail(_line, word + " takes one value");
     if (equals_ignoring_case(word, "$ORIGIN")) {
       _origin = name(tokens[1]);
@@ -424,6 +460,9 @@ class Reader {
 
   Name _origin;
   ZoneFileLimits _limits;
+  const IncludeReader& _include;
+  std::size_t _octets = 0;  // over every file read
+  std::size_t _depth = 0;   // of $INCLUDE
   std::size_t _line = 0;
   std::optional<Name> _owner;
   std::optional<std::uint32_t> _default_ttl;
@@ -550,7 +589,9 @@ std::string type_to_text(std::uint16_t type) {
   return "TYPE" + std::to_string(type);
 }
 
-std::vector<Record> parse_zone_file(std::string_view text, const Name& origin, const ZoneFileLimits& limits) { return Reader(origin, limits).read(text); }
+std::vector<Record> parse_zone_file(std::string_view text, const Name& origin, const ZoneFileLimits& limits, const IncludeReader& include) {
+  return Reader(origin, limits, include).read(text);
+}
 
 std::string to_zone_text(const Record& record) {
   std::optional<std::string> rdata;

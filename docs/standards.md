@@ -7,7 +7,7 @@ The code names the section it follows beside each rule.
 
 | Standard | Covered | Not covered |
 | --- | --- | --- |
-| RFC 1034, 1035 (DNS) | Resolution within the zones held (1034 4.3.2), the message format, name compression, UDP and TCP, zone file syntax | Zone transfers: AXFR and IXFR are REFUSED, since the cluster's store carries zones between nodes. Classes other than IN are REFUSED. Opcodes other than QUERY and UPDATE are NOTIMP, NOTIFY among them. A message has exactly one question. `$INCLUDE` in a zone file is refused |
+| RFC 1034, 1035 (DNS) | Resolution within the zones held (1034 4.3.2), the message format, name compression, UDP and TCP, zone file syntax | Zone transfers: AXFR and IXFR are REFUSED, since the cluster's store carries zones between nodes. Classes other than IN are REFUSED, but for the server's identity in CH where it is configured (RFC 4892). Opcodes other than QUERY and UPDATE are NOTIMP, NOTIFY among them. A message has exactly one question. `$INCLUDE` in a zone file is read only where the reader is given a way to read files, and refused elsewhere |
 | RFC 2181 | Record set TTLs, CNAME exclusivity, truncation only when a needed set does not fit | |
 | RFC 2308 | Negative answers carry the SOA with the negative TTL | |
 | RFC 3597 | Unknown types, stored and served in the generic form | |

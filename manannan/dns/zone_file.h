@@ -5,8 +5,8 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // Zone files (RFC 1035 5), read and written. The reader takes untrusted
-// text: bounded in size and record count, it reads $ORIGIN and $TTL (RFC
-// 2308 4), refuses $INCLUDE, and knows A, AAAA, NS, CNAME, PTR, MX, SOA,
+// text: bounded in size and record count, it reads $ORIGIN, $TTL (RFC
+// 2308 4) and $INCLUDE through a reader it is given, and knows A, AAAA, NS, CNAME, PTR, MX, SOA,
 // TXT, SRV and CAA in presentation form, and every type in RFC 3597's
 // generic form (TYPEnnn, \# length hex). Every fault is a
 // std::invalid_argument naming its line. What the writer writes, the reader
@@ -14,6 +14,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,14 +25,24 @@
 
 namespace manannan::dns {
 
+// The octets and records over the text and every file it includes, and how
+// deep $INCLUDE may nest.
 struct ZoneFileLimits {
   std::size_t max_octets = 16 * 1024 * 1024;
   std::size_t max_records = 1000000;
+  std::size_t max_include_depth = 16;
 };
 
+// Reads the file a $INCLUDE names, as the line gives it: its text, or none
+// when it may not or cannot be read.
+using IncludeReader = std::function<std::optional<std::string>(const std::string& path)>;
+
 // The records in `text`, in class IN. Relative names are taken under
-// `origin` until a $ORIGIN changes it.
-std::vector<Record> parse_zone_file(std::string_view text, const Name& origin, const ZoneFileLimits& limits = {});
+// `origin` until a $ORIGIN changes it. A $INCLUDE (RFC 1035 5.1) reads its
+// file through `include` under the origin it names or the current one,
+// starting with no owner and the current $TTL, and leaves the including
+// text's origin, owner and $TTL as they were; with no reader it is refused.
+std::vector<Record> parse_zone_file(std::string_view text, const Name& origin, const ZoneFileLimits& limits = {}, const IncludeReader& include = {});
 
 // One line of presentation form for `record`: an absolute owner, the TTL,
 // IN, the type and the RDATA, in generic form where the RDATA is not well
