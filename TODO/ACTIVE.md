@@ -18,7 +18,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge, at e954e90). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge, at a9a1355). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
@@ -36,16 +36,13 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      Still open inside the batch: most_batch_record (60000 octets, the
      store's value bound) caps a batch through the store; it goes with (d)
      and the lower-layer item below, not raised here.
-  d. IN PROGRESS, feature/tir-laws: red eee4b78, green f81c853 (both
-     local, unbuilt). Wire form v1 past the text form's bound (Decision
-     87): stored_value/encode_record_set_wire in zones; decode reads both;
-     update_writes and stored_record_set write through stored_value; the
-     admin batch answers 400 too_large for a set past the bound even as
-     wire (admin_store_test); updates.cpp's RecordSetTooLarge catch is
-     LCOV_EXCL. Docs, CHANGELOG, LLMS.yaml ("One record set") done.
-     NEXT: red build at eee4b78 then green at f81c853 and the suite once
-     on a claimed Pi (all four were full at 17:20Z); push; report to the
-     coordinator.
+  d. DONE, feature/tir-laws a9a1355 (pushed): suite 504/504 on neptune.
+     Wire form v1 past the text form's bound (Decision 87); red eee4b78
+     failed to compile as expected; the first green run's two failures
+     were the tests' (a single record past DNS's 65535), fixed in a9a1355.
+     Reported to the coordinator. NEXT: (e).
+     Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix (copied from
+     venus's Dannan 0.15.0 / Dagda 0.9.0).
      Coordinator, pending: admin.batch_limit default (I proposed the
      derived ~128 MiB in (d), once most_batch_record is lifted); the
      zone-load gap (no zone-file load: AXFR-in under (f) and an import
