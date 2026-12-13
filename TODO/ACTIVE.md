@@ -18,16 +18,37 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS (feature/tir-laws, pushed to e3420b3): the explicit update-key
-roll (Decision 74) is written, documented (configuration.md update_keys,
-running.md "Rolling an update key", CHANGELOG, openapi.json) and gated: the
-full suite once on venus at e3420b3, 495/495, clean build. Input read done:
-a peer's roll status is bounded (most_status_octets), parsed exactly
-(roll_status_of), and its why reaches only the admin report's JSON, never a
-log line.
+IN PROGRESS (feature/tir-laws, pushed to e3420b3; local after it: the
+daemon test asserting Cache-Control: no-store on the external roll's 202,
+coordinator point 2, not yet built). The roll is ACCEPTED by the coordinator
+(e3420b3, gate 495/495 on venus). Its other points: (1) repin to Dagda 0.8.5
+(or 0.8.6 if tagged; 0.9.0 is a far-off wrap2 release) and Dannan 0.15.0;
+(3) at 0.7, 409 roll_refused becomes manannan.roll_refused (note in the 0.7
+entry; no change now); (4) after the repin, the release gate once more on
+0.15.0: full suite, ASan/UBSan once, hybrid v3 wire in use, whether v3
+needs node certificates; then the mend diff to it.
+Tom's go (2026-12-13, AskUserQuestion): run the live read-only check on
+COPIES of each node's state; the certbot ini move (Decision 78) is part of
+the 0.6 deploy, one node at a time with a certbot dry run each.
+OPEN QUESTION to the coordinator (sent): the branch builds on the Dagda tip
+(pin 0.9.0, WrapSuite/wrap2, storage_key_v1 bridge, OpenLater). Does 0.8.5
+have that? If not, repin first, then run the check on the binary that ships.
+The live check, designed: a tool (tools/keycheck, its own root, not
+installed, MANANNAN_BUILD_KEYCHECK) built as node.cpp builds the store
+(store_wrap, storage_key_v1(cluster.key), OpenLater) and the Sealing
+(HybridSealer from identity.derive_local, previous from derive_v1, box
+from derive_v1 under sealing/0, admit logs and counts); on a copy after
+0.6's own upgrade-custody; under systemd-run PrivateNetwork=yes with the
+unit's credential; prints, never a value: Threshold key(), holds_share(),
+sealers(), signed_sets(), retired(); each manannan/keys record's kind and
+name with whether 0.6 reads that kind; each update key (read_update_keys)
+and whether open_secret opens this node's sealing. The binary needs
+libdannan/libdagda/Boost 1.92 beside it (LD_LIBRARY_PATH in the copy dir).
+The 0.5.5 tool is b186873 on feature/bounded-reads-0.5 (never merged).
 Next, in order:
-1. The diff by parts to the coordinator (059a7d6..e3420b3); tell it the gate.
-2. The live read-only check (no writes, one node at a time).
+1. Write tools/keycheck; build on a Pi; run once per node on a copy, one
+   node at a time; copies shredded; send the readings to the coordinator.
+2. The repin (order per the coordinator's answer).
 3. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0.
 4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
