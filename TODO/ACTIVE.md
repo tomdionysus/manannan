@@ -47,7 +47,15 @@ each built and run once on a claimed Pi:
      1024 fixed), dns.update_queue (64), resolver.queue (256). LLMS.yaml
      limits added. Open gap reported: DNS TCP bounds (256 connections, 8 per
      client, 10 s) are fixed.
-  c. Admin body bound configurable, sized for real zones.
+  c. IN PROGRESS (nothing written yet). Admin body bound configurable,
+     sized for real zones. Where: admin/routes.h Route::body_limit (64 KiB,
+     a change batch larger), admin/mount.cpp mount() reads it; sign-in 4096
+     (keep). Plan: MountOptions gains the bounds from admin.body_limit /
+     admin.batch_limit settings read in node.cpp; red test in
+     admin_mount_test (GivesTheCoresOwnAnswersTheApisErrorBody area) and the
+     daemon settings test. Asked the coordinator (yes/no pending): fold the
+     DNS TCP bounds (dns.tcp_connections, tcp_per_client, tcp_timeout) into
+     (c).
   d. Record sets stored in wire form (presentation form escapes up to 4x);
      the old form still read, resealed-style migration on load.
   e. CHAOS answers (version.bind, id.server, hostname.bind); $INCLUDE behind
