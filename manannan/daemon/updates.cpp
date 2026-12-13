@@ -262,6 +262,9 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
     std::set<std::string> dropped;
     for (const auto& [other, sealed] : key.sealed)
       if (other != node && !sealers.count(other)) dropped.insert(other);
+    if (key.next)
+      for (const auto& [other, sealed] : key.next->sealed)
+        if (other != node && !sealers.count(other)) dropped.insert(other);
     if (dropped.empty() || !opens()) continue;
     const std::string register_key = update_key_prefix + name;
     zones.change(key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
@@ -272,7 +275,9 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
                    std::vector<RegisterOp> ops;
                    for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/"))
                      if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
-                   if (std::erase_if(now->sealed, [&](const auto& entry) { return dropped.count(entry.first) > 0; })) {
+                   const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
+                   const bool next_dropped = now->next && std::erase_if(now->next->sealed, gone) > 0;
+                   if (std::erase_if(now->sealed, gone) > 0 || next_dropped) {
                      now->name = name;
                      ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(*now)), {}, {}, RegisterExpect::at(held->version())));
                    }

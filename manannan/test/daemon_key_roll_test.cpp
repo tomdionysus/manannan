@@ -188,6 +188,20 @@ TEST_F(Roll, ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret) {
   EXPECT_EQ(roll_report(*zones, name, {}, now, settings).state, RollReport::State::none);
 }
 
+// A node that stops serving mid-roll loses its sealing of the next secret
+// as well as the current, so the commit cannot hand it the key again.
+TEST_F(Roll, ANodeThatStopsServingMidRollLosesTheNextToo) {
+  claim_ini(*zones, name, a);
+  stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
+  ASSERT_TRUE(key().next->sealed.count(b));
+  reseal_update_keys(*zones, a, sealer_a, {{a, sealer_a.public_key()}});
+  EXPECT_FALSE(key().sealed.count(b));
+  ASSERT_TRUE(key().next);
+  EXPECT_FALSE(key().next->sealed.count(b));
+  EXPECT_TRUE(key().next->sealed.count(a));
+}
+
 TEST_F(Roll, AnIniThatCannotBeWrittenStopsTheRollAndNamesTheNode) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
