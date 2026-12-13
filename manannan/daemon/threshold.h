@@ -232,4 +232,19 @@ struct Said {
 // `adverts` is each member's adverts, by node id, as its roster record holds them.
 Said said_of(const std::map<std::string, std::map<std::string, std::string>>& adverts);
 
+// Whether a zone load whose key sets were `now` asks for one more, so the
+// step that went by the sets before sees these: only when they changed, and
+// at most most_follow_ups times in a row; a load whose sets match the last
+// ends the run.
+class KeySetFollowUp {
+ public:
+  using KeySets = std::map<std::string, std::vector<std::vector<std::uint8_t>>>;
+  static constexpr int most_follow_ups = 4;
+  bool after(const KeySets& now);
+
+ private:
+  KeySets _last;  // none before the first load
+  int _run = 0;
+};
+
 }  // namespace manannan::daemon

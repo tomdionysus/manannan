@@ -1214,7 +1214,7 @@ class Serving {
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
-      if (snapshot.key_sets != _key_sets) _zone_reload->request();
+      if (_follow_up.after(snapshot.key_sets)) _zone_reload->request();
       _key_sets = snapshot.key_sets;
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
       if (!_dns) return;
@@ -1465,6 +1465,7 @@ class Serving {
   std::shared_ptr<const dns::Ed25519Key> _zone_signing;
   std::uint64_t _zone_generation = 0;      // the generation of _zone_signing
   bool _zone_key_published = false;        // said once
+  KeySetFollowUp _follow_up;               // the zone thread's
   std::vector<std::string> _advert_lines;  // the malformed adverts last said
   std::mutex _advert_lines_mutex;
   bool _signs = false;  // "dnssec.sign" admitted: it takes part in the key-signing key

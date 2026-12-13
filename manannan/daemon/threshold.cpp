@@ -305,6 +305,18 @@ Said said_of(const std::map<std::string, std::map<std::string, std::string>>& ad
   return said;
 }
 
+bool KeySetFollowUp::after(const KeySets& now) {
+  const bool changed = _last != now;
+  _last = now;
+  if (!changed) {
+    _run = 0;
+    return false;
+  }
+  if (_run >= most_follow_ups) return false;
+  ++_run;
+  return true;
+}
+
 Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
                      std::chrono::milliseconds deadline)
     : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}

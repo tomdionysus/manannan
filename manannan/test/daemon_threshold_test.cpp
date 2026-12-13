@@ -628,6 +628,29 @@ TEST(Adverts, AnAdvertCountsOnlyWhenItSaysOne) {
   }
 }
 
+// The follow-up load settles: a load whose key sets match the last asks nothing.
+TEST(KeySetFollowUp, ALoadMatchingTheLastAsksNothing) {
+  manannan::daemon::KeySetFollowUp follow_up;
+  const manannan::daemon::KeySetFollowUp::KeySets sets{{"example.", {{1, 2, 3}}}};
+  EXPECT_FALSE(follow_up.after({}));
+  EXPECT_TRUE(follow_up.after(sets));
+  EXPECT_FALSE(follow_up.after(sets));
+  EXPECT_FALSE(follow_up.after(sets));
+}
+
+// Sets that change at every load ask at most most_follow_ups loads in a row;
+// a load matching the last ends the run, and the next change asks again.
+TEST(KeySetFollowUp, ARunOfChangingLoadsStopsAtTheBound) {
+  using manannan::daemon::KeySetFollowUp;
+  KeySetFollowUp follow_up;
+  const auto sets = [](std::uint8_t n) { return KeySetFollowUp::KeySets{{"example.", {{n}}}}; };
+  for (int i = 0; i < KeySetFollowUp::most_follow_ups; ++i) EXPECT_TRUE(follow_up.after(sets(static_cast<std::uint8_t>(i + 1))));
+  EXPECT_FALSE(follow_up.after(sets(100)));
+  EXPECT_FALSE(follow_up.after(sets(101)));
+  EXPECT_FALSE(follow_up.after(sets(101)));
+  EXPECT_TRUE(follow_up.after(sets(102)));
+}
+
 // A cluster of members on loopback, the first coordinating under the lease.
 class Laws : public ::testing::Test {
  protected:
