@@ -997,6 +997,16 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+91. Zone change tries default 8 (2026-12-13, mine under (e)): the count
+    0.5 used, now dns.change_tries (1 to 1048576). BIND and Knot have one
+    writer and no such bound, so no reference default applies; 8 has not
+    been met in use, and an operator with heavy concurrent writes raises it.
+90. $INCLUDE split across (e) and (f) (2026-12-13, mine, to be reported
+    with (e)): the parser reads $INCLUDE through a reader port in (e); the
+    allow-list adapter and the settings (include directories, zone file
+    bounds) land with (f)'s import route, the first whole-file reader, so
+    no setting exists with nothing that reads it. Include depth 16 is
+    ours (BIND and Knot bound nesting too, by their own limits).
 89. CHAOS identity answers unset by default (2026-12-13): dns.version,
     dns.hostname and dns.server_id each answer only when set; unset is
     REFUSED. Reason: Knot's default, the reference's own; BIND answers its
