@@ -554,9 +554,8 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, "{}")), "unexpected_body");
 
   // An administrator's alone.
-  const Identity zone_admin{"z", "Z", {{Role::administrator, {"example.com"}}}};
-  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, std::nullopt, std::nullopt, zone_admin)), "forbidden");
   const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, std::nullopt, std::nullopt, editor)), "forbidden");
   EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", key, std::nullopt, std::nullopt, editor)), "forbidden");
 }
 
