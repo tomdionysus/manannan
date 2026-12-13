@@ -38,8 +38,14 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      stored RRSIG per set, answered by our nodes too; online signing only
      for the internal view; signing behind a port). C: Dannan 0.15 has
      agree::Registers::change/transact, so serials are exact, no stopgap.
-     WAITING: Dagda's answer (through the coordinator) on how a hosted
-     system reaches agree::Registers and a TxnClock; C+D waits on it.
+     Dagda answered: the root builds dannan::agree::Registers
+     "manannan.serials" over dannan::Context's agreement, time and HLC
+     (node.cpp near 339, 390), once, passed to Zones by reference behind a
+     port. NOW: C+D red first against the port, forced tests (a) to (e) in
+     the note. WAITING (coordinator asking dagda-ee): does
+     Registers::commit's mutation.finished mean a majority holds it on disk
+     before DurableStore? Yes: the reseed recovery (note, C) removes the
+     MemoryStore gate. No: C+D's release waits for Dagda's DurableStore.
   Waiting on lower layers (named, not ours): record sets above Dagda's
   64 KiB value cap (sent to Dagda as a defect); batches beyond one
   transaction's inline limit (Dannan 0.16.0 carries transactions of any

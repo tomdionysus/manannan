@@ -147,6 +147,34 @@ again). No stopgap, then:
     queries answer the old content until a node rolls it forward.
   - A serial with no entry cannot happen. A reader that ever met one would
     answer the whole zone at the applied serial, never a gap.
+- Where it lives (Dagda's answer): the root builds dannan::agree::Registers
+  "manannan.serials" once over the node's own Agreement, time and HLC from
+  the dannan::Context it holds, and passes it to Zones by reference,
+  behind a port with a fake.
+- A whole-cluster restart while the acceptors keep votes in Dannan's
+  MemoryStore (until Dagda 0.9.0's DurableStore) loses zone-serial/<origin>:
+  after it the register reads absent. Left there, the next change would
+  start again at a low serial and could reuse one already served for other
+  content. Recovery from what Dagda holds durably:
+  - Every serial ever served names a journal entry written before it
+    (data first), so the highest entry serial in Dagda bounds every serial
+    ever agreed, named or not.
+  - On an absent register, the proposer reads the zone's journal from
+    Dagda at a majority-caught-up view, and proposes a reseed: serial =
+    highest entry serial + 1, its entry a whole-zone snapshot (no diff
+    chain across the restart, so an IXFR from before it gets the whole
+    zone). The transact's fn accepts a reseed only on an absent register.
+  - The serial then exceeds every serial served before the restart, so
+    none is reused.
+  - Two things this rests on, for Dagda to confirm: (1) a Dagda register
+    commit returns only once a majority holds it durably, so a journal
+    entry named before the restart survives a whole-cluster restart; and
+    (2) a read at a majority-caught-up view covers every such commit.
+    Without both, a reseeding node could miss the top entry and reuse its
+    serial, and C+D waits for DurableStore.
+  - Forced test (e): the agreed register lost (a fresh fake), journal
+    entries up to S in the store: the next change takes S + 1 with a
+    snapshot, and an IXFR from below S gets the whole zone.
 - Forced tests, red first: (a) the loss after 1: the agreed serial is
   unchanged, the entry unnamed and swept, and a transfer and a query see
   the old zone; (b) the loss after 2: another node rolls forward, and a
