@@ -49,7 +49,17 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
      change, exact serial in build_snapshot, gating, (a) to (e)) and
      test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
-     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN REFINED while tracing the tests (supersedes the
+     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN WRITTEN: feature/tir-laws b02b56d (zones.cpp journal mode,
+     daemon/agreed_registers.{h,cpp} over dannan::agree::Registers space
+     "manannan.serials", node.cpp wiring, settle_pending in load_zones,
+     running.md paragraph, test fix 3->4). Building on corvus-venus; next:
+     the suite once, push, gate to the coordinator with the OPEN question
+     below. Built as designed except: a declined try does NOT delete its own
+     entry (an identical change commits the same name, so a delete by name
+     could remove an entry on the chain); the sweep alone removes it.
+     Then: an adapter test against a real Agreement (ClusterNode
+     context().agreement()), CHANGELOG, LLMS.yaml.
+     GREEN REFINED while tracing the tests (supersedes the
      "change()" and "settle" bullets below where they differ):
      - No head read before a change: propose on this node's applied/<zone>
        (expected = applied name; applied absent -> reseed at once). Decline
