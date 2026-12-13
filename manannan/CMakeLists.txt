@@ -94,3 +94,10 @@ target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core manannan
 
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_node manannan_warnings)
+
+# What 0.6 reads of a copy of a node's store (tools/keycheck): built on request, never installed.
+option(MANANNAN_BUILD_KEYCHECK "Build manannan-keycheck" OFF)
+if(MANANNAN_BUILD_KEYCHECK)
+  add_executable(manannan-keycheck ${PROJECT_SOURCE_DIR}/tools/keycheck/keycheck.cpp)
+  target_link_libraries(manannan-keycheck PRIVATE manannan_node manannan_warnings)
+endif()
