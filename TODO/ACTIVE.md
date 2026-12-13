@@ -88,6 +88,30 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
+   - API drafted (2026-12-13, not yet written): UpdateKey gains
+     optional<UpdateKeyNext{id, sealed, staged (unix s), external, aborting}>
+     encoded under "next" in tsig/<name>. New manannan/daemon/key_roll.h/.cpp
+     (add to manannan/CMakeLists.txt:31 beside updates.cpp) and
+     manannan/test/daemon_key_roll_test.cpp (manannan/test/CMakeLists.txt:27):
+     RollSettings{lifetime 3600 s, claimant_window 600 s}; stage_roll(zones,
+     origin, name, sealer, serving sealers, entropy, now, external) -> the next
+     secret only when external, throws RollRefused (no claimant and not
+     external; a roll already staged); claim_ini(zones, key, node) writes
+     tsig-ini/<key>/<node>; SecretFiles port {read(path), replace(path, text)},
+     throws SecretFileRefused(why) (symlink, owner, group/other-writable), real
+     adapter takes the owner uid; rewrite_certbot_secret(ini, base64) changes
+     only the dns_rfc2136_secret line, throws without one; step_rolls(zones,
+     node, sealer, files, claimed inis {key -> path}, retired, now, settings)
+     -> log lines: rewrites claimed inis to the next (or back when aborting),
+     writes tsig-roll/<key>/<node> = "<id>: done|restored|failed: <why>",
+     commits when every non-retired claimant is done (not external), aborts
+     itself past the lifetime, drops the next once every claimant that took it
+     is restored; roll_report(zones, key, retired, now, settings) -> state and
+     outstanding {node -> why}; commit_roll (external only), abort_roll.
+     Updates::handle tries the next secret on badsig. Tests in the Roll suite
+     at function level; the external-key 409 and routes come with the admin
+     routes in the mend (tell the coordinator). Written signature first with
+     stubs, then the red tests; built with 8184ce0 and 27fefc3.
    - Red tests (Updates unless named): ARollSealsTheNextSecretOnlyToServingNodes,
      BothSecretsSignWhileARollIsStaged,
      ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret,
