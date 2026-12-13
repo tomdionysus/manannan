@@ -654,7 +654,9 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
                                          "--dns-hostname",
                                          "node-a",
                                          "--dns-server-id",
-                                         "a"});
+                                         "a",
+                                         "--dns-change-tries",
+                                         "64"});
   EXPECT_EQ(status, 0) << output;
   for (const auto& [flag, setting, value] :
        std::vector<std::tuple<std::string, std::string, std::string>>{{"--dns-update-records", "dns.update_records", "0"},
@@ -669,7 +671,9 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
                                                                       {"--admin-batch-limit", "admin.batch_limit", "1073741825"},
                                                                       {"--dns-version", "dns.version", std::string(256, 'v')},
                                                                       {"--dns-hostname", "dns.hostname", std::string(256, 'h')},
-                                                                      {"--dns-server-id", "dns.server_id", std::string(256, 'i')}}) {
+                                                                      {"--dns-server-id", "dns.server_id", std::string(256, 'i')},
+                                                                      {"--dns-change-tries", "dns.change_tries", "0"},
+                                                                      {"--dns-change-tries", "dns.change_tries", "1048577"}}) {
     std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
                                            "127.0.0.1:" + std::to_string(free_port()), flag, value});
     EXPECT_EQ(status, 2) << flag << " " << value << ": " << output;

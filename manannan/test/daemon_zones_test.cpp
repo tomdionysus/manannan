@@ -814,11 +814,28 @@ TEST_F(OvertakenChange, IsGivenUpAndSaidWhenEveryTryIsOvertaken) {
     other->put_zone("example.com", changed);
   };
   EXPECT_THROW(zones->change("example.com", "a record set", putting_www(meanwhile, true)), std::runtime_error);
-  EXPECT_EQ(decided, Zones::most_tries);
+  EXPECT_EQ(decided, Zones::default_tries);
   EXPECT_EQ(zones->zone("example.com")->settings.ttl, ttl);
   EXPECT_TRUE(zones->zone("example.com")->sets.empty());
   ASSERT_EQ(warnings.size(), 1u);
   EXPECT_NE(warnings.front().find("example.com."), std::string::npos) << warnings.front();
+}
+
+// dns.change_tries: as many tries as it says, and the warning counts them.
+TEST_F(OvertakenChange, IsGivenUpAfterTheTriesItIsGiven) {
+  std::uint32_t ttl = 100;
+  const auto meanwhile = [&] {
+    ZoneSettings changed = example;
+    changed.ttl = ++ttl;
+    other->put_zone("example.com", changed);
+  };
+  std::optional<Zones> limited;
+  limited.emplace(node->api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); }, std::function<bool()>{}, 3);
+  limited->open();
+  EXPECT_THROW(limited->change("example.com", "a record set", putting_www(meanwhile, true)), std::runtime_error);
+  EXPECT_EQ(decided, 3);
+  ASSERT_EQ(warnings.size(), 1u);
+  EXPECT_NE(warnings.front().find("each of 3 tries"), std::string::npos) << warnings.front();
 }
 
 // A batch is checked on the zone as it would be (spec 9.1, 11.1): one the
