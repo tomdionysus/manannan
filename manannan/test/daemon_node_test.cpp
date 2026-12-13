@@ -522,7 +522,7 @@ TEST(Daemon, OpensTheStoreWithKeyCustody) {
   EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "store"));
 }
 
-// The RCODE of the answer to `query` (ID 0x1234) over UDP, or -1 for none.
+// The RCODE of the answer to `query`, which must carry ID 0x1234, over UDP, or -1 for none.
 int ask_udp(int port, const std::vector<std::uint8_t>& query);
 
 // The RCODE of the answer to a query for www.example.com over UDP, or -1 for none.
@@ -544,6 +544,8 @@ int ask_udp(int port, const std::vector<std::uint8_t>& query) {
   int rcode = -1;
   if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size())) {
     const auto size = ::recv(fd, reply, sizeof reply, 0);
+    // Only a reply carrying the ID every query here is sent with, 0x1234, is this query's answer: a
+    // query sent with another ID gets -1, as a missing answer would, so every caller uses 0x1234.
     if (size >= 12 && reply[0] == 0x12 && reply[1] == 0x34) rcode = reply[3] & 0x0f;
   }
   ::close(fd);
