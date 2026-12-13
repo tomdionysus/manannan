@@ -257,7 +257,10 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   const auto box = manannan::test::SealingAdapters::box(1);
   std::vector<std::string> admitted;
   bool admit = true;
-  const manannan::daemon::Sealing sealing(hybrid, previous, box, [&](std::string_view context) {
+  // Only the box is asked of `admit`: the previous key's relaxation is admitted, and counted in `custody_asked`.
+  int custody_asked = 0;
+  const manannan::daemon::Sealing sealing(hybrid, previous, box, [&](manannan::daemon::Sealing::Form fallback, std::string_view context) {
+    if (fallback == manannan::daemon::Sealing::Form::custody_v1) return ++custody_asked > 0;
     admitted.emplace_back(context);
     return admit;
   });
@@ -309,10 +312,17 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   // Sealed to the node's previous hybrid key (0.5's derivation): read
   // without the relaxation, and sealed again to the current key.
   put_raw(a, {{"held/" + node, "{generation: 1, sealed: " + hex_of(*hybrid.seal(previous.public_key(), one, "held/" + node)) + "}"}});
+  manannan::daemon::OlderForms counts;
+  threshold.count_forms(sealing, counts);
+  EXPECT_EQ(counts, (manannan::daemon::OlderForms{.custody_v1 = 1, .box = 0}));
   EXPECT_TRUE(threshold.holds_share());
+  EXPECT_GT(custody_asked, 0);
   EXPECT_TRUE(says(threshold.step({}), "sealed again in the current one"));
   EXPECT_FALSE(says(threshold.step({}), "sealed again"));
   EXPECT_TRUE(admitted.empty());
+  counts = {};
+  threshold.count_forms(sealing, counts);
+  EXPECT_EQ(counts, manannan::daemon::OlderForms{});
 
   // Two kept, the one in use beside a later ceremony's: both are sealed again, and the one in use is read.
   const auto old_form = [&] { return hex_of(*hybrid.seal(previous.public_key(), one, "held/" + node)); };

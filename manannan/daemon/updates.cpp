@@ -239,6 +239,18 @@ std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& ori
   return ops;
 }
 
+void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, OlderForms& counts) {
+  const auto count = [&](const std::map<std::string, std::string>& sealed, const std::string& context) {
+    const auto mine = sealed.find(node);
+    if (mine == sealed.end()) return;
+    if (const auto octets = from_hex(mine->second)) counts.add(sealing.form(*octets, context));
+  };
+  for (const auto& [name, key] : read_update_keys(zones)) {
+    count(key.sealed, update_key_context(name, node));
+    if (key.next) count(key.next->sealed, update_key_context(name, node));
+  }
+}
+
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers) {
   std::map<std::string, std::optional<std::string>> writes;
   std::size_t dropped_count = 0;

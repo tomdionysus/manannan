@@ -161,6 +161,8 @@ class Threshold {
   std::map<std::string, Sealer::Octets> sealing_keys();
   // Every signed DNSKEY set, by zone.
   std::map<std::string, SignedKeySet> signed_sets();
+  // Adds to `counts` the form of each share this node holds, as `sealing` opens it.
+  void count_forms(const Sealing& sealing, OlderForms& counts);
   // Calls `moved` on `executor` each time the space's head moves here.
   void watch(boost::asio::any_io_executor executor, std::function<void()> moved);
   void unwatch();

@@ -128,6 +128,8 @@ void add_settings(dannan::config::Reader& reader) {
       "refuse classical DNSSEC signatures when validating: every signed zone fails validation (default false; Decision 39)");
   add(reader, "relaxations.sealing.x25519.refuse", Kind::toggle,
       "refuse opening what 0.5 sealed with X25519 alone: those update keys and shares are not read (default false; Decision 44)");
+  add(reader, "relaxations.sealing.custody_v1.refuse", Kind::toggle,
+      "refuse opening what was sealed to custody version 1's key: those update keys and shares are not read (default false; Decision 79)");
 }
 
 // The relaxations of external security (Decision 39), each accepted unless
@@ -137,6 +139,7 @@ struct RelaxationSettings {
   dannan::crypto::Relaxation dnssec_validate;
   dannan::crypto::Relaxation dnssec_sign;
   dannan::crypto::Relaxation sealing_x25519;
+  dannan::crypto::Relaxation sealing_custody_v1;
 };
 
 RelaxationSettings relaxation_settings(const dannan::config::Settings& settings) {
@@ -150,7 +153,11 @@ RelaxationSettings relaxation_settings(const dannan::config::Settings& settings)
            settings.toggle("relaxations.dnssec.sign.refuse").value_or(false)},
           {"sealing.x25519",
            "a value 0.5 sealed with X25519 alone, opened to be sealed again post-quantum; set relaxations.sealing.x25519.refuse to leave it unread",
-           settings.toggle("relaxations.sealing.x25519.refuse").value_or(false)}};
+           settings.toggle("relaxations.sealing.x25519.refuse").value_or(false)},
+          {"sealing.custody_v1",
+           "a value sealed to custody version 1's key (0.5's derivation), opened to be sealed again; set relaxations.sealing.custody_v1.refuse to leave it "
+           "unread",
+           settings.toggle("relaxations.sealing.custody_v1.refuse").value_or(false)}};
 }
 
 // The admin API's listener (spec 11.2, Decision 32): none unless
@@ -552,6 +559,7 @@ class Serving {
     _validate = std::move(relaxations.dnssec_validate);
     _sign = std::move(relaxations.dnssec_sign);
     _sealing_x25519 = std::move(relaxations.sealing_x25519);
+    _sealing_custody_v1 = std::move(relaxations.sealing_custody_v1);
     // Refused, no SHA-1 is built: NSEC alone is signed, served and accepted.
     if (!_nsec3.refuse) _sha1.emplace(dannan::crypto::algorithm::sha1);
   }
@@ -800,15 +808,14 @@ class Serving {
       // key-signing key and the update keys: the Suite's KEM (X25519 +
       // ML-KEM-768), KDF and AEAD, the key pair from its custody. The same
       // pair as 0.5 derived it (Decision 47) opens what was sealed to it, so
-      // it is sealed again; 0.5's X25519 box, derived as 0.5 did, opens what
-      // 0.5 sealed in it, under the relaxation "sealing.x25519".
+      // it is sealed again, under the relaxation "sealing.custody_v1"; 0.5's
+      // X25519 box, derived as 0.5 did, opens what 0.5 sealed in it, under
+      // "sealing.x25519" (Decision 79).
       const auto& identity = _program.context().identity();
       _hybrid_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, identity.derive_local(HybridSealer::custody_label));
       _previous_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, _derive_v1(HybridSealer::custody_label));
       _box_sealer.emplace(BoxKeys::from_seed(_derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
-      _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, [this](std::string_view context) {
-        return admit_relaxation(_sealing_x25519, context, "a value 0.5 sealed with X25519 alone, to be sealed again");
-      });
+      _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
@@ -850,6 +857,8 @@ class Serving {
       status.version = version;
       std::lock_guard lock(_repairs_mutex);
       status.repairs = _zone_repairs;
+      status.sealed_custody_v1 = _older_forms.custody_v1;
+      status.sealed_box = _older_forms.box;
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1262,6 +1271,23 @@ class Serving {
         log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());
       }
     }
+    // What is left sealed to this node in a fallback's form (Decision 79),
+    // for the admin status, and a line each time it changes: both reach zero
+    // once all is sealed again, and then both relaxations can be refused.
+    if (_sealing && _threshold) {
+      try {
+        OlderForms counts;
+        _threshold->count_forms(*_sealing, counts);
+        count_forms(*_zones, _node_id, *_sealing, counts);
+        std::lock_guard lock(_repairs_mutex);
+        if (counts != _older_forms)
+          log.info("values sealed to this node in an older form: " + std::to_string(counts.custody_v1) + " to custody version 1's key, " +
+                   std::to_string(counts.box) + " in 0.5's X25519 box");
+        _older_forms = counts;
+      } catch (const std::exception& error) {
+        log.warn(std::string("the values sealed in an older form could not be counted: ") + error.what());
+      }
+    }
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
@@ -1533,6 +1559,7 @@ class Serving {
   // previous hybrid key, and 0.5's box under its relaxation
   // "sealing.x25519". Declared before what holds them.
   dannan::crypto::Relaxation _sealing_x25519;
+  dannan::crypto::Relaxation _sealing_custody_v1;
   std::optional<HybridSealer> _hybrid_sealer;
   std::optional<HybridSealer> _previous_sealer;
   std::optional<SodiumBoxSealer> _box_sealer;
@@ -1551,7 +1578,8 @@ class Serving {
   std::vector<std::string> _zone_repairs;
   std::vector<std::string> _nsec3_zones;                  // as the last load signed them, on the zone thread
   std::vector<std::string> _signed_zones;                 // likewise
-  std::mutex _repairs_mutex;                              // _zone_repairs, read by the admin API's workers
+  OlderForms _older_forms;                                // as the last load counted them
+  std::mutex _repairs_mutex;                              // _zone_repairs and _older_forms, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
   KeySettings _key_settings;

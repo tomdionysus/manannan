@@ -5,9 +5,12 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // Sealing (Decision 44): the hybrid sealer over Dannan's real adapters, 0.5's
-// box, and Sealing, which opens the box only under its relaxation.
+// box, and Sealing, which opens each fallback only under its relaxation.
+#include <dannan/status/log.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,6 +22,7 @@ namespace {
 
 using manannan::daemon::BoxKeys;
 using manannan::daemon::HybridSealer;
+using manannan::daemon::OlderForms;
 using manannan::daemon::Sealing;
 using manannan::daemon::SodiumBoxSealer;
 using Octets = std::vector<std::uint8_t>;
@@ -28,6 +32,18 @@ Octets plain(std::size_t size) {
   for (std::size_t i = 0; i < size; ++i) out[i] = static_cast<std::uint8_t>(i * 7 + 3);
   return out;
 }
+
+// Each line written, for the relaxations' WARN and INFO lines.
+class RecordingSink final : public dannan::status::LogSink {
+ public:
+  struct Line {
+    dannan::status::LogLevel level;
+    std::string message;
+  };
+  bool enabled(dannan::status::LogLevel) const noexcept override { return true; }
+  void write(dannan::status::LogLevel level, std::string_view, std::string_view message) override { lines.push_back(Line{level, std::string(message)}); }
+  std::vector<Line> lines;
+};
 
 Octets revealed(const manannan::daemon::Sealer::Secret& secret) { return {secret.reveal().begin(), secret.reveal().end()}; }
 
@@ -130,9 +146,11 @@ TEST(Sealing, SealsHybridAndOpensTheBoxOnlyWhenAdmitted) {
   const auto previous = adapters.hybrid(9);
   const auto box = manannan::test::SealingAdapters::box(1);
   std::vector<std::string> asked;
+  std::vector<Sealing::Form> forms;
   bool admit = true;
-  const Sealing sealing(hybrid, previous, box, [&](std::string_view context) {
+  const Sealing sealing(hybrid, previous, box, [&](Sealing::Form fallback, std::string_view context) {
     asked.emplace_back(context);
+    forms.push_back(fallback);
     return admit;
   });
   EXPECT_EQ(sealing.public_key(), hybrid.public_key());
@@ -147,22 +165,38 @@ TEST(Sealing, SealsHybridAndOpensTheBoxOnlyWhenAdmitted) {
   EXPECT_TRUE(asked.empty());
 
   EXPECT_TRUE(sealing.fresh(*sealed, "held/a"));
+  EXPECT_EQ(sealing.form(*sealed, "held/a"), Sealing::Form::current);
+  EXPECT_EQ(sealing.form(*sealed, "held/b"), Sealing::Form::none);
 
   // Sealed to the previous hybrid key: opened with it, in the current form
-  // but not fresh (so it is sealed again), and no relaxation asked, for it
-  // is post-quantum.
+  // but not fresh (so it is sealed again), under the relaxation
+  // "sealing.custody_v1", naming the place (Decision 79).
   const auto before = *hybrid.seal(previous.public_key(), plain(32), "held/a");
   EXPECT_TRUE(sealing.current(before));
   EXPECT_FALSE(sealing.fresh(before, "held/a"));
   EXPECT_EQ(revealed(*sealing.open(before, "held/a")), plain(32));
+  EXPECT_EQ(asked, std::vector<std::string>{"held/a"});
+  EXPECT_EQ(forms, std::vector<Sealing::Form>{Sealing::Form::custody_v1});
+  // One that does not open is no use of it.
   EXPECT_FALSE(sealing.open(before, "held/b"));
-  EXPECT_TRUE(asked.empty());
+  EXPECT_EQ(asked.size(), 1u);
+  EXPECT_EQ(sealing.form(before, "held/a"), Sealing::Form::custody_v1);
+  EXPECT_EQ(sealing.form(before, "held/b"), Sealing::Form::none);
+  // Refused, it is not read.
+  admit = false;
+  EXPECT_FALSE(sealing.open(before, "held/a"));
+  EXPECT_EQ(asked.size(), 2u);
+  admit = true;
+  asked.clear();
+  forms.clear();
 
-  // 0.5's box: opened, and the relaxation asked, naming the place.
+  // 0.5's box: opened, and the relaxation "sealing.x25519" asked, naming the place.
   const auto old = *box.seal(box.public_key(), plain(32), "");
   EXPECT_FALSE(sealing.current(old));
   EXPECT_EQ(revealed(*sealing.open(old, "held/a")), plain(32));
   EXPECT_EQ(asked, std::vector<std::string>{"held/a"});
+  EXPECT_EQ(forms, std::vector<Sealing::Form>{Sealing::Form::box});
+  EXPECT_EQ(sealing.form(old, "held/a"), Sealing::Form::box);
   // Refused, it is not read.
   admit = false;
   EXPECT_FALSE(sealing.open(old, "held/a"));
@@ -172,6 +206,42 @@ TEST(Sealing, SealsHybridAndOpensTheBoxOnlyWhenAdmitted) {
   const auto other = *box.seal(manannan::test::SealingAdapters::box(2).public_key(), plain(32), "");
   EXPECT_FALSE(sealing.open(other, "held/a"));
   EXPECT_EQ(asked.size(), 2u);
+  EXPECT_EQ(sealing.form(other, "held/a"), Sealing::Form::none);
+  // Asking counts nothing, and counts only the fallbacks.
+  OlderForms counts;
+  for (const auto& value : {*sealed, before, before, old, other}) counts.add(sealing.form(value, "held/a"));
+  EXPECT_EQ(counts, (OlderForms{.custody_v1 = 2, .box = 1}));
+  EXPECT_EQ(asked.size(), 2u);
+}
+
+// The root's Admit (Decision 79): each fallback under its own relaxation,
+// a use WARNed naming it and the place; refused, one INFO line and unread.
+TEST(Sealing, EachFallbackIsAdmittedOrRefusedUnderItsOwnRelaxation) {
+  const manannan::test::SealingAdapters adapters;
+  const auto hybrid = adapters.hybrid(1);
+  const auto previous = adapters.hybrid(9);
+  const auto box = manannan::test::SealingAdapters::box(1);
+  const auto before = *hybrid.seal(previous.public_key(), plain(32), "held/a");
+  const auto old = *box.seal(box.public_key(), plain(32), "");
+  const auto line_with = [](const RecordingSink& sink, dannan::status::LogLevel level, const std::string& text) {
+    return std::any_of(sink.lines.begin(), sink.lines.end(),
+                       [&](const auto& line) { return line.level == level && line.message.find(text) != std::string::npos; });
+  };
+  for (const bool refuse_custody : {false, true}) {
+    for (const bool refuse_box : {false, true}) {
+      auto sink = std::make_shared<RecordingSink>();
+      const dannan::crypto::Relaxation custody_v1{"sealing.custody_v1", "custody version 1's key", refuse_custody};
+      const dannan::crypto::Relaxation x25519{"sealing.x25519", "X25519 alone", refuse_box};
+      const Sealing sealing(hybrid, previous, box, manannan::daemon::admit_under(custody_v1, x25519, dannan::status::ScopedLogger(sink, "manannan")));
+      EXPECT_EQ(sealing.open(before, "held/a").has_value(), !refuse_custody) << refuse_custody << refuse_box;
+      EXPECT_EQ(sealing.open(old, "held/a").has_value(), !refuse_box) << refuse_custody << refuse_box;
+      const auto custody_level = refuse_custody ? dannan::status::LogLevel::info : dannan::status::LogLevel::warn;
+      const auto box_level = refuse_box ? dannan::status::LogLevel::info : dannan::status::LogLevel::warn;
+      EXPECT_TRUE(line_with(*sink, custody_level, "sealing.custody_v1")) << refuse_custody << refuse_box;
+      EXPECT_TRUE(line_with(*sink, box_level, "sealing.x25519")) << refuse_custody << refuse_box;
+      EXPECT_EQ(sink->lines.size(), 2u);
+    }
+  }
 }
 
 }  // namespace

@@ -361,6 +361,14 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_EQ(status.body.at("nodes").at("known").to_number<int>(), 2);
   EXPECT_EQ(status.body.at("nodes").at("serving").to_number<int>(), 1);
   EXPECT_EQ(status.body.at("zones").to_number<int>(), 1);
+  EXPECT_EQ(status.body.at("sealed_older").at("custody_v1").to_number<int>(), 0);
+  // What is left sealed in a retired form, each counted (Decision 79).
+  ClusterStatus older;
+  older.sealed_custody_v1 = 3;
+  older.sealed_box = 2;
+  const auto older_json = status_json(older);
+  EXPECT_EQ(older_json.at("sealed_older").at("custody_v1").to_number<int>(), 3);
+  EXPECT_EQ(older_json.at("sealed_older").at("box").to_number<int>(), 2);
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);

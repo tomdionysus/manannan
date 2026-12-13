@@ -19,11 +19,14 @@
 // - Sealing, what the daemon holds: it seals with the hybrid alone, and
 //   opens a value in the hybrid's form with it or, failing that, with the
 //   previous hybrid key (the custody secret 0.5 derived with HKDF-SHA256,
-//   before Dannan 0.15 derived it with SHA-384), and any other with the box,
-//   each value the box opens a use of the relaxation "sealing.x25519"
-//   (Decision 39), asked of `admit_legacy`. The previous hybrid key is
-//   post-quantum: no relaxation. A value that only it opens is not fresh,
-//   so its holder seals it again to the current key.
+//   before Dannan 0.15 derived it with SHA-384), and any other with the box.
+//   Each value a fallback opens is a use of its relaxation (Decisions 39
+//   and 79), asked of `admit`: "sealing.custody_v1" for the previous key,
+//   "sealing.x25519" for the box. Both are sealed again by their holder and
+//   then refused in the 0.6 deploy. A value that only a fallback opens is
+//   not fresh, so its holder seals it again to the current key.
+// - OlderForms, how many of a node's values are left in each fallback's
+//   form, for the admin status: both reach zero once all is sealed again.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -35,6 +38,8 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
+#include "dannan/crypto/relaxation.h"
+#include "dannan/status/log.h"
 
 namespace manannan::daemon {
 
@@ -115,13 +120,20 @@ class SodiumBoxSealer final : public Sealer {
 
 class Sealing final : public Sealer {
  public:
-  // Asked once for each value `legacy` opens: true admits it (and has
+  // The forms a value sealed to this node may be in (Decision 79): the
+  // current, or one of the two fallbacks, each a relaxation retired in the
+  // 0.6 deploy: custody_v1, the previous hybrid key (custody version 1's
+  // derivation, "sealing.custody_v1"), and box, 0.5's X25519 alone
+  // ("sealing.x25519"). none: it opens under none of them.
+  enum class Form { current, custody_v1, box, none };
+
+  // Asked once for each value a fallback opens: true admits it (and has
   // WARNed), false refuses it. `context` names where the value is kept.
-  using Admit = std::function<bool(std::string_view context)>;
+  using Admit = std::function<bool(Form fallback, std::string_view context)>;
 
   // `sealer` seals; `previous` opens what the previous hybrid key sealed,
   // and `legacy` what 0.5's box sealed. All outlive this.
-  Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& legacy, Admit admit_legacy);
+  Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& fallback_box, Admit admit);
 
   Octets public_key() const override { return _sealer.public_key(); }
   std::optional<Octets> seal(std::span<const std::uint8_t> to, std::span<const std::uint8_t> plaintext, std::string_view context) const override {
@@ -130,12 +142,29 @@ class Sealing final : public Sealer {
   std::optional<Secret> open(std::span<const std::uint8_t> sealed, std::string_view context) const override;
   bool current(std::span<const std::uint8_t> sealed) const override { return _sealer.current(sealed); }
   bool fresh(std::span<const std::uint8_t> sealed, std::string_view context) const override { return _sealer.fresh(sealed, context); }
+  // Which form `sealed` is in, for the count of what is left to seal again:
+  // asks nothing and admits nothing.
+  Form form(std::span<const std::uint8_t> sealed, std::string_view context) const;
 
  private:
   const Sealer& _sealer;
   const Sealer& _previous;
   const Sealer& _legacy;
-  Admit _admit_legacy;
+  Admit _admit;
+};
+
+// The Admit of the node's root: a value the previous hybrid key opens under
+// `custody_v1`, one the box opens under `box` (named "sealing.x25519"), each
+// use WARNed, or refused, through `logger`. Both outlive what it returns.
+Sealing::Admit admit_under(const dannan::crypto::Relaxation& custody_v1, const dannan::crypto::Relaxation& box, dannan::status::ScopedLogger logger);
+
+// How many values are left sealed in each fallback's form.
+struct OlderForms {
+  std::size_t custody_v1 = 0;
+  std::size_t box = 0;
+  // Counts `form` when it is a fallback's.
+  void add(Sealing::Form form);
+  bool operator==(const OlderForms&) const = default;
 };
 
 }  // namespace manannan::daemon

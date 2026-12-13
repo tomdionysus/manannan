@@ -256,6 +256,7 @@ offers a setting to refuse it.
 | `dnssec.sign.refuse` | false | Whether this node refuses to sign its zones with Ed25519, a classical signature: DNSSEC has no post-quantum algorithm |
 | `dnssec.validate.refuse` | false | Whether the resolver refuses classical DNSSEC signatures (RSA, ECDSA, EdDSA), the only kind DNSSEC has |
 | `sealing.x25519.refuse` | false | Whether to refuse opening what 0.5 sealed with X25519 alone (update keys' secrets, threshold key shares) |
+| `sealing.custody_v1.refuse` | false | Whether to refuse opening what was sealed to the node's key as custody version 1 derived it |
 
 With NSEC3 allowed, a warning is logged for each zone signed with NSEC3 and
 for each NSEC3 denial the resolver checks, as `relaxation dnssec.nsec3 used:
@@ -285,6 +286,17 @@ once every node has run 0.6 for a zone load. Refused, such a value is not
 read: an update key sealed only that way signs nothing on this node until
 another node seals it again, and a threshold share sealed that way is lost
 to this node, so the key-signing key must be made again if too few remain.
+
+A value sealed to the node's key as custody version 1 derived it (0.5's
+derivation, before `manannan upgrade-custody`) is opened under
+`sealing.custody_v1` in the same way, a warning for each, and sealed again
+to the current key; refused, it is not read, with the same consequences.
+
+The admin API's status (`GET /api/v1/status`) counts what is left sealed to
+the answering node in each of these forms, as `sealed_older.custody_v1` and
+`sealed_older.box`, as of its last zone load; a line is logged each time
+the counts change. Once both are zero on every node, set both refuse
+settings to true: nothing is opened that way again.
 
 ### `source.cloudflare_trace`
 

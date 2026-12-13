@@ -91,18 +91,44 @@ std::optional<SodiumBoxSealer::Secret> SodiumBoxSealer::open(std::span<const std
 
 bool SodiumBoxSealer::current(std::span<const std::uint8_t> sealed) const { return sealed.size() > crypto_box_SEALBYTES; }
 
-Sealing::Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& legacy, Admit admit_legacy)
-    : _sealer(sealer), _previous(previous), _legacy(legacy), _admit_legacy(std::move(admit_legacy)) {}
+Sealing::Sealing(const Sealer& sealer, const Sealer& previous, const Sealer& fallback_box, Admit admit)
+    : _sealer(sealer), _previous(previous), _legacy(fallback_box), _admit(std::move(admit)) {}
 
 std::optional<Sealing::Secret> Sealing::open(std::span<const std::uint8_t> sealed, std::string_view context) const {
+  // A value that does not open used nothing: only one that opens is a use of a relaxation.
   if (_sealer.current(sealed)) {
     if (auto opened = _sealer.open(sealed, context)) return opened;
-    return _previous.open(sealed, context);
+    auto opened = _previous.open(sealed, context);
+    if (!opened || !_admit(Form::custody_v1, context)) return std::nullopt;
+    return opened;
   }
-  // A value that does not open used nothing: only one that opens is a use of the relaxation.
   auto opened = _legacy.open(sealed, context);
-  if (!opened || !_admit_legacy(context)) return std::nullopt;
+  if (!opened || !_admit(Form::box, context)) return std::nullopt;
   return opened;
+}
+
+Sealing::Form Sealing::form(std::span<const std::uint8_t> sealed, std::string_view context) const {
+  if (_sealer.current(sealed)) {
+    if (_sealer.open(sealed, context)) return Form::current;
+    return _previous.open(sealed, context) ? Form::custody_v1 : Form::none;
+  }
+  return _legacy.open(sealed, context) ? Form::box : Form::none;
+}
+
+Sealing::Admit admit_under(const dannan::crypto::Relaxation& custody_v1, const dannan::crypto::Relaxation& box, dannan::status::ScopedLogger logger) {
+  return [&custody_v1, &box, logger = std::move(logger)](Sealing::Form fallback, std::string_view context) {
+    try {
+      if (fallback == Sealing::Form::custody_v1) return custody_v1.admit(logger, context, "a value sealed to custody version 1's key, to be sealed again");
+      return box.admit(logger, context, "a value 0.5 sealed with X25519 alone, to be sealed again");
+    } catch (const std::exception&) {  // LCOV_EXCL_LINE
+      return false;                    // LCOV_EXCL_LINE
+    }
+  };
+}
+
+void OlderForms::add(Sealing::Form form) {
+  if (form == Sealing::Form::custody_v1) ++custody_v1;
+  if (form == Sealing::Form::box) ++box;
 }
 
 }  // namespace manannan::daemon

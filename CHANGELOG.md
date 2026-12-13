@@ -13,8 +13,11 @@ Upgrading).
   ML-DSA-65. What 0.5 sealed is still read, and sealed again in the new form.
 - Each use of classical or weak cryptography that a standard forces logs a
   warning and has a setting that refuses it, under `relaxations`: Ed25519
-  zone signatures, the resolver's classical DNSSEC checks, NSEC3's SHA-1, and
-  values sealed by 0.5.
+  zone signatures, the resolver's classical DNSSEC checks, NSEC3's SHA-1,
+  values sealed by 0.5 in X25519 alone (`sealing.x25519`), and values sealed
+  to a node's key as custody version 1 derived it (`sealing.custody_v1`).
+  The admin API's status counts what is left sealed in each of the last two
+  forms (`sealed_older`), so both can be refused once every count is zero.
 - The plugins are built into the daemon. Nothing is loaded at run time,
   `plugin_directories` is accepted and unused, and `manannan-dev` is gone.
 - A UDP listener on a wildcard address answers from the address that was

@@ -390,7 +390,9 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   const auto box = manannan::test::SealingAdapters::box(1);
   bool admit = false;
   int asked = 0;
-  const Sealing sealing(hybrid, previous, box, [&](std::string_view) {
+  // Only the box is asked of `admit`: the previous key's relaxation is admitted.
+  const Sealing sealing(hybrid, previous, box, [&](Sealing::Form fallback, std::string_view) {
+    if (fallback == Sealing::Form::custody_v1) return true;
     ++asked;
     return admit;
   });
@@ -400,6 +402,11 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   const std::map<std::string, Sealer::Octets> sealers{{first, sealing.public_key()}, {second, other.public_key()}};
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
 
+  // Counted in the box's form, nothing asked.
+  manannan::daemon::OlderForms boxed;
+  count_forms(zones, first, sealing, boxed);
+  EXPECT_EQ(boxed, (manannan::daemon::OlderForms{.custody_v1 = 0, .box = 1}));
+  EXPECT_EQ(asked, 0);
   Updates updates(zones, first, sealing, hmac);
   // Refused: the key signs nothing here, and nothing is sealed.
   EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
@@ -428,9 +435,15 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
                      "example.com.",
                      600,
                      {{first, *seal_secret(hybrid, secret, previous.public_key(), update_key_context(name, first))}, {second, sealed.at(second)}}});
+  manannan::daemon::OlderForms counts;
+  count_forms(zones, first, sealing, counts);
+  EXPECT_EQ(counts, (manannan::daemon::OlderForms{.custody_v1 = 1, .box = 0}));
   EXPECT_EQ(Updates(zones, second, other, hmac).reseal(sealers), 0u);
   EXPECT_EQ(updates.reseal(sealers), 1u);
   EXPECT_EQ(updates.reseal(sealers), 0u);
+  counts = {};
+  count_forms(zones, first, sealing, counts);
+  EXPECT_EQ(counts, manannan::daemon::OlderForms{});
   EXPECT_TRUE(open_secret(hybrid, read_update_keys(zones).at(name).sealed.at(first), update_key_context(name, first)));
   EXPECT_EQ(asked, 0);
 }

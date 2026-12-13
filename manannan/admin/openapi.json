@@ -398,7 +398,8 @@
         "properties": {
           "node": {"type": "string"}, "version": {"type": "string"},
           "nodes": {"type": "object", "properties": {"known": {"type": "integer"}, "active": {"type": "integer"}, "serving": {"type": "integer"}}},
-          "zones": {"type": "integer"}, "repairs": {"type": "array", "items": {"type": "string"}}
+          "zones": {"type": "integer"}, "repairs": {"type": "array", "items": {"type": "string"}},
+          "sealed_older": {"type": "object", "description": "values sealed to the answering node in a retired form, each opened under its relaxation (sealing.custody_v1, sealing.x25519) until sealed again", "properties": {"custody_v1": {"type": "integer"}, "box": {"type": "integer"}}}
         }
       },
       "AuditEntry": {

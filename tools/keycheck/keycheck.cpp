@@ -14,8 +14,9 @@
 //     this node's own share opens, the nodes with a sealing key published,
 //     the signed DNSKEY sets and the retired nodes;
 //   - each update key, and whether this node's sealing of its secret opens.
-// Each value opened with 0.5's box (the relaxation "sealing.x25519") is
-// admitted and named. Exit 0 when everything this node should open opens, 3
+// Each value opened with a fallback (the relaxations "sealing.x25519", 0.5's
+// box, and "sealing.custody_v1", custody version 1's key) is admitted and
+// named. Exit 0 when everything this node should open opens, 3
 // when something does not, 1 when the store cannot be read.
 //
 // Meant for a copy of a node's state directory, after 0.6's upgrade-custody
@@ -48,6 +49,8 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/threshold.h"
@@ -106,7 +109,7 @@ std::string joined(const std::vector<std::string>& names) {
 }
 
 // What 0.6 reads: 0 when all this node should open opens, 3 when not.
-int check(dagda::Context& store, const std::string& node, const Sealer& sealing, const std::vector<std::string>& admitted) {
+int check(dagda::Context& store, const std::string& node, const Sealer& sealing, const std::vector<std::pair<Sealing::Form, std::string>>& admitted) {
   int result = 0;
   dannan::crypto::openssl::SystemEntropy entropy;
   manannan::frost::FrostEd25519 frost{entropy};
@@ -153,9 +156,15 @@ int check(dagda::Context& store, const std::string& node, const Sealer& sealing,
               << verdict << "\n";
   }
   std::cout << "update-keys\t" << keys.size() << ", " << opened << " open here\n";
-  std::cout << "relaxed\t" << admitted.size() << " values opened with 0.5's box (sealing.x25519):";
-  for (const auto& context : admitted) std::cout << " " << context;
-  std::cout << "\n";
+  for (const auto& [form, relaxation] :
+       {std::pair{Sealing::Form::box, "0.5's box (sealing.x25519)"}, std::pair{Sealing::Form::custody_v1, "custody version 1's key (sealing.custody_v1)"}}) {
+    std::vector<std::string> named;
+    for (const auto& [used, context] : admitted)
+      if (used == form) named.push_back(context);
+    std::cout << "relaxed\t" << named.size() << " values opened with " << relaxation << ":";
+    for (const auto& context : named) std::cout << " " << context;
+    std::cout << "\n";
+  }
   return result;
 }
 
@@ -209,9 +218,9 @@ int main(int argc, char** argv) {
         const HybridSealer hybrid(suite.exchange, suite.kdf, suite.frames, identity.derive_local(HybridSealer::custody_label));
         const HybridSealer previous(suite.exchange, suite.kdf, suite.frames, derive_v1(HybridSealer::custody_label));
         const SodiumBoxSealer box(BoxKeys::from_seed(derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
-        std::vector<std::string> admitted;
-        const Sealing sealing(hybrid, previous, box, [&](std::string_view context) {
-          admitted.emplace_back(context);
+        std::vector<std::pair<Sealing::Form, std::string>> admitted;
+        const Sealing sealing(hybrid, previous, box, [&](Sealing::Form fallback, std::string_view context) {
+          admitted.emplace_back(fallback, context);
           return true;
         });
         const std::string node = dannan::identity::to_string(identity.id());

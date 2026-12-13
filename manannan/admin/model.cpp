@@ -272,7 +272,8 @@ json::object status_json(const ClusterStatus& status) {
           {"version", status.version},
           {"nodes", json::object{{"known", status.nodes.size()}, {"active", active}, {"serving", serving}}},
           {"zones", status.zones},
-          {"repairs", strings_json(status.repairs)}};
+          {"repairs", strings_json(status.repairs)},
+          {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}}};
 }
 
 json::object dnssec_json(const DnssecState& state) {

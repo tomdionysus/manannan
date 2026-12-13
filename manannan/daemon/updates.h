@@ -83,6 +83,9 @@ std::optional<std::string> seal_secret(const Sealer& sealer, std::span<const std
                                        const std::string& context);
 std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::string& sealed, const std::string& context);
 
+// Adds to `counts` the form of each of `node`'s sealings of each key, the
+// current secret's and a staged roll's next, as `sealing` opens it.
+void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, OlderForms& counts);
 // Every update key the store holds, by name, the sealings added since it was
 // made in `sealed`; one that cannot be read is left out.
 std::map<std::string, UpdateKey> read_update_keys(Zones& zones);

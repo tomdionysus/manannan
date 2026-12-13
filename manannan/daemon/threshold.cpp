@@ -462,6 +462,17 @@ std::optional<Secret> Threshold::my_share(const std::map<std::string, Stored>& a
   }
 }
 
+void Threshold::count_forms(const Sealing& sealing, OlderForms& counts) {
+  const auto all = read_all();
+  const auto held = all.find("held/" + _node);
+  if (held == all.end()) return;
+  try {
+    for (const auto& kept : shares_in(load(held->second.value))) counts.add(sealing.form(from_hex(kept["sealed"].as<std::string>()), held_context(_node)));
+  } catch (const std::exception&) {
+    // What cannot be read is in no form: left uncounted.
+  }
+}
+
 bool Threshold::reseal_held(const std::map<std::string, Stored>& all) {
   const auto held = all.find("held/" + _node);
   if (held == all.end()) return false;

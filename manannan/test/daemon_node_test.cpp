@@ -808,6 +808,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   // Signed in, the cluster as this node sees it: its status, and itself among the nodes.
   EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
   EXPECT_TRUE(contains(status_read, std::string("\"version\":\"") + manannan::version)) << status_read;
+  EXPECT_TRUE(contains(status_read, "\"sealed_older\":{")) << status_read;
   EXPECT_TRUE(contains(nodes_read, "200 ")) << nodes_read;
   EXPECT_TRUE(contains(nodes_read, "\"active\":true")) << nodes_read;
   // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS
