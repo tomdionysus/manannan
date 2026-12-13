@@ -57,7 +57,7 @@ std::map<std::string, std::filesystem::path> update_key_inis(const YAML::Node& d
       if (!setting.first.IsScalar() || setting.first.Scalar() != "certbot_ini")
         throw std::runtime_error(where + ": '" + (setting.first.IsScalar() ? setting.first.Scalar() : std::string()) + "' is not a setting (certbot_ini)");
     const auto ini = entry.second["certbot_ini"];
-    if (!ini.IsScalar() || ini.Scalar().empty() || !std::filesystem::path(ini.Scalar()).is_absolute())
+    if (!ini.IsDefined() || !ini.IsScalar() || ini.Scalar().empty() || !std::filesystem::path(ini.Scalar()).is_absolute())
       throw std::runtime_error(where + ".certbot_ini must be an absolute path");
     const std::filesystem::path path = std::filesystem::path(ini.Scalar()).lexically_normal();
     if (inis.count(name)) throw std::runtime_error("update_keys names the key " + name + " twice");
