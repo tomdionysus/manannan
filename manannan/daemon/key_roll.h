@@ -26,6 +26,8 @@
 // then given once, to the caller, and the roll commits only on commit_roll.
 // No secret is in any log line, status register or report.
 #pragma once
+#include <yaml-cpp/yaml.h>
+
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -85,6 +87,14 @@ class SecretFiles {
   virtual void replace(const std::filesystem::path& path, const std::string& text) = 0;
 };
 
+// The update keys this node keeps a certbot ini for, from the configuration's
+// block update_keys.<key>.certbot_ini: key name, as the store keys it
+// (key_name), to an absolute path. None without the block. Throws
+// std::runtime_error naming what is wrong: a block or entry that is no
+// mapping, a name that is no key name or is named twice, a setting not known,
+// a path that is not absolute, or one ini named for two keys.
+std::map<std::string, std::filesystem::path> update_key_inis(const YAML::Node& document);
+
 // `ini` with its dns_rfc2136_secret line's value made `secret` (base64), every
 // other line, comment and the order kept. Throws std::invalid_argument when it
 // has no such line, or more than one.
@@ -100,6 +110,10 @@ std::optional<std::vector<std::uint8_t>> stage_roll(Zones& zones, const std::str
                                                     bool external);
 // This node's claim of the key `name`'s certbot ini.
 void claim_ini(Zones& zones, const std::string& name, const std::string& node);
+// This node's claims made those of `names` alone: each claimed, and any other
+// it holds withdrawn, so no roll waits on an ini the node no longer keeps.
+// Writes nothing when they already are.
+void keep_claims(Zones& zones, const std::set<std::string>& names, const std::string& node);
 // Commits an external roll (RollRefused for any other, or none staged).
 void commit_roll(Zones& zones, const std::string& origin, const std::string& name);
 // Aborts a staged roll (RollRefused when none is staged).

@@ -36,6 +36,39 @@ bool sets_secret(std::string_view line) {
 
 }  // namespace
 
+std::map<std::string, std::filesystem::path> update_key_inis(const YAML::Node& document) {
+  std::map<std::string, std::filesystem::path> inis;
+  if (!document.IsMap()) return inis;
+  const auto block = document["update_keys"];
+  if (!block || block.IsNull()) return inis;
+  if (!block.IsMap()) throw std::runtime_error("update_keys must be a mapping of update key names");
+  std::map<std::filesystem::path, std::string> named;
+  for (const auto& entry : block) {
+    const auto asked = entry.first.IsScalar() ? entry.first.Scalar() : std::string();
+    std::string name;
+    try {
+      name = key_name(asked);
+    } catch (const std::invalid_argument&) {
+      throw std::runtime_error("update_keys: '" + asked + "' is not an update key's name");
+    }
+    const std::string where = "update_keys." + asked;
+    if (!entry.second.IsMap()) throw std::runtime_error(where + " must be a mapping");
+    for (const auto& setting : entry.second)
+      if (!setting.first.IsScalar() || setting.first.Scalar() != "certbot_ini")
+        throw std::runtime_error(where + ": '" + (setting.first.IsScalar() ? setting.first.Scalar() : std::string()) + "' is not a setting (certbot_ini)");
+    const auto ini = entry.second["certbot_ini"];
+    if (!ini.IsScalar() || ini.Scalar().empty() || !std::filesystem::path(ini.Scalar()).is_absolute())
+      throw std::runtime_error(where + ".certbot_ini must be an absolute path");
+    const std::filesystem::path path = std::filesystem::path(ini.Scalar()).lexically_normal();
+    if (inis.count(name)) throw std::runtime_error("update_keys names the key " + name + " twice");
+    if (const auto other = named.find(path); other != named.end())
+      throw std::runtime_error("update_keys: " + path.string() + " is the certbot ini of both " + other->second + " and " + name);
+    inis.emplace(name, path);
+    named.emplace(path, name);
+  }
+  return inis;
+}
+
 std::string rewrite_certbot_secret(const std::string& ini, const std::string& secret) {
   std::string out;
   int found = 0;
@@ -234,6 +267,24 @@ void claim_ini(Zones& zones, const std::string& name, const std::string& node) {
   const std::string register_key = roll_claim_prefix + name + "/" + node;
   const auto held = zones.held(register_key);
   if (!held || std::string(held->value.begin(), held->value.end()) != "1") zones.put_value(register_key, "1");
+}
+
+void keep_claims(Zones& zones, const std::set<std::string>& names, const std::string& node) {
+  std::map<std::string, std::optional<std::string>> writes;
+  std::set<std::string> held;
+  for (const auto& [register_key, value] : zones.values(roll_claim_prefix)) {
+    const auto slash = register_key.rfind('/');
+    if (slash == std::string::npos || slash < std::string_view(roll_claim_prefix).size() || register_key.substr(slash + 1) != node) continue;
+    const auto claimed = register_key.substr(std::string_view(roll_claim_prefix).size(), slash - std::string_view(roll_claim_prefix).size());
+    if (!names.count(claimed)) {
+      writes[register_key] = std::nullopt;
+    } else if (value == "1") {
+      held.insert(claimed);
+    }
+  }
+  for (const auto& name : names)
+    if (!held.count(name)) writes[roll_claim_prefix + name + "/" + node] = "1";
+  if (!writes.empty()) zones.write_values(writes);
 }
 
 void commit_roll(Zones& zones, const std::string& origin, const std::string& name) {

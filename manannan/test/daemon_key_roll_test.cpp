@@ -473,4 +473,47 @@ TEST(CertbotIni, AFileNotSafelyOursIsRefused) {
   fs::remove_all(dir);
 }
 
+// A node keeps the claims of the inis it is configured with, and withdraws
+// any other of its own, never another node's.
+TEST_F(Roll, KeptClaimsAreThisNodesInisAloneAndNoOtherNodesAreTouched) {
+  claim_ini(*zones, "old.example.com.", a);
+  claim_ini(*zones, "old.example.com.", b);
+  keep_claims(*zones, {name}, a);
+  const auto claims = zones->values(roll_claim_prefix);
+  EXPECT_EQ(claims.count(roll_claim_prefix + name + "/" + a), 1u);
+  EXPECT_EQ(claims.count(std::string(roll_claim_prefix) + "old.example.com./" + a), 0u);
+  EXPECT_EQ(claims.count(std::string(roll_claim_prefix) + "old.example.com./" + b), 1u);
+  const auto version = zones->held(roll_claim_prefix + name + "/" + a)->version();
+  keep_claims(*zones, {name}, a);
+  EXPECT_EQ(zones->held(roll_claim_prefix + name + "/" + a)->version(), version);
+  keep_claims(*zones, {}, a);
+  EXPECT_FALSE(zones->held(roll_claim_prefix + name + "/" + a));
+}
+
+// The configuration's update_keys block: names as the store keys them, an
+// absolute path each, and every other form refused, naming what is wrong.
+TEST(UpdateKeyInis, ReadsTheBlockAndRefusesEveryOtherForm) {
+  EXPECT_TRUE(update_key_inis(YAML::Load("manannan: {}")).empty());
+  EXPECT_TRUE(update_key_inis(YAML::Load("update_keys:")).empty());
+  const auto inis = update_key_inis(YAML::Load("update_keys:\n  Acme.Example.COM: {certbot_ini: /var/lib/manannan/certbot/./acme.ini}\n"));
+  ASSERT_EQ(inis.size(), 1u);
+  EXPECT_EQ(inis.at("acme.example.com."), std::filesystem::path("/var/lib/manannan/certbot/acme.ini"));
+  const auto refused = [](const std::string& text) {
+    try {
+      (void)update_key_inis(YAML::Load(text));
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  EXPECT_NE(refused("update_keys: [a]").find("mapping"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {'bad..name': {certbot_ini: /a.ini}}").find("bad..name"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: /a.ini}").find("update_keys.a. must be a mapping"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: {certbot_ini: /a.ini, secret: x}}").find("'secret' is not a setting"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: {certbot_ini: a.ini}}").find("absolute"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: {}}").find("absolute"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: {certbot_ini: /a.ini}, A: {certbot_ini: /b.ini}}").find("twice"), std::string::npos);
+  EXPECT_NE(refused("update_keys: {a.: {certbot_ini: /x.ini}, b.: {certbot_ini: /x.ini}}").find("both a. and b."), std::string::npos);
+}
+
 }  // namespace
