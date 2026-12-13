@@ -282,10 +282,12 @@ secret sealed to each node so that any node takes an update. An update must
 be signed by a key for its zone and may change only names in the key's
 subtree; what it writes lives for the key's lifetime and is gone unless the
 client renews it, so a registrant that dies leaves nothing behind. Updates
-are answered off the query path, at most 64 waiting. A record set is stored
-in presentation form and the store holds at most 64 KiB in one value, which
-escaped TXT octets can pass while the update is well within DNS's own
-limits: an update holding such a set is answered REFUSED and writes nothing.
+are answered off the query path, at most 64 waiting (`dns.update_queue`).
+A record set is stored in presentation form while that fits the store's
+64 KiB bound on a value, which every node reads; one whose text passes it
+(escaped TXT octets are four times their length as text) is stored in wire
+form, which holds any set one DNS message carries. A node older than 0.6
+leaves such a set out of what it serves.
 
 Records an update writes at an `_acme-challenge` name are kept with TTL 0,
 whatever TTL the client sent, so a CA's resolver never answers one

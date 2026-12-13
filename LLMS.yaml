@@ -212,6 +212,10 @@ interfaces:
         value: 13104
         unit: records, every section's together
         description: The most a 64 KiB message holds; dns.update_records sets fewer, and more is FORMERR.
+      - name: One record set
+        value: 65536
+        unit: octets stored
+        description: Any set one DNS message carries is stored, as text while it fits and in wire form past that; the bound is the store's on a value.
       - name: Updates waiting
         value: 64
         unit: updates

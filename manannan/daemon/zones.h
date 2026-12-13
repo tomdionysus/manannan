@@ -160,7 +160,19 @@ struct Bindings {
 std::string encode_zone(const ZoneSettings& zone);
 ZoneSettings decode_zone(const std::string& text);
 std::string encode_record_set(const RecordSet& set);
+// `text` is either form a set is stored in: the YAML of encode_record_set or
+// the wire form of encode_record_set_wire.
 RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& text);
+// A record set's wire form, its RDATA as DNS carries it, read from its text
+// in the zone `origin`: "\0W" and version 1, then the TTL, the flags, the
+// view, the nodes, the service and the RDATA, lengths before what they count.
+// Throws std::invalid_argument for a set whose records cannot be read.
+std::string encode_record_set_wire(const std::string& origin, const RecordSet& set);
+// What a record set is stored as in `origin`: its YAML whenever that fits the
+// store's bound on a value, which every 0.5 and later node reads; past it, its
+// wire form, which holds any set one DNS message carries. Throws
+// RecordSetTooLarge when even the wire form passes the bound.
+std::string stored_value(const std::string& origin, const RecordSet& set);
 
 // A zone's serial, from the newest stamp of its registers and the value of its
 // "serial/" register (none: one 0.5 wrote, or never changed). In 64 bits, so

@@ -455,7 +455,8 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     else
       decide(std::nullopt);
   } catch (const RecordSetTooLarge&) {
-    return sign(dns::rcode::refused);  // a set the store cannot hold: the update's fault, not the server's
+    // Kept for the store's sake: the wire form holds any set one message carries, so no update reaches it.
+    return sign(dns::rcode::refused);  // LCOV_EXCL_LINE: an update's sets always fit in wire form
   } catch (const std::exception&) {
     if (!signing) throw;  // the store cannot be read, so there is no key to sign with
     return sign(dns::rcode::servfail);

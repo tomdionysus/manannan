@@ -14,7 +14,9 @@
 #include <charconv>
 #include <map>
 #include <set>
+#include <span>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "manannan/dns/zone_file.h"
@@ -346,7 +348,143 @@ std::string encode_record_set(const RecordSet& set) {
   return out.c_str();
 }
 
+namespace {
+
+constexpr char wire_version = 1;
+
+void put8(std::string& out, std::size_t value) { out += static_cast<char>(value & 0xff); }
+void put16(std::string& out, std::size_t value) {
+  put8(out, value >> 8);
+  put8(out, value);
+}
+// A field's text after its one-octet length.
+void put_text(std::string& out, const std::string& text, const char* what) {
+  if (text.size() > 255) throw std::invalid_argument(std::string(what) + " is longer than 255 octets");
+  put8(out, text.size());
+  out += text;
+}
+
+// Reads a wire form front to back; past its end, std::runtime_error.
+class WireReader {
+ public:
+  WireReader(const std::string& value, std::string what) : _value(value), _what(std::move(what)) {}
+  std::size_t get8() { return static_cast<std::uint8_t>(take(1)[0]); }
+  std::size_t get16() {
+    const std::size_t high = get8();
+    return high << 8 | get8();
+  }
+  std::uint32_t get32() {
+    const std::size_t high = get16();
+    return static_cast<std::uint32_t>(high << 16 | get16());
+  }
+  std::string_view take(std::size_t length) {
+    if (_value.size() - _at < length) throw std::runtime_error(_what + " is cut short");
+    const std::string_view part = std::string_view(_value).substr(_at, length);
+    _at += length;
+    return part;
+  }
+  std::string text() { return std::string(take(get8())); }
+  void finish() const {
+    if (_at != _value.size()) throw std::runtime_error(_what + " runs on past its end");
+  }
+
+ private:
+  const std::string& _value;
+  const std::string _what;
+  std::size_t _at = 0;
+};
+
+// RDATA as the text of a record set: the zone-file line after owner, TTL, class and type.
+std::string rdata_text_of(const dns::Name& owner, std::uint16_t type, std::uint32_t ttl, const std::vector<std::uint8_t>& rdata) {
+  const std::string line = dns::to_zone_text(dns::Record{owner, type, dns::rr_class::in, ttl, rdata});
+  std::size_t at = 0;
+  for (int field = 0; field < 4 && at != std::string::npos; ++field) at = line.find_first_not_of(" \t", line.find_first_of(" \t", at));
+  return at == std::string::npos ? std::string() : line.substr(at);
+}
+
+RecordSet decode_wire(const std::string& owner, const std::string& type, const std::string& value) {
+  const std::string what = "the record set " + owner + " " + type;
+  WireReader in(value, what);
+  in.take(2);  // "\0W"
+  if (in.get8() != static_cast<std::size_t>(wire_version)) throw std::runtime_error(what + " is of a later wire form");
+  RecordSet set{owner, type, in.get32(), {}};
+  set.internal = (in.get8() & 1) != 0;
+  set.view = in.text();
+  for (std::size_t n = in.get16(); n > 0; --n) {
+    const auto id = in.take(16);
+    set.nodes.push_back(to_hex(std::span(reinterpret_cast<const std::uint8_t*>(id.data()), id.size())));
+  }
+  if (in.get8() != 0) {
+    ServiceBinding service;
+    service.advert = in.text();
+    service.follow_health = in.get8() != 0;
+    service.port = static_cast<std::uint16_t>(in.get16());
+    service.priority = static_cast<std::uint16_t>(in.get16());
+    service.weight = static_cast<std::uint16_t>(in.get16());
+    set.service = std::move(service);
+  }
+  const std::size_t count = in.get16();
+  if (count > 0) {
+    const auto name = dns::Name::from_text(owner);
+    const auto code = dns::type_from_text(type);
+    if (!name || !code) throw std::runtime_error(what + ": not an owner and type");
+    for (std::size_t n = count; n > 0; --n) {
+      const auto rdata = in.take(in.get16());
+      set.records.push_back(rdata_text_of(*name, *code, set.ttl, std::vector<std::uint8_t>(rdata.begin(), rdata.end())));
+    }
+  }
+  in.finish();
+  return set;
+}
+
+}  // namespace
+
+std::string encode_record_set_wire(const std::string& origin, const RecordSet& set) {
+  std::string out("\0W", 2);
+  put8(out, wire_version);
+  for (int shift = 24; shift >= 0; shift -= 8) put8(out, set.ttl >> shift);
+  put8(out, set.internal ? 1 : 0);
+  put_text(out, set.view, "a view's name");
+  put16(out, set.nodes.size());
+  for (const auto& node : set.nodes) {
+    const auto id = from_hex(node);
+    if (!id || id->size() != 16) throw std::invalid_argument("not a node id: " + node);
+    out.append(id->begin(), id->end());
+  }
+  put8(out, set.service ? 1 : 0);
+  if (set.service) {
+    put_text(out, set.service->advert, "a service's advert");
+    put8(out, set.service->follow_health ? 1 : 0);
+    put16(out, set.service->port);
+    put16(out, set.service->priority);
+    put16(out, set.service->weight);
+  }
+  if (set.records.size() > 0xffff) throw std::invalid_argument("more than 65535 records");
+  put16(out, set.records.size());
+  if (!set.records.empty()) {
+    const auto name = dns::Name::from_text(origin);
+    if (!name) throw std::invalid_argument("not a zone: " + origin);
+    for (const auto& record : set_records(*name, set)) {
+      put16(out, record.rdata.size());
+      out.append(record.rdata.begin(), record.rdata.end());
+    }
+  }
+  return out;
+}
+
+std::string stored_value(const std::string& origin, const RecordSet& set) {
+  const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
+  std::string value = encode_record_set(set);
+  if (value.size() <= bound) return value;
+  value = encode_record_set_wire(origin, set);
+  if (value.size() > bound)
+    throw RecordSetTooLarge(set.owner + " " + set.type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
+                            std::to_string(bound));
+  return value;
+}
+
 RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& value) {
+  if (!value.empty() && value.front() == '\0') return decode_wire(owner, type, value);
   const std::string what = "the record set " + owner + " " + type;
   const YAML::Node node = parse(what, value);
   RecordSet set{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
@@ -600,17 +738,12 @@ StoredRegister stored_record_set(const std::string& origin, const RecordSet& set
   const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
   const RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
-  return {set_key(zone, owner, stored.type, set.view), encode_record_set(stored), 0, ""};
+  return {set_key(zone, owner, stored.type, set.view), stored_value(origin, stored), 0, ""};
 }
 
 RecordSet update_record_set(const dns::UpdateChange& change) {
   RecordSet set{key_name(change.owner.to_text()), dns::type_to_text(change.type), change.set->ttl, {}};
-  for (const auto& rdata : change.set->rdatas) {
-    const std::string line = dns::to_zone_text(dns::Record{change.owner, change.type, dns::rr_class::in, change.set->ttl, rdata});
-    std::size_t at = 0;
-    for (int field = 0; field < 4 && at != std::string::npos; ++field) at = line.find_first_not_of(" \t", line.find_first_of(" \t", at));
-    set.records.push_back(at == std::string::npos ? std::string() : line.substr(at));
-  }
+  for (const auto& rdata : change.set->rdatas) set.records.push_back(rdata_text_of(change.owner, change.type, change.set->ttl, rdata));
   return set;
 }
 
@@ -624,11 +757,8 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
       ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
       continue;
     }
-    const std::string value = encode_record_set(update_record_set(change));
     // Refused here, before anything is committed, rather than by the store's own check.
-    if (value.size() > dagda::heads::RegisterMap::value_max_bytes)
-      throw RecordSetTooLarge(owner + " " + type + " would be stored as " + std::to_string(value.size()) + " bytes, past the store's bound of " +
-                              std::to_string(dagda::heads::RegisterMap::value_max_bytes));
+    const std::string value = stored_value(origin, update_record_set(change));
     ops.push_back(dagda::heads::RegisterOp::put(set_key(zone, owner, type), bytes(value), {}, expires_ns));
   }
   return ops;

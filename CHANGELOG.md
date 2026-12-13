@@ -89,6 +89,10 @@ Upgrading).
 - DNS over TCP waits 30 seconds for an idle connection's next query, where
   it waited 10. Its bounds are settings: `dns.tcp_connections` (256),
   `dns.tcp_per_client` (8) and `dns.tcp_timeout`.
+- A record set whose presentation form passes the store's 64 KiB bound on a
+  value (escaped TXT, say) is stored in wire form, where it was refused: an
+  update holding it was REFUSED. Every set one DNS message carries is
+  stored. Sets that fit are written as before, so a 0.5 node reads them.
 - The admin API's bounds on a request's body are settings:
   `admin.body_limit` (64 KiB) and, for a change batch, `admin.batch_limit`
   (1 MiB).

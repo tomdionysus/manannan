@@ -217,7 +217,12 @@ void StoreBackend::remove_zone(const std::string& origin, std::uint64_t read) {
 }
 
 void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) {
-  std::string record = encode_batch_record(batch, resolved, _sha256);
+  std::string record;
+  try {
+    record = encode_batch_record(batch, resolved, _sha256);
+  } catch (const daemon::RecordSetTooLarge& error) {
+    throw ApiError(400, "too_large", error.what());
+  }
   if (record.size() > most_batch_record)
     throw ApiError(400, "too_large",
                    "the change batch's record would be " + std::to_string(record.size()) + " bytes, past " + std::to_string(most_batch_record) + ": split it");
