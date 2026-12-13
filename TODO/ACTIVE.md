@@ -41,24 +41,63 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      Dagda answered: the root builds dannan::agree::Registers
      "manannan.serials" over dannan::Context's agreement, time and HLC
      (node.cpp near 339, 390), once, passed to Zones by reference behind a
-     port. NOW: C+D red first against the port, forced tests (a) to (e) in
-     the note (e gains: two concurrent reseeds, one wins; a minority restart
-     triggers no reseed). Port shape, decided: the build's Dannan
-     (fef4d9a) has agree::Registers::change(name, Fn(optional<Bytes>) ->
-     Changed{values|decline}, deadline, executor, done(Outcome)) and
-     read(); no transact, and one name is all the serial needs. Port
-     daemon/agreed_serials.h: `class AgreedRegisters { virtual Agreed
-     change(const std::string& name, std::function<std::optional<std::string>
-     (const std::optional<std::string>&)> fn /* nullopt declines */,
-     std::chrono::milliseconds deadline) = 0; virtual Agreed read(name,
-     deadline) = 0; }` with Agreed{committed, declined, value, why}
-     (unknown is not committed and not declined: read again). Blocking, as
-     Zones' Dagda calls are; the adapter waits on a promise and must not
-     run on the agreement's executor. Fake: an in-memory map with hooks to
-     end a change unknown-but-committed and to lose the map (restart). WAITING (coordinator asking dagda-ee): does
-     Registers::commit's mutation.finished mean a majority holds it on disk
-     before DurableStore? Yes: the reseed recovery (note, C) removes the
-     MemoryStore gate. No: C+D's release waits for Dagda's DurableStore.
+     port. C+D's RELEASE waits for Dagda 0.9.0 (coordinator: on 0.9 as
+     built a commit is fsynced on the committing node only; 0.9.0 adds a
+     majority field in RegisterOptions, and DurableStore). Journal entries
+     and the applying commit use majority once the headers have it.
+     C RED: b7863e6 (feature/tir-laws), tests only, in
+     test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
+     change, exact serial in build_snapshot, gating, (a) to (e)) and
+     test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
+     hold_next+land, unknown_next, fail_reads, lose, before_change). NOT
+     YET BUILT: next, build red on neptune (expect compile failure), then
+     green.
+     GREEN, decided (write it to this):
+     - daemon/agreed_registers.h: struct Agreed{committed, declined,
+       unknown, optional<string> value, why}; class AgreedRegisters{using
+       Fn = function<optional<string>(const optional<string>&)> (nullopt
+       declines); virtual change(name, fn, deadline), read(name, deadline)}.
+       Adapter over dannan::agree::Registers (blocks on a promise; done
+       posted to an executor that is not the caller's); node.cpp builds
+       Registers(agreement, "manannan.serials", &time) once.
+     - zones.h: struct Journal{AgreedRegisters* agreed; const
+       dannan::crypto::Hash* sha256; function<bool()> every_member (none:
+       never)}; Zones ctor 6th arg `Journal journal = {}`; public
+       settle(origin); journal_advert = "manannan/journal";
+       every_member_advertises(adverts, advert) (every_member_reads_wire
+       stays). node.cpp advertises journal_advert and passes it.
+     - Registers: journal/<zone>/<serial 20 digits>/<sha256 hex>/<part 6
+       digits> (parts of at most 60000 octets, one commit); applied/<zone>
+       = "<serial> <digest>"; serial/<zone> = count, as now. Agreed name
+       zone-serial/<zone> = "<serial> <digest>".
+     - Entry text: "manannan-journal 1", "prev <s> <d>"|"prev none", "zone
+       keep|remove|put <hex>", then "put <hexkey> <expires|-> <hexvalue>" |
+       "remove <hexkey>". Digest = SHA-256 of the text. A counted op with a
+       condition is refused (none carries one today).
+     - change(), journal on (agreed && every_member()): lock; head =
+       settle-to-head (strict read; absent -> reseed); decide from the
+       replica; not counted -> commit its ops conditional on applied/<zone>
+       at its version (no zone register write), retry on conflict; counted
+       -> next = head+1, or reseed max(highest journal serial, applied,
+       serial_now)+1 with prev = applied; write the entry; agreed.change
+       (fn: current == head value (absent for reseed) ? "next digest" :
+       decline). Declined -> retry. Not taken (no unknown) -> throw. Unknown
+       -> read: fails -> throw; serial == next and digest ours -> applied;
+       above next -> ours if on the chain; else retry. Apply = one commit:
+       the ops, zone register (put settings or remove, untouched for keep),
+       serial/<zone> = next, applied/<zone> conditional at version read;
+       a conflict re-reads applied.
+     - settle(origin): strict read of the head; absent -> nothing; roll
+       forward the chain from applied to head (entry missing locally ->
+       converge once, then throw); sweep entries <= head not on the chain
+       from head (each names its prev); never above the head.
+     - build_snapshot: applied/<zone> whose serial equals the count ->
+       serve that exactly (not max with stamps); otherwise as now.
+     - The cycle calls settle for each zone whose journal holds an entry
+       above applied (a local check; reads the agreement only then).
+     - Docs with the green: running.md (serials agreed, the journal, the
+       Dagda 0.9.0 gate), configuration.md if a setting, CHANGELOG,
+       LLMS.yaml.
   Waiting on lower layers (named, not ours): record sets above Dagda's
   64 KiB value cap (sent to Dagda as a defect); batches beyond one
   transaction's inline limit (Dannan 0.16.0 carries transactions of any
