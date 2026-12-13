@@ -23,11 +23,11 @@ IN PROGRESS: feature/tir-laws at bf4dcaf (pushed, origin and forge), gate
 at bf4dcaf). draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi:
-  a. IN PROGRESS: branch feature/tsig-sha2 (off feature/tir-laws) at
-     68dc1c7: tests and code and docs (running, standards, openapi, LLMS)
-     written, NOT YET BUILT. Next: claim a Pi, build, run the suite once,
-     fix compile errors, push to origin and forge, report to the
-     coordinator, then squash onto feature/tir-laws.
+  a. DONE, feature/tir-laws a869b04 (fast-forwarded from feature/tsig-sha2):
+     suite 499 of 500 on venus, the one failure the listing count the new
+     keys raised, fixed and passed alone. LLMS.yaml brought current (sign-in
+     by password only, no pasted token; algorithms; rolls; key check).
+     Limits go into LLMS.yaml's interfaces as (b), (c) and (e) land.
      TSIG hmac-sha384 and hmac-sha512 (no SHA-1, no MD5). Design:
      dns/tsig.h gets hmac_sha384()/hmac_sha512() names and
      `struct TsigMacs {const Mac& sha256, sha384, sha512; find(algorithm)}`;
