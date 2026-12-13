@@ -88,7 +88,8 @@ is missing or due, and writes those. For signed zones, a dynamic set
 (bound to nodes, a service, an expiry) answers with its stored value, the
 one its signature covers; its live view reaches answers through the
 materialiser, one pass later, and that lag is the price of signed answers
-matching the transfers. Signed online, and kept to these:
+matching the transfers. running.md says so in the commit that brings it
+(A+B), as the docs follow the code. Signed online, and kept to these:
 - the internal view: record sets answered only to dns.internal_networks
   change the names and types at a name, so that view's denials and sets
   are signed by the answering node's key, as now. Internal sets are never
@@ -112,13 +113,39 @@ is committed, declined, or not committed with a reason (unknown: read
 again). No stopgap, then:
 
 - "zone-serial/<origin>" becomes an agreed register holding the serial and
-  a digest of the zone's content at that serial.
-- A change to a zone runs one transact over that register: fn declines
-  unless the serial is the one the change was decided from, and answers
-  serial + 1 with the new digest. The change's record sets and its journal
-  entry (D) are then written to the store under that serial, so two nodes
-  can never give two contents one serial: the second is declined and
-  decides again (dns.change_tries).
+  the digest of the change that made it.
+- The serial lives in a Dannan register and the content in Dagda's, so a
+  change is two commits, never one act. The order is data before metadata,
+  so a serial never names content that is not there:
+  1. Data. The change's diff (removed and added RRs) is written to Dagda as
+     "journal/<origin>/<serial>/<digest>", keyed by the proposed serial
+     (the one read + 1) and the diff's digest. Nothing reads it yet.
+  2. Metadata. One transact over "zone-serial/<origin>": fn declines unless
+     the serial is the one the change was decided from, and answers the
+     proposed serial with the digest. Committed, the journal entry is
+     named. Declined, it stays unnamed, and the change is decided again
+     (dns.change_tries).
+  3. Apply. The named diff is applied to the "rrset/" registers that
+     queries answer from, and the zone register records the serial applied
+     through. Applying is idempotent, and any node does it for any named
+     entry it finds unapplied (roll forward), so no node is needed to
+     finish another's change.
+- A node lost between the steps:
+  - after 1, before 2: an unnamed entry; no serial moved; every reader sees
+    the old zone. Any node sweeps entries that no agreed serial names once
+    they are older than the transact deadline.
+  - after 2, before 3: the serial names an entry that exists, because 1
+    came first. Readers at that serial take the applied registers plus the
+    named entries above them, so they get the whole zone at that serial;
+    queries answer the old content until a node rolls it forward.
+  - A serial with no entry cannot happen. A reader that ever met one would
+    answer the whole zone at the applied serial, never a gap.
+- Forced tests, red first: (a) the loss after 1: the agreed serial is
+  unchanged, the entry unnamed and swept, and a transfer and a query see
+  the old zone; (b) the loss after 2: another node rolls forward, and a
+  transfer at the new serial before roll-forward gets the whole new zone
+  while queries answer the old one; (c) two nodes proposing one serial:
+  one commits, the other is declined and decides again under a new serial.
 - Until Dannan 0.16.0, an accept over 16 MiB never commits, so the agreed
   value stays small (serial, digest, the journal entry's key), and the
   zone's content stays in Dagda's registers in pieces, named by the serial.
@@ -131,10 +158,8 @@ again). No stopgap, then:
 
 ### D. IXFR journal
 
-- "journal/<origin>/<serial>" holds the diff (removed and added RRs). It is
-  written after the agreed serial commits (C), under that serial, in the
-  same Dagda commit as the record sets; a serial whose journal entry is not
-  there yet is answered with the whole zone, never a guess.
+- The journal is C's step 1: "journal/<origin>/<serial>/<digest>", named
+  by the agreed serial. IXFR answers from named entries only.
 - It is bounded by octets per zone, with the oldest entries dropped.
 - The default must be no lower than the references'. Knot's journal-max-usage
   is 100 MiB; BIND's max-journal-size I check before the default is set
