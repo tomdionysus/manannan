@@ -104,9 +104,10 @@ Next, in order:
    the 17:51:24Z author-chain WARN (audit, journal); the coordinator records
    the WARN for Dagda. dunfaire's record sets cannot be read (no API, no DNS;
    keycheck reads only manannan/keys).
-   DECIDED (Decision 73): dunfaire stays a member without DNS; the 0.6
-   line adds the fault "a key share only on a DNS-serving node" (node.cpp:612
-   gates Threshold on _dns): every member holds a share, red test first.
+   DECIDED (Decision 73): dunfaire stays a member without DNS; in 0.6 the
+   holders are the serving nodes topped up to three (dunfaire now), and
+   non-serving nodes get no zone-signing or update keys; red tests first.
+   Tom declined the keycheck run on the nodes; dropped.
    Owed Tom: router source limits on all three 7449 forwards (the only
    filter); each existing node's bootstrap naming dunfaire (config only,
    no restart).
@@ -794,11 +795,15 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
     stay live, so it has to be right first time; no key material is ever
     destroyed by a reader's refusal.
-73. dunfaire stays a member without DNS for now; the 0.6 line makes
-    every member a key holder whether or not it serves DNS. Reason: the Tir
-    law "no special roles": holding a share must not depend on dns.listen
-    (node.cpp:612 at 85eff0a still gates Threshold on _dns). Tom, 2026-12-12:
-    "Member now, holder in 0.6". No port 53 or NS at dunfaire's site.
+73. Key-signing key holders (0.6): the serving nodes, topped up to three
+    with non-serving members in a fixed order (node id); a non-serving
+    holder steps down when a third serving node is there. Non-serving nodes
+    get no zone-signing or update keys. Tom, 2026-12-13, "dunfaire holds a
+    share". Reason: with two holders t-of-n cannot both resist one node's
+    theft (t >= 2) and survive one node's loss (n >= t + 1); three can. The
+    law as Tom restated it: no special role the cluster REQUIRES; a node
+    not serving DNS is no special role, but no surface on a node that cannot
+    use it. dunfaire stays without DNS (its router cannot forward 53).
 72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
