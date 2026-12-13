@@ -1169,5 +1169,7 @@ TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
   EXPECT_TRUE(contains(external, "202 ")) << external << "\n" << output;
   EXPECT_TRUE(contains(external, R"("state":"waiting")")) << external << "\n" << output;
   EXPECT_TRUE(contains(external, R"("secret":")")) << external << "\n" << output;
+  // The answer that carries a secret is never cached.
+  EXPECT_TRUE(contains(external, "Cache-Control: no-store\r\n")) << external;
 }
 }  // namespace
