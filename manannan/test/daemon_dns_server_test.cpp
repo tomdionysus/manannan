@@ -193,6 +193,16 @@ std::uint16_t port_of(const DnsServer& server, bool tcp, const std::string& addr
   return 0;
 }
 
+// No default below the reference's: BIND serves 150 TCP clients and waits 30 s
+// on an idle connection. Eight a client is Manannan's own bound.
+TEST(DnsServer, TcpBoundsAreNoneBelowBinds) {
+  const DnsServerSettings defaults;
+  EXPECT_GE(defaults.tcp_connections, 150u);
+  EXPECT_EQ(defaults.tcp_connections, 256u);
+  EXPECT_EQ(defaults.tcp_per_client, 8u);
+  EXPECT_EQ(defaults.tcp_timeout, std::chrono::milliseconds(30000));
+}
+
 TEST(DnsServer, ReadsListenAddresses) {
   EXPECT_EQ(parse_listen("127.0.0.1:53"), (std::pair<std::string, std::uint16_t>{"127.0.0.1", 53}));
   EXPECT_EQ(parse_listen("[::]:5353"), (std::pair<std::string, std::uint16_t>{"::", 5353}));
