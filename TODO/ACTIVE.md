@@ -18,11 +18,28 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (feature/tir-laws, pushed to e3420b3; local after it, not yet
-built into a run: 5201f88, the daemon test asserting Cache-Control: no-store
-on the external roll's 202; 806e343, tools/keycheck for 0.6, built clean on
-venus with -DMANANNAN_BUILD_KEYCHECK=ON). The roll is ACCEPTED by the
-coordinator (e3420b3, gate 495/495 on venus).
+IN PROGRESS: feature/tir-laws at bf4dcaf (pushed, origin and forge), gate
+497/497 at a273c3b on venus; since then docs only (the 0.6 runbook, accepted
+at bf4dcaf). draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
+NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
+each built and run once on a claimed Pi:
+  a. TSIG hmac-sha384 and hmac-sha512 (no SHA-1, no MD5).
+  b. UPDATE parse cap and the 64-waiting queue configurable, defaults from
+     the 64 KiB message.
+  c. Admin body bound configurable, sized for real zones.
+  d. Record sets stored in wire form (presentation form escapes up to 4x);
+     the old form still read, resealed-style migration on load.
+  e. CHAOS answers (version.bind, id.server, hostname.bind); $INCLUDE behind
+     a configurable directory allow-list; the change-retry bound
+     configurable; the zone parser's bounds configurable where import uses
+     it.
+  f. Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
+     that moves with every answer change (bound/service/expiry/re-sign),
+     secondary zones. The largest; design note first, to the coordinator.
+  Waiting on lower layers (named, not ours): record sets above Dagda's
+  64 KiB value cap (sent to Dagda as a defect); batches beyond one
+  transaction's inline limit (Dannan 0.16.0 carries transactions of any
+  size: 0.6 is on 0.15.0, so a batch splits or waits; say which at design).
 Pins, settled by the coordinator (2026-12-13, correcting its earlier line):
 NO repin to Dagda 0.8.5, which has wrap/1 only; going back would weaken
 post-quantum (P0). 0.6 stays on Dagda 0.9.0 (wrap/2 and the storage_key_v1
@@ -938,6 +955,15 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+85. Capability (the maintainer's principle, through the coordinator,
+    2026-12-13; CLAUDE.md, local, on Tom's yes): Manannan's reference is an
+    RFC-complete authoritative server (BIND 9, Knot) plus RFC 2136. The
+    audit's gaps closable now are all in 0.6 (coordinator): wire-form record
+    sets, a configurable admin body bound, zone transfers in full (AXFR,
+    IXFR, TSIG, NOTIFY, moving serial, secondary zones), configurable UPDATE
+    bounds, TSIG SHA-384/512, CHAOS, $INCLUDE allow-list, configurable retry
+    bound. Reason: "We don't limit functionality to make things easier for
+    ourselves or because of some arbitary underlying limit."
 84. Dagda 0.9.0's larger scope (Dagda, the maintainer's "Keep both",
     2026-12-13): wrap/2 with the storage_key_v1 bridge, DurableStore v2, the
     v20 layout prepare (every member reads v20; the cut that writes it is a
