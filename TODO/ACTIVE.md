@@ -36,8 +36,31 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      Still open inside the batch: most_batch_record (60000 octets, the
      store's value bound) caps a batch through the store; it goes with (d)
      and the lower-layer item below, not raised here.
-  d. Record sets stored in wire form (presentation form escapes up to 4x);
-     the old form still read, resealed-style migration on load.
+  d. IN PROGRESS (red tests written in the main tree, uncommitted):
+     Zones.StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound
+     (daemon_zones_test) and Updates.StoresAnyRecordSetAnUpdateCarries
+     (replaces RefusesARecordSetPastTheStoresBound and its txt_stored_as
+     helpers). Design (Decision 87): zones.h gains
+     stored_value(origin, set) (YAML when it fits value_max_bytes, else
+     wire; RecordSetTooLarge past the bound even as wire) and
+     encode_record_set_wire(origin, set); decode_record_set reads both,
+     wire first byte '\0'. Wire v1: "\0" 'W' 0x01, ttl u32, flags u8
+     (bit0 internal), view u8 len+bytes, nodes u16 count x 16 octets,
+     service u8 present [advert u8 len+bytes, health u8, port, priority,
+     weight u16], records u16 count x (u16 len + RDATA, parsed from the
+     text with the origin). Decoding renders each RDATA back to text the
+     way update_record_set does (factor out its field-stripping). Writers
+     switch: stored_record_set (admin) and update_writes. Then the
+     updates.cpp RecordSetTooLarge catch is unreachable for an update
+     (LCOV_EXCL with the reason). Docs: running.md (the "answered REFUSED"
+     paragraph on the 64 KiB value), CHANGELOG, LLMS.yaml.
+     Check before green: to_zone_text renders TXT as "\001" strings
+     joined by one space (dns/zone_file.cpp:555), or the test's
+     EXPECT_EQ(back, large) compares on re-storing only.
+     Coordinator, pending: admin.batch_limit default (I proposed the
+     derived ~128 MiB in (d), once most_batch_record is lifted); the
+     zone-load gap (no zone-file load: AXFR-in under (f) and an import
+     route; I recommended both, under (f)'s design note).
   e. CHAOS answers (version.bind, id.server, hostname.bind); $INCLUDE behind
      a configurable directory allow-list; the change-retry bound
      configurable; the zone parser's bounds configurable where import uses
@@ -964,6 +987,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+87. Record sets in wire form only past the text form's bound (2026-12-13,
+    mine under (d)): YAML stays the form written whenever it fits, so a 0.5
+    node mid-upgrade never meets a value it cannot read; only a set 0.5
+    could not store at all (REFUSED before) is written in wire form. No
+    cluster-wide gate is needed, which keeps to the Tir laws (no node's
+    version required). Wire form holds any set a 65535-octet message can
+    carry within the 64 KiB value bound.
 86. DNS TCP bounds configurable inside (c) (the coordinator, 2026-12-13):
     defaults none below BIND's (rule 3): 256 connections (BIND's tcp-clients
     150), idle wait 30 s (BIND's tcp-idle-timeout; 10 s cut off clients BIND
