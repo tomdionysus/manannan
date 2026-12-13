@@ -31,6 +31,10 @@ struct MountOptions {
   std::function<bool(std::function<void()>)> run;
   // Wall nanoseconds, for the call.
   std::function<std::int64_t()> now_ns;
+  // The most body read, in octets: a change batch's (admin.batch_limit), and
+  // every other route's (admin.body_limit). Past it, 413.
+  std::uint64_t body_limit = 64 * 1024;
+  std::uint64_t batch_limit = 1024 * 1024;
 };
 
 // Adds every route of routes() to `router`. `backend` must outlive the

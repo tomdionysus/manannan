@@ -119,6 +119,8 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
   add(reader, "admin.certificate", Kind::value, "the admin listener's certificate chain, PEM, leaf first (default: one the node makes)");
   add(reader, "admin.key", Kind::value, "the admin listener's private key, PEM");
+  add(reader, "admin.body_limit", Kind::value, "the most body an admin API request may carry, in octets, 1024 to 1073741824 (default 65536)");
+  add(reader, "admin.batch_limit", Kind::value, "the most body a change batch may carry, in octets, 1024 to 1073741824 (default 1048576)");
   add(reader, "dnssec.retire_after", Kind::value,
       "how long a key-signing key holder goes unheard before the majority retires it for good: a number with ms, s, m or h (default 24h)");
   add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
@@ -172,6 +174,9 @@ struct AdminSettings {
   std::filesystem::path key;
   std::filesystem::path state;  // where a made certificate is kept
   bool local = true;            // the local administrator's sign-in
+  // The most body the admin API reads: every route's, and a change batch's.
+  std::uint64_t body_limit = 64 * 1024;
+  std::uint64_t batch_limit = 1024 * 1024;
 };
 
 // The key-signing key's settings (Decision 67).
@@ -212,6 +217,8 @@ AdminSettings admin_settings(const dannan::config::Settings& settings) {
     throw settings.refuse(admin.key.empty() ? "admin.key" : "admin.certificate", "admin.certificate and admin.key together, or neither");
   // No authentication plugin is configured yet, so the local administrator is on unless turned off.
   admin.local = settings.toggle("admin.local").value_or(true);
+  if (const auto limit = settings.number("admin.body_limit", 1024, 1 << 30)) admin.body_limit = static_cast<std::uint64_t>(*limit);
+  if (const auto limit = settings.number("admin.batch_limit", 1024, 1 << 30)) admin.batch_limit = static_cast<std::uint64_t>(*limit);
   return admin;
 }
 
@@ -902,6 +909,8 @@ class Serving {
     options.authenticate = admin::session_authentication(*_sessions, nullptr);
     options.run = run;
     options.now_ns = now_ns;
+    options.body_limit = _admin_settings.body_limit;
+    options.batch_limit = _admin_settings.batch_limit;
     admin::mount(router, *_admin_backend, std::move(options));
     admin::SessionOptions session_options;
     session_options.sessions = _sessions.get();

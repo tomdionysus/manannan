@@ -490,8 +490,8 @@ std::vector<Route> make_routes() {
       {"DELETE", base + "/{zone}", {Role::administrator, Scope::zone}, delete_zone},
       {"GET", base + "/{zone}/recordsets", read_zone_need, list_record_sets},
       {"GET", base + "/{zone}/recordsets/{name}/{type}", read_zone_need, get_record_set},
-      // A batch of up to 1000 changes.
-      {"POST", base + "/{zone}/changes", {Role::editor, Scope::zone}, submit_changes, 1024 * 1024},
+      // A batch of up to 1000 changes, its body bounded apart.
+      {"POST", base + "/{zone}/changes", {Role::editor, Scope::zone}, submit_changes, true},
       {"GET", base + "/{zone}/changes/{id}", read_zone_need, get_batch},
       {"GET", base + "/{zone}/dnssec", read_zone_need, get_dnssec},
       // A key's secret opens the zone to whoever holds it: an administrator's.

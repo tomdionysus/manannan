@@ -238,11 +238,11 @@ void mount(http::Router& router, Backend& backend, MountOptions options) {
   const auto shared = std::make_shared<const MountOptions>(std::move(options));
   for (const auto& route : routes()) {
     http::RouteOptions bounds;
-    bounds.body_limit = route.body_limit;
+    bounds.body_limit = route.batch ? shared->batch_limit : shared->body_limit;
     router.add(
         field::string_to_verb(route.method), route.pattern,
-        [&route, &backend, shared](std::shared_ptr<http::Exchange> exchange) {
-          exchange->read_whole(route.body_limit, [&route, &backend, shared, exchange](std::optional<std::string> body, std::string) {
+        [&route, &backend, shared, limit = bounds.body_limit](std::shared_ptr<http::Exchange> exchange) {
+          exchange->read_whole(limit, [&route, &backend, shared, exchange](std::optional<std::string> body, std::string) {
             // Past the bound the core has answered 413; a connection that failed has nobody to answer.
             if (!body) return;
             Call call;
