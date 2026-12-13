@@ -264,6 +264,40 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now))), dns::tsig_error::badkey);
 }
 
+// A key made while the node served holds its sealing in the key's own
+// register: that goes too, and the serving node still opens the key.
+TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  const std::string first(32, 'a'), second(32, 'b');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer_first = adapters.hybrid(1);
+  const auto sealer_second = adapters.hybrid(2);
+  const std::string name = key.name.to_text();
+  create_update_key(zones, {name,
+                            "example.com.",
+                            "example.com.",
+                            600,
+                            {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))},
+                             {second, *seal_secret(sealer_first, secret, sealer_second.public_key(), update_key_context(name, second))}}});
+  Updates serving(zones, first, sealer_first, hmac);
+  Updates stopped(zones, second, sealer_second, hmac);
+  const auto add =
+      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
+  ASSERT_EQ(read(stopped.handle(add, now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(serving.reseal({{first, sealer_first.public_key()}}), 1u);
+  EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
+  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now))), dns::tsig_error::badkey);
+  EXPECT_EQ(read(serving.handle(add, now)).header.rcode, dns::rcode::noerror);
+}
+
 // A store older than a removal can bring a register back (docs/running.md). A
 // deleted key is kept as deleted, so that the old one never stands over it,
 // and an old key's sealing is never taken for that of a key made again.

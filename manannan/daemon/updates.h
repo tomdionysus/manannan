@@ -84,7 +84,10 @@ void remove_update_key(Zones& zones, const std::string& origin, const std::strin
 std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const std::string& origin);
 // Seals each key's secret that `sealer` opens, as `node`'s, to each node of
 // `sealers` (node id to sealing public key) it is not yet sealed to in
-// `sealer`'s current form, this node among them. Returns how many it wrote.
+// `sealer`'s current form, this node among them; and, when this node is among
+// them and opens a key, drops the key's sealings to nodes that are not (a
+// node that stopped serving), never its own. Returns how many sealings it
+// wrote or dropped.
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers);
 
 class Updates {

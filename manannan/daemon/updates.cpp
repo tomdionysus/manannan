@@ -219,21 +219,50 @@ std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& ori
 
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers) {
   std::map<std::string, std::optional<std::string>> writes;
+  std::size_t dropped_count = 0;
   for (const auto& [name, key] : read_update_keys(zones)) {
     const auto mine = key.sealed.find(node);
     if (mine == key.sealed.end()) continue;
     std::optional<Sealer::Secret> secret;
+    const auto opens = [&] {
+      if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
+      return secret.has_value();
+    };
     for (const auto& [other, public_key] : sealers) {
       const auto held = key.sealed.find(other);
       if (held != key.sealed.end() && settled(sealer, held->second, other == node, update_key_context(name, other))) continue;
-      if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
-      if (!secret) break;  // sealed to this node under another key, or refused: it cannot help
+      if (!opens()) break;  // sealed to this node under another key, or refused: it cannot help
       if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(name, other)))
         writes[update_seal_prefix + name + "/" + other] = seal_mark(key) + *sealed;
     }
+    // A node no longer among `sealers` (it stopped serving: Decision 74) has
+    // its sealings dropped, its own register and the key's, by one among them
+    // that opens the key: never this node's own, so the key always keeps one.
+    if (!sealers.count(node)) continue;
+    std::set<std::string> dropped;
+    for (const auto& [other, sealed] : key.sealed)
+      if (other != node && !sealers.count(other)) dropped.insert(other);
+    if (dropped.empty() || !opens()) continue;
+    const std::string register_key = update_key_prefix + name;
+    zones.change(key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
+                 [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&) -> std::optional<ZoneChange> {
+                   const auto held = zones.held(register_key);
+                   auto now = key_held(held);
+                   if (!now || now->id != id) return std::nullopt;  // removed or made again meanwhile: the next load reads it anew
+                   std::vector<RegisterOp> ops;
+                   for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/"))
+                     if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
+                   if (std::erase_if(now->sealed, [&](const auto& entry) { return dropped.count(entry.first) > 0; })) {
+                     now->name = name;
+                     ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(*now)), {}, {}, RegisterExpect::at(held->version())));
+                   }
+                   if (ops.empty()) return std::nullopt;  // LCOV_EXCL_LINE: what was read a moment before is gone
+                   return ZoneChange{.ops = std::move(ops), .counted = false};
+                 });
+    dropped_count += dropped.size();
   }
   zones.write_values(writes);
-  return writes.size();
+  return writes.size() + dropped_count;
 }
 
 Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dannan::crypto::Mac& hmac_sha256)
