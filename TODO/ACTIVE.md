@@ -88,6 +88,10 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
+   - BUILT 2026-12-13 (ceb46a5, pushed): Venus once: Roll/CertbotIni/
+     Updates/KeySetFollowUp 28/28; full suite 490 passed and IocCheck failed
+     (secret_files.cpp not on the adapter list; added, IocCheck 4/4). Not
+     yet: node wiring, admin routes, docs, the gate, the diff by parts.
    - IN PROGRESS 2026-12-13 (committed locally, unbuilt, fedfc2c): the
      mend: rewrite_certbot_secret; PosixSecretFiles (O_NOFOLLOW + fstat:
      owner, mode, directory); next encoded (with the abort's restoring set);
@@ -839,3 +843,6 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     every route (Tom, 2026-12-13); deployed on Tom's go, one node at a time.
     Reason: browsers take no ML-DSA certificate; the hybrid key exchange
     keeps the session post-quantum.
+    Tir Admin's notes for 0.7: take tir-admin-ui at its newest tag then and
+    check the lock file's commit equals the tag's; manannan:read responses
+    carry no TSIG secret or private key material at all.
