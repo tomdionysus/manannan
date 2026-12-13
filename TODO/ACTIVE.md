@@ -18,12 +18,11 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS: the 0.6 line's RED TESTS (feature/tir-laws, main worktree,
-85eff0a). Definitions and test list AGREED with the coordinator (below,
-"AGREED"). Approach for C4: first a signature-only commit giving
-ThresholdScheme::check_dealing and close a `t` (the adapter ignores it;
-call sites threshold.cpp:679 close, :872 check_dealing, frost_ed25519.h/.cpp,
-frost_ed25519_test.cpp), so the red tests compile and fail; then the mend.
+IN PROGRESS: the 0.6 line's RED TESTS (feature/tir-laws, main worktree).
+Definitions and test list AGREED with the coordinator (below, "AGREED").
+Done: ab5025b, the signature-only commit (check_dealing takes t and n,
+close takes t; the adapter ignores them). The three FrostEd25519 C4 tests
+are written (uncommitted); the Threshold, holder, node and update tests next.
 Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
 daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
 threshold.cpp:207), daemon_updates_test.cpp, daemon_node_test.cpp. Holder
