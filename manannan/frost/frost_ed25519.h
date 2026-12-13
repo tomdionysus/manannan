@@ -27,10 +27,11 @@ class FrostEd25519 final : public daemon::ThresholdScheme {
   Dealing deal(std::uint32_t dealer, std::uint32_t t, std::span<const std::uint32_t> recipients, std::string_view context) const override;
   Dealing reshare(std::uint32_t dealer, std::span<const std::uint32_t> dealers, const Secret& share, std::uint32_t t, std::span<const std::uint32_t> recipients,
                   std::string_view context) const override;
-  bool check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::string_view context) const override;
+  bool check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t t, std::uint32_t n,
+                     std::string_view context) const override;
   std::optional<Secret> combine(std::span<const Secret> secrets) const override;
   std::optional<Octets> public_share(const Secret& share) const override;
-  std::optional<Closed> close(std::span<const Octets> published, std::span<const std::uint32_t> members) const override;
+  std::optional<Closed> close(std::span<const Octets> published, std::uint32_t t, std::span<const std::uint32_t> members) const override;
   RoundOne commit(std::uint32_t id, const Secret& share) const override;
   std::optional<Octets> sign(std::uint32_t id, const Secret& share, const Secret& nonces, std::span<const std::uint8_t> message,
                              const std::map<std::uint32_t, Octets>& commitments, std::span<const std::uint8_t> group_key) const override;

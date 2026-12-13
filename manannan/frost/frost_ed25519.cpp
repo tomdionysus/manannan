@@ -118,7 +118,8 @@ daemon::ThresholdScheme::Dealing FrostEd25519::reshare(std::uint32_t dealer, std
   return hand_out(dealing);
 }
 
-bool FrostEd25519::check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::string_view context) const {
+bool FrostEd25519::check_dealing(std::uint32_t recipient, const Secret& secret, std::span<const std::uint8_t> published, std::uint32_t /*t*/,
+                                 std::uint32_t /*n*/, std::string_view context) const {
   const auto dealing = parse_dealing(published);
   Wiped value;
   return dealing && read_into(secret.reveal(), value.value) && check_proof(*dealing, context) && check_share(recipient, value.value, dealing->commitments);
@@ -142,7 +143,8 @@ std::optional<Octets> FrostEd25519::public_share(const Secret& share) const {
   return octets(base_times(value.value));
 }
 
-std::optional<daemon::ThresholdScheme::Closed> FrostEd25519::close(std::span<const Octets> published, std::span<const std::uint32_t> members) const {
+std::optional<daemon::ThresholdScheme::Closed> FrostEd25519::close(std::span<const Octets> published, std::uint32_t /*t*/,
+                                                                   std::span<const std::uint32_t> members) const {
   if (published.empty()) return std::nullopt;
   std::vector<std::vector<Element>> commitments;
   std::vector<Element> constants;

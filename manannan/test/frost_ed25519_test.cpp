@@ -52,14 +52,15 @@ struct Made {
   ThresholdScheme::Closed closed;
 };
 
-Made make(const ThresholdScheme& scheme, const std::vector<std::uint32_t>& members, std::string_view ctx,
+Made make(const ThresholdScheme& scheme, const std::vector<std::uint32_t>& members, std::uint32_t t, std::string_view ctx,
           const std::function<ThresholdScheme::Dealing(std::uint32_t)>& deal) {
   Made made;
   std::map<std::uint32_t, std::vector<Secret>> received;
+  const auto n = static_cast<std::uint32_t>(members.size());
   for (const auto dealer : members) {
     auto dealing = deal(dealer);
     for (auto& [recipient, s] : dealing.secrets) {
-      EXPECT_TRUE(scheme.check_dealing(recipient, s, dealing.published, ctx)) << dealer << " to " << recipient;
+      EXPECT_TRUE(scheme.check_dealing(recipient, s, dealing.published, t, n, ctx)) << dealer << " to " << recipient;
       received[recipient].push_back(std::move(s));
     }
     made.published.push_back(dealing.published);
@@ -69,7 +70,7 @@ Made make(const ThresholdScheme& scheme, const std::vector<std::uint32_t>& membe
     EXPECT_TRUE(share);
     if (share) made.shares.emplace(id, std::move(*share));
   }
-  const auto closed = scheme.close(made.published, members);
+  const auto closed = scheme.close(made.published, t, members);
   EXPECT_TRUE(closed);
   if (!closed) return made;
   made.closed = *closed;
@@ -101,7 +102,7 @@ TEST(FrostEd25519, MakesSignsWithAndResharesAKey) {
   const FrostEd25519 scheme(entropy);
   EXPECT_EQ(scheme.dnskey_algorithm(), 15);
   const std::vector<std::uint32_t> members{1, 2, 3};
-  const Made made = make(scheme, members, context, [&](std::uint32_t dealer) { return scheme.deal(dealer, 2, members, context); });
+  const Made made = make(scheme, members, 2, context, [&](std::uint32_t dealer) { return scheme.deal(dealer, 2, members, context); });
   ASSERT_EQ(made.closed.group_key.size(), 32u);
 
   const auto signature = sign_with(scheme, made, {1, 3});
@@ -119,12 +120,12 @@ TEST(FrostEd25519, MakesSignsWithAndResharesAKey) {
   for (const auto dealer : dealers) {
     auto dealing = scheme.reshare(dealer, dealers, made.shares.at(dealer), 2, next, "ceremony 2");
     for (auto& [recipient, s] : dealing.secrets) {
-      EXPECT_TRUE(scheme.check_dealing(recipient, s, dealing.published, "ceremony 2"));
+      EXPECT_TRUE(scheme.check_dealing(recipient, s, dealing.published, 2, 4, "ceremony 2"));
       received[recipient].push_back(std::move(s));
     }
     published.push_back(dealing.published);
   }
-  const auto closed = scheme.close(published, next);
+  const auto closed = scheme.close(published, 2, next);
   ASSERT_TRUE(closed);
   EXPECT_EQ(closed->group_key, made.closed.group_key);
   Made reshared{published, {}, *closed};
@@ -143,22 +144,22 @@ TEST(FrostEd25519, RefusesWhatDoesNotParse) {
   const Secret& mine = dealing.secrets.at(1);
 
   // A dealing: too short, a ragged tail, R, z or a commitment that is not one.
-  EXPECT_FALSE(scheme.check_dealing(1, mine, Octets(good.begin(), good.begin() + 4 + 64), context));
-  EXPECT_FALSE(scheme.check_dealing(1, mine, Octets(good.begin(), good.end() - 1), context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, Octets(good.begin(), good.begin() + 4 + 64), 2, 2, context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, Octets(good.begin(), good.end() - 1), 2, 2, context));
   auto bad_r = good;
   std::copy(not_element.begin(), not_element.end(), bad_r.begin() + 4);
-  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_r, context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_r, 2, 2, context));
   auto bad_z = good;
   std::copy(not_scalar.begin(), not_scalar.end(), bad_z.begin() + 36);
-  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_z, context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_z, 2, 2, context));
   auto bad_commitment = good;
   std::copy(not_element.begin(), not_element.end(), bad_commitment.end() - 32);
-  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_commitment, context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, bad_commitment, 2, 2, context));
   // A value that is not a scalar, another ceremony's, another recipient's.
-  EXPECT_FALSE(scheme.check_dealing(1, secret(not_scalar), good, context));
-  EXPECT_FALSE(scheme.check_dealing(1, mine, good, "ceremony 2"));
-  EXPECT_FALSE(scheme.check_dealing(2, mine, good, context));
-  EXPECT_TRUE(scheme.check_dealing(1, mine, good, context));
+  EXPECT_FALSE(scheme.check_dealing(1, secret(not_scalar), good, 2, 2, context));
+  EXPECT_FALSE(scheme.check_dealing(1, mine, good, 2, 2, "ceremony 2"));
+  EXPECT_FALSE(scheme.check_dealing(2, mine, good, 2, 2, context));
+  EXPECT_TRUE(scheme.check_dealing(1, mine, good, 2, 2, context));
 
   // Combining nothing, or what is not a scalar; a public share of one.
   EXPECT_FALSE(scheme.combine({}));
@@ -169,16 +170,16 @@ TEST(FrostEd25519, RefusesWhatDoesNotParse) {
   EXPECT_FALSE(scheme.public_share(secret(not_scalar)));
 
   // Closing nothing, or a dealing that does not parse.
-  EXPECT_FALSE(scheme.close({}, members));
+  EXPECT_FALSE(scheme.close({}, 2, members));
   const std::vector<Octets> broken{good, bad_r};
-  EXPECT_FALSE(scheme.close(broken, members));
+  EXPECT_FALSE(scheme.close(broken, 2, members));
 
   // A share that is not a scalar cannot deal or commit.
   EXPECT_THROW((void)scheme.reshare(1, members, secret(not_scalar), 2, members, context), std::invalid_argument);
   EXPECT_THROW((void)scheme.commit(1, secret(not_scalar)), std::invalid_argument);
 
   // Signing: a key, two members' shares, one round's commitments.
-  const Made made = make(scheme, members, context, [&](std::uint32_t dealer) { return scheme.deal(dealer, 2, members, context); });
+  const Made made = make(scheme, members, 2, context, [&](std::uint32_t dealer) { return scheme.deal(dealer, 2, members, context); });
   auto one = scheme.commit(1, made.shares.at(1));
   auto two = scheme.commit(2, made.shares.at(2));
   const std::map<std::uint32_t, Octets> commitments{{1, one.commitment}, {2, two.commitment}};

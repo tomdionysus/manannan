@@ -676,7 +676,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       } else {
         std::vector<std::uint32_t> ids;
         for (std::size_t i = 0; i < ceremony->members.size(); ++i) ids.push_back(static_cast<std::uint32_t>(i + 1));
-        const auto closed = _scheme.close(published, ids);
+        const auto closed = _scheme.close(published, ceremony->t, ids);
         bool sound = closed.has_value();
         if (closed) {
           made.group_key = closed->group_key;
@@ -869,7 +869,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         }
         const YAML::Node n = load(*d);
         auto secret = n["shares"][_node] ? _sealer.open(from_hex(n["shares"][_node].as<std::string>()), deal_context(id, _node)) : std::nullopt;
-        if (!secret || !_scheme.check_dealing(*my_id, *secret, from_hex(n["published"].as<std::string>()), ceremony_context(ceremony->id))) {
+        if (!secret || !_scheme.check_dealing(*my_id, *secret, from_hex(n["published"].as<std::string>()), ceremony->t,
+                                              static_cast<std::uint32_t>(ceremony->members.size()), ceremony_context(ceremony->id))) {
           sound = false;
           lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold");
           continue;
