@@ -18,33 +18,18 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS (feature/tir-laws, main worktree; pushed to ebbb7f9, local
-after it: the OpenAPI commit): the explicit update-key roll (Decision 74).
-Done and built: the roll (key_roll.h/.cpp, PosixSecretFiles, Updates taking
-the next secret); the node wiring (update_keys.<key>.certbot_ini, claims kept
-to the configured inis, step_rolls every load); docs/configuration.md
-update_keys; the admin routes (a0b6929, ebbb7f9: GET/POST .../keys/{name}/roll,
-.../roll/commit and .../roll/abort with If-Match on the roll's ETag "roll-<next
-id>", POST /api/v1/keys/roll never external; RollRefused -> 409
-roll_refused; Backend gains stage_roll/commit_roll/abort_roll/roll_report;
-NodeSources gains stage_roll, retired, roll_settings; MemoryBackend fakes
-them; Daemon.RollsAnUpdateKeyThroughTheAdminApi). Venus once: roll/ini/IocCheck
-24/24 at 6839004; AdminRoutes/AdminStore/Roll/the daemon test/IocCheck 34/34
-at ebbb7f9 (one test fault fixed: an administrator's grant covers every
-zone by design, so the forbidden case is an editor). NOT YET BUILT: the
-OpenAPI commit (four roll paths, Roll/RollStaged/RollRequest/RollsStaged;
-AdminRouteTable count 17 -> 22): run AdminOpenApi.* and AdminRouteTable.*
-with the gate.
-Full suite last run at f8ae6e6 (490 passed, IocCheck fixed since).
+IN PROGRESS (feature/tir-laws, pushed to e3420b3): the explicit update-key
+roll (Decision 74) is written, documented (configuration.md update_keys,
+running.md "Rolling an update key", CHANGELOG, openapi.json) and gated: the
+full suite once on venus at e3420b3, 495/495, clean build. Input read done:
+a peer's roll status is bounded (most_status_octets), parsed exactly
+(roll_status_of), and its why reaches only the admin report's JSON, never a
+log line.
 Next, in order:
-1. docs/running.md "Rolling an update key" (with the known limit and moving
-   the inis, Decision 78); CHANGELOG.
-2. Push the OpenAPI commit with the docs.
-3. The gate (full suite once); the diff by parts to the coordinator, with an
-   input-handling read of said_of, roll_status_of and update_key_inis; the
-   live read-only check; push; tell the coordinator.
-4. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0.
-5. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
+1. The diff by parts to the coordinator (059a7d6..e3420b3); tell it the gate.
+2. The live read-only check (no writes, one node at a time).
+3. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0.
+4. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
    common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.

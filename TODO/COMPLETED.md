@@ -1151,3 +1151,6 @@ The explicit update-key roll, without its admin routes (feature/tir-laws,
   step_rolls on every load, PosixSecretFiles(geteuid())); 6835f85 docs
   (configuration.md update_keys); 6839004 an entry without certbot_ini
   refused by the parser rather than yaml-cpp. Venus once: 24/24.
+
+- The update-key roll's admin routes (a0b6929, ebbb7f9), OpenAPI (6c41e35),
+  docs and CHANGELOG (e3420b3). Gate at e3420b3 on venus: full suite 495/495.
