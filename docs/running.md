@@ -639,7 +639,8 @@ serving, with the same packages.
 
 1. **OpenSSL 3.5 or later** on every node (`openssl version`; Debian 13 has
    it). Way back: none needed, nothing changed.
-2. **The clock ceiling** of every node, read with Dannan 0.15's
+2. **The clock ceiling** of every node (a read-only check on the running
+   node), read with Dannan 0.15's
    `dannan-custody`, taken from the signed `dannan-tools` package of the
    repository and unpacked aside, never installed and never a local build:
 
@@ -667,7 +668,8 @@ serving, with the same packages.
 4. **A backup of each node's configuration** (the store is copied with
    the node stopped, in step 6):
    `sudo tar -C / -czf /root/manannan-pre-0.6-config.tgz etc/manannan`.
-5. **Where the keys are kept**: on a node without `dns.listen`, the admin
+5. **Where the keys are kept** (a read-only check on the running node and
+   a copy of its state): on a node without `dns.listen`, the admin
    API's `GET /api/v1/zones` lists every zone the serving nodes have, which
    shows that the member keeps the zones space. A copy of its state checked
    with `manannan-keycheck` (built from the source with
@@ -690,20 +692,27 @@ serving, with the same packages.
 7. **Install 0.6 on each node**, one after another:
    `sudo apt update && sudo apt install manannan`. The package upgrades the
    node's key custody to version 2 once (above), then starts the service, as
-   it is enabled. Read: the install prints "the node's key custody is
-   upgraded to version 2", and `sudo head -c 8
+   it is enabled. Read on each: the install prints "the node's key custody
+   is upgraded to version 2", and `sudo head -c 8
    /var/lib/manannan/identity/custody` prints `DNNKEY02`. If it says the
    custody was not upgraded, run `manannan upgrade-custody` by hand (above)
-   before going on. The first nodes to start wait for a majority; a member
+   before going on.
+
+   The first node installed waits for a majority. Read on it, before the
+   second is installed: `journalctl -u manannan -p err` shows nothing since
+   the start, and `GET /api/v1/nodes` lists it alone as active. Read once
+   the second has started: `GET /api/v1/nodes` on either lists both as
+   active, and a serving node's journal says "serving N zones". A member
    that lost its state takes at least 11 seconds to recover it from the
-   others before it votes. Way back, before any node has started on 0.6:
-   `apt install manannan=0.5.5` and step 6's copy restored; after: only
-   the backups, as above.
+   others before it votes. Then the remaining nodes.
+
+   Way back, before any node has started on 0.6: `apt install
+   manannan=0.5.5` and step 6's copy restored; after: only the backups, as
+   above.
 8. **Every node up**: the admin API's `GET /api/v1/nodes` on any node lists
-   every node, a serving node's journal says "serving N zones" and
-   "answering DNS"; a query to each
-   serving address answers each zone's SOA (`dig @ADDRESS ZONE SOA`). Way
-   back: as in step 7.
+   every node as active, a serving node's journal says "serving N zones" and
+   "answering DNS"; a query to each serving address answers each zone's SOA
+   (`dig @ADDRESS ZONE SOA`). Way back: as in step 7.
 9. **The re-seal**: each node seals again, on its first start, what it can
    open in an older form, and logs "values sealed to this node in an older
    form: ..." while any is left. The admin API's `GET /api/v1/status` shows
@@ -714,13 +723,25 @@ serving, with the same packages.
     same zones listed, its share held ("this node holds its share" in its
     journal), its update keys opened. No node leaves the cluster, for any
     reason, until this reads right.
-11. **The store's layout**, when the Dagda 0.6 links ships its migration
-    (`dagda-migrate`, layout 19 to 20): one node at a time, the service
-    stopped, the store copied first, the migration run, the node started
-    and seen serving before the next. It runs only by hand, never from the
-    package. Rehearsed on step 6's copies before any live node. Read: the
-    migration's own report, then step 8's reads for that node. Way back: that
-    node's copy, put back with the node stopped.
+11. **The certbot credentials where the service can write them**, on each
+    node that keeps an ini for an update key (`update_keys`, in
+    docs/configuration.md), one node at a time. Move the ini into a
+    directory the service's user owns, keeping the old file:
+
+    ```sh
+    sudo install -d -o manannan -g manannan -m 0700 /var/lib/manannan/certbot
+    sudo install -o manannan -g manannan -m 0600 OLD.ini /var/lib/manannan/certbot/NAME.ini
+    ```
+
+    set `update_keys.<key>.certbot_ini` to the new path, point certbot's
+    renewal configuration for the certificate (`dns_rfc2136_credentials` in
+    `/etc/letsencrypt/renewal/CERT.conf`) at it, and restart the node, the
+    next only once this one serves. Read: no warning naming the ini in the
+    journal since the start, and `sudo certbot renew --dry-run --cert-name
+    CERT` succeeds. Then remove the old file: after the key's next roll it
+    holds a secret that no longer works. Way back, before the old file is
+    removed: the setting and the renewal configuration put back as they
+    were, and the node restarted.
 12. **The fallbacks refused**, once `sealed_older` is 0 on every node: set,
     in each node's configuration,
 
@@ -735,6 +756,23 @@ serving, with the same packages.
     Read: no "sealing.x25519" or "sealing.custody_v1" WARN in the journal
     since, and `sealed_older` still 0. Way back: remove the settings and
     restart.
+
+### Layout v20, when Dagda ships its migration
+
+A later Dagda moves the store from layout 19 to 20, with its own migration
+(`dagda-migrate`). It runs by hand, never from the package, on its own
+occasion after the upgrade above, one node at a time:
+
+1. Rehearse it on copies of every node's state, on machines that are not
+   serving, with the same packages, and check each copy with
+   `manannan-keycheck`. Read: the migration's own report and the keycheck's
+   counts, the same as before it.
+2. On one node: stop the service, copy the store
+   (`sudo tar -C / -czf /root/manannan-pre-v20.tgz var/lib/manannan`), run
+   the migration, start the service. Read: the migration's report, then the
+   node's reads of step 8 above. Way back: the copy put back with the node
+   stopped, and the node started on the same package.
+3. The next node only once the one before reads right.
 
 ## Uninstalling
 
