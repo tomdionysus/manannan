@@ -194,7 +194,7 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   auto taken = batch_of(backend, {{Action::create, wide}});
   backend.submit(taken, {{wide}, {}}, stamp());
   EXPECT_TRUE(backend.batch("example.com", taken.id));
-  const RecordSet wider{"wider.example.com.", "TXT", 60, {strings(300)}};
+  const RecordSet wider{"wider.example.com.", "TXT", 60, {strings(200), strings(201)}};
   auto refused = batch_of(backend, {{Action::create, wider}});
   try {
     backend.submit(refused, {{wider}, {}}, stamp());

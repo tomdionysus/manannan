@@ -133,8 +133,9 @@ TEST(Zones, StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound) {
   const RecordSet service{"_web._tcp.example.com.", "SRV", 30, {}, {}, false, ServiceBinding{"web", true, 443, 10, 5}};
   EXPECT_EQ(decode_record_set(service.owner, service.type, encode_record_set_wire("example.com.", service)), service);
 
-  // Past the bound even in wire form: refused.
-  EXPECT_THROW(stored_value("example.com.", RecordSet{"big.example.com.", "TXT", 60, {escaped_txt(300)}}), RecordSetTooLarge);
+  // Past the bound even in wire form, two records each within DNS's own
+  // 65535 octets of RDATA: refused.
+  EXPECT_THROW(stored_value("example.com.", RecordSet{"big.example.com.", "TXT", 60, {escaped_txt(200), escaped_txt(201)}}), RecordSetTooLarge);
 
   // A wire value cut short, longer than it says, or of a later version is not read.
   for (const std::size_t length : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{8}, value.size() - 1})
