@@ -154,11 +154,15 @@ one, as 0.4 was a single process. Making several nodes one cluster is in
 | `tcp_connections` | `256` | DNS connections over TCP held at once, from 1 to 1048576; past it a new one is closed |
 | `tcp_per_client` | `8` | DNS connections over TCP one address may hold, from 1 to 1048576 |
 | `tcp_timeout` | `30s` | How long a connection over TCP waits for its next query, or to read or write one: a number with `ms`, `s`, `m` or `h` |
+| `version` | none | The TXT answered in class CH at `version.bind` and `version.server`, at most 255 octets |
+| `hostname` | none | The TXT answered in class CH at `hostname.bind`, at most 255 octets |
+| `server_id` | none | The TXT answered in class CH at `id.server` (RFC 4892), at most 255 octets |
 
 With no `listen` the node answers no DNS. Over the rate limit, responses are
 dropped, and every second one is sent truncated so that a real client
 retries over TCP; TCP, and queries carrying a valid DNS cookie, are not
-limited. See [running.md](running.md).
+limited. A query in class CH is refused unless it asks for one of
+`version`, `hostname` or `server_id` that is set. See [running.md](running.md).
 
 ### `resolver`
 

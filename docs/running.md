@@ -469,6 +469,13 @@ one idle for 30 seconds is closed (`dns.tcp_connections`, `dns.tcp_per_client`
 and `dns.tcp_timeout`). DNS cookies are answered, and a query
 whose cookie this node issued is not rate limited.
 
+Queries in class CH are refused, unless they ask for something set to be
+answered: `version.bind` and `version.server` (`dns.version`),
+`hostname.bind` (`dns.hostname`) and `id.server` (`dns.server_id`). Each
+is answered with one TXT record and a TTL of 0. A node in a cluster behind
+one address can name itself with `dns.server_id`, so a query shows which
+node answered.
+
 ## The admin API
 
 With `admin.listen` set (see [configuration.md](configuration.md)), the

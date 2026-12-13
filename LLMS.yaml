@@ -193,6 +193,10 @@ interfaces:
         value: 30
         unit: seconds
         description: BIND's tcp-idle-timeout; dns.tcp_timeout sets it.
+      - name: CHAOS identity answers
+        value: 255
+        unit: octets
+        description: One TXT string each for dns.version, dns.hostname and dns.server_id (version.bind, version.server, hostname.bind, id.server); unset is refused, as Knot does.
   - name: Dynamic updates
     kind: protocol
     direction: provides

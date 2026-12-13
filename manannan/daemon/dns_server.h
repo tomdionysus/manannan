@@ -44,7 +44,7 @@ struct DnsServerSettings {
   // To wait for the next query on a connection, or to read or write one.
   std::chrono::milliseconds tcp_timeout{30000};
   dns::RateLimitSettings rate{};
-  dns::EngineLimits engine{};
+  dns::EngineSettings engine{};
   // ADDRESS/PREFIX: queries from these are answered from the internal
   // catalog, with the internal record sets (spec 8.4).
   std::vector<std::string> internal_networks{};

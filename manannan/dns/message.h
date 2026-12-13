@@ -60,6 +60,7 @@ inline constexpr std::uint16_t caa = 257;
 
 namespace rr_class {
 inline constexpr std::uint16_t in = 1;
+inline constexpr std::uint16_t ch = 3;
 }  // namespace rr_class
 
 namespace rcode {

@@ -114,6 +114,9 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.tcp_connections", Kind::value, "DNS connections over TCP held at once, 1 to 1048576 (default 256)");
   add(reader, "dns.tcp_per_client", Kind::value, "DNS connections over TCP one address may hold, 1 to 1048576 (default 8)");
   add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 30s)");
+  add(reader, "dns.version", Kind::value, "the TXT answered in class CH at version.bind and version.server, at most 255 octets (default: refused)");
+  add(reader, "dns.hostname", Kind::value, "the TXT answered in class CH at hostname.bind, at most 255 octets (default: refused)");
+  add(reader, "dns.server_id", Kind::value, "the TXT answered in class CH at id.server, at most 255 octets (default: refused)");
   add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.queue", Kind::value, "queries waiting for recursion before more go unanswered, 1 to 1048576 (default 256)");
@@ -303,6 +306,14 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
       throw settings.refuse("dns.tcp_timeout", "a number with ms, s, m or h");
     }
     if (dns.tcp_timeout <= std::chrono::milliseconds(0)) throw settings.refuse("dns.tcp_timeout", "more than nothing");
+  }
+  // RFC 4892: what the server says of itself in class CH, one TXT string each.
+  for (const auto& [name, into] : {std::pair{"dns.version", &dns.engine.chaos.version}, std::pair{"dns.hostname", &dns.engine.chaos.hostname},
+                                   std::pair{"dns.server_id", &dns.engine.chaos.server_id}}) {
+    if (const auto text = settings.text(name)) {
+      if (text->size() > 255) throw settings.refuse(name, "at most 255 octets");
+      *into = *text;
+    }
   }
   dns.internal_networks = settings.list("dns.internal_networks");
   for (const auto& text : dns.internal_networks) {

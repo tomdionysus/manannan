@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "manannan/dns/cookie.h"
@@ -22,7 +23,16 @@ namespace manannan::dns {
 
 enum class Transport { udp, tcp };
 
-struct EngineLimits {
+// What the server says of itself in class CH (RFC 4892): TXT at
+// version.bind and version.server, hostname.bind and id.server, each at most
+// 255 octets. An empty one is refused, as is every other query in CH.
+struct ChaosAnswers {
+  std::string version;
+  std::string hostname;
+  std::string server_id;
+};
+
+struct EngineSettings {
   // The UDP payload advertised, and the most sent over UDP whatever a client
   // advertises (RFC 6891 6.2.5); 1232 avoids fragmentation.
   std::uint16_t udp_payload = 1232;
@@ -30,6 +40,7 @@ struct EngineLimits {
   std::size_t max_cname_chain = 8;
   // A query holds a question and an OPT record, and little more.
   ParseLimits parse{.max_records = 16};
+  ChaosAnswers chaos{};
 };
 
 // Where a query came from, for what depends on it.
@@ -52,10 +63,10 @@ struct Answer {
   bool outside_catalog = false;
 };
 
-Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const Client& client, const EngineLimits& limits = {});
+Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const Client& client, const EngineSettings& settings = {});
 
 // As answer(), for a client whose cookies are not answered.
-std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineLimits& limits = {});
+std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineSettings& settings = {});
 
 // `response` cut to its header and question with TC set and every other
 // section empty: what rate limiting sends in place of a dropped answer, so

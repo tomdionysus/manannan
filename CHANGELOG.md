@@ -89,6 +89,10 @@ Upgrading).
 - DNS over TCP waits 30 seconds for an idle connection's next query, where
   it waited 10. Its bounds are settings: `dns.tcp_connections` (256),
   `dns.tcp_per_client` (8) and `dns.tcp_timeout`.
+- The server says what it is in class CH (RFC 4892) where it is set:
+  `dns.version` (version.bind, version.server), `dns.hostname`
+  (hostname.bind) and `dns.server_id` (id.server). Each is refused when
+  not set, as every query in class CH was before.
 - A record set whose presentation form passes the store's 64 KiB bound on a
   value (escaped TXT, say) is stored in wire form, where it was refused: an
   update holding it was REFUSED. Every set one DNS message carries is

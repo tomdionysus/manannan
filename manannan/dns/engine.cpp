@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "manannan/dns/writer.h"
 
@@ -170,7 +173,7 @@ void deny(const Zone& zone, std::uint16_t rcode, Resolution& out) {
 // RFC 1034 4.3.2 step 3, from the zone that holds `qname`, following CNAMEs
 // through every zone the catalog holds. NXDOMAIN and NODATA answer for the
 // last name of a chain (RFC 6604 2.1).
-void resolve(const Catalog& catalog, Name qname, std::uint16_t qtype, const EngineLimits& limits, Resolution& out) {
+void resolve(const Catalog& catalog, Name qname, std::uint16_t qtype, const EngineSettings& settings, Resolution& out) {
   out.aa = true;
   std::vector<Name> seen{qname};
   while (true) {
@@ -241,7 +244,7 @@ void resolve(const Catalog& catalog, Name qname, std::uint16_t qtype, const Engi
     add(out, *zone, Writer::Section::answer, cname, qname, true, std::nullopt, node);
     prove_expansion();
     Name target = *rdata_name(rr_type::cname, cname->rdatas.front());
-    if (seen.size() >= limits.max_cname_chain || std::find(seen.begin(), seen.end(), target) != seen.end()) return;
+    if (seen.size() >= settings.max_cname_chain || std::find(seen.begin(), seen.end(), target) != seen.end()) return;
     seen.push_back(target);
     qname = std::move(target);
   }
@@ -267,10 +270,23 @@ void write_items(std::vector<Item>& items, Writer& writer) {
   }
 }
 
+// The configured text a query in class CH at `name` is answered, or none.
+const std::string* chaos_answer(const ChaosAnswers& chaos, const Name& name) {
+  const auto at = [&](std::string_view text) { return name.lowered().wire() == Name::from_text(text)->wire(); };
+  const std::string* text = nullptr;
+  if (at("version.bind") || at("version.server"))
+    text = &chaos.version;
+  else if (at("hostname.bind"))
+    text = &chaos.hostname;
+  else if (at("id.server"))
+    text = &chaos.server_id;
+  return text == nullptr || text->empty() ? nullptr : text;
+}
+
 }  // namespace
 
-std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineLimits& limits) {
-  return answer(catalog, query, transport, Client{}, limits).octets;
+std::vector<std::uint8_t> respond(const Catalog& catalog, std::span<const std::uint8_t> query, Transport transport, const EngineSettings& settings) {
+  return answer(catalog, query, transport, Client{}, settings).octets;
 }
 
 std::vector<std::uint8_t> truncated(std::span<const std::uint8_t> response) {
@@ -294,16 +310,16 @@ std::vector<std::uint8_t> truncated(std::span<const std::uint8_t> response) {
   return out;
 }
 
-Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets, Transport transport, const Client& client, const EngineLimits& limits) {
+Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets, Transport transport, const Client& client, const EngineSettings& settings) {
   Answer result;
   Message query;
-  const ParseError error = parse_message(query_octets, query, limits.parse);
+  const ParseError error = parse_message(query_octets, query, settings.parse);
   if (error == ParseError::short_header || query.header.qr) return result;
 
   std::size_t size = max_message_octets;
   if (transport == Transport::udp) {
     size = min_udp_payload;
-    if (query.edns) size = std::clamp(query.edns->udp_payload_size, min_udp_payload, std::max(limits.udp_payload, min_udp_payload));
+    if (query.edns) size = std::clamp(query.edns->udp_payload_size, min_udp_payload, std::max(settings.udp_payload, min_udp_payload));
   }
   Writer writer(size);
   Header& header = writer.header();
@@ -320,7 +336,7 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
 
   std::optional<Edns> edns;
   if (query.edns) {
-    edns = Edns{.udp_payload_size = limits.udp_payload, .dnssec_ok = query.edns->dnssec_ok};
+    edns = Edns{.udp_payload_size = settings.udp_payload, .dnssec_ok = query.edns->dnssec_ok};
     writer.reserve(opt_octets);
   }
   auto finish = [&](std::uint16_t rcode) {
@@ -352,6 +368,18 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
   const Question& question = query.questions.front();
   writer.add_question(question);  // always fits: a name is at most 255 octets
   if (query.header.opcode != 0) return finish(rcode::notimp);
+  if (question.klass == rr_class::ch) {
+    const std::string* text = chaos_answer(settings.chaos, question.name);
+    if (text == nullptr) return finish(rcode::refused);
+    header.aa = true;
+    if (question.type == rr_type::txt || question.type == rr_type::any) {
+      std::vector<std::uint8_t> rdata{static_cast<std::uint8_t>(text->size())};
+      rdata.insert(rdata.end(), text->begin(), text->end());
+      // Always fits: a fixed name and at most 256 octets of RDATA, well under 512 octets.
+      writer.add_record(Writer::Section::answer, Record{question.name, rr_type::txt, rr_class::ch, 0, std::move(rdata)});
+    }
+    return finish(rcode::noerror);
+  }
   if (question.klass != rr_class::in || question.type == qtype_axfr || question.type == qtype_ixfr) return finish(rcode::refused);
   if (catalog.find(question.name) == nullptr) {
     result.outside_catalog = true;
@@ -361,7 +389,7 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
   Resolution resolution;
   // RFC 3225 3: DNSSEC records only to a query that sets DO.
   resolution.dnssec = query.edns && query.edns->dnssec_ok;
-  resolve(catalog, question.name, question.type, limits, resolution);
+  resolve(catalog, question.name, question.type, settings, resolution);
   header.aa = resolution.aa;
   write_items(resolution.items, writer);
   return finish(resolution.rcode);
