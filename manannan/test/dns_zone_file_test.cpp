@@ -7,7 +7,7 @@
 // Zone files, read and written. Clauses proved:
 // - RFC 1035 5.1: entries, the blank owner, @, relative names under the
 //   origin, parentheses across lines, comments, quoted strings, \X and \DDD.
-// - RFC 1035 5.1: $ORIGIN; $INCLUDE refused.
+// - RFC 1035 5.1: $ORIGIN; $INCLUDE through a reader, refused without one.
 // - RFC 2308 4: $TTL as the default TTL.
 // - RFC 2181 8: TTLs up to 2^31 - 1.
 // - RFC 1035 3.3 and 3.4, RFC 3596 2.4, RFC 2782, RFC 8659 4.1: the
@@ -16,6 +16,8 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -24,6 +26,7 @@
 #include "manannan/dns/zone_file.h"
 
 namespace {
+using manannan::dns::IncludeReader;
 using manannan::dns::parse_zone_file;
 using manannan::dns::Record;
 using manannan::dns::to_zone_text;
@@ -41,9 +44,9 @@ namespace rr_type = manannan::dns::rr_type;
 
 std::vector<Record> parse(const std::string& text, const char* origin = "example.com") { return parse_zone_file(text, dns_name(origin)); }
 
-void expect_refused(const std::string& text, const std::string& fragment, const ZoneFileLimits& limits = {}) {
+void expect_refused(const std::string& text, const std::string& fragment, const ZoneFileLimits& limits = {}, const IncludeReader& include = {}) {
   try {
-    (void)parse_zone_file(text, dns_name("example.com"), limits);
+    (void)parse_zone_file(text, dns_name("example.com"), limits, include);
     ADD_FAILURE() << "read a zone file that should be refused: " << fragment;
   } catch (const std::invalid_argument& e) {
     EXPECT_NE(std::string(e.what()).find(fragment), std::string::npos) << e.what();
@@ -152,6 +155,44 @@ TEST(DnsZoneFile, DirectivesRfc1035Section5_1) {
   expect_refused("$TTL 1 2\n", "$TTL takes one value");
   expect_refused("$ORIGIN\n", "$ORIGIN takes one value");
   expect_refused("$GENERATE 1-2\n", "unknown directive $GENERATE");
+}
+
+// RFC 1035 5.1: $INCLUDE reads another file, under the origin it names or
+// the current one, leaving the including file's origin, owner and $TTL as
+// they were. Only through a reader: without one it is refused.
+TEST(DnsZoneFile, IncludeRfc1035Section5_1) {
+  const std::map<std::string, std::string> files{{"hosts.zone", "www A 192.0.2.1\n"},
+                                                 {"sub.zone", "$TTL 5\n@ A 192.0.2.2\n"},
+                                                 {"loop.zone", "$INCLUDE loop.zone\n"},
+                                                 {"bad.zone", "www A 192.0.2.1\nwww A nonsense\n"},
+                                                 {"long.zone", "www A 192.0.2.1 ; " + std::string(40, 'x') + "\n"}};
+  std::vector<std::string> asked;
+  const IncludeReader read = [&](const std::string& path) -> std::optional<std::string> {
+    asked.push_back(path);
+    const auto found = files.find(path);
+    if (found == files.end()) return std::nullopt;
+    return found->second;
+  };
+  auto records = parse_zone_file("$TTL 60\n$INCLUDE hosts.zone\n$INCLUDE sub.zone sub ; a comment\nmail A 192.0.2.3\n", dns_name("example.com"), {}, read);
+  ASSERT_EQ(records.size(), 3u);
+  EXPECT_EQ(records[0].name, dns_name("www.example.com"));
+  EXPECT_EQ(records[0].ttl, 60u);
+  EXPECT_EQ(records[1].name, dns_name("sub.example.com"));
+  EXPECT_EQ(records[1].ttl, 5u);
+  EXPECT_EQ(records[2].name, dns_name("mail.example.com"));  // the origin and $TTL as they were
+  EXPECT_EQ(records[2].ttl, 60u);
+  EXPECT_EQ(asked, (std::vector<std::string>{"hosts.zone", "sub.zone"}));
+  records = parse_zone_file("$TTL 60\n$INCLUDE \"hosts.zone\"\n", dns_name("example.com"), {}, read);
+  ASSERT_EQ(records.size(), 1u);
+  expect_refused("$INCLUDE missing.zone\n", "line 1: $INCLUDE missing.zone cannot be read", {}, read);
+  expect_refused("$INCLUDE loop.zone\n", "$INCLUDE nested more than 16 deep", {}, read);
+  expect_refused("$TTL 1\n$INCLUDE bad.zone\n", "bad.zone line 2", {}, read);
+  expect_refused("$INCLUDE\n", "$INCLUDE takes a file and an optional origin", {}, read);
+  expect_refused("$INCLUDE a.zone b c\n", "$INCLUDE takes a file and an optional origin", {}, read);
+  // The bounds hold over every file read, together.
+  expect_refused("$TTL 1\n$INCLUDE long.zone\n", "longer than 50 octets", {.max_octets = 50}, read);
+  expect_refused("$TTL 1\nmail A 192.0.2.3\n$INCLUDE hosts.zone\n", "more than 1 records", {.max_records = 1}, read);
+  expect_refused("$INCLUDE hosts.zone\n", "$INCLUDE nested more than 0 deep", {.max_include_depth = 0}, read);
 }
 
 TEST(DnsZoneFile, LexicalFaults) {
