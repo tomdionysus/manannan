@@ -214,7 +214,7 @@ Background from 2026-12-11; for the nodes' state today see "Resume here"
 plugins built in (Decision 38), on Dannan 0.15.0 and Dagda 0.9.0; its focus
 and what is paused are under "Scope of 0.6.0".
 
-Branches, all on origin (the forge is behind: see HOLD):
+Branches, on origin and the forge:
 
 | Branch | Holds | State |
 | --- | --- | --- |
@@ -333,11 +333,6 @@ Tests, each forced, and seen red once in the gate with its condition out:
 
 Until 0.6.0 is on the nodes: after a settings change or a removal on a live
 zone, read it back.
-
-HOLD: no pushes to the forge (git.tomcully.com) until the coordinator releases
-it (2026-12-11; its nodes are being measured). Push to origin only. On release,
-bring the forge level: feature/pq-crypto and feature/dannan-0.15-tip, and any
-other branch pushed to origin since.
 
 Next, in order:
 
