@@ -64,8 +64,9 @@ dropped, added and embedded, by a serving opener, never its own) and the
 node commit (members without DNS load zones and hold a share, no ZSK/update
 keys/serves advert/acks; RosterView serving/refusing/retired, new advert
 manannan/refuses-signing; update keys sealed to serving nodes only; a load
-whose key sets changed asks one more). Targeted run green (53). Full suite
-running. NEXT: the roll's red tests (section below). Superseded notes: Found: live
+whose key sets changed asks one more): d5cf41d; docs a7464ab; unit
+time-sync 47e914c. Venus once: targeted 53/53, full suite 469/469; pushed;
+the coordinator told. NEXT: the roll's red tests (section below). Superseded notes: Found: live
 update keys carry every sealer's sealing INSIDE the key register (made at
 creation), so the drop must rewrite the key register (a zone change with
 RegisterExpect at its version) as well as remove tsig-seal/<k>/<node>;
