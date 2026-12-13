@@ -117,6 +117,21 @@ remove $S/w3d and the dannan-0.14.2 worktree
 
 ### 0.6 deploy steps owed (besides the upgrade itself)
 
+   - Dannan 0.15.0 (read from its tag 71bc650 and docs/upgrading.md; agreed
+     with the coordinator 2026-12-13): wire v3 alone, so all three stop and
+     start together; Manannan proves by the cluster key (HMAC-SHA384), no
+     certificates; the cluster id changes (Manannan keys nothing by it).
+     Before the outage: 0.15.0's "dannan-custody ceiling --state" on each
+     node (read-only; on the coordinator's word, at the rehearsal); OpenSSL
+     3.5 or later; clocks synchronised (the time-sync step). While all are
+     stopped: "dannan-custody upgrade" once per node with its existing
+     credential (a node not upgraded refuses to start). Expect a member that
+     lost its state to take at least 11 s to recover. Packaging:
+     manannan Depends on dannan-tools (dannan-custody lives there), never a
+     copy. The repin waits for a Dagda built on 0.15 (one process cannot
+     link two libdannans); Dannan 0.15.0 is signed but not yet served.
+     Until then the root's Ports/Suite changes are drafted locally, unbuilt.
+
    - Clock (Dagda via the coordinator, 2026-12-13): the unit now has
      Wants/After=time-sync.target. At 0.6's deploy, on each of macnessa,
      inverbeg and dunfaire, see which time daemon runs and enable its wait
