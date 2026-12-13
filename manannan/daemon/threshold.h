@@ -147,8 +147,9 @@ class Threshold {
   // The nodes retired under an epoch the lease record admits.
   std::set<std::string> retired();
 
+  // The key, when there is one that can be read.
   std::optional<ThresholdKey> key();
-  // The signed DNSKEY set of `zone`, when there is one.
+  // The signed DNSKEY set of `zone`, when there is one that can be read.
   std::optional<SignedKeySet> signed_set(const std::string& zone);
   // Whether this node holds a share of the current key.
   bool holds_share();
@@ -173,7 +174,9 @@ class Threshold {
   std::optional<ThresholdScheme::Secret> my_share(const std::map<std::string, Stored>& all, std::uint64_t generation);
   // Seals this node's held share again when it is in an older form; whether it did.
   bool reseal_held(const std::map<std::string, Stored>& all);
-  ThresholdKey decode_key(const std::string& value) const;
+  // The key; none when it does not decode, or its threshold is not from 1 to its holders, a holder is named
+  // twice or one has no public share.
+  std::optional<ThresholdKey> decode_key(const std::string& value) const;
 
   dagda::Context& _store;
   std::string _node;

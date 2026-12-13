@@ -58,6 +58,38 @@ YAML::Node load(const std::string& value) {
   return node;
 }
 
+// What `read` makes of a register any writer can put; none when it does not decode.
+template <typename Read>
+auto readable(Read read) -> std::optional<decltype(read())> {
+  try {
+    return read();
+  } catch (const YAML::Exception&) {
+    return std::nullopt;
+  } catch (const std::invalid_argument&) {
+    return std::nullopt;
+  }
+}
+
+// A field of the register `value` names, read as text; none when it cannot be.
+std::optional<std::string> text_field(const std::string* value, const char* field) {
+  if (value == nullptr) return std::nullopt;
+  return readable([&] { return load(*value)[field].as<std::string>(); });
+}
+
+// The hex `field` of a round's register, when it answers `request`; none when it is another's or cannot be read.
+std::optional<std::vector<std::uint8_t>> answer_for(const std::string* value, const std::string& request, const char* field) {
+  if (value == nullptr) return std::nullopt;
+  return readable([&] {
+    const YAML::Node n = load(*value);
+    if (n["request"].as<std::string>() != request) throw std::invalid_argument("another request's");
+    return from_hex(n[field].as<std::string>());
+  });
+}
+std::optional<std::vector<std::uint8_t>> commitment_for(const std::string* value, const std::string& request) {
+  return answer_for(value, request, "commitment");
+}
+std::optional<std::vector<std::uint8_t>> part_for(const std::string* value, const std::string& request) { return answer_for(value, request, "part"); }
+
 using Secret = ThresholdScheme::Secret;
 using Octets = ThresholdScheme::Octets;
 
@@ -85,14 +117,25 @@ std::string encode(const Ceremony& c) {
   return emit(n);
 }
 
-Ceremony decode_ceremony(const std::string& value) {
-  const YAML::Node n = load(value);
-  return {n["id"].as<std::uint64_t>(),
-          n["epoch"].as<std::uint64_t>(),
-          n["t"].as<std::uint32_t>(),
-          n["members"].as<std::vector<std::string>>(),
-          n["dealers"].as<std::vector<std::string>>(),
-          n["from"].as<std::uint64_t>()};
+// A ceremony; none when it does not decode, or is none the coordinator writes: its threshold from 1 to its
+// members, each named once, a generation's dealers its members and a re-sharing's some of them.
+std::optional<Ceremony> decode_ceremony(const std::string& value) {
+  const auto c = readable([&] {
+    const YAML::Node n = load(value);
+    return Ceremony{n["id"].as<std::uint64_t>(),
+                    n["epoch"].as<std::uint64_t>(),
+                    n["t"].as<std::uint32_t>(),
+                    n["members"].as<std::vector<std::string>>(),
+                    n["dealers"].as<std::vector<std::string>>(),
+                    n["from"].as<std::uint64_t>()};
+  });
+  if (!c) return std::nullopt;
+  const std::set<std::string> members(c->members.begin(), c->members.end());
+  const std::set<std::string> dealers(c->dealers.begin(), c->dealers.end());
+  if (c->t == 0 || c->t > c->members.size() || members.size() != c->members.size() || dealers.size() != c->dealers.size() || dealers.empty())
+    return std::nullopt;
+  if (c->from_generation == 0 ? c->dealers != c->members : !std::includes(members.begin(), members.end(), dealers.begin(), dealers.end())) return std::nullopt;
+  return c;
 }
 
 std::string encode(const ThresholdKey& k) {
@@ -141,7 +184,7 @@ std::string encode(const Request& r) {
   return emit(n);
 }
 
-Request decode_request(const std::string& value) {
+Request decode_request_fields(const std::string& value) {
   const YAML::Node n = load(value);
   Request r;
   r.id = n["id"].as<std::string>();
@@ -156,6 +199,11 @@ Request decode_request(const std::string& value) {
   return r;
 }
 
+// A signing request; none when it does not decode.
+std::optional<Request> decode_request(const std::string& value) {
+  return readable([&] { return decode_request_fields(value); });
+}
+
 std::string encode(const SignedKeySet& s) {
   YAML::Node n;
   for (const auto& k : s.dnskeys) n["dnskeys"].push_back(to_hex(k));
@@ -164,13 +212,16 @@ std::string encode(const SignedKeySet& s) {
   return emit(n);
 }
 
-SignedKeySet decode_signed(const std::string& value) {
-  const YAML::Node n = load(value);
-  SignedKeySet s;
-  for (const auto& k : n["dnskeys"]) s.dnskeys.push_back(from_hex(k.as<std::string>()));
-  s.rrsig = from_hex(n["rrsig"].as<std::string>());
-  s.expiration = n["expiration"].as<std::uint32_t>();
-  return s;
+// A signed DNSKEY set; none when it does not decode.
+std::optional<SignedKeySet> decode_signed(const std::string& value) {
+  return readable([&] {
+    const YAML::Node n = load(value);
+    SignedKeySet s;
+    for (const auto& k : n["dnskeys"]) s.dnskeys.push_back(from_hex(k.as<std::string>()));
+    s.rrsig = from_hex(n["rrsig"].as<std::string>());
+    s.expiration = n["expiration"].as<std::uint32_t>();
+    return s;
+  });
 }
 
 // The scheme's identifier of `node` among `nodes`: its place, from 1.
@@ -239,15 +290,24 @@ Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& seal
                      std::chrono::milliseconds deadline)
     : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
 
-ThresholdKey Threshold::decode_key(const std::string& value) const {
-  const YAML::Node n = load(value);
-  ThresholdKey k;
-  k.generation = n["generation"].as<std::uint64_t>();
-  k.group_key = from_hex(n["group_key"].as<std::string>());
-  k.t = n["t"].as<std::uint32_t>();
-  k.holders = n["holders"].as<std::vector<std::string>>();
-  for (const auto& entry : n["public"]) k.public_shares[entry.first.as<std::string>()] = from_hex(entry.second.as<std::string>());
-  k.algorithm = _scheme.dnskey_algorithm();
+std::optional<ThresholdKey> Threshold::decode_key(const std::string& value) const {
+  const auto k = readable([&] {
+    const YAML::Node n = load(value);
+    ThresholdKey read;
+    read.generation = n["generation"].as<std::uint64_t>();
+    read.group_key = from_hex(n["group_key"].as<std::string>());
+    read.t = n["t"].as<std::uint32_t>();
+    read.holders = n["holders"].as<std::vector<std::string>>();
+    for (const auto& entry : n["public"]) read.public_shares[entry.first.as<std::string>()] = from_hex(entry.second.as<std::string>());
+    read.algorithm = _scheme.dnskey_algorithm();
+    return read;
+  });
+  if (!k) return std::nullopt;
+  // A threshold from 1 to its holders, each named once and each with its public share.
+  const std::set<std::string> holders(k->holders.begin(), k->holders.end());
+  if (k->t == 0 || k->t > k->holders.size() || holders.size() != k->holders.size()) return std::nullopt;
+  for (const auto& h : k->holders)
+    if (!k->public_shares.count(h)) return std::nullopt;
   return k;
 }
 
@@ -294,9 +354,17 @@ std::vector<YAML::Node> shares_in(const YAML::Node& held) {
 
 // The share of `generation` among them.
 std::optional<YAML::Node> share_of(const std::string& held, std::uint64_t generation) {
-  for (const auto& share : shares_in(load(held)))
-    if (share["generation"].as<std::uint64_t>() == generation) return share;
+  const auto n = readable([&] { return load(held); });
+  if (!n) return std::nullopt;
+  for (const auto& share : shares_in(*n))
+    if (share["generation"].as<std::uint64_t>(0) == generation) return share;
   return std::nullopt;
+}
+
+// The generation a node's share register says it took last; none when it cannot be read.
+std::optional<std::uint64_t> held_generation(const std::string* held) {
+  if (held == nullptr) return std::nullopt;
+  return readable([&] { return load(*held)["generation"].as<std::uint64_t>(); });
 }
 
 // One share as it is written, without what is kept beside it.
@@ -314,8 +382,7 @@ std::uint64_t next_ceremony(const std::map<std::string, Stored>& all, std::uint6
   std::uint64_t last = generation;
   for (const auto& [register_key, stored] : all) {
     if (register_key.starts_with("held/")) {
-      const YAML::Node n = load(stored.value);
-      if (n.IsMap()) last = std::max(last, n["generation"].as<std::uint64_t>(0));
+      last = std::max(last, held_generation(&stored.value).value_or(0));
     } else if (register_key.starts_with("deal/")) {
       std::uint64_t id = 0;
       std::from_chars(register_key.data() + 5, register_key.data() + register_key.size(), id);
@@ -428,11 +495,8 @@ std::map<std::string, SignedKeySet> Threshold::signed_sets() {
   std::map<std::string, SignedKeySet> sets;
   for (const auto& [key, stored] : read_all()) {
     if (!key.starts_with("rrsig/")) continue;
-    try {
-      sets[key.substr(6)] = decode_signed(stored.value);
-    } catch (const std::exception&) {
-      // One that cannot be read is no signature.
-    }
+    // One that cannot be read is no signature.
+    if (auto s = decode_signed(stored.value)) sets[key.substr(6)] = std::move(*s);
   }
   return sets;
 }
@@ -440,7 +504,9 @@ std::map<std::string, SignedKeySet> Threshold::signed_sets() {
 bool Threshold::holds_share() {
   const auto all = read_all();
   const auto found = all.find("ksk");
-  return found != all.end() && my_share(all, decode_key(found->second.value).generation).has_value();
+  if (found == all.end()) return false;
+  const auto key = decode_key(found->second.value);
+  return key && my_share(all, key->generation).has_value();
 }
 
 namespace {
@@ -519,15 +585,36 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     return found == all.end() ? nullptr : &found->second.value;
   };
   std::optional<ThresholdKey> key;
-  if (const auto* k = value("ksk")) key = decode_key(*k);
+  if (const auto* k = value("ksk")) {
+    key = decode_key(*k);
+    // Nothing is signed, dealt or re-shared under a key that cannot be read, and no other is made in its place.
+    if (!key) {
+      lines.push_back("the key-signing key cannot be read: nothing is signed until it is written again");
+      return lines;
+    }
+  }
   // A ceremony the key is already past was closed before, and an old store brought it back: none.
   const auto past = [&](const Ceremony& c) { return key && (c.id <= key->generation || c.from_generation < key->generation); };
+  // A re-sharing whose dealers are not t holders of the key it re-shares, or a new key while there is one: none the coordinator writes.
+  const auto unsound_ceremony = [&](const Ceremony& c) {
+    if (c.from_generation == 0) return key.has_value();
+    return !key || c.from_generation != key->generation || c.dealers.size() != key->t ||
+           std::any_of(c.dealers.begin(), c.dealers.end(), [&](const std::string& d) { return !member_id(key->holders, d); });
+  };
   std::optional<Ceremony> ceremony;
   std::optional<Ceremony> closed_before;
-  if (const auto* c = value("ceremony")) {
+  bool unreadable_ceremony = false;
+  const auto read_ceremony = [&] {
+    ceremony.reset();
+    unreadable_ceremony = false;
+    const auto* c = value("ceremony");
+    if (c == nullptr) return;
     ceremony = decode_ceremony(*c);
-    if (past(*ceremony)) std::swap(ceremony, closed_before);
-  }
+    if (ceremony && past(*ceremony)) std::swap(ceremony, closed_before);
+    if (ceremony && unsound_ceremony(*ceremony)) ceremony.reset();
+    unreadable_ceremony = !ceremony && !closed_before;
+  };
+  read_ceremony();
   // This node's report of the holders gone for longer than the window, when it changes.
   {
     const auto* reported = value("gone/" + _node);
@@ -625,6 +712,15 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     if (closed_before) {
       write(ending(all, closed_before->id), "a closed ceremony's removal");
       lines.push_back("ceremony " + std::to_string(closed_before->id) + " removed: the key is past it, at generation " + std::to_string(key->generation));
+    } else if (unreadable_ceremony) {
+      // Its id unknown, every dealing goes with it: there is one ceremony at a time.
+      std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("ceremony")};
+      for (const auto& [register_key, stored] : all)
+        if (register_key.starts_with("deal/")) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
+      write(std::move(ops), "the ceremony's end");
+      lines.push_back("a ceremony that cannot be read, or that no coordinator would open, is ended");
+      unreadable_ceremony = false;
+      all = read_all();
     }
     if (ceremony && std::any_of(ceremony->members.begin(), ceremony->members.end(),
                                 [&](const std::string& m) { return std::find(holders.begin(), holders.end(), m) == holders.end(); })) {
@@ -667,21 +763,24 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       std::vector<Octets> published;
       std::vector<std::string> missing;
       for (const auto& dealer : ceremony->dealers) {
-        const auto* d = value("deal/" + std::to_string(ceremony->id) + "/" + dealer);
-        if (d == nullptr) {
-          missing.push_back("a dealing from " + dealer);
+        const auto published_hex = text_field(value("deal/" + std::to_string(ceremony->id) + "/" + dealer), "published");
+        const auto dealt = published_hex ? readable([&] { return from_hex(*published_hex); }) : std::nullopt;
+        if (!dealt) {
+          missing.push_back("a dealing from " + dealer + " that can be read");
           continue;
         }
-        published.push_back(from_hex(load(*d)["published"].as<std::string>()));
+        published.push_back(*dealt);
       }
       ThresholdKey made{ceremony->id, {}, ceremony->t, ceremony->members, {}, _scheme.dnskey_algorithm()};
       for (const auto& member : ceremony->members) {
         const auto* h = value("held/" + member);
-        if (h == nullptr || load(*h)["generation"].as<std::uint64_t>() != ceremony->id) {
+        const auto public_hex = held_generation(h) == ceremony->id ? text_field(h, "public") : std::nullopt;
+        const auto public_share = public_hex ? readable([&] { return from_hex(*public_hex); }) : std::nullopt;
+        if (!public_share) {
           missing.push_back("the share of " + member);
           continue;
         }
-        made.public_shares[member] = from_hex(load(*h)["public"].as<std::string>());
+        made.public_shares[member] = *public_share;
       }
       if (!missing.empty()) {
         std::string list;
@@ -695,8 +794,10 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         if (closed) {
           made.group_key = closed->group_key;
           sound = !key || ceremony->from_generation == 0 || made.group_key == key->group_key;
-          for (const auto& member : ceremony->members)
-            sound = sound && closed->public_shares.at(*member_id(ceremony->members, member)) == made.public_shares[member];
+          for (const auto& member : ceremony->members) {
+            const auto made_by_dealings = closed->public_shares.find(*member_id(ceremony->members, member));
+            sound = sound && made_by_dealings != closed->public_shares.end() && made_by_dealings->second == made.public_shares[member];
+          }
         }
         auto ops = ending(all, ceremony->id);
         if (sound) {
@@ -731,12 +832,12 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         std::vector<std::vector<std::uint8_t>> desired;
         for (const auto& k : ordered) desired.push_back(from_hex(k));
         const auto* s = value("rrsig/" + zone);
-        const std::optional<SignedKeySet> current = s ? std::optional(decode_signed(*s)) : std::nullopt;
+        const std::optional<SignedKeySet> current = s ? decode_signed(*s) : std::nullopt;
         const std::uint32_t half = (wanted.window.expiration - wanted.window.inception) / 2;
         const auto lasts = [&](std::uint32_t expiration) { return expiration >= wanted.window.inception + half; };
         const bool needed = !current || current->dnskeys != desired || !lasts(current->expiration);
         const auto* r = value("sign/" + zone);
-        std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
+        std::optional<Request> request = r ? decode_request(*r) : std::nullopt;
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
         const bool stalled =
             request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > std::uint64_t{request->asked} + answer_within;
@@ -761,11 +862,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         // Round one's commitments, by identifier; the first t chosen.
         std::map<std::uint32_t, Octets> commitments;
         for (const auto& holder : key->holders) {
-          const auto* c = value("round1/" + zone + "/" + holder);
-          if (c == nullptr) continue;
-          const YAML::Node n = load(*c);
-          if (n["request"].as<std::string>() != request->id) continue;
-          commitments[*member_id(key->holders, holder)] = from_hex(n["commitment"].as<std::string>());
+          if (const auto commitment = commitment_for(value("round1/" + zone + "/" + holder), request->id))
+            commitments[*member_id(key->holders, holder)] = *commitment;
         }
         if (request->set.empty()) {
           if (commitments.size() < key->t) {
@@ -785,13 +883,13 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         for (const auto& signer : request->set) {
           const auto id = *member_id(key->holders, signer);
           const auto c = commitments.find(id);
-          const auto* p = value("round2/" + zone + "/" + signer);
-          if (c == commitments.end() || p == nullptr || load(*p)["request"].as<std::string>() != request->id) {
+          const auto part = part_for(value("round2/" + zone + "/" + signer), request->id);
+          if (c == commitments.end() || !part) {
             complete = false;
             continue;
           }
           chosen[id] = c->second;
-          parts[id] = from_hex(load(*p)["part"].as<std::string>());
+          parts[id] = *part;
         }
         if (!complete) continue;
         bool sound = true;
@@ -818,10 +916,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       }
     }
     all = read_all();
-    if (const auto* c = value("ceremony")) {
-      ceremony = decode_ceremony(*c);
-      if (past(*ceremony)) ceremony.reset();
-    }
+    read_ceremony();
   }
 
   // A member: deals, takes its share, and signs what it is asked to.
@@ -875,7 +970,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     }
     const auto my_id = member_id(ceremony->members, _node);
     const auto* held = value("held/" + _node);
-    const bool have = held != nullptr && load(*held)["generation"].as<std::uint64_t>() == ceremony->id;
+    const bool have = held_generation(held) == ceremony->id;
     if (my_id && !have) {
       std::vector<Secret> received;
       bool complete = true;
@@ -886,10 +981,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           complete = false;
           break;
         }
-        const YAML::Node n = load(*d);
-        auto secret = n["shares"][_node] ? _sealer.open(from_hex(n["shares"][_node].as<std::string>()), deal_context(id, _node)) : std::nullopt;
-        if (!secret || !_scheme.check_dealing(*my_id, *secret, from_hex(n["published"].as<std::string>()), ceremony->t,
-                                              static_cast<std::uint32_t>(ceremony->members.size()), ceremony_context(ceremony->id))) {
+        // The sealed secret dealt to this node and what the dealer published; none of either when they cannot be read.
+        const auto read = readable([&] {
+          const YAML::Node n = load(*d);
+          return std::pair{from_hex(n["shares"][_node].as<std::string>()), from_hex(n["published"].as<std::string>())};
+        });
+        auto secret = read ? _sealer.open(read->first, deal_context(id, _node)) : std::nullopt;
+        if (!secret || !_scheme.check_dealing(*my_id, *secret, read->second, ceremony->t, static_cast<std::uint32_t>(ceremony->members.size()),
+                                              ceremony_context(ceremony->id))) {
           sound = false;
           lines.push_back("ceremony " + id + ": the dealing of " + dealer + " does not hold");
           continue;
@@ -925,20 +1024,23 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   if (key) {
     // The ceremony closed: the share before it goes.
     if (const auto* held = value("held/" + _node)) {
-      const YAML::Node n = load(*held);
-      if (n.IsMap() && n["previous"] && n["generation"].as<std::uint64_t>(0) == key->generation)
-        write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(alone(n))))}, "this node's share");
+      const auto n = readable([&] { return load(*held); });
+      if (n && (*n)["previous"] && held_generation(held) == key->generation) {
+        if (const auto kept = readable([&] { return alone(*n); }))
+          write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(*kept)))}, "this node's share");
+      }
     }
     const auto my_id = member_id(key->holders, _node);
     const auto share = my_id ? my_share(all, key->generation) : std::nullopt;
     for (const auto& [register_key, stored] : all) {
       if (!share || !register_key.starts_with("sign/")) continue;
       const std::string zone = register_key.substr(5);
-      const Request request = decode_request(stored.value);
+      const auto decoded = decode_request(stored.value);
+      if (!decoded) continue;  // one that cannot be read is asked again by the coordinator
+      const Request& request = *decoded;
       if (request.epoch < floor || request.generation != key->generation) continue;
-      const auto* c = value("round1/" + zone + "/" + _node);
       // Committed to this request already, from this process: its nonces are here, or spent.
-      const bool committed = c != nullptr && load(*c)["request"].as<std::string>() == request.id && _nonces.count(zone) && _nonces.at(zone).first == request.id;
+      const bool committed = commitment_for(value("round1/" + zone + "/" + _node), request.id) && _nonces.count(zone) && _nonces.at(zone).first == request.id;
       if (!committed) {
         auto round = _scheme.commit(*my_id, *share);
         _nonces[zone] = {request.id, std::move(round.nonces)};
@@ -951,13 +1053,12 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       if (std::find(request.set.begin(), request.set.end(), _node) == request.set.end()) continue;
       // Fewer than t parts, or a part for a set some non-holder is in, signs nothing (and spends no nonce).
       if (!sound_set(request.set, key->t, key->holders)) continue;
-      const auto* p = value("round2/" + zone + "/" + _node);
-      if (p != nullptr && load(*p)["request"].as<std::string>() == request.id) continue;
+      if (part_for(value("round2/" + zone + "/" + _node), request.id)) continue;
       std::map<std::uint32_t, Octets> chosen;
       for (const auto& signer : request.set) {
-        const auto* sc = value("round1/" + zone + "/" + signer);
-        if (sc == nullptr) break;
-        chosen[*member_id(key->holders, signer)] = from_hex(load(*sc)["commitment"].as<std::string>());
+        const auto commitment = commitment_for(value("round1/" + zone + "/" + signer), request.id);
+        if (!commitment) break;
+        chosen[*member_id(key->holders, signer)] = *commitment;
       }
       const auto origin = dns::Name::from_text(zone);
       auto& nonces = _nonces.at(zone).second;
