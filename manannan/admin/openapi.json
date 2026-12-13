@@ -195,6 +195,58 @@
         }
       }
     },
+    "/zones/{zone}/keys/{name}/roll": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {
+        "summary": "Where the key's roll stands: the nodes waited for, or that stopped it, and why; never a secret",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "The roll", "headers": {"ETag": {"description": "The roll's ETag, its next id", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "summary": "Stage a roll: a next secret sealed only to the serving nodes, both signing until it commits; the nodes that keep the key's certbot ini rewrite it, and it commits once they all have. A key no node keeps an ini for is refused (409 roll_refused) unless external: its next secret is then given here once, and it commits only when told",
+        "x-role": "administrator",
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollRequest"}}}},
+        "responses": {
+          "202": {"description": "The roll staged, with its next secret when external", "headers": {"ETag": {"description": "The roll's ETag, its next id", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollStaged"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/keys/{name}/roll/commit": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}, "description": "The roll's ETag: 428 without it, 412 when another roll stands, or none"}],
+      "post": {
+        "summary": "Commit an external roll: the next secret the only one (409 roll_refused for any other roll)",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "The roll as it then stands", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/zones/{zone}/keys/{name}/roll/abort": {
+      "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}, "description": "The roll's ETag: 428 without it, 412 when another roll stands, or none"}],
+      "post": {
+        "summary": "Abort a staged roll: the nodes that took the next secret write the current one back, and the next is dropped once they all have",
+        "x-role": "administrator",
+        "responses": {
+          "202": {"description": "The roll as it then stands, with the nodes outstanding", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/keys/roll": {
+      "post": {
+        "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "Each key's outcome", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollsStaged"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/nodes": {
       "get": {
         "summary": "List the cluster's nodes",
@@ -267,6 +319,22 @@
           "nodes": {"type": "array", "items": {"type": "string"}, "description": "The nodes its secret is sealed to"}
         }
       },
+      "RollRequest": {"type": "object", "additionalProperties": false, "properties": {"external": {"type": "boolean", "default": false, "description": "For a key no node keeps a certbot ini for: the next secret given to the caller"}}},
+      "Roll": {
+        "type": "object",
+        "required": ["key", "zone", "state", "outstanding"],
+        "properties": {
+          "key": {"type": "string"},
+          "zone": {"type": "string"},
+          "state": {"type": "string", "enum": ["none", "waiting", "stopped", "aborting"]},
+          "next_id": {"type": "string", "description": "The staged roll's id; absent with none"},
+          "outstanding": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Node id to why it is waited for, or why it stopped the roll"}
+        }
+      },
+      "RollStaged": {
+        "allOf": [{"$ref": "#/components/schemas/Roll"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "An external roll's next secret, 32 octets, base64: given once, never again"}}}]
+      },
+      "RollsStaged": {"type": "object", "required": ["keys"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}}},
       "UpdateKeyMade": {
         "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "32 octets, base64: given once, never again"}}}]
       },
