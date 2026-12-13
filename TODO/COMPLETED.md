@@ -1132,3 +1132,22 @@ The agreed definitions it was built to (moved from the plan):
 
 The cluster row from Open items: the production nodes became one cluster on
 0.5.5 (dunfaire joined 2026-12-12 17:51Z), ahead of 0.6 (Decision 72).
+
+The explicit update-key roll, without its admin routes (feature/tir-laws,
+2026-12-13; Decision 74):
+- Signatures stubbed and 16 red tests (dab85bc, f31bd71, 5c68435). Venus once:
+  473 passed, the 16 Roll.*/CertbotIni.* red and nothing else.
+- The mend, one commit per fault: rewrite_certbot_secret; PosixSecretFiles
+  (O_NOFOLLOW + fstat: owner, mode, directory); the next encoded with the
+  abort's restoring set; the next secret signs (check_tsig again on BADSIG);
+  a node that stops serving loses its next sealing (found reading,
+  Roll.ANodeThatStopsServingMidRollLosesTheNextToo); roll_status_of (peer
+  input, bound 512, exact id); the roll in key_roll.cpp; f8ae6e6 using
+  declarations; ceb46a5 secret_files.cpp on the IoC adapter list. Venus once
+  at f8ae6e6: targeted 28/28; full 490 passed, IocCheck failed (fixed,
+  IocCheck 4/4).
+- Node wiring: 059a7d6 update_key_inis and keep_claims; e90a847 node.cpp
+  (inis read before the zone thread, checked at start, claims kept and
+  step_rolls on every load, PosixSecretFiles(geteuid())); 6835f85 docs
+  (configuration.md update_keys); 6839004 an entry without certbot_ini
+  refused by the parser rather than yaml-cpp. Venus once: 24/24.

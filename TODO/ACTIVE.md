@@ -18,34 +18,34 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on nodes.
 
-IN PROGRESS (feature/tir-laws, main worktree; pushed to ea10433): the
-explicit roll. The coordinator's three asks are done: ab02519 adverts read as
-peer input through said_of (only "1" counts; a line names node, advert and
-size, said when the set changes); c45a585 admin-made update keys sealed only
-to serving nodes (found while doing ask 2; Daemon.ANodeWithoutDnsMakesNoUpdateKey);
-13df9f9 KeySetFollowUp, at most 4 follow-up loads in a row; ea10433 docs (no
-serving node: the others keep their shares and ceremonies, serve nothing; the
-coordinator told this differs from its wording). Venus once: targeted 27/27,
-full suite 473/473.
-The coordinator accepted all of it and the docs wording. Since, local and
-NOT YET BUILT (built with the roll's red tests, its order): 8184ce0 one
-warning naming the zones when KeySetFollowUp stops at its bound;
-27fefc3 CHANGELOG (keep "Fixed: an update key made through the admin API was
-sealed to non-serving nodes"). The input-handling read with the diff by parts
-includes said_of (the advert reader).
-- Then the roll's red tests (section below), the roll, the gate, the diff by
-  parts to the coordinator with an input-handling read of every changed
-  reader, the live read-only check, docs (the roll and its known limit).
-- Then the repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0, Tom) and Dagda
-  0.9.0.
-
-Done on this line (details in COMPLETED.md): the red tests and their red
-run; the mend 0f4c038, 25dfcff, 46a42cd, b60bf41, ff24d31, f09ef6a; e6a0093,
-d5cf41d, a7464ab, 47e914c. Venus once: 53/53 targeted, 469/469 full.
+IN PROGRESS (feature/tir-laws, main worktree; pushed to 6839004): the
+explicit update-key roll (Decision 74). Done and built: the roll itself
+(key_roll.h/.cpp, PosixSecretFiles, Updates accepting the next secret), the
+node wiring (update_keys.<key>.certbot_ini, claims kept to the configured
+inis, step_rolls on every load), docs/configuration.md update_keys. Venus
+once at 6839004: Roll/UpdateKeyInis/IocCheck/CertbotIni 24/24 (the first run
+caught a parser fault, fixed in 6839004). Full suite last run at f8ae6e6:
+490 passed, IocCheck failed and was fixed in ceb46a5; the gate runs it again.
+Also on the branch, built: 8184ce0 (KeySetFollowUp bound warning), 27fefc3
+(CHANGELOG).
+Next, in order:
+1. Admin routes (section below), tested.
+2. docs/running.md "Rolling an update key" (with the known limit and moving
+   the inis, Decision 78); CHANGELOG; the OpenAPI document.
+3. The gate (full suite once); the diff by parts to the coordinator, with an
+   input-handling read of said_of, roll_status_of and update_key_inis; the
+   live read-only check; push; tell the coordinator.
+4. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0.
+5. 0.7 (Decision 76): auth through Dannan's auth port (the admin password
+   and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
+   plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
+   common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
+   Ping Tir Admin when the plugin builds.
 
 Waiting on Tom: the live TSIG write test; pushing the 0.5.4/0.5.5 tags,
 main and develop; EC2/CloudFront, inverbeg port 80, RSA ACM certs; old
-backups; DNS record deletions; the order of the failover design (below).
+backups; DNS record deletions; the order of the failover design (below);
+every production step of the 0.6 deploy.
 Then: the amd64 workflow once tags are pushed; owed-writes guard checks;
 remove $S/w3d and the dannan-0.14.2 worktree
 (git -C ~/devroot/dannan worktree remove).
@@ -84,85 +84,19 @@ remove $S/w3d and the dannan-0.14.2 worktree
      returned once and both sign until POST .../roll/commit or the lifetime.
    - A staged roll has a lifetime (config, default 1 h, injected clock) and
      aborts by itself past it. SecretFiles refuses a symlink, a file or
-     directory not owned by root, or one group/other-writable: a roll
+     directory not owned by the service's user (Decision 78), or one
+     group/other-writable: a roll
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
-   - WIRED 2026-12-13 (local, unbuilt: 059a7d6, e90a847, docs commit):
-     update_key_inis (config update_keys.<key>.certbot_ini, absolute, one
-     ini per key) and keep_claims (claims made to the configured inis alone,
-     others of this node withdrawn), tests Roll.KeptClaims... and
-     UpdateKeyInis.*; node.cpp reads the inis before the zone thread starts
-     (plugin_config moved before the store opens), checks each at start
-     (read + one secret line) or warns and drops it, and on each load (at
-     least a minute) keeps claims and runs step_rolls with
-     PosixSecretFiles(geteuid()). docs/configuration.md has update_keys.
-     Next: build + the roll/ini tests once on a claimed Pi; admin routes
-     (plain JSON, ETag/If-Match on commit and abort; the coordinator: keep
-     them plain, a common Tir admin shape comes before 0.7); running.md
-     "Rolling an update key"; CHANGELOG; OpenAPI; gate; diff by parts.
-   - BUILT 2026-12-13 (ceb46a5, pushed): Venus once: Roll/CertbotIni/
-     Updates/KeySetFollowUp 28/28; full suite 490 passed and IocCheck failed
-     (secret_files.cpp not on the adapter list; added, IocCheck 4/4). Not
-     yet: node wiring, admin routes, docs, the gate, the diff by parts.
-   - IN PROGRESS 2026-12-13 (committed locally, unbuilt, fedfc2c): the
-     mend: rewrite_certbot_secret; PosixSecretFiles (O_NOFOLLOW + fstat:
-     owner, mode, directory); next encoded (with the abort's restoring set);
-     the next secret signs (check_tsig again on BADSIG); a node that stops
-     serving loses its next sealing (Roll.ANodeThatStopsServingMidRoll
-     LosesTheNextToo, found reading: tell the coordinator); roll_status_of
-     (peer input, bound 512, exact id; red Roll.AStatusFromAnEarlierRoll
-     CountsForNothing, the coordinator's ask); the roll in key_roll.cpp.
-     Next: build on a claimed Pi, the tests once; node wiring; admin routes
-     in the Decision 76 shape; docs; the gate; the diff by parts. Reply to
-     Tir Admin with the planned scopes (owed).
-   - DONE 2026-12-13: signatures stubbed and 16 red tests written
-     (dab85bc, f31bd71, 5c68435, pushed). Venus, once: full suite 473 passed,
-     and the 16 Roll.*/CertbotIni.* failed red, nothing else; 8184ce0 (bound
-     warning) and 27fefc3 (CHANGELOG) green. Red lines sent to the coordinator.
-     NEXT: the mend, one commit per fault (rewrite_certbot_secret,
-     PosixSecretFiles, encode/decode next, stage/claim/commit/abort, report,
-     step_rolls, Updates::handle accepting the next secret), then node.cpp
-     wiring (config update_keys.<name>.certbot_ini, root uid), the admin
-     routes (stage, commit, abort, report; the 409 on an unclaimed key that is
-     not external), the docs, the gate, and the diff by parts.
-   - API as drafted: UpdateKey gains
-     optional<UpdateKeyNext{id, sealed, staged (unix s), external, aborting}>
-     encoded under "next" in tsig/<name>. New manannan/daemon/key_roll.h/.cpp
-     (add to manannan/CMakeLists.txt:31 beside updates.cpp) and
-     manannan/test/daemon_key_roll_test.cpp (manannan/test/CMakeLists.txt:27):
-     RollSettings{lifetime 3600 s, claimant_window 600 s}; stage_roll(zones,
-     origin, name, sealer, serving sealers, entropy, now, external) -> the next
-     secret only when external, throws RollRefused (no claimant and not
-     external; a roll already staged); claim_ini(zones, key, node) writes
-     tsig-ini/<key>/<node>; SecretFiles port {read(path), replace(path, text)},
-     throws SecretFileRefused(why) (symlink, owner, group/other-writable), real
-     adapter takes the owner uid; rewrite_certbot_secret(ini, base64) changes
-     only the dns_rfc2136_secret line, throws without one; step_rolls(zones,
-     node, sealer, files, claimed inis {key -> path}, retired, now, settings)
-     -> log lines: rewrites claimed inis to the next (or back when aborting),
-     writes tsig-roll/<key>/<node> = "<id>: done|restored|failed: <why>",
-     commits when every non-retired claimant is done (not external), aborts
-     itself past the lifetime, drops the next once every claimant that took it
-     is restored; roll_report(zones, key, retired, now, settings) -> state and
-     outstanding {node -> why}; commit_roll (external only), abort_roll.
-     Updates::handle tries the next secret on badsig. Tests in the Roll suite
-     at function level; the external-key 409 and routes come with the admin
-     routes in the mend (tell the coordinator). Written signature first with
-     stubs, then the red tests; built with 8184ce0 and 27fefc3.
-   - Red tests (Updates unless named): ARollSealsTheNextSecretOnlyToServingNodes,
-     BothSecretsSignWhileARollIsStaged,
-     ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret,
-     AnIniThatCannotBeWrittenStopsTheRollAndNamesTheNode,
-     AClaimantSilentPastTheWindowStopsTheRoll, ARetiredNodesClaimIsNotWaitedFor,
-     AnAbortedRollPutsEveryIniBack, ACommittedRollLeavesTheOldSecretSigningNothing,
-     AKeyNoNodeClaimsIsRolledOnlyAsExternal (admin route),
-     CertbotIni.ARewriteChangesOnlyTheSecretLine (lines, order, comments
-     kept; replaced whole, 0600), CertbotIni.AnIniWithoutASecretLineIsAFailure;
-     and the amendments' AStagedRollPastItsLifetimeAborts,
-     AnAbortWaitsForEveryIniThatTookTheNextSecret,
-     AnExternalRollCommitsOnlyWhenTold, CertbotIni refusals (symlink, owner,
-     mode), one no-secret test over a whole roll's log and store writes.
+   - Admin routes, still to write (plain JSON under /api/v1, the admin
+     password, nested errors as the other routes; scopes for 0.7 noted):
+     POST /zones/{zone}/keys/{name}/roll {external?} -> 202, the next secret
+     only when external (once); GET .../roll -> the report (state, outstanding
+     node -> why) with an ETag; POST .../roll/commit (external only) and
+     POST .../roll/abort need If-Match with that ETag (428/412); RollRefused
+     -> 409, including a key no node claims and not external; retired from
+     the threshold; no secret in any body but the external stage's.
 
 ### Notes
 
