@@ -7,7 +7,8 @@
 // The SecretFiles adapter (key_roll.h) over the host's file system: a file is
 // read or replaced only when it, and its directory, are owned by `owner`, are
 // writable by no group or other user, and it is no symlink. Made by the
-// composition root with root's uid.
+// composition root with the service's own uid: the packaged unit runs as the
+// manannan user, so the inis live in a directory it owns (docs/running.md).
 #pragma once
 #include <sys/types.h>
 

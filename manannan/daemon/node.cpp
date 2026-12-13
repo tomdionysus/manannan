@@ -67,9 +67,11 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
+#include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
 #include "manannan/daemon/rollover.h"
+#include "manannan/daemon/secret_files.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/updates.h"
@@ -97,6 +99,8 @@ void add(dannan::config::Reader& reader, const std::string& key, Kind kind, cons
 void add_settings(dannan::config::Reader& reader) {
   reader.settings.push_back({"source", Kind::node, "", "", "the sources' blocks, source.<kind>"});
   reader.settings.push_back({"registry", Kind::node, "", "", "the registries' blocks, registry.<kind>"});
+  reader.settings.push_back(
+      {"update_keys", Kind::node, "", "", "the certbot inis this node keeps through an update key's roll, update_keys.<key>.certbot_ini"});
   add(reader, "manannan.cadence", Kind::value, "an interval: a number with ms, s, m or h");
   add(reader, "manannan.source", Kind::value, "the source: amazon_check_ip or cloudflare_trace");
   add(reader, "manannan.registries", Kind::list, "the registries: aws_route53");
@@ -603,6 +607,9 @@ class Serving {
         log.info(std::string("resolving for internal clients over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " +
                  std::to_string(bound.port));
     }
+    // Read before the zones' thread starts, which steps the update keys' rolls with the inis it names.
+    _config = plugin_config(_program.settings(), _environment);
+    _update_inis = update_key_inis(_config.document);
     if (_store) {
       _store->open_store();
       _upstream = std::make_unique<Upstream>(_store->context(), _sha256);
@@ -615,8 +622,8 @@ class Serving {
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
       if (!_admin_settings.listen.empty()) log.warn("the admin API is not served: it needs the store");
+      log_inis_unkept("the store is not opened");
     }
-    _config = plugin_config(_program.settings(), _environment);
     _logger = std::make_shared<loggers::LoggerDannan>(log);
     _source = make_source(_config.source_plugin, _config.document);
     // Followed before the first load, so no change between the two is missed.
@@ -806,8 +813,13 @@ class Serving {
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _hmac_sha256);
       _threshold->open();
+      if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
       _threshold->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
+    }
+    if (!_updates && !_update_inis.empty()) {
+      log_inis_unkept("this node does not serve DNS with key custody, so it holds no update key");
+      _update_inis.clear();
     }
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
     _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
@@ -1186,6 +1198,27 @@ class Serving {
     _zone_key_published = true;
   }
 
+  // The certbot inis of update_keys this node can keep through a roll: each
+  // one it can read, as SecretFiles reads it, holding one dns_rfc2136_secret
+  // line. Any other is said and not kept, so no roll waits on it.
+  void check_inis() {
+    const auto log = _program.logger("manannan");
+    for (auto ini = _update_inis.begin(); ini != _update_inis.end();) {
+      try {
+        (void)rewrite_certbot_secret(_secret_files.read(ini->second), "checked");
+        log.info("the certbot ini " + ini->second.string() + " is kept through the rolls of the update key " + ini->first);
+        ++ini;
+      } catch (const std::exception& error) {
+        log.warn("the certbot ini " + ini->second.string() + " of the update key " + ini->first + " is not kept through its rolls: " + error.what());
+        ini = _update_inis.erase(ini);
+      }
+    }
+  }
+  void log_inis_unkept(const std::string& why) {
+    for (const auto& [name, path] : _update_inis)
+      _program.logger("manannan").warn("the certbot ini " + path.string() + " of the update key " + name + " is not kept through its rolls: " + why);
+  }
+
   void load_zones() {
     const auto log = _program.logger("manannan");
     _zone_writes.retry();
@@ -1209,6 +1242,18 @@ class Serving {
                    " sealings");
       } catch (const std::exception& error) {
         log.warn(std::string("the update keys could not be sealed to the nodes that need them: ") + error.what());
+      }
+      // Its part in each staged roll of an update key (Decision 74): the inis it keeps claimed, and each
+      // rewritten to the next secret, or back on an abort; a roll every claimant has taken committed.
+      try {
+        std::set<std::string> kept;
+        for (const auto& [name, path] : _update_inis) kept.insert(name);
+        keep_claims(*_zones, kept, _node_id);
+        for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
+                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings))
+          log.info(line);
+      } catch (const std::exception& error) {
+        log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());
       }
     }
     try {
@@ -1488,6 +1533,11 @@ class Serving {
   std::optional<Sealing> _sealing;
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
+  // The certbot inis kept through an update key's roll (update_keys), read and replaced only when the
+  // service's own user owns them and their directory, and no one else can write them.
+  std::map<std::string, std::filesystem::path> _update_inis;
+  PosixSecretFiles _secret_files{::geteuid()};
+  RollSettings _roll_settings;
   std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();
   std::thread _update_thread;
   std::vector<std::string> _threshold_lines;
