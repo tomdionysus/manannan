@@ -37,9 +37,12 @@ using manannan::daemon::decode_zone;
 using manannan::daemon::encode_record_set;
 using manannan::daemon::encode_record_set_wire;
 using manannan::daemon::encode_zone;
+using manannan::daemon::every_member_reads_wire;
 using manannan::daemon::key_name;
+using manannan::daemon::reads_wire_advert;
 using manannan::daemon::RecordSet;
 using manannan::daemon::RecordSetTooLarge;
+using manannan::daemon::serves_advert;
 using manannan::daemon::ServiceBinding;
 using manannan::daemon::Snapshot;
 using manannan::daemon::stored_value;
@@ -111,21 +114,25 @@ std::string escaped_txt(std::size_t strings) {
 
 // A record set is stored as YAML, which 0.5 reads, whenever that fits the
 // store's bound on a value; past it, in wire form, which holds any set a DNS
-// message can carry. Every field comes back from either.
+// message can carry, but only once every member reads it. Every field comes
+// back from either.
 TEST(Zones, StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound) {
   const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
   const RecordSet small{"www.example.com.", "A", 60, {"192.0.2.1"}};
-  EXPECT_EQ(stored_value("example.com.", small), encode_record_set(small));
+  EXPECT_EQ(stored_value("example.com.", small, true), encode_record_set(small));
+  EXPECT_EQ(stored_value("example.com.", small, false), encode_record_set(small));
 
   const RecordSet large{"big.example.com.", "TXT", 60, {escaped_txt(250)}, {}, true, std::nullopt, "inside"};
   EXPECT_GT(encode_record_set(large).size(), bound);
-  const std::string value = stored_value("example.com.", large);
+  // Not while a member might not read it: refused, as before 0.6.
+  EXPECT_THROW(stored_value("example.com.", large, false), RecordSetTooLarge);
+  const std::string value = stored_value("example.com.", large, true);
   EXPECT_LE(value.size(), bound);
   ASSERT_FALSE(value.empty());
   EXPECT_EQ(value.front(), '\0');
   const RecordSet back = decode_record_set(large.owner, large.type, value);
   EXPECT_EQ(back, large);
-  EXPECT_EQ(stored_value("example.com.", back), value);
+  EXPECT_EQ(stored_value("example.com.", back, true), value);
 
   // A bound set and a service's, through the wire form and back.
   const RecordSet bound_set{"h.example.com.", "AAAA", 300, {}, {std::string(32, 'a'), std::string(32, 'b')}};
@@ -135,7 +142,7 @@ TEST(Zones, StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound) {
 
   // Past the bound even in wire form, two records each within DNS's own
   // 65535 octets of RDATA: refused.
-  EXPECT_THROW(stored_value("example.com.", RecordSet{"big.example.com.", "TXT", 60, {escaped_txt(200), escaped_txt(201)}}), RecordSetTooLarge);
+  EXPECT_THROW(stored_value("example.com.", RecordSet{"big.example.com.", "TXT", 60, {escaped_txt(200), escaped_txt(201)}}, true), RecordSetTooLarge);
 
   // A wire value cut short, longer than it says, or of a later version is not read.
   for (const std::size_t length : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{8}, value.size() - 1})
@@ -838,6 +845,42 @@ TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
   EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}).size(), 1u);
   // With no zone register, every set is dropped.
   EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}).empty());
+}
+
+// Wire form is written only when every member of the cluster says in its
+// roster record that it reads it: a member that does not would answer as if
+// the set were not there.
+TEST(Zones, WritesWireFormOnlyWhenEveryMemberReadsIt) {
+  using Adverts = std::map<std::string, std::map<std::string, std::string>>;
+  EXPECT_FALSE(every_member_reads_wire(Adverts{}));
+  EXPECT_TRUE(every_member_reads_wire(Adverts{{"a", {{reads_wire_advert, "1"}}}, {"b", {{reads_wire_advert, "1"}, {serves_advert, "1"}}}}));
+  EXPECT_FALSE(every_member_reads_wire(Adverts{{"a", {{reads_wire_advert, "1"}}}, {"b", {{serves_advert, "1"}}}}));
+  EXPECT_FALSE(every_member_reads_wire(Adverts{{"a", {{reads_wire_advert, "1"}}}, {"b", {{reads_wire_advert, "2"}}}}));
+
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  bool every_member = false;
+  Zones zones(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
+  zones.open();
+  zones.put_zone("example.com", example);
+  const RecordSet large{"big.example.com.", "TXT", 60, {escaped_txt(250)}};
+  EXPECT_THROW(zones.put_record_set("example.com", large), RecordSetTooLarge);
+  EXPECT_THROW(zones.apply_batch("example.com", {large}, {}), RecordSetTooLarge);
+  EXPECT_TRUE(zones.zone("example.com")->sets.empty());
+  every_member = true;
+  zones.put_record_set("example.com", large);
+  const auto held = zones.zone("example.com");
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.records, large.records);
+  // Read back once a member that does not read it has come: it is still served.
+  every_member = false;
+  EXPECT_EQ(zones.zone("example.com")->sets.size(), 1u);
+  // A Zones told nothing never writes it.
+  Zones told_nothing(a.api());
+  told_nothing.open();
+  EXPECT_THROW(told_nothing.put_record_set("example.com", {"other.example.com.", "TXT", 60, {escaped_txt(250)}}), RecordSetTooLarge);
 }
 
 TEST(Zones, ReadsAZoneAndWritesABatchWhole) {

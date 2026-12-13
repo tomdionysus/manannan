@@ -506,7 +506,8 @@ std::vector<std::uint8_t> txt_rdata(std::size_t escaped, std::size_t plain) {
 
 // Any record set an update can carry is stored (RFC 2136 2.5.1): one whose
 // presentation form passes the store's bound on a value is stored in wire
-// form, and the update is NOERROR with every set written and read back.
+// form, and the update is NOERROR with every set written and read back. Until
+// every member reads wire form, such an update is REFUSED and writes nothing.
 TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   const manannan::test::Sha256Ports ports;
   const auto& hmac = ports.hmac_sha256;
@@ -514,7 +515,8 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  bool every_member = false;
+  Zones zones(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
@@ -532,7 +534,12 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
                                               {dns_name("large.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 60, large}});
   const auto signed_request = dns::append_tsig(request, key, hmac, now, 300, {});
   EXPECT_LE(signed_request.size(), 65535u);  // within DNS's own bound on a message
-  const dns::Message m = read(updates.handle(signed_request, now));
+  const dns::Message refused = read(updates.handle(signed_request, now));
+  EXPECT_EQ(refused.header.rcode, dns::rcode::refused);
+  EXPECT_EQ(tsig_error_of(refused), 0);
+  EXPECT_TRUE(zones.record_sets("example.com").empty());
+  every_member = true;
+  const dns::Message m = read(updates.handle(dns::append_tsig(request, key, hmac, now, 300, {}), now));
   EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
   EXPECT_EQ(tsig_error_of(m), 0);
   const auto sets = zones.record_sets("example.com");

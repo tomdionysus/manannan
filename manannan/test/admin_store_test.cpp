@@ -113,7 +113,8 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   auto& b = cluster.add("b");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones on_a(a.api());
+  bool every_member = false;
+  Zones on_a(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
   Zones on_b(b.api());
   on_a.open();
   on_b.open();
@@ -180,8 +181,9 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
     EXPECT_EQ(error.code(), "too_large");
   }
   EXPECT_FALSE(backend.batch("example.com", large.id));
-  // A set whose text passes the store's bound is written in wire form; one
-  // past it even so is refused, and nothing is written.
+  // A set whose text passes the store's bound is written in wire form once
+  // every member reads it, and refused before; one past it even so is
+  // refused; nothing refused is written.
   std::string escaped = "\"";
   for (int octet = 0; octet < 255; ++octet) escaped += "\\001";
   escaped += '"';
@@ -191,9 +193,23 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
     return text;
   };
   const RecordSet wide{"wide.example.com.", "TXT", 60, {strings(250)}};
+  auto early = batch_of(backend, {{Action::create, wide}});
+  try {
+    backend.submit(early, {{wide}, {}}, stamp());
+    ADD_FAILURE() << "wire form was written before every member reads it";
+  } catch (const ApiError& error) {
+    EXPECT_EQ(error.code(), "too_large");
+  }
+  EXPECT_FALSE(backend.batch("example.com", early.id));
+  every_member = true;
   auto taken = batch_of(backend, {{Action::create, wide}});
   backend.submit(taken, {{wide}, {}}, stamp());
-  EXPECT_TRUE(backend.batch("example.com", taken.id));
+  ASSERT_TRUE(backend.batch("example.com", taken.id));
+  // Its digest is the set's, not the form's: a member that cannot read wire
+  // form coming does not make it superseded.
+  every_member = false;
+  EXPECT_NE(backend.batch("example.com", taken.id)->status, BatchStatus::superseded);
+  every_member = true;
   const RecordSet wider{"wider.example.com.", "TXT", 60, {strings(200), strings(201)}};
   auto refused = batch_of(backend, {{Action::create, wider}});
   try {
