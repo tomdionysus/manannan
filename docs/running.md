@@ -236,8 +236,10 @@ wraps, as RFC 1982 orders serials. Three limits:
 - After more changes than seconds, two such changes may leave the serial a
   little lower than one of those nodes had already served.
 
-Once every member runs a version that keeps the zone journal (each says so
-in its advert, `manannan/journal`), the last two limits go: each change to
+Once every member keeps the zone journal (each says so in its advert,
+`manannan/journal`, and only a node whose agreement has its voting members
+does; no setting gives them yet, so for now no node does), the last two
+limits go: each change to
 what a zone answers is written first to the zone's journal, then given the
 zone's next serial by the cluster's agreement (a majority of the nodes that
 vote), naming that entry, and then applied, by the node that made it or by

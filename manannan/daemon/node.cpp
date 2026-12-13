@@ -838,16 +838,20 @@ class Serving {
     // Every node reads a record set stored in wire form, and says so; one is
     // written only while every member says it (Decision 88).
     _program.context().nodes().advertise(reads_wire_advert, dannan::net::Bytes{'1'});
-    // Every node keeps a zone's changes in its journal under a serial the
-    // cluster agrees on, and says so; changes are journalled only while
-    // every member says it (design (f) C).
-    _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
-    _serials.emplace(_program.context().agreement(), "manannan.serials", &_time);
-    _agreed.emplace(*_serials, _program.io().get_executor());
+    // A node whose agreement can agree (its slot table has a genesis set)
+    // keeps a zone's changes in its journal under a serial the cluster agrees
+    // on, and says so; changes are journalled only while every member says it
+    // (design (f) C). Without one nothing can be agreed, and it says nothing.
+    Journal journal;
+    if (!_program.context().agreement().table().genesis.nodes.empty()) {
+      _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
+      _serials.emplace(_program.context().agreement(), "manannan.serials", &_time);
+      _agreed.emplace(*_serials, _program.io().get_executor());
+      journal = Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }};
+    }
     _zones = std::make_unique<Zones>(
         _store->context(), zone_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
-        _dns_settings.change_tries,
-        Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }});
+        _dns_settings.change_tries, std::move(journal));
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.

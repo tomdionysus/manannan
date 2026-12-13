@@ -1175,7 +1175,10 @@ TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
   j.agreed.hold_next = true;
   j.agreed.fail_reads = 1;
   EXPECT_THROW(on_a.put_record_set("example.com", www), std::runtime_error);
-  EXPECT_TRUE(dagda::test::wait_until([&] { return Journalled::entries(on_b).size() == 2u; }));
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();  // b takes a's entry with the cluster's newest head
+    return Journalled::entries(on_b).size() == 2u;
+  }));
   on_b.settle("example.com");
   EXPECT_EQ(Journalled::entries(on_b).size(), 2u);
   j.agreed.land();
