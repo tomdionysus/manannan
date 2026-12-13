@@ -614,6 +614,128 @@ the new one, with no relaxation (both are post-quantum). Its zone-signing
 keys already published keep their derivation; the move comes with the next
 rollover, so no signed DNSKEY set changes under a signature.
 
+### From 0.5 to 0.6: the whole cluster at once
+
+0.6 is built on Dannan 0.15, whose nodes speak wire version 3 alone, and 0.5
+does not speak it. A 0.6 node and a 0.5 node refuse each other, so every node
+of the cluster stops, and none starts again until all have 0.6. DNS is down
+from the first stop until the first serving node is back: plan for it, and
+lower the TTLs beforehand if a long outage would hurt. The nodes keep their
+ids, their stores and the cluster key file; the cluster id, derived from the
+key, changes, and nothing in Manannan is keyed by it.
+
+Each step says what is read to show it worked and the way back. Until a node
+has started on 0.6 the way back is to reinstall 0.5 and start it; once one
+has, there is none but the backups taken in steps 4 and 6, as 0.5 cannot open what
+0.6 writes (its custody, its store's seals). Restoring a backup loses what
+was written since (dynamic updates, new update keys), and is the operator's
+decision, never a step taken on the way.
+
+Rehearse the whole of it first on copies of every node's state
+(`/etc/manannan` and `/var/lib/manannan`), on machines that are not
+serving, with the same packages.
+
+**Before the outage** (nodes running 0.5):
+
+1. **OpenSSL 3.5 or later** on every node (`openssl version`; Debian 13 has
+   it). Way back: none needed, nothing changed.
+2. **The clock ceiling** of every node, read with Dannan 0.15's
+   `dannan-custody`, taken from the signed `dannan-tools` package of the
+   repository and unpacked aside, never installed and never a local build:
+
+   ```sh
+   cd "$(mktemp -d)" && apt-get download dannan-tools=0.15.0
+   dpkg-deb -x dannan-tools_*.deb tools
+   sudo tools/usr/bin/dannan-custody ceiling --state /var/lib/manannan
+   ```
+
+   `apt-get download` checks the file against the signed index. The command
+   only reads. 0 is well; 3 is a node that would refuse to stamp, and the
+   upgrade waits until its clock has caught up (Dannan's guide to clocks,
+   "How far ahead a node already is"). Way back: none needed.
+3. **Clocks kept right**: each node runs a time daemon, and its wait service
+   is enabled, so that the service starts only once the clock is set (the
+   unit wants `time-sync.target`):
+
+   ```sh
+   systemctl is-active chrony && sudo systemctl enable chrony-wait.service
+   systemctl is-active systemd-timesyncd && sudo systemctl enable systemd-time-wait-sync.service
+   ```
+
+   Read: `systemctl is-enabled` names the one enabled. Way back:
+   `systemctl disable` it.
+4. **A backup of each node's configuration** (the store is copied with
+   the node stopped, in step 6):
+   `sudo tar -C / -czf /root/manannan-pre-0.6-config.tgz etc/manannan`.
+5. **Where the keys are kept**: on a node without `dns.listen`, the admin
+   API's `GET /api/v1/zones` lists every zone the serving nodes have, which
+   shows that the member keeps the zones space. A copy of its state checked
+   with `manannan-keycheck` (built from the source with
+   `-DMANANNAN_BUILD_KEYCHECK=ON`, never installed; run on the copy, never on
+   the node) reports its key-signing key share and the update keys it can
+   open; the counts match the serving nodes'. A member that
+   does not show them is not relied on to hold the keys after the upgrade.
+
+**The outage**:
+
+6. **Stop every node**, then copy each node's store:
+
+   ```sh
+   sudo systemctl stop manannan
+   sudo tar -C / -czf /root/manannan-pre-0.6-state.tgz var/lib/manannan
+   ```
+
+   Read: `systemctl is-active manannan` says inactive on every node before
+   any is upgraded. Way back: `systemctl start manannan` (still 0.5).
+7. **Install 0.6 on each node**, one after another:
+   `sudo apt update && sudo apt install manannan`. The package upgrades the
+   node's key custody to version 2 once (above), then starts the service, as
+   it is enabled. Read: the install prints "the node's key custody is
+   upgraded to version 2", and `sudo head -c 8
+   /var/lib/manannan/identity/custody` prints `DNNKEY02`. If it says the
+   custody was not upgraded, run `manannan upgrade-custody` by hand (above)
+   before going on. The first nodes to start wait for a majority; a member
+   that lost its state takes at least 11 seconds to recover it from the
+   others before it votes. Way back, before any node has started on 0.6:
+   `apt install manannan=0.5.5` and step 6's copy restored; after: only
+   the backups, as above.
+8. **Every node up**: the admin API's `GET /api/v1/nodes` on any node lists
+   every node, a serving node's journal says "serving N zones" and
+   "answering DNS"; a query to each
+   serving address answers each zone's SOA (`dig @ADDRESS ZONE SOA`). Way
+   back: as in step 7.
+9. **The re-seal**: each node seals again, on its first start, what it can
+   open in an older form, and logs "values sealed to this node in an older
+   form: ..." while any is left. The admin API's `GET /api/v1/status` shows
+   `sealed_older`, with `custody_v1` and `box`; both reach 0 on every node
+   once each node has loaded its zones again. Way back: none needed; what
+   was sealed again is still opened by every node.
+10. **The keys on the member without DNS**, read again as in step 5: the
+    same zones listed, its share held ("this node holds its share" in its
+    journal), its update keys opened. No node leaves the cluster, for any
+    reason, until this reads right.
+11. **The store's layout**, when the Dagda 0.6 links ships its migration
+    (`dagda-migrate`, layout 19 to 20): one node at a time, the service
+    stopped, the store copied first, the migration run, the node started
+    and seen serving before the next. It runs only by hand, never from the
+    package. Rehearsed on step 6's copies before any live node. Read: the
+    migration's own report, then step 8's reads for that node. Way back: that
+    node's copy, put back with the node stopped.
+12. **The fallbacks refused**, once `sealed_older` is 0 on every node: set,
+    in each node's configuration,
+
+    ```yaml
+    relaxations:
+      sealing:
+        x25519: {refuse: true}
+        custody_v1: {refuse: true}
+    ```
+
+    and restart the nodes one at a time, each once the one before serves.
+    Read: no "sealing.x25519" or "sealing.custody_v1" WARN in the journal
+    since, and `sealed_older` still 0. Way back: remove the settings and
+    restart.
+
 ## Uninstalling
 
 ```sh
