@@ -352,6 +352,7 @@ TEST_F(Roll, AnAbortWaitsForEveryIniThatTookTheNextSecret) {
 TEST_F(Roll, AStatusFromAnEarlierRollCountsForNothing) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
+  claim_ini(*zones, name, c);  // silent: b taking the next does not commit it
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
   ASSERT_TRUE(key().next);
   const auto old_id = key().id, next_id = key().next->id;
@@ -394,8 +395,8 @@ TEST_F(Roll, NoSecretIsInAnyLineStatusOrReport) {
   abort_roll(*zones, "example.com", name);
   take(step(a));
   report();
-  take(step(a));
   files.refuse.clear();
+  take(step(b));  // b puts its ini back too, and the abort ends
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
   ASSERT_TRUE(key().next);
   const auto second = next_secret();
