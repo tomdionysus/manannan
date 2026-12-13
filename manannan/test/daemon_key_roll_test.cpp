@@ -332,6 +332,34 @@ TEST_F(Roll, AnAbortWaitsForEveryIniThatTookTheNextSecret) {
   EXPECT_EQ(ini(b), ini_with(current));
 }
 
+// A status is peer input: one carrying an earlier roll's id, an unknown
+// state, or more than a status holds counts as absent, toward neither the
+// commit nor the end of an abort, and nothing is thrown.
+TEST_F(Roll, AStatusFromAnEarlierRollCountsForNothing) {
+  claim_ini(*zones, name, a);
+  claim_ini(*zones, name, b);
+  stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
+  const auto old_id = key().id, next_id = key().next->id;
+  const auto status_b = std::string(roll_status_prefix) + name + "/" + b;
+  step(a);
+  for (const auto& said : {old_id + ": done", next_id + ": dancing", next_id + "0: done", next_id + ": done" + std::string(4096, ' '), std::string()}) {
+    zones->put_value(status_b, said);
+    EXPECT_NO_THROW(step(a)) << said.size();
+    EXPECT_TRUE(key().next) << said.size();
+    const auto report = roll_report(*zones, name, {}, now, settings);
+    EXPECT_EQ(report.state, RollReport::State::waiting) << said.size();
+    EXPECT_TRUE(report.outstanding.count(b)) << said.size();
+  }
+  step(b);
+  abort_roll(*zones, "example.com", name);
+  step(a);
+  zones->put_value(status_b, old_id + ": restored");
+  step(a);
+  EXPECT_TRUE(key().next);
+  EXPECT_EQ(roll_report(*zones, name, {}, now, settings).state, RollReport::State::aborting);
+}
+
 // Over a whole roll, stopped, aborted and rolled again to its commit, no
 // secret, in base64 or hex, is in a line, a status or claim, or a report.
 TEST_F(Roll, NoSecretIsInAnyLineStatusOrReport) {
