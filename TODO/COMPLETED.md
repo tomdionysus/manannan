@@ -3,6 +3,19 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## The 0.6 live read-only check on copies, 2026-12-13 (feature/tir-laws beb36db, 74640e6)
+
+- tools/keycheck (its own root, MANANNAN_BUILD_KEYCHECK, not installed) and
+  tools/keycheck/run-on-copy.sh. Built against Dagda 8f429dd39585 and Dannan
+  fef4d9a3c76d. Run once per node on a copy (upgrade-custody, then the
+  keycheck, under PrivateNetwork=yes): macnessa and inverbeg exit 0 (ksk
+  gen 2, 2 of 2, share opens, 12 of 12 update keys open, 13 values via
+  sealing.x25519); dunfaire 0 records (0.5.5 opens the spaces only with
+  dns.listen). One defect found on the first run and fixed: a second open of
+  manannan/keys (Threshold::space_id() added). Accepted by the coordinator.
+- Before it: the roll's OpenAPI and docs (6c41e35, e3420b3), gate 495/495
+  at e3420b3 on venus; the no-store assertion (5201f88) not yet run.
+
 ## 0.5.4, the Tir laws on the released Dannan 0.14.2 and Dagda 0.8.2, 2026-12-11 (e04e9c7, feature/tir-laws-0.5; tag 0.5.4)
 
 - No special node, no special role, any node may go for good: threshold_for,

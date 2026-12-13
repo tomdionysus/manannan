@@ -75,8 +75,10 @@ retired). Rulings for 0.6, all accepted:
   (Route 53, check-ip, trace); systemd credentials. TSIG HMAC-SHA256 is
   symmetric, both ends ours, unchanged.
 Next, in order:
-1. Write sealing.custody_v1, the counts and the refusal test (0.6, on this
-   branch); build and run once on a claimed Pi.
+1. Write sealing.custody_v1, the counts and the refusal tests, and the
+   forced test that a member without dns.listen opens and replicates both
+   spaces (Decision 80) (0.6, on this branch); build and run once on a
+   claimed Pi.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
@@ -845,4 +847,27 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     not root's /root (2026-12-13, mine, under Decision 74). Reason: the unit
     runs as manannan with ProtectHome/ProtectSystem=strict; loosening it to
     write /root would widen every node for one file. Moving each node's ini
-    there, and pointing certbot at it, is part of the 0.6 deploy, Tom's go Accepted by the coordinator 2026-12-13; Tom to be told in the next report..
+    there, and pointing certbot at it, is part of the 0.6 deploy, one node at a time with a certbot dry run each:
+    accepted by the coordinator and approved by Tom (2026-12-13).
+79. Post-quantum in 0.6 (the maintainer's direction, through the
+    coordinator, 2026-12-13): all crypto with both ends ours is post-quantum
+    in 0.6, with no wire fallback (Dannan 0.15.0 refuses v2, so the deploy
+    stops and starts all three together, a named DNS outage on Tom's go).
+    Each remaining fallback is a named Relaxation with WARN, a refuse
+    setting, a count and a retirement step: sealing.x25519 (0.5's box) and
+    the new sealing.custody_v1 (the previous HybridSealer) are resealed
+    and then refused in the 0.6 deploy itself; refusal becomes the default
+    in 0.6.x and the code goes in 0.7. Kept classical, because an external
+    system forces it: DNSSEC signing and validation, NSEC3 SHA-1 (RFC 5155,
+    iterations 0, no salt), the admin certificate ES256 for browsers (ML-DSA
+    alongside comes with Dannan 0.16.0's kit at 0.7), outgoing HTTPS,
+    systemd credentials. Reason: P0 plus the maintainer's "PQE ASAP with
+    minimal fallbacks, then retire the fallbacks".
+80. Every member opens the zones and keys spaces (0.6, node.cpp:619), so
+    Dagda's every_node placement keeps them on the whole roster; a forced
+    test shows a member without dns.listen opens and replicates both
+    (coordinator, 2026-12-13). Reason: on 0.5.5 dunfaire holds neither,
+    and losing a serving node would leave one copy. Before any node leaves
+    after the deploy, dunfaire is seen to hold the 5 keys records and 12
+    update keys. The store's v19 to v20 migration is a hand step after the
+    start and the reseal, rehearsed on copies, never in a postinst.
