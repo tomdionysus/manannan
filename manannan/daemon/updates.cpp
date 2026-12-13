@@ -321,21 +321,39 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     signing.reset();
     // The keys this node can open: each one's secret, sealed to this node.
     std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
+    // And while a roll is staged (key_roll.h), its next secret, when sealed to this node.
+    std::map<std::string, dns::TsigKey> nexts;
     for (auto& [register_name, key] : read_update_keys(_zones)) {
       const auto sealed = key.sealed.find(_node);
       const auto name = dns::Name::from_text(key.name);
       if (sealed == key.sealed.end() || !name) continue;
       const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
       if (!secret) continue;
+      if (key.next) {
+        const auto next_sealed = key.next->sealed.find(_node);
+        const auto next = next_sealed == key.next->sealed.end() ? std::nullopt : open_secret(_sealer, next_sealed->second, update_key_context(key.name, _node));
+        if (next) nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end())});
+      }
       keys[name->lowered().to_text()] = {std::move(key), dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end())}};
     }
-    const auto check = dns::check_tsig(
-        message,
-        [&](const dns::Name& name) -> const dns::TsigKey* {
-          const auto found = keys.find(name.lowered().to_text());
-          return found == keys.end() ? nullptr : &found->second.second;
-        },
-        now, _hmac_sha256);
+    const auto check = [&] {
+      auto first = dns::check_tsig(
+          message,
+          [&](const dns::Name& name) -> const dns::TsigKey* {
+            const auto found = keys.find(name.lowered().to_text());
+            return found == keys.end() ? nullptr : &found->second.second;
+          },
+          now, _hmac_sha256);
+      if (first.outcome != dns::TsigCheck::Outcome::refused || first.error != dns::tsig_error::badsig || nexts.empty()) return first;
+      auto again = dns::check_tsig(
+          message,
+          [&](const dns::Name& name) -> const dns::TsigKey* {
+            const auto found = nexts.find(name.lowered().to_text());
+            return found == nexts.end() ? nullptr : &found->second;
+          },
+          now, _hmac_sha256);
+      return again.outcome == dns::TsigCheck::Outcome::verified ? again : first;
+    }();
     switch (check.outcome) {
       case dns::TsigCheck::Outcome::unsigned_message:
         answer = response(request, dns::rcode::refused);  // an update must be signed
@@ -357,8 +375,8 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
       case dns::TsigCheck::Outcome::verified:
         break;
     }
-    const auto& [key, tsig_key] = keys.at(check.key->name.lowered().to_text());
-    signing = Signing{tsig_key, check.record->fudge, check.record->mac};
+    const auto& key = keys.at(check.key->name.lowered().to_text()).first;
+    signing = Signing{*check.key, check.record->fudge, check.record->mac};
     const auto answered = [&](std::uint16_t rcode) {
       answer = sign(rcode);
       return std::nullopt;
