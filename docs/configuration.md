@@ -151,6 +151,9 @@ one, as 0.4 was a single process. Making several nodes one cluster is in
 | `internal_networks` | none | Networks, `ADDRESS/PREFIX`, whose queries are also answered the internal record sets |
 | `update_records` | `13104` | The most records a dynamic update may carry, every section's together, from 1; the default is the most a 64 KiB message holds, and more is FORMERR |
 | `update_queue` | `64` | Updates waiting for the node's update thread, from 1 to 1048576; past it more go unanswered, and the client retries |
+| `tcp_connections` | `256` | DNS connections over TCP held at once, from 1 to 1048576; past it a new one is closed |
+| `tcp_per_client` | `8` | DNS connections over TCP one address may hold, from 1 to 1048576 |
+| `tcp_timeout` | `30s` | How long a connection over TCP waits for its next query, or to read or write one: a number with `ms`, `s`, `m` or `h` |
 
 With no `listen` the node answers no DNS. Over the rate limit, responses are
 dropped, and every second one is sent truncated so that a real client
@@ -188,6 +191,8 @@ makes, serves or accepts an RSA key of its own. Forwarded answers are passed on 
 | `certificate` | none | The HTTPS certificate chain, PEM, leaf first; with `key` |
 | `key` | none | Its private key, PEM |
 | `local` | true | Whether the local administrator may sign in |
+| `body_limit` | `65536` | The most body a request may carry, in octets, from 1024 to 1073741824; past it, 413 |
+| `batch_limit` | `1048576` | The most body a change batch may carry, in octets, from 1024 to 1073741824 |
 
 With no `listen` there is no admin API, and it needs the store (key
 custody), as the zones do. The local administrator is one username and

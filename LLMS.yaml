@@ -180,6 +180,19 @@ interfaces:
       - path: TODO/2026-11-23-clustered-dns-spec.md
         authority: informative
     standards: [DNS, EDNS(0), DNS Cookies, DNSSEC, NSEC3, Ed25519 for DNSSEC]
+    limits:
+      - name: TCP connections
+        value: 256
+        unit: connections
+        description: Held at once, above BIND's 150; dns.tcp_connections sets it.
+      - name: TCP connections from one address
+        value: 8
+        unit: connections
+        description: Manannan's own protective bound, which BIND does not have; dns.tcp_per_client sets it.
+      - name: TCP idle wait
+        value: 30
+        unit: seconds
+        description: BIND's tcp-idle-timeout; dns.tcp_timeout sets it.
   - name: Dynamic updates
     kind: protocol
     direction: provides
@@ -242,6 +255,15 @@ interfaces:
       path: manannan/admin/openapi.json
       authority: normative
     standards: [TLS]
+    limits:
+      - name: Request body
+        value: 65536
+        unit: octets
+        description: Past it, 413; admin.body_limit sets it.
+      - name: Change batch body
+        value: 1048576
+        unit: octets
+        description: Past it, 413; admin.batch_limit sets it.
   - name: Configuration
     kind: configuration
     direction: provides

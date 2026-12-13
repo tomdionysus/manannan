@@ -111,6 +111,9 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
   add(reader, "dns.update_records", Kind::value, "the most records an update may carry, every section's together, 1 to 13104 (default 13104, any message)");
   add(reader, "dns.update_queue", Kind::value, "updates waiting for the update thread before more go unanswered, 1 to 1048576 (default 64)");
+  add(reader, "dns.tcp_connections", Kind::value, "DNS connections over TCP held at once, 1 to 1048576 (default 256)");
+  add(reader, "dns.tcp_per_client", Kind::value, "DNS connections over TCP one address may hold, 1 to 1048576 (default 8)");
+  add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 30s)");
   add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.queue", Kind::value, "queries waiting for recursion before more go unanswered, 1 to 1048576 (default 256)");
@@ -291,6 +294,16 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
   if (const auto records = settings.number("dns.update_records", 1, static_cast<std::int64_t>(default_update_records)))
     dns.update_records = static_cast<std::size_t>(*records);
   if (const auto queue = settings.number("dns.update_queue", 1, 1048576)) dns.update_queue = static_cast<std::size_t>(*queue);
+  if (const auto held = settings.number("dns.tcp_connections", 1, 1048576)) dns.tcp_connections = static_cast<std::size_t>(*held);
+  if (const auto held = settings.number("dns.tcp_per_client", 1, 1048576)) dns.tcp_per_client = static_cast<std::size_t>(*held);
+  if (const auto text = settings.text("dns.tcp_timeout")) {
+    try {
+      dns.tcp_timeout = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.tcp_timeout", "a number with ms, s, m or h");
+    }
+    if (dns.tcp_timeout <= std::chrono::milliseconds(0)) throw settings.refuse("dns.tcp_timeout", "more than nothing");
+  }
   dns.internal_networks = settings.list("dns.internal_networks");
   for (const auto& text : dns.internal_networks) {
     try {

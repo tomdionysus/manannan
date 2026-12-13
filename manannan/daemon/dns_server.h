@@ -42,7 +42,7 @@ struct DnsServerSettings {
   std::size_t tcp_connections = 256;
   std::size_t tcp_per_client = 8;
   // To wait for the next query on a connection, or to read or write one.
-  std::chrono::milliseconds tcp_timeout{10000};
+  std::chrono::milliseconds tcp_timeout{30000};
   dns::RateLimitSettings rate{};
   dns::EngineLimits engine{};
   // ADDRESS/PREFIX: queries from these are answered from the internal

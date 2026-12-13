@@ -86,6 +86,12 @@ Upgrading).
   message holds, where 1024 was the most; `dns.update_records` sets fewer.
   The updates waiting for their thread (`dns.update_queue`, 64) and the
   queries waiting for recursion (`resolver.queue`, 256) are settings.
+- DNS over TCP waits 30 seconds for an idle connection's next query, where
+  it waited 10. Its bounds are settings: `dns.tcp_connections` (256),
+  `dns.tcp_per_client` (8) and `dns.tcp_timeout`.
+- The admin API's bounds on a request's body are settings:
+  `admin.body_limit` (64 KiB) and, for a change batch, `admin.batch_limit`
+  (1 MiB).
 
 ## 0.5.3
 

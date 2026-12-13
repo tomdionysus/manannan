@@ -458,7 +458,8 @@ A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every
 second one over the limit sent truncated instead, so a real client retries
 over TCP. TCP connections are bounded in total and per client address, and
-one idle for ten seconds is closed. DNS cookies are answered, and a query
+one idle for 30 seconds is closed (`dns.tcp_connections`, `dns.tcp_per_client`
+and `dns.tcp_timeout`). DNS cookies are answered, and a query
 whose cookie this node issued is not rate limited.
 
 ## The admin API
