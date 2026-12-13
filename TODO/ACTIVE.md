@@ -88,6 +88,19 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
+   - WIRED 2026-12-13 (local, unbuilt: 059a7d6, e90a847, docs commit):
+     update_key_inis (config update_keys.<key>.certbot_ini, absolute, one
+     ini per key) and keep_claims (claims made to the configured inis alone,
+     others of this node withdrawn), tests Roll.KeptClaims... and
+     UpdateKeyInis.*; node.cpp reads the inis before the zone thread starts
+     (plugin_config moved before the store opens), checks each at start
+     (read + one secret line) or warns and drops it, and on each load (at
+     least a minute) keeps claims and runs step_rolls with
+     PosixSecretFiles(geteuid()). docs/configuration.md has update_keys.
+     Next: build + the roll/ini tests once on a claimed Pi; admin routes
+     (plain JSON, ETag/If-Match on commit and abort; the coordinator: keep
+     them plain, a common Tir admin shape comes before 0.7); running.md
+     "Rolling an update key"; CHANGELOG; OpenAPI; gate; diff by parts.
    - BUILT 2026-12-13 (ceb46a5, pushed): Venus once: Roll/CertbotIni/
      Updates/KeySetFollowUp 28/28; full suite 490 passed and IocCheck failed
      (secret_files.cpp not on the adapter list; added, IocCheck 4/4). Not
@@ -846,3 +859,9 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tir Admin's notes for 0.7: take tir-admin-ui at its newest tag then and
     check the lock file's commit equals the tag's; manannan:read responses
     carry no TSIG secret or private key material at all.
+78. The certbot inis a roll rewrites live in a directory the service's own
+    user owns (e.g. /var/lib/manannan/certbot), checked against geteuid(),
+    not root's /root (2026-12-13, mine, under Decision 74). Reason: the unit
+    runs as manannan with ProtectHome/ProtectSystem=strict; loosening it to
+    write /root would widen every node for one file. Moving each node's ini
+    there, and pointing certbot at it, is part of the 0.6 deploy, Tom's go.
