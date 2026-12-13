@@ -49,14 +49,19 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
      change, exact serial in build_snapshot, gating, (a) to (e)) and
      test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
-     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN WRITTEN: feature/tir-laws b02b56d (zones.cpp journal mode,
+     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN: feature/tir-laws b02b56d + e7771f5 (zones.cpp journal mode,
      daemon/agreed_registers.{h,cpp} over dannan::agree::Registers space
      "manannan.serials", node.cpp wiring, settle_pending in load_zones,
-     running.md paragraph, test fix 3->4). Building on corvus-venus; next:
-     the suite once, push, gate to the coordinator with the OPEN question
-     below. Built as designed except: a declined try does NOT delete its own
-     entry (an identical change commits the same name, so a delete by name
-     could remove an entry on the chain); the sweep alone removes it.
+     running.md paragraph, test fix 3->4). Suite once at b02b56d on venus:
+     511 passed, 7 failed: six Daemon tests (the node has no agreement
+     genesis set, so the agreed register refuses: "a replica set has at
+     least one node") and (d) (b never converged to see a's entry). Fixed in
+     e7771f5: the journal (advert, registers, Journal) is built only where
+     agreement().table().genesis is not empty; (d) converges b on each poll.
+     NEXT: build e7771f5 and the suite once; push; the gate to the
+     coordinator with the two OPEN questions below. A declined try does NOT
+     delete its own entry (an identical change commits the same name); the
+     sweep alone removes it.
      Then: an adapter test against a real Agreement (ClusterNode
      context().agreement()), CHANGELOG, LLMS.yaml.
      GREEN REFINED while tracing the tests (supersedes the
@@ -91,7 +96,15 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
        context().agreement().
      - settle_pending() in load_zones before load (zones with an entry past
        applied), lines logged.
-     OPEN, for the coordinator with the gate: Dagda's RegisterExpect holds
+     OPEN (2), for the coordinator with the gate: Manannan sets no
+     agreement_genesis, so on a real node nothing can be agreed and the
+     journal stays off (Decision 97). The genesis set is in the slot table
+     fingerprint checked at every handshake, so it must be the same on every
+     node for the cluster's life, and a live cluster cannot gain one without
+     every node changing at once. How should a Manannan cluster (formed
+     without one) get its agreement under the Tir laws (no special nodes)?
+     Ask Dannan, through the coordinator, before writing anything.
+     OPEN (1), for the coordinator with the gate: Dagda's RegisterExpect holds
      on the committing node's view only, so a lagging node can apply entry k
      after another applied k+1 and win by stamp; the settle loop (re-read
      head, apply on) heals it within one apply, but a reader can catch the
@@ -1067,6 +1080,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+97. The journal only where the agreement can agree (2026-12-13, mine, to be
+    reported): a node whose agreement table has no genesis set neither
+    advertises manannan/journal nor builds the agreed registers, so it
+    keeps the 0.5 serial. Reason: without a genesis set every agreed change
+    is refused, and a node advertising the journal would refuse every
+    counted change; today Manannan sets none, so C is inert until OPEN (2)
+    is answered.
 96. C+D's release waits for Dagda 0.9.0 (the coordinator, from dagda-ee,
     2026-12-13): journal entries and the applying commit are written with
     0.9.0's majority option; the reseed (absent agreed register) takes
