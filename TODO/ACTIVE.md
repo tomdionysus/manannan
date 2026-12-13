@@ -35,8 +35,20 @@ da7e3d8, efca56d. Decision 74 (Tom, "Change on retire"): a node that stops
 serving loses its sealed copy, nothing rolls; an explicit roll (stage a
 next secret sealed to serving nodes, each claimed certbot ini rewritten,
 commit only when all say done, else stop and name the node; abort puts
-inis back) on retire or suspicion. Roll design sent to the coordinator;
-its red tests wait for agreement. Mend now, one commit per fault: H1. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
+inis back) on retire or suspicion. Roll design agreed with amendments: (1) a staged roll has a lifetime
+(config, default 1 h, injected clock) and aborts by itself past it,
+AStagedRollPastItsLifetimeAborts; (2) an abort drops the next secret only
+once every claimant that wrote it wrote the current back, GET .../roll names
+who is outstanding, AnAbortWaitsForEveryIniThatTookTheNextSecret; (3) an
+external roll returns the next secret once and commits only on POST
+.../roll/commit, AnExternalRollCommitsOnlyWhenTold; (4) SecretFiles refuses
+a symlink, a file or directory not owned by root, or group/other-writable,
+as a roll failure (CertbotIni tests); (5) no secret in any log line, status
+key or 409 body, one test over a whole roll. The 10-minute claimant window
+also steps on the injected clock. Roll tests are written red with the rest.
+Send the coordinator the mend diff by parts, with an input-handling read of
+every changed reader. Mend, one commit per fault: H1 done (wanted_from);
+next node.cpp wiring, FROST t checks, the set-size check, the decode guards. Expected green on arrival: Holders.ANodeWithoutASealingKey...,
 Laws.AnAbsentHoldersReport... (threshold.cpp:550 already skips them).
 Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
 daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
@@ -768,6 +780,15 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     Tom: "allow no release unless it's solid"). Why: a bad DNS server cannot
     stay live, so it has to be right first time; no key material is ever
     destroyed by a reader's refusal.
+74. Update keys (0.6): change on retire. A node that stops serving loses
+    its sealed copy and nothing rolls; the keys roll in one explicit,
+    two-phase step (staged next secret sealed to serving nodes, each claimed
+    certbot ini rewritten and acknowledged, commit only when all have, else
+    stop naming the node; lifetime 1 h, then abort; abort waits for the inis
+    to be put back) on a node's retirement or suspicion. The 0.6 notes name
+    the gap. Tom, 2026-12-13, "Change on retire", through the coordinator.
+    Reason: an automatic roll would break certbot's writes; the dropped node
+    held the plaintext, so the roll is for retirement or suspicion.
 73. Key-signing key holders (0.6): the serving nodes, topped up to three
     with non-serving members in a fixed order (node id); a non-serving
     holder steps down when a third serving node is there. Non-serving nodes
