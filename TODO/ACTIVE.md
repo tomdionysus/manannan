@@ -88,6 +88,17 @@ remove $S/w3d and the dannan-0.14.2 worktree
      failure. No secret in any log line, status key or 409 body.
    - Known limit (0.6 notes): while staged the old secret still signs; a
      node that stopped serving knows the old secret until the next roll.
+   - IN PROGRESS 2026-12-13 (committed locally, unbuilt, fedfc2c): the
+     mend: rewrite_certbot_secret; PosixSecretFiles (O_NOFOLLOW + fstat:
+     owner, mode, directory); next encoded (with the abort's restoring set);
+     the next secret signs (check_tsig again on BADSIG); a node that stops
+     serving loses its next sealing (Roll.ANodeThatStopsServingMidRoll
+     LosesTheNextToo, found reading: tell the coordinator); roll_status_of
+     (peer input, bound 512, exact id; red Roll.AStatusFromAnEarlierRoll
+     CountsForNothing, the coordinator's ask); the roll in key_roll.cpp.
+     Next: build on a claimed Pi, the tests once; node wiring; admin routes
+     in the Decision 76 shape; docs; the gate; the diff by parts. Reply to
+     Tir Admin with the planned scopes (owed).
    - DONE 2026-12-13: signatures stubbed and 16 red tests written
      (dab85bc, f31bd71, 5c68435, pushed). Venus, once: full suite 473 passed,
      and the 16 Roll.*/CertbotIni.* failed red, nothing else; 8184ce0 (bound
@@ -813,3 +824,18 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
+
+76. Tir Admin integration is 0.7, on Dannan 0.16.0 (Tom, 2026-12-13): a
+    Manannan admin plugin (one ES module on tir-admin-ui 0.1.6, manifest at
+    /.well-known/tir-admin.json {contract: 1, version, entry}), Lugh bearer
+    tokens with a scope per route (manannan:read, :records.write,
+    :keys.write, ...), RFC 9470 step-up (acr urn:lugh:acr:phr) on a roll
+    commit and DNSSEC, CORS per ../tir-admin/docs/plugins.md, one origin per
+    cluster answering for all nodes. Reason: 0.6.0 (the zone-write fix) is
+    not held for Dannan 0.16. The 0.6 roll routes keep the admin password
+    but take the carry-over shape: JSON, ETag/If-Match on commit and abort.
+77. The admin API may be public for the console through each node's HAProxy
+    with an ECDSA certificate and X25519MLKEM768 key exchange, Lugh scopes on
+    every route (Tom, 2026-12-13); deployed on Tom's go, one node at a time.
+    Reason: browsers take no ML-DSA certificate; the hybrid key exchange
+    keeps the session post-quantum.
