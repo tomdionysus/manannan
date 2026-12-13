@@ -172,6 +172,19 @@ again). No stopgap, then:
     (2) a read at a majority-caught-up view covers every such commit.
     Without both, a reseeding node could miss the top entry and reuse its
     serial, and C+D waits for DurableStore.
+  - Dagda's answer: on 0.9 as built, a commit's finished means fsynced on
+    the committing node only, so the bound fails. Fixed in Dagda 0.9.0 by a
+    majority field in RegisterOptions: a commit finishes only once a
+    majority of the active nodes hold it fsynced. Journal entries and the
+    applying commit (which writes applied/<origin>) are both written with
+    it, so an acknowledged change survives any one disk. C+D builds now
+    without the field and adds it when 0.9.0's headers have it; its release
+    waits for Dagda 0.9.0 (DurableStore or majority writes, both there).
+  - The reseed's predecessor is the zone's applied/<origin> as read at the
+    fresh caught-up view (the last change applied there), not a break in
+    the chain: entries above it were never applied, so never served, and
+    the reseed serial passes them. An IXFR from the applied serial gets the
+    diff; one from a skipped serial gets the whole zone.
   - Forced test (e): the agreed register lost (a fresh fake), journal
     entries up to S in the store: the next change takes S + 1 with a
     snapshot, and an IXFR from below S gets the whole zone. Also (the
