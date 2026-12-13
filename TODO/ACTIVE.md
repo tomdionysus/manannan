@@ -41,12 +41,31 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      failed to compile as expected; the first green run's two failures
      were the tests' (a single record past DNS's 65535), fixed in a9a1355.
      Reported to the coordinator. NEXT: (e).
+     Coordinator accepted (d), then found: a 0.5 node would answer
+     NXDOMAIN/NODATA for a wire-form set during a rolling upgrade. Fix IN
+     PROGRESS (Decision 88): red 7a7beef (local). Every 0.6 node advertises
+     reads_wire_advert ("manannan/rrset-wire" = "1") unconditionally; wire
+     form is written only when every roster.all member carries it
+     (every_member_reads_wire over the adverts map, a predicate port
+     std::function<bool()> as Zones' 4th ctor arg; none: never). Until
+     then RecordSetTooLarge as before (updates REFUSED: remove the LCOV_EXCL
+     on updates.cpp's catch; admin 400 too_large, the submit catch to cover
+     apply_batch too). stored_value/stored_record_set/update_writes take
+     `bool wire`; batch_repairs passes true; Updates passes
+     _zones.writes_wire(). The admin digest moves to canonical_record_set
+     (always YAML: identical to before for sets that fit) so a gate flip
+     never makes a batch superseded nor throws length_error there.
+     zones.h edited (declarations); zones.cpp, updates.cpp,
+     store_backend.cpp, node.cpp (advertise + predicate from roster.all
+     adverts, factor the adverts map out of adverts_of), docs next. Then
+     red build, green build, suite once, report.
+     Coordinator also: zone load = both; (f) gains (ii) an RFC 1035 import
+     route with $INCLUDE under (e)'s allow-list, one design note with
+     AXFR-in for the bulk write path. batch_limit: derived default when
+     the record cap is lifted; most_batch_record stays under the Dannan
+     0.16 transaction item.
      Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix (copied from
      venus's Dannan 0.15.0 / Dagda 0.9.0).
-     Coordinator, pending: admin.batch_limit default (I proposed the
-     derived ~128 MiB in (d), once most_batch_record is lifted); the
-     zone-load gap (no zone-file load: AXFR-in under (f) and an import
-     route; I recommended both, under (f)'s design note).
   e. CHAOS answers (version.bind, id.server, hostname.bind); $INCLUDE behind
      a configurable directory allow-list; the change-retry bound
      configurable; the zone parser's bounds configurable where import uses
@@ -973,6 +992,16 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+88. Wire form gated on every member reading it (the coordinator, 2026-12-13,
+    correcting 87's "no gate needed"): a 0.5 node skips a set it cannot
+    read, so it would answer NXDOMAIN/NODATA for a set that exists during a
+    rolling upgrade. Every 0.6 node advertises reads_wire_advert; wire form
+    is written only while every roster member (live or not) carries it,
+    and until then such a set is refused as too large, as in 0.5. A member
+    gone for good holds the gate shut until it leaves the membership: that
+    is a refusal, never a wrong answer. A 0.5 node joining after wire form
+    is written is a downgrade and is not supported. The batch digest is
+    taken over the YAML always, so the gate never changes a batch's status.
 87. Record sets in wire form only past the text form's bound (2026-12-13,
     mine under (d)): YAML stays the form written whenever it fits, so a 0.5
     node mid-upgrade never meets a value it cannot read; only a set 0.5
