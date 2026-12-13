@@ -48,6 +48,11 @@ struct DnsServerSettings {
   // ADDRESS/PREFIX: queries from these are answered from the internal
   // catalog, with the internal record sets (spec 8.4).
   std::vector<std::string> internal_networks{};
+  // The records an update may carry (dns.update_records), and the updates
+  // waiting for the update thread past which more go unanswered
+  // (dns.update_queue). The node reads them; the server does not.
+  std::size_t update_records = 13104;
+  std::size_t update_queue = 64;
 };
 
 // A network as dns.internal_networks names it.

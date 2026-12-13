@@ -326,14 +326,14 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
   return writes.size() + dropped_count;
 }
 
-Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs)
-    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs) {}
+Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::size_t max_records)
+    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _max_records(max_records) {}
 
 std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers) { return reseal_update_keys(_zones, _node, _sealer, sealers); }
 
 std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message, std::uint64_t now) {
   dns::Message request;
-  if (dns::parse_message(message, request, dns::ParseLimits{.max_records = 1024}) != dns::ParseError::none) {
+  if (dns::parse_message(message, request, dns::ParseLimits{.max_records = _max_records}) != dns::ParseError::none) {
     // FORMERR to what has a header to answer; nothing to what has not.
     if (message.size() < dns::header_octets) return {};
     request.questions.clear();

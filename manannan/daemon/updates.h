@@ -117,11 +117,17 @@ std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const st
 // wrote or dropped.
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers);
 
+// The most records, questions among them, that a message of 65535 octets
+// holds: twelve octets of header, and five for each root-named question. An
+// update is read up to this unless dns.update_records sets fewer.
+inline constexpr std::size_t default_update_records = (65535 - 12) / 5;
+
 class Updates {
  public:
   // `sealer` opens this node's sealings and seals to the others; `macs`
-  // sign and check the TSIGs. Both outlive this.
-  Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs);
+  // sign and check the TSIGs. Both outlive this. An update of more than
+  // `max_records` records, every section's together, is FORMERR.
+  Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::size_t max_records = default_update_records);
 
   // The response to `message`, an update, at `now` (unix seconds): empty
   // when none should be sent. Waits on the store; never on an io thread.
@@ -134,6 +140,7 @@ class Updates {
   std::string _node;
   const Sealer& _sealer;
   const dns::TsigMacs& _macs;
+  std::size_t _max_records;
 };
 
 }  // namespace manannan::daemon

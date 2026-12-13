@@ -149,6 +149,8 @@ one, as 0.4 was a single process. Making several nodes one cluster is in
 | `listen` | none | Addresses to answer DNS on, UDP and TCP: `ADDRESS:PORT`, or `[ADDRESS]:PORT` for IPv6 |
 | `rate_limit` | `20` | Responses a second over UDP to one client prefix (a /24, or a /56 for IPv6); `0` for no limit |
 | `internal_networks` | none | Networks, `ADDRESS/PREFIX`, whose queries are also answered the internal record sets |
+| `update_records` | `13104` | The most records a dynamic update may carry, every section's together, from 1; the default is the most a 64 KiB message holds, and more is FORMERR |
+| `update_queue` | `64` | Updates waiting for the node's update thread, from 1 to 1048576; past it more go unanswered, and the client retries |
 
 With no `listen` the node answers no DNS. Over the rate limit, responses are
 dropped, and every second one is sent truncated so that a real client
@@ -162,6 +164,7 @@ limited. See [running.md](running.md).
 | `listen` | none | Internal addresses to resolve for clients on, `ADDRESS:PORT`: loopback, private, link-local or unique local only |
 | `forwarders` | none | The resolvers names outside the cluster's zones are forwarded to, `ADDRESS:PORT` |
 | `validate` | true | Whether recursion validates DNSSEC |
+| `queue` | `256` | Queries waiting for recursion, from 1 to 1048576; past it more go unanswered, and the client retries |
 
 With no `listen` there is no resolver. It answers the cluster's zones
 itself, and every other name by forwarding to `forwarders`, or, with none

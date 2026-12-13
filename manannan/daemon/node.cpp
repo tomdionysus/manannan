@@ -109,8 +109,11 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
+  add(reader, "dns.update_records", Kind::value, "the most records an update may carry, every section's together, 1 to 13104 (default 13104, any message)");
+  add(reader, "dns.update_queue", Kind::value, "updates waiting for the update thread before more go unanswered, 1 to 1048576 (default 64)");
   add(reader, "resolver.listen", Kind::list, "internal addresses a resolver answers on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "resolver.forwarders", Kind::list, "the resolvers it forwards to, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "resolver.queue", Kind::value, "queries waiting for recursion before more go unanswered, 1 to 1048576 (default 256)");
   add(reader, "resolver.validate", Kind::toggle, "whether recursion validates DNSSEC from the root's trust anchors (default true)");
   add(reader, "admin.listen", Kind::list, "addresses the admin API answers HTTPS on, ADDRESS:PORT or [ADDRESS]:PORT");
   add(reader, "admin.public", Kind::toggle, "whether admin.listen may name public addresses (default false)");
@@ -233,6 +236,7 @@ struct ResolverSettings {
   DnsServerSettings server;
   ForwarderSettings forwarder;
   bool validate = true;
+  std::size_t queue = 256;  // queries waiting for recursion (resolver.queue)
 };
 
 std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings& settings, const DnsServerSettings& dns) {
@@ -260,6 +264,7 @@ std::optional<ResolverSettings> resolver_settings(const dannan::config::Settings
   out.server.listen = listen;
   out.forwarder.servers = forwarders;
   out.validate = settings.toggle("resolver.validate").value_or(true);
+  if (const auto queue = settings.number("resolver.queue", 1, 1048576)) out.queue = static_cast<std::size_t>(*queue);
   return out;
 }
 
@@ -276,6 +281,9 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
     }
   }
   if (const auto limit = settings.number("dns.rate_limit", 0, 1000000)) dns.rate.responses_per_second = static_cast<std::uint32_t>(*limit);
+  if (const auto records = settings.number("dns.update_records", 1, static_cast<std::int64_t>(default_update_records)))
+    dns.update_records = static_cast<std::size_t>(*records);
+  if (const auto queue = settings.number("dns.update_queue", 1, 1048576)) dns.update_queue = static_cast<std::size_t>(*queue);
   dns.internal_networks = settings.list("dns.internal_networks");
   for (const auto& text : dns.internal_networks) {
     try {
@@ -553,6 +561,8 @@ class Serving {
         _store(store),
         _dns_settings(std::move(dns)),
         _resolver_settings(std::move(resolver)),
+        _recursion_queue(std::make_shared<UpdateQueue>(_resolver_settings ? _resolver_settings->queue : 256)),
+        _update_queue(std::make_shared<UpdateQueue>(_dns_settings.update_queue)),
         _admin_settings(std::move(admin)),
         _key_settings(keys) {
     _nsec3 = std::move(relaxations.dnssec_nsec3);
@@ -588,7 +598,7 @@ class Serving {
           forwarder->resolve(std::move(query), tcp, std::move(reply));
         });
       } else {
-        // Full recursion from the roots, on four threads of its own, at most 256 waiting.
+        // Full recursion from the roots, on four threads of its own, at most resolver.queue waiting.
         // Each signature verified is a use of the relaxation "dnssec.validate", WARN-logged (Decision 39).
         const auto relaxed = [&](const dannan::crypto::Verifier& verifier) -> const dannan::crypto::Verifier& {
           return *_relaxed_verifiers.emplace_back(std::make_unique<dannan::crypto::RelaxedVerifier>(verifier, _validate, log));
@@ -717,7 +727,7 @@ class Serving {
   class UpdateQueue {
    public:
     using Job = std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>;
-    explicit UpdateQueue(std::size_t bound = 64) : _bound(bound) {}
+    explicit UpdateQueue(std::size_t bound) : _bound(bound) {}
     bool push(Job job) {
       const std::lock_guard lock(_mutex);
       if (_stopping || _jobs.size() >= _bound) return false;
@@ -818,7 +828,7 @@ class Serving {
       _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
-      if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig);
+      if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       _threshold->open();
       if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
@@ -1543,7 +1553,7 @@ class Serving {
   std::unique_ptr<Forwarder> _forwarder;
   std::unique_ptr<DnsServer> _resolver;
   std::unique_ptr<dns::Recursor> _recursor;
-  std::shared_ptr<UpdateQueue> _recursion_queue = std::make_shared<UpdateQueue>(256);
+  std::shared_ptr<UpdateQueue> _recursion_queue;
   std::vector<std::thread> _recursion_threads;
   std::unique_ptr<Zones> _zones;
   std::shared_ptr<ZoneReload> _zone_reload = std::make_shared<ZoneReload>();
@@ -1575,7 +1585,7 @@ class Serving {
   std::map<std::string, std::filesystem::path> _update_inis;
   PosixSecretFiles _secret_files{::geteuid()};
   RollSettings _roll_settings;
-  std::shared_ptr<UpdateQueue> _update_queue = std::make_shared<UpdateQueue>();
+  std::shared_ptr<UpdateQueue> _update_queue;
   std::thread _update_thread;
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;

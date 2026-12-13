@@ -194,6 +194,15 @@ interfaces:
       path: docs/running.md
       authority: reference
     standards: [DNS UPDATE, TSIG]
+    limits:
+      - name: Records in one update
+        value: 13104
+        unit: records, every section's together
+        description: The most a 64 KiB message holds; dns.update_records sets fewer, and more is FORMERR.
+      - name: Updates waiting
+        value: 64
+        unit: updates
+        description: Past it more go unanswered, and the client retries; dns.update_queue sets it.
   - name: Internal resolver
     kind: protocol
     direction: provides
@@ -207,6 +216,11 @@ interfaces:
       path: docs/configuration.md
       authority: reference
     standards: [DNS, EDNS(0), DNSSEC, NSEC3, Ed25519 for DNSSEC]
+    limits:
+      - name: Queries waiting for recursion
+        value: 256
+        unit: queries
+        description: Past it more go unanswered, and the client retries; resolver.queue sets it.
   - name: Admin API
     kind: api
     direction: provides

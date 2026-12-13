@@ -79,6 +79,13 @@ Upgrading).
   full, and when it drops a request unanswered.
 - docs/running.md says how to make several nodes one cluster, and
   docs/standards.md which standards are followed, and how far.
+- An update key may use HMAC-SHA384 or HMAC-SHA512 as well as HMAC-SHA256
+  (the admin API's `algorithm`), with a secret as long as its hash. SHA-1
+  and MD5 are not taken.
+- An update is read whatever its number of records, up to what a 64 KiB
+  message holds, where 1024 was the most; `dns.update_records` sets fewer.
+  The updates waiting for their thread (`dns.update_queue`, 64) and the
+  queries waiting for recursion (`resolver.queue`, 256) are settings.
 
 ## 0.5.3
 
