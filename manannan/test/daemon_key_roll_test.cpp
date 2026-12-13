@@ -85,9 +85,9 @@ class Roll : public ::testing::Test {
     zones.emplace(store.api());
     zones->open();
     zones->put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
-    UpdateKey key{name, "example.com.", "example.com.", 600, {}, "00112233"};
-    for (const auto& n : {a, b}) key.sealed[n] = *seal_secret(sealer(n), current, sealer(n).public_key(), update_key_context(name, n));
-    create_update_key(*zones, key);
+    UpdateKey made{name, "example.com.", "example.com.", 600, {}, "00112233"};
+    for (const auto& n : {a, b}) made.sealed[n] = *seal_secret(sealer(n), current, sealer(n).public_key(), update_key_context(name, n));
+    create_update_key(*zones, made);
     for (const auto& n : {a, b, c}) files.files["/" + n.substr(0, 1) + ".ini"] = ini_with(current);
   }
 
@@ -101,7 +101,7 @@ class Roll : public ::testing::Test {
     EXPECT_TRUE(k.next);
     if (!k.next || !k.next->sealed.count(a)) return {};
     const auto opened = open_secret(sealer_a, k.next->sealed.at(a), update_key_context(name, a));
-    return opened ? std::vector<std::uint8_t>(opened->begin(), opened->end()) : std::vector<std::uint8_t>{};
+    return opened ? std::vector<std::uint8_t>(opened->reveal().begin(), opened->reveal().end()) : std::vector<std::uint8_t>{};
   }
   std::vector<std::string> step(const std::string& node, std::uint64_t at = now, const std::set<std::string>& retired = {}) {
     return step_rolls(*zones, node, sealer(node), files, inis(node), retired, at, settings);
@@ -129,7 +129,7 @@ class Roll : public ::testing::Test {
 
   const std::string a = std::string(32, 'a'), b = std::string(32, 'b'), c = std::string(32, 'c');
   const manannan::test::SealingAdapters adapters;
-  const Sealer sealer_a = adapters.hybrid(1), sealer_b = adapters.hybrid(2), sealer_c = adapters.hybrid(3);
+  const HybridSealer sealer_a = adapters.hybrid(1), sealer_b = adapters.hybrid(2), sealer_c = adapters.hybrid(3);
   manannan::test::CountingEntropy entropy;
   dagda::test::Cluster cluster;
   std::optional<Zones> zones;
@@ -158,6 +158,7 @@ TEST_F(Roll, ARollSealsTheNextSecretOnlyToServingNodes) {
 TEST_F(Roll, BothSecretsSignWhileARollIsStaged) {
   claim_ini(*zones, name, a);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   EXPECT_EQ(signs(current), 0);
   EXPECT_EQ(signs(next_secret()), 0);
   EXPECT_EQ(signs(std::vector<std::uint8_t>(32, 1)), dns::tsig_error::badsig);
@@ -167,6 +168,7 @@ TEST_F(Roll, ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto next = next_secret();
   const auto next_id = key().next->id;
   step(a);
@@ -190,6 +192,7 @@ TEST_F(Roll, AnIniThatCannotBeWrittenStopsTheRollAndNamesTheNode) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   files.refuse.insert("/b.ini");
   step(a);
   step(b);
@@ -208,6 +211,7 @@ TEST_F(Roll, AClaimantSilentPastTheWindowStopsTheRoll) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   step(a);
   EXPECT_EQ(roll_report(*zones, name, {}, now + 599, settings).state, RollReport::State::waiting);
   const auto report = roll_report(*zones, name, {}, now + 601, settings);
@@ -222,6 +226,7 @@ TEST_F(Roll, ARetiredNodesClaimIsNotWaitedFor) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto next_id = key().next->id;
   step(a, now, {b});
   step(a, now, {b});
@@ -233,6 +238,7 @@ TEST_F(Roll, AnAbortedRollPutsEveryIniBack) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto old_id = key().id;
   step(a);
   abort_roll(*zones, "example.com", name);
@@ -250,6 +256,7 @@ TEST_F(Roll, AnAbortedRollPutsEveryIniBack) {
 TEST_F(Roll, ACommittedRollLeavesTheOldSecretSigningNothing) {
   claim_ini(*zones, name, a);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto next = next_secret();
   step(a);
   step(a);
@@ -273,6 +280,7 @@ TEST_F(Roll, AKeyNoNodeClaimsIsRolledOnlyAsExternal) {
 
 TEST_F(Roll, AnExternalRollCommitsOnlyWhenTold) {
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, true);
+  ASSERT_TRUE(key().next);
   const auto next_id = key().next->id;
   step(a);
   step(b);
@@ -283,6 +291,7 @@ TEST_F(Roll, AnExternalRollCommitsOnlyWhenTold) {
   // Told to commit what is not external: refused.
   claim_ini(*zones, name, a);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   EXPECT_THROW(commit_roll(*zones, "example.com", name), RollRefused);
 }
 
@@ -290,6 +299,7 @@ TEST_F(Roll, AStagedRollPastItsLifetimeAborts) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto old_id = key().id;
   step(a);
   step(a, now + 3599);
@@ -306,6 +316,7 @@ TEST_F(Roll, AnAbortWaitsForEveryIniThatTookTheNextSecret) {
   claim_ini(*zones, name, b);
   claim_ini(*zones, name, c);  // silent: the roll cannot commit
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   step(a);
   step(b);
   abort_roll(*zones, "example.com", name);
@@ -332,6 +343,7 @@ TEST_F(Roll, NoSecretIsInAnyLineStatusOrReport) {
   claim_ini(*zones, name, a);
   claim_ini(*zones, name, b);
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto first = next_secret();
   files.refuse.insert("/b.ini");
   take(step(a));
@@ -343,6 +355,7 @@ TEST_F(Roll, NoSecretIsInAnyLineStatusOrReport) {
   take(step(a));
   files.refuse.clear();
   stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
   const auto second = next_secret();
   take(step(a));
   report();
