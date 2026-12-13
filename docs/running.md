@@ -345,7 +345,10 @@ order, whether or not each is up at the moment; a member without a sealing
 key, or refusing the relaxation `dnssec.sign`, never holds. A holder that
 does not serve DNS steps down once a third member serves. A member without
 DNS holds its share and signs its part, and holds no zone-signing key and
-no update key. t is always less than the number of holders, so a holder
+no update key. If every node with DNS is gone, the members without it keep
+their shares and their part in the key's ceremonies, so the key survives;
+they serve nothing, take no update key and acknowledge no batch, and the
+zones go unanswered until a node with DNS is back. t is always less than the number of holders, so a holder
 can be lost and the key still signs:
 
 | Holders | t |
