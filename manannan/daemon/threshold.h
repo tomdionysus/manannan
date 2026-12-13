@@ -204,9 +204,14 @@ struct RosterView {
   std::chrono::milliseconds retire_after{std::chrono::hours(24)};
 };
 
-// The holders are the roster's members with a sealing key, present or not
-// (Decision 67); the absent are those not reachable, and gone those absent
-// for longer than retire_after.
+// The fewest holders that both resist the theft of one share and survive the loss of one holder.
+inline constexpr std::size_t holders_wanted = 3;
+
+// The holders (Decisions 67, 73), by membership, present or not: the roster's
+// serving members with a sealing key, topped up to holders_wanted by its
+// other members with one in node-id order; never one refusing DNSSEC signing
+// or retired. The absent are holders not reachable, and gone those absent for
+// longer than retire_after.
 Threshold::Wanted wanted_from(const RosterView& view);
 
 }  // namespace manannan::daemon

@@ -208,9 +208,16 @@ Threshold::Wanted wanted_from(const RosterView& view) {
   Threshold::Wanted wanted;
   const std::set<std::string> sealers(view.sealers.begin(), view.sealers.end());
   const std::set<std::string> active(view.active.begin(), view.active.end());
-  std::set<std::string> holders;
+  const std::set<std::string> serving(view.serving.begin(), view.serving.end());
+  // Who may hold: on the roster, with a sealing key, neither refusing to sign nor retired; in node-id order.
+  std::set<std::string> eligible;
   for (const auto& m : view.members)
-    if (sealers.count(m)) holders.insert(m);
+    if (sealers.count(m) && !view.refusing.count(m) && !view.retired.count(m)) eligible.insert(m);
+  // Every serving one, then the others in order until there are holders_wanted.
+  std::set<std::string> holders;
+  for (const auto& m : eligible)
+    if (serving.count(m)) holders.insert(m);
+  for (auto m = eligible.begin(); m != eligible.end() && holders.size() < holders_wanted; ++m) holders.insert(*m);
   wanted.holders.assign(holders.begin(), holders.end());
   for (const auto& h : holders) {
     if (active.count(h)) continue;
