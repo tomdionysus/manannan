@@ -651,7 +651,13 @@ serving, with the same packages.
        -p LoadCredentialEncrypted=manannan-custody:/etc/credstore.encrypted/manannan-custody \
        "$PWD/tools/usr/bin/dannan-custody" ceiling --state /var/lib/manannan \
        --credential manannan-custody
+   cd / && rm -rf "$OLDPWD"
    ```
+
+   Nothing secret is printed or left on disk: the read prints the node's id
+   and clock values only, and systemd decrypts the credential into the
+   transient unit's own credentials directory, in memory, removed when the
+   unit ends (`--collect`). The last line removes the unpacked package.
 
    `apt-get download` checks the file against the signed index. The command
    only reads: it takes no lock and writes nothing, so it runs beside the
