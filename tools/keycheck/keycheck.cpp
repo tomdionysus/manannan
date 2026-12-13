@@ -74,18 +74,12 @@ std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(const std::files
 }
 
 // Lists the key-signing key's space, a line per record.
-bool list_keys(dagda::Context& store) {
-  const auto opened = store.registers().open(Threshold::space, dagda::Context::Registers::defaults(), deadline);
-  if (!opened.opened) {
-    std::cerr << "manannan-keycheck: cannot open " << Threshold::space << ": " << opened.why << "\n";
-    return false;
-  }
-  (void)store.heads().read(opened.space, dagda::HeadRead::local, deadline);
+bool list_keys(dagda::Context& store, const dagda::heads::SpaceId& space) {
   int records = 0;
   int left = 0;
   dannan::sched::Cursor<std::string> from;
   while (true) {
-    const auto listed = store.registers().list(opened.space, "", from, 256, deadline);
+    const auto listed = store.registers().list(space, "", from, 256, deadline);
     if (!listed.finished) {
       std::cerr << "manannan-keycheck: cannot list " << Threshold::space << ": " << listed.why << "\n";
       return false;
@@ -113,12 +107,12 @@ std::string joined(const std::vector<std::string>& names) {
 
 // What 0.6 reads: 0 when all this node should open opens, 3 when not.
 int check(dagda::Context& store, const std::string& node, const Sealer& sealing, const std::vector<std::string>& admitted) {
-  if (!list_keys(store)) return 1;
   int result = 0;
   dannan::crypto::openssl::SystemEntropy entropy;
   manannan::frost::FrostEd25519 frost{entropy};
   Threshold threshold(store, node, sealing, frost, entropy);
   threshold.open();
+  if (!list_keys(store, threshold.space_id())) return 1;
   const auto key = threshold.key();
   if (key) {
     std::cout << "ksk\treadable: generation " << key->generation << ", " << key->t << " of " << key->holders.size() << ", holders " << joined(key->holders)

@@ -111,6 +111,8 @@ class Threshold {
 
   // Opens the space; it writes nothing.
   void open();
+  // The space open() opened, for a reader of the same store (manannan-keycheck).
+  const dagda::heads::SpaceId& space_id() const { return _space; }
   // Publishes this node's sealing key, unless the store holds it already.
   void publish_sealing_key();
 
