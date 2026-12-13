@@ -82,7 +82,9 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      instead of returning -1.
      Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
      that moves with every answer change (bound/service/expiry/re-sign),
-     secondary zones. The largest; design note first, to the coordinator.
+     secondary zones. Design note SENT (TODO/design-f-transfers.md):
+     waiting on the coordinator's answers (cross-node conditional write;
+     every node's RRSIGs in the store; catalog zones and XoT as (g)).
   Waiting on lower layers (named, not ours): record sets above Dagda's
   64 KiB value cap (sent to Dagda as a defect); batches beyond one
   transaction's inline limit (Dannan 0.16.0 carries transactions of any
