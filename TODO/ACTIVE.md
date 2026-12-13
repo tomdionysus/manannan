@@ -85,7 +85,8 @@ Next, in order:
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
 3. The deploy runbook ACCEPTED by the coordinator: docs/running.md "From
-   0.5 to 0.6: the whole cluster at once" (feature/tir-laws 6af04ab), twelve
+   0.5 to 0.6: the whole cluster at once" (feature/tir-laws bf4dcaf; step 2 opens the custody through its
+   credential with systemd-run and removes only its own directory), twelve
    steps, each with its read and way back: no unit mask (step 7 reads the
    first node waiting without error, then the two forming a quorum); the ini
    move is step 11; layout v20 is its own section, run later on its own go
