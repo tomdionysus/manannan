@@ -174,7 +174,10 @@ again). No stopgap, then:
     serial, and C+D waits for DurableStore.
   - Forced test (e): the agreed register lost (a fresh fake), journal
     entries up to S in the store: the next change takes S + 1 with a
-    snapshot, and an IXFR from below S gets the whole zone.
+    snapshot, and an IXFR from below S gets the whole zone. Also (the
+    coordinator): two proposers reseeding at once, exactly one wins and
+    the other's change is decided again; a restart of a minority of nodes
+    triggers no reseed, the register surviving through recover().
 - Forced tests, red first: (a) the loss after 1: the agreed serial is
   unchanged, the entry unnamed and swept, and a transfer and a query see
   the old zone; (b) the loss after 2: another node rolls forward, and a

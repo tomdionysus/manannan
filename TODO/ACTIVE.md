@@ -42,7 +42,20 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      "manannan.serials" over dannan::Context's agreement, time and HLC
      (node.cpp near 339, 390), once, passed to Zones by reference behind a
      port. NOW: C+D red first against the port, forced tests (a) to (e) in
-     the note. WAITING (coordinator asking dagda-ee): does
+     the note (e gains: two concurrent reseeds, one wins; a minority restart
+     triggers no reseed). Port shape, decided: the build's Dannan
+     (fef4d9a) has agree::Registers::change(name, Fn(optional<Bytes>) ->
+     Changed{values|decline}, deadline, executor, done(Outcome)) and
+     read(); no transact, and one name is all the serial needs. Port
+     daemon/agreed_serials.h: `class AgreedRegisters { virtual Agreed
+     change(const std::string& name, std::function<std::optional<std::string>
+     (const std::optional<std::string>&)> fn /* nullopt declines */,
+     std::chrono::milliseconds deadline) = 0; virtual Agreed read(name,
+     deadline) = 0; }` with Agreed{committed, declined, value, why}
+     (unknown is not committed and not declined: read again). Blocking, as
+     Zones' Dagda calls are; the adapter waits on a promise and must not
+     run on the agreement's executor. Fake: an in-memory map with hooks to
+     end a change unknown-but-committed and to lose the map (restart). WAITING (coordinator asking dagda-ee): does
      Registers::commit's mutation.finished mean a majority holds it on disk
      before DurableStore? Yes: the reseed recovery (note, C) removes the
      MemoryStore gate. No: C+D's release waits for Dagda's DurableStore.
