@@ -132,8 +132,15 @@ again). No stopgap, then:
      finish another's change.
 - A node lost between the steps:
   - after 1, before 2: an unnamed entry; no serial moved; every reader sees
-    the old zone. Any node sweeps entries that no agreed serial names once
-    they are older than the transact deadline.
+    the old zone. The entry is swept, but never by age alone: a transact
+    can end "unknown" at its deadline and still turn out committed. Each
+    entry records the serial and digest of the one before it, so the named
+    entries are a chain back from the agreed head. Before sweeping, a node
+    reads zone-serial/<origin> at the agreed state, then sweeps only
+    entries whose serial is at or below the agreed one and that are not on
+    the chain from it. An entry above the agreed serial is never swept: its
+    transact may still land, and the next agreed change at that serial
+    leaves it off the chain.
   - after 2, before 3: the serial names an entry that exists, because 1
     came first. Readers at that serial take the applied registers plus the
     named entries above them, so they get the whole zone at that serial;
@@ -146,6 +153,8 @@ again). No stopgap, then:
   transfer at the new serial before roll-forward gets the whole new zone
   while queries answer the old one; (c) two nodes proposing one serial:
   one commits, the other is declined and decides again under a new serial.
+  (d) the transact ends unknown, the sweep runs, the transact is found
+  committed, and the entry is still there and served.
 - Until Dannan 0.16.0, an accept over 16 MiB never commits, so the agreed
   value stays small (serial, digest, the journal entry's key), and the
   zone's content stays in Dagda's registers in pieces, named by the serial.

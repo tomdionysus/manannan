@@ -3,6 +3,23 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## 0.6 capability (c), (d), (e), 2026-12-13 (feature/tir-laws)
+
+- (c) e954e90: admin.body_limit (64 KiB), admin.batch_limit (1 MiB),
+  dns.tcp_connections (256), dns.tcp_per_client (8), dns.tcp_timeout (30 s)
+  (Decision 86). Suite 503/503 on venus.
+- (d) a9a1355, gate fix 1b92190: record sets in wire form v1 past the YAML
+  bound (Decision 87), written only while every roster member advertises
+  manannan/rrset-wire (Decision 88). Suites 504/504 and 505/505 on neptune.
+- (e) b1242f0: CHAOS identity answers (red de70567, fix c2a3a3e; Decision
+  89), dns.change_tries (red 6a980e4, fix 76c9c59; Decision 91), $INCLUDE
+  through a reader port (red 9ac5cf5, fix b1242f0; Decision 90, the
+  allow-list and settings with (f)). Every red failed to compile. The first
+  green did not compile (its 505 was a stale binary); the next gave 507 of
+  508 (the test's CH queries used IDs ask_udp drops; mended). Suite 508/508
+  once on neptune. e23a3be states ask_udp's contract; 13183b5 running.md
+  names dns.change_tries.
+
 ## 0.6 capability (a) and (b): TSIG SHA-2 and the update bounds, 2026-12-13 (feature/tir-laws a869b04, d4f6896)
 
 - (a) TSIG hmac-sha384 and hmac-sha512 beside hmac-sha256 (no SHA-1, no

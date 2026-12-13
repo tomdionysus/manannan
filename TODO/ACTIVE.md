@@ -18,65 +18,15 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190; (e) done at b1242f0). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge; (e) done at b1242f0; (f) design agreed, TODO/design-f-transfers.md there). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
 (coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
   a. DONE (TSIG hmac-sha384/512), b. DONE (update and queue bounds): one
      gate, 501/501 at d4f6896 on venus (TODO/COMPLETED.md).
-  c. DONE, feature/tir-laws e954e90 (pushed): suite 503/503 on venus.
-     admin.body_limit (64 KiB) and admin.batch_limit (1 MiB, the change
-     batch route) through MountOptions; dns.tcp_connections (256),
-     dns.tcp_per_client (8, ours) and dns.tcp_timeout (30 s, was 10 s)
-     (Decision 86). Red at c721624 failed as expected; the admin test's
-     expectation corrected (a body of spaces is read whole, then
-     invalid_json). Docs, CHANGELOG and LLMS.yaml limits done. Reported
-     to the coordinator. NEXT: (d).
-     Still open inside the batch: most_batch_record (60000 octets, the
-     store's value bound) caps a batch through the store; it goes with (d)
-     and the lower-layer item below, not raised here.
-  d. DONE, feature/tir-laws a9a1355 (pushed): suite 504/504 on neptune.
-     Wire form v1 past the text form's bound (Decision 87).
-     The gate (Decision 88, the coordinator's finding: a 0.5 node would
-     answer NXDOMAIN/NODATA for a wire-form set): red 7a7beef, fix 1b92190
-     (both local). Every node advertises "manannan/rrset-wire" = "1"; wire
-     form is written only while every roster.all member says it, else
-     RecordSetTooLarge (update REFUSED, admin 400 too_large); the batch
-     digest is over the YAML (canonical_record_set). Docs, CHANGELOG,
-     LLMS.yaml done. Red failed to compile as expected; suite 505/505 on
-     neptune at 1b92190, pushed to both remotes, reported. NEXT: (e).
-     Coordinator also settled: zone load = both, so (f) gains (ii) an RFC
-     1035 import route with $INCLUDE under (e)'s allow-list, one design
-     note with AXFR-in for the bulk write path. batch_limit: derived
-     default when the record cap is lifted; most_batch_record stays under
-     the Dannan 0.16 transaction item.
+  c, d, e. DONE: see TODO/COMPLETED.md (503, 505, 508 of the full suite).
      Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix.
-  e. DONE, feature/tir-laws b1242f0 (pushed, both remotes): suite
-     508/508 once on neptune, reported to the coordinator. NEXT: (f),
-     design note to the coordinator first. History: red builds
-     failed to compile as expected; first green suite 507 passed, 1
-     failed (ServesTheZonesInItsStore: the CH queries used IDs ask_udp
-     drops; test mended in de70567). Green and suite once at b1242f0. Then push to both remotes, release the claim,
-     report (e) with the number and the split below.
-     - CHAOS: red de70567 (failed to compile, as expected), fix c2a3a3e.
-       dns.version (version.bind, version.server), dns.hostname
-       (hostname.bind), dns.server_id (id.server), one TXT each, at most
-       255 octets, TTL 0, AA; unset is REFUSED (Knot's default), as is
-       every other CH query. EngineLimits renamed EngineSettings. The
-       first green build failed (Name::from_text is optional; mended in
-       c2a3a3e): its 505 was a stale binary and does not count.
-     - Change-retry bound: red 6a980e4, fix 76c9c59. dns.change_tries
-       (1..1048576, default 8) into Zones' 5th argument.
-     - $INCLUDE: red 9ac5cf5, fix b1242f0. parse_zone_file takes an
-       IncludeReader (std::function, path in, text or none out); RFC 1035
-       5.1 origin argument; origin, owner and $TTL restored after; faults
-       in an included file name the file; max_include_depth 16; the octet
-       and record bounds count over every file. No reader: refused.
-       Split (tell the coordinator): the allow-list adapter (canonical
-       path under a listed directory) and the settings (include
-       directories, zone file bounds) come with (f)'s import route, the
-       first whole-file reader; nothing calls them before.
   f. First commit with (f)'s first build (coordinator's suggestion): ask_udp
      fails the test with a clear message when a query's ID is not 0x1234,
      instead of returning -1.
@@ -1009,6 +959,28 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+95. Catalog zones (RFC 9432) and zone transfer over TLS (RFC 9103) are
+    capability gaps, so defects, in 0.6 as (g) after (f) (the coordinator,
+    2026-12-13). Reason: BIND and Knot both have them.
+94. Agreed serial, data first (the coordinator and Dannan, 2026-12-13):
+    serials come from agree::Registers::transact on zone-serial/<origin>
+    (Dannan 0.15), no stopgap. The diff is written to Dagda first, keyed by
+    the proposed serial and digest; the transact names it; any node applies
+    a named diff (roll forward). Reason: a serial must never name content
+    that is not there, and no node is needed to finish another's change.
+    Unnamed entries are swept only after reading the agreed serial: at or
+    below it and off the chain of named entries (each names its
+    predecessor), never by age (an unknown transact may still commit).
+93. One stored RRSIG per signed set, answered everywhere (the coordinator,
+    2026-12-13, B(iii)): the first node to sign or re-sign a set writes its
+    signature conditionally; queries and transfers carry it; only the
+    internal view is signed online; the signer stays behind a port.
+    Reason: four Ed25519 signers' RRSIGs push denials past 1232 octets at
+    secondaries; one model everywhere, nothing signed per query. Dynamic
+    sets in signed zones lag one materialiser pass.
+92. ask_udp fails the test on a query ID other than 0x1234 (the
+    coordinator's suggestion, 2026-12-13), with (f)'s first build. Reason:
+    a contract breach must not read as a missing answer.
 91. Zone change tries default 8 (2026-12-13, mine under (e)): the count
     0.5 used, now dns.change_tries (1 to 1048576). BIND and Knot have one
     writer and no such bound, so no reference default applies; 8 has not
