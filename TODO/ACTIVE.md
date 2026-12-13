@@ -937,6 +937,15 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+84. Dagda 0.9.0's larger scope (Dagda, the maintainer's "Keep both",
+    2026-12-13): wrap/2 with the storage_key_v1 bridge, DurableStore v2, the
+    v20 layout prepare (every member reads v20; the cut that writes it is a
+    later Dagda) and the remaining post-quantum work, pinned exactly to
+    Dannan 0.15.0. The prepare brings register_migration_consumer(name) and
+    migration_done(name) for a hosted system with its own data in a space:
+    what Manannan must call (its zones, keys and update-key spaces) comes
+    with the prepare's design, before it lands. The 0.6 repin takes all of
+    it; the runbook's v20 section stays a later step on its own go.
 83. Release on Dannan 0.15.0 (the maintainer, through the coordinator,
     2026-12-13, overruling the coordinator's own "repin once onto 0.16.0"):
     0.6 ships on Dannan 0.15.0 and Dagda 0.9.0 as soon as it is ready.
