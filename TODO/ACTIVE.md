@@ -27,7 +27,7 @@ Pins, settled by the coordinator (2026-12-13, correcting its earlier line):
 NO repin to Dagda 0.8.5, which has wrap/1 only; going back would weaken
 post-quantum (P0). 0.6 stays on Dagda 0.9.0 (wrap/2 and the storage_key_v1
 bridge, Dagda feature/wrap2) and Dannan 0.15.0; 0.6.0 waits for both tags.
-In 0.6, with the Tir Admin entry (proposed descope): 409 roll_refused
+Held for Dannan 0.16, with the Tir Admin entry: 409 roll_refused
 becomes manannan.roll_refused. After the repin, the release gate once more: full suite, ASan/UBSan
 once, hybrid v3 wire in use, whether v3 needs node certificates; then the
 mend diff to the coordinator.
@@ -67,8 +67,8 @@ retired). Rulings for 0.6, all accepted:
   before reads clean and serves, rollback named per node, never in a
   postinst; once every count is zero, set both sealing refuse settings true
   on each node. Then the time-sync wait service and the ini move (Decision
-  78) as below. In 0.6: refusal by default (proposed descope with removing the code: a
-  node must open the old forms to reseal them first).
+  78) as below. Held until every node has resealed under 0.6: refusal by default and
+  removing the code (descoped, the maintainer).
 - External, kept classical, listed: DNSSEC signing (Ed25519, FROST KSK) and
   validation; NSEC3 SHA-1 (RFC 5155, iterations 0, no salt, no retirement
   step); the admin certificate ES256 for browsers (an ML-DSA second
@@ -100,7 +100,8 @@ Next, in order:
    asked when the work is done, with what it carries and why it cannot be
    folded into a later one. No 0.5.x patch; 0.6.0 only on that yes. Everything planned is in 0.6, the
    one minor planned ahead; leaving anything out is a descope proposed to
-   the coordinator with its reason (the maintainer). Proposed: the Tir
+   the coordinator with its reason (the maintainer). Descoped by the maintainer
+   ("if they need functionality that isn't there, they hold"): the Tir
    Admin integration with roll_refused and the ML-DSA admin certificate
    (need Dannan 0.16.0, and 0.6 ships on 0.15.0 so DNSSEC goes live
    sooner); the sealing refusal default and removing the fallback code
@@ -110,7 +111,7 @@ Next, in order:
    one patch per bug. 0.6.0 qualifies (post-quantum transport
    and sealing, signed zones, every member keeping the keys; the live
    nodes take it).
-4. 0.6, PROPOSED DESCOPE (Decision 76; needs Dannan 0.16.0): auth through Dannan's auth port (the admin password
+4. HELD for Dannan 0.16 (descoped from 0.6, the maintainer; Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
    common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
@@ -874,8 +875,8 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
 
-76. Tir Admin integration, planned in 0.6, proposed for descope as it
-    needs Dannan 0.16.0 (Tom, 2026-12-13): a
+76. Tir Admin integration, held for Dannan 0.16 (descoped from 0.6 by
+    the maintainer) (Tom, 2026-12-13): a
     Manannan admin plugin (one ES module on tir-admin-ui 0.1.6, manifest at
     /.well-known/tir-admin.json {contract: 1, version, entry}), Lugh bearer
     tokens with a scope per route (manannan:read, :records.write,
@@ -907,10 +908,10 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     setting, a count and a retirement step: sealing.x25519 (0.5's box) and
     the new sealing.custody_v1 (the previous HybridSealer) are resealed
     and then refused in the 0.6 deploy itself; refusal by default and then
-    removing the code are proposed descopes. Kept classical, because an external
+    removing the code wait until every node has resealed (descoped). Kept classical, because an external
     system forces it: DNSSEC signing and validation, NSEC3 SHA-1 (RFC 5155,
     iterations 0, no salt), the admin certificate ES256 for browsers (ML-DSA
-    alongside needs Dannan 0.16.0's kit: proposed descope), outgoing HTTPS,
+    alongside needs Dannan 0.16.0's kit: held for it), outgoing HTTPS,
     systemd credentials. Reason: P0 plus the maintainer's "PQE ASAP with
     minimal fallbacks, then retire the fallbacks".
 80. Every member opens the zones and keys spaces (0.6, node.cpp:619), so
