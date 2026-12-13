@@ -49,9 +49,11 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
      change, exact serial in build_snapshot, gating, (a) to (e)) and
      test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
-     hold_next+land, unknown_next, fail_reads, lose, before_change). NOT
-     YET BUILT: next, build red on neptune (expect compile failure), then
-     green.
+     hold_next+land, unknown_next, fail_reads, lose, before_change). RED
+     BUILT on corvus-venus (/root/mn-red, same Dagda/Dannan headers as
+     neptune): fails only on the missing daemon/agreed_registers.h. NOW:
+     the green (agreed_registers.h written, uncommitted), then its build
+     and the suite once.
      GREEN, decided (write it to this):
      - daemon/agreed_registers.h: struct Agreed{committed, declined,
        unknown, optional<string> value, why}; class AgreedRegisters{using
