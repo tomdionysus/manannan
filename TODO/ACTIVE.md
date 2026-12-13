@@ -23,7 +23,20 @@ IN PROGRESS: feature/tir-laws at bf4dcaf (pushed, origin and forge), gate
 at bf4dcaf). draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi:
-  a. TSIG hmac-sha384 and hmac-sha512 (no SHA-1, no MD5).
+  a. TSIG hmac-sha384 and hmac-sha512 (no SHA-1, no MD5). Design:
+     dns/tsig.h gets hmac_sha384()/hmac_sha512() names and
+     `struct TsigMacs {const Mac& sha256, sha384, sha512; find(algorithm)}`;
+     TsigKey gets its algorithm; check_tsig takes TsigMacs: an algorithm
+     with no Mac, or not the key's own, is BADKEY; the 5.2.2.1 size check
+     uses the found Mac. append_tsig signs with the key's algorithm.
+     UpdateKey stores `algorithm` (absent = hmac-sha256, so stored keys
+     read as before); the admin API takes it at create and shows it; a roll
+     keeps it; a generated secret is the hash's length (32/48/64). The root
+     makes EvpHmac(sha384), EvpHmac(sha512); the fuzz target follows. Tests
+     red first: a SHA-384 and a SHA-512 signed update verified and its
+     answer signed with the same algorithm; a key of one algorithm with a
+     request of another BADKEY; hmac-sha1 BADKEY; an old stored key with
+     no algorithm still verifies as SHA-256.
   b. UPDATE parse cap and the 64-waiting queue configurable, defaults from
      the 64 KiB message.
   c. Admin body bound configurable, sized for real zones.
