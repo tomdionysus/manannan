@@ -5,135 +5,45 @@ text is in git history.
 
 ## Resume here
 
-IN PROGRESS: 0.5.5, bounded reads of the key records (Decision 70). Branch
-feature/bounded-reads-0.5, worktree ~/devroot/manannan-0.5.4, from the 0.5.4
-tag e04e9c7. Nodes run 0.5.4 (signed and on apt; both nodes installed on
-Tom's go). The coordinator checks every step; no tag, package or apt staging
-until it writes "solid", then Tom's go.
+State (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
+macnessa and inverbeg serve DNS (dns1, dns2) and hold the key-signing key
+2 of 2 (generation 2, key tag 53484, zones unsigned); dunfaire joined
+2026-12-12 17:51Z as a member without DNS (its Virgin hub cannot forward
+53), so it holds no share on 0.5.5. dunfaire is in both peers' bootstrap
+lists (restarted one at a time 2026-12-13). 7449 forwards open (Tom); no
+host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
+/root/manannan-backup-pre-0.5.5-*, -pre-dunfaire-join-*, configs
+*.bak-pre-join-20261212, *.bak-pre-bootstrap-20261213, dunfaire's old store
+/var/lib/manannan/store.alone. The join read-back and macnessa's
+author-chain check passed (coordinator accepted). Tom declined running
+keycheck on nodes.
 
-The faults (keep the labels straight in commits): C1 c.front() on a dealing
-of no commitments (threshold.cpp:658, also via a ceremony of t 0); C2
-*frost_id on a request set naming a non-holder (:743 coordinator, :909
-member); C3 *frost_id on a re-sharing dealer list naming a non-holder
-(:799); the count fault, a dealing whose commitments count is not the
-ceremony's t (ADealerOfAHigherDegreeCannotRaiseTheThreshold); a u32
-overflow at :703; and every decoder throws on a bad value (box_of's from_hex
-included), ending the step.
+IN PROGRESS: the 0.6 line's RED TESTS (feature/tir-laws, main worktree,
+85eff0a). Definitions and test list AGREED with the coordinator (below,
+"AGREED"). Approach for C4: first a signature-only commit giving
+ThresholdScheme::check_dealing and close a `t` (the adapter ignores it;
+call sites threshold.cpp:679 close, :872 check_dealing, frost_ed25519.h/.cpp,
+frost_ed25519_test.cpp), so the red tests compile and fail; then the mend.
+Test homes: manannan/test/frost_ed25519_test.cpp (make/sign_with helpers),
+daemon_threshold_test.cpp (Member/run helpers, Laws fixture; wanted_from at
+threshold.cpp:207), daemon_updates_test.cpp, daemon_node_test.cpp. Holder
+code: node.cpp:612 (Threshold only under _dns), :1073 (step needs
+_zone_signing), :1169 reseal, serves advert at :960.
+NEXT, in order: write the red tests; red run ONCE on a claimed Pi (Dannan
+fef4d9a, Dagda 8f429dd trees; tests only, no package), send the
+coordinator each test's red line; mend one commit per reader/fault; gate;
+live read-only check. Then repin to Dannan 0.15.0 (wire v3 hybrid: GATES
+0.6.0, Tom) and Dagda 0.9.0.
 
-Step 1 rulings (accepted with changes): bounds 1 MiB per value, 1024 names
-or entries per list, 255 octets per name; valid edges accepted (t=1,
-t=|members|, 1024 names, a 255-octet name, exactly 1 MiB, u64 max,
-expiration = inception + 1). Integers refuse "+", whitespace, leading zeros.
-A ksk that cannot be read is kept: nothing signed, no ceremony; absent and
-unreadable are distinct states (KeyRecord), shown in the admin API
-(key_state) and the log. Never destroy key material: an unreadable
-held/<node> moves to quarantine/held/<node>/<n> in the same commit; a
-malformed previous alone is set aside; a share is retaken only from the open
-ceremony's dealings. Unreadable commit: made again, its old part removed in
-the same write; part: signed again; box: written again by its owner; sign:
-asked again; rrsig: treated as absent; ceremony: removed by the coordinator.
-Before any install, a read-only run of the readers over each node's live
-manannan/keys (kind, key, accepted or refused and why). Notes: no write
-format change, so a mixed 0.5.4/0.5.5 pair works; a persistently bad dealer
-abandons every ceremony (a known limit; the next ceremony still opens).
+Waiting on Tom: the live TSIG write test; pushing the 0.5.4/0.5.5 tags,
+main and develop; EC2/CloudFront, inverbeg port 80, RSA ACM certs; old
+backups; DNS record deletions; the order of the failover design (below).
+Then: the amd64 workflow once tags are pushed; owed-writes guard checks;
+remove $S/w3d and the dannan-0.14.2 worktree
+(git -C ~/devroot/dannan worktree remove).
 
-Done:
-- Step 2: tests b530395 and 4f744c6 (test-only fixes), red run on 0.5.4 at
-  4f744c6 (48 run: 2 SIGSEGV for C1, 26 throws, 13 no line, 6 scenario
-  counts; PassesOverWhatItCannotUse green, its plants corrected). ACCEPTED.
-- Ruling (a): the box step test,
-  Records.AnUnreadableSealingKeyIsWrittenAgainByItsOwner, red on 0.5.4 (both
-  steps threw "not hex"), committed 014466e, pushed.
+### 0.6 definitions (agreed with the coordinator)
 
-Next, in order:
-1. Step 3, the mend, one commit per reader/kind, pushed: key_records.h/.cpp
-   (read_u64, Read<T>, the readers, Ceremony and Request out of threshold.cpp's
-   anonymous namespace, KeyRecord), step() on them with the test's exact line
-   texts, step republishes its own unreadable box, the admin key_state and
-   dnssec_state(KeyRecord), node.cpp's sources.key, the CMake entries
-   (key_records.cpp in the library, daemon_key_records_test.cpp in the tests).
-   Built on corvus-saturn (the Pi with Dannan 0.14.2 and Dagda 0.8.2; build dir
-   /root/build/mn055).
-   State: step 3 accepted; the coordinator's follow-ups done (4538939 gone/
-   retired readers, deep nesting refused with a reason, u64 check kept;
-   b734b5f zones test wall at a second's start, reasoned not forced;
-   a3-gate commit: the upgrade gate now runs a member gone for good before it
-   deals, then back, and sees 13 kinds incl. abandoned, gone, retired, fence
-   and a share with its previous). Step 4 accepted: coordinator wrote
-   "solid" at 073d87e. Tom's go (in this session, AskUserQuestion) for tag +
-   package and for the read-only key run (option A: an offline tool on a
-   COPY of each node's store, prints kind/name/accepted-or-refused only).
-   Done: e260827 version/CHANGELOG/running.md; 70737fe LLMS.yaml; tag 0.5.5
-   (annotated, local, at 70737fe; pushing it is Tom's). Package from a fresh
-   clone of the tag on saturn: build-deb exit 0, lintian clean, staged in
-   tomcully-apt incoming/manannan/0.5.5 (deb sha256 1002de0c...), the
-   coordinator verified the five sha256s. Key-check tool: b186873
-   (tools/keycheck, MANANNAN_BUILD_KEYCHECK, not installed), run on a copy
-   under systemd-run PrivateNetwork=yes with the unit's credential:
-   inverbeg and macnessa each 5 records (box x2, held x2, ksk), 0 refused,
-   no ceremony; copies shredded, paths gone, services untouched.
-   Installed on Tom's go after his upload: inverbeg then macnessa,
-   0.5.5 active on both; backups /root/manannan-backup-pre-0.5.5-*.tgz;
-   key 2 of 2, key_state readable, zones answer aa, peers reconnected.
-   dunfaire (2026-12-12, Tom's go): 0.5.2 -> 0.5.5 (key check 0 records,
-   0 refused; backup /root/manannan-backup-pre-0.5.5-20261212T172911Z.tgz;
-   libdannan 0.14.2 came with it; dunfaire.macha.network still 80.5.51.143).
-   IN PROGRESS: Tom's answer "Join now on 0.5.5": dunfaire joins macnessa
-   and inverbeg as one cluster, overriding "no third node until 0.6.0"
-   (Decision 72). Steps: read the join procedure in 0.5.5 docs; back up all
-   three; dunfaire's config gets the cluster key and peers; restart only
-   dunfaire (one node at a time, Mimir rule); watch the key re-share; read
-   back all three. Anything that empties dunfaire's store is asked first.
-   DONE 17:51:22Z (Tom's forward in, re-tested from both peers): dunfaire
-   joined (key copy sha-equal, store -> store.alone, config backup
-   config.yaml.bak-pre-join-20261212, cluster block name/domain dunfaire,
-   listen 192.168.0.50:7449, advertise 80.5.51.143, bootstrap both). Backups
-   /root/manannan-backup-pre-dunfaire-join-20261212T1750{51,54,55}Z.tgz on
-   all three. Node ids: macnessa bb3eaf558f8e, inverbeg 252ebaca2127,
-   dunfaire 6eeacbf8053a. Both peers logged dunfaire inbound.
-   READ-BACK DONE, accepted by the coordinator: no ceremony, by design.
-   0.5.5 builds Threshold and publishes a sealing key only on a node with
-   dns.listen (node.cpp:457 serve_zones under _dns; :638-643), and holders
-   are members with a sealing key (wanted_from, threshold.cpp:992). dunfaire
-   has no dns.listen, so it is a member, not a holder: key generation 2,
-   2 of 2 (macnessa, inverbeg), unchanged; key_state readable. All three
-   connected (both peers logged dunfaire inbound; /nodes lists 3 active).
-   Records: macnessa API and inverbeg DNS equal for all four zones (SOA,
-   NS, A, TXT); registry records bound as before (macnessa 3, inverbeg 2,
-   dunfaire 1), public answers right. No macnessa write in the minute before
-   the 17:51:24Z author-chain WARN (audit, journal); the coordinator records
-   the WARN for Dagda. dunfaire's record sets cannot be read (no API, no DNS;
-   keycheck reads only manannan/keys).
-   DECIDED (Decision 73): dunfaire stays a member without DNS; in 0.6 the
-   holders are the serving nodes topped up to three (dunfaire now), and
-   non-serving nodes get no zone-signing or update keys; red tests first.
-   Tom declined the keycheck run on the nodes; dropped.
-   2026-12-13 (Tom): step (j) WITHDRAWN (key stays 2 of 2 until 0.6
-   re-shares 2 of 3); 7449 forwards stay open (Dannan's pre-auth gate is
-   the only filter); dunfaire added to inverbeg's and macnessa's bootstrap
-   and each restarted alone (09:43:52Z, 09:44:44Z; backups
-   config.yaml.bak-pre-bootstrap-20261213); both back, all connected. The
-   cluster is a full mesh (inverbeg-dunfaire live).
-   Transport: Dannan 0.14.2 v1 sessions are AES-256-GCM under keys from an
-   ephemeral X25519, HKDF-salted with the cluster key's secret; recorded
-   traffic rests on that secret. Dannan 0.15.0 (feature/crypto-ports
-   2159426e, gate closed, not yet tagged) has wire v3: X25519MLKEM768 and
-   ML-DSA-65. fef4d9a has the adapters (ebd0223b) but not the v3 docs
-   commits. Tom, 2026-12-13: hybrid transport GATES 0.6.0, i.e. 0.6.0 ships
-   only pinned to Dannan 0.15.0 with v3 in use; check at the repin whether v3
-   needs certificates or works with the cluster key alone.
-   Failover design from the tomcully.com session (Tom agreed, 2026-12-12):
-   four core nameserver domains at four providers (blackraven .co.nz,
-   .co.uk, .org, .es), each node keeping its own address there by
-   reconcile; every other domain fully on Manannan; site health checks per
-   node acting on their own results, all addresses when all fail; a Spain
-   node. Needs three new registry plugins and site checks. To scope after
-   0.6.0, order Tom's.
-   RESUME after that: the 0.6 line (item 4 below). The coordinator (accepted 0.5.5
-   live): same staged way, definitions and test list to it FIRST, then red
-   run, mend, gate, live read-only check; 0.5.5 backups stay until 0.6 is
-   live. Definitions drafted from feature/tir-laws 85eff0a threshold.cpp
-   (sent or to send; not yet accepted):
    - 0.6 kinds: ceremony, ksk (no algorithm field; the scheme's), deal/<id>/
      <dealer> {published hex, shares{member: sealed hex}}, held/<node>
      {generation, public, sealed, previous{same}}, kem/<node> (hex, the
@@ -189,17 +99,24 @@ Next, in order:
    held quarantined at the top of the step, then retaken from the open
    ceremony; the coordinator says nothing of its own unreadable part or
    commit (the member does), so each line is said once a pass.
-2. 0.5.5 is done: tagged, uploaded by Tom, installed on both nodes.
-4. The 0.6 line (feature/tir-laws, 85eff0a) the same way, tests red first,
-   plus Laws.AnAbsentHoldersReportCountsForNothing and running.md's
-   retirement wording.
-5. Owed writes: guard checks, one deliberate edit and one run each.
-6. amd64 0.5.4: the hand-started workflow once Tom pushes the tag.
 
-Waiting on Tom: the live TSIG write test (TXT under
-_acme-challenge.tomcully.com from macnessa); pushing the 0.5.4 tag and
-branches; No DNSSEC on these zones until 0.6.0 is live; macnessa's pre-join backup
-and the 0.5.5 backups stay until 0.6 is live.
+### Notes
+
+   Transport: Dannan 0.14.2 v1 sessions are AES-256-GCM under keys from an
+   ephemeral X25519, HKDF-salted with the cluster key's secret; recorded
+   traffic rests on that secret. Dannan 0.15.0 (feature/crypto-ports
+   2159426e, gate closed, not yet tagged) has wire v3: X25519MLKEM768 and
+   ML-DSA-65. fef4d9a has the adapters (ebd0223b) but not the v3 docs
+   commits. Tom, 2026-12-13: hybrid transport GATES 0.6.0, i.e. 0.6.0 ships
+   only pinned to Dannan 0.15.0 with v3 in use; check at the repin whether v3
+   needs certificates or works with the cluster key alone.
+   Failover design from the tomcully.com session (Tom agreed, 2026-12-12):
+   four core nameserver domains at four providers (blackraven .co.nz,
+   .co.uk, .org, .es), each node keeping its own address there by
+   reconcile; every other domain fully on Manannan; site health checks per
+   node acting on their own results, all addresses when all fail; a Spain
+   node. Needs three new registry plugins and site checks. To scope after
+   0.6.0, order Tom's.
 
 ### The 0.6 line
 
