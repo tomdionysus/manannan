@@ -611,7 +611,8 @@ class Laws : public ::testing::Test {
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     for (std::size_t i = 0; i < count; ++i)
-      members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i), other && i == other_at ? *other : frost, entropy));
+      members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i),
+                               other && i == other_at ? *other : static_cast<const manannan::daemon::ThresholdScheme&>(frost), entropy));
     const auto acquired = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
     ASSERT_TRUE(acquired.lease);
     lease = *acquired.lease;
