@@ -998,6 +998,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+89. CHAOS identity answers unset by default (2026-12-13): dns.version,
+    dns.hostname and dns.server_id each answer only when set; unset is
+    REFUSED. Reason: Knot's default, the reference's own; BIND answers its
+    version by default, but naming the software and version is the
+    operator's choice, and refusing changes nothing for a 0.5 client.
+    Each is one TXT string (255 octets), DNS's own bound on one string.
 88. Wire form gated on every member reading it (the coordinator, 2026-12-13,
     correcting 87's "no gate needed"): a 0.5 node skips a set it cannot
     read, so it would answer NXDOMAIN/NODATA for a set that exists during a
