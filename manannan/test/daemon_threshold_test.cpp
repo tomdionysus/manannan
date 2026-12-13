@@ -272,7 +272,8 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   threshold.open();
   threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
-  put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {}}"}});
+  put_raw(a, {{"ksk", "{generation: 1, group_key: " + hex_of(manannan::frost::base_times(one)) + ", t: 1, holders: [" + node + "], public: {" + node + ": " +
+                          hex_of(manannan::frost::base_times(one)) + "}}"}});
   EXPECT_FALSE(threshold.holds_share());
   // Not a map; not hex; sealed to it, but not a scalar.
   put_raw(a, {{"held/" + node, "plain"}});
@@ -360,9 +361,26 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   Threshold::Wanted wanted;
   wanted.holders = {node};
 
-  // A re-sharing of a generation this node holds no share of.
-  put_raw(a, {{"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"}});
+  // A new key's dealing that gives this node no share does not hold.
+  put_raw(a, {{"ceremony", "{id: 8, epoch: 0, t: 1, members: [" + dealer + ", " + node + "], dealers: [" + dealer + ", " + node + "], from: 0}"},
+              {"deal/8/" + dealer, "{published: 00, shares: {}}"}});
   auto lines = threshold.step(wanted);
+  EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + dealer + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
+
+  // A member whose published key is hex but no key: nothing is dealt to anyone.
+  put_raw(a, {{"ceremony", "{id: 9, epoch: 0, t: 1, members: [" + node + ", " + other + "], dealers: [" + node + ", " + other + "], from: 0}"},
+              {"kem/" + other, "abcd"}});
+  lines = threshold.step(wanted);
+  EXPECT_TRUE(says(lines, "ceremony 9: this node cannot seal to the key " + other + " published, and dealt nothing"))
+      << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(says(lines, "ceremony 9: this node dealt"));
+
+  // A re-sharing of the key's generation, which this node holds no share of.
+  const manannan::frost::Scalar one{1};
+  const std::string point = hex_of(manannan::frost::base_times(one));
+  put_raw(a, {{"ksk", "{generation: 5, group_key: " + point + ", t: 1, holders: [" + node + "], public: {" + node + ": " + point + "}}"},
+              {"ceremony", "{id: 7, epoch: 0, t: 1, members: [" + node + "], dealers: [" + node + "], from: 5}"}});
+  lines = threshold.step(wanted);
   EXPECT_TRUE(says(lines, "ceremony 7: this node cannot deal, holding no share of generation 5")) << (lines.empty() ? "no lines" : lines.front());
 
   // The coordinator waits for the dealing.
@@ -375,19 +393,6 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   coordinating.holders = {other};
   lines = threshold.step(coordinating);
   EXPECT_TRUE(says(lines, "ceremony 7 abandoned: a member is no longer here")) << (lines.empty() ? "no lines" : lines.front());
-
-  // A dealing that gives this node no share does not hold.
-  put_raw(a, {{"ceremony", "{id: 8, epoch: 0, t: 1, members: [" + node + "], dealers: [" + dealer + "], from: 0}"},
-              {"deal/8/" + dealer, "{published: 00, shares: {}}"}});
-  lines = threshold.step(wanted);
-  EXPECT_TRUE(says(lines, "ceremony 8: the dealing of " + dealer + " does not hold")) << (lines.empty() ? "no lines" : lines.front());
-
-  // A member whose published key is hex but no key: nothing is dealt to anyone.
-  put_raw(a, {{"ceremony", "{id: 9, epoch: 0, t: 1, members: [" + node + ", " + other + "], dealers: [" + node + "], from: 0}"}, {"kem/" + other, "abcd"}});
-  lines = threshold.step(wanted);
-  EXPECT_TRUE(says(lines, "ceremony 9: this node cannot seal to the key " + other + " published, and dealt nothing"))
-      << (lines.empty() ? "no lines" : lines.front());
-  EXPECT_FALSE(says(lines, "ceremony 9: this node dealt"));
 }
 
 // A register removed long ago can come back from an old store: a ceremony
