@@ -180,6 +180,29 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
     EXPECT_EQ(error.code(), "too_large");
   }
   EXPECT_FALSE(backend.batch("example.com", large.id));
+  // A set whose text passes the store's bound is written in wire form; one
+  // past it even so is refused, and nothing is written.
+  std::string escaped = "\"";
+  for (int octet = 0; octet < 255; ++octet) escaped += "\\001";
+  escaped += '"';
+  const auto strings = [&](std::size_t n) {
+    std::string text = escaped;
+    for (std::size_t i = 1; i < n; ++i) text += " " + escaped;
+    return text;
+  };
+  const RecordSet wide{"wide.example.com.", "TXT", 60, {strings(250)}};
+  auto taken = batch_of(backend, {{Action::create, wide}});
+  backend.submit(taken, {{wide}, {}}, stamp());
+  EXPECT_TRUE(backend.batch("example.com", taken.id));
+  const RecordSet wider{"wider.example.com.", "TXT", 60, {strings(300)}};
+  auto refused = batch_of(backend, {{Action::create, wider}});
+  try {
+    backend.submit(refused, {{wider}, {}}, stamp());
+    ADD_FAILURE() << "a set past the store's bound in wire form was taken";
+  } catch (const ApiError& error) {
+    EXPECT_EQ(error.code(), "too_large");
+  }
+  EXPECT_FALSE(backend.batch("example.com", refused.id));
 
   // No such batch, an id this API never gives, and a zone removed with its batches.
   EXPECT_FALSE(backend.batch("example.com", std::string(32, '0')));

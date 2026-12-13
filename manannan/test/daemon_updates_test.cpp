@@ -504,34 +504,10 @@ std::vector<std::uint8_t> txt_rdata(std::size_t escaped, std::size_t plain) {
   return rdata;
 }
 
-// The length of the value an update putting `rdata` at `owner` stores.
-std::size_t stored_length(const std::string& owner, const std::vector<std::uint8_t>& rdata) {
-  const dns::UpdateChange change{dns_name(owner), dns::rr_type::txt, dns::RRset{dns_name(owner), dns::rr_type::txt, dns::rr_class::in, 60, {rdata}}};
-  return encode_record_set(update_record_set(change)).size();
-}
-
-// A TXT RDATA whose set at `owner` is stored as exactly `length` bytes.
-std::vector<std::uint8_t> txt_stored_as(const std::string& owner, std::size_t length) {
-  // The most escaped octets that stay within `length`, then a plain string to make up the rest.
-  std::size_t low = 0, high = length;
-  while (low < high) {
-    const std::size_t middle = (low + high + 1) / 2;
-    if (stored_length(owner, txt_rdata(middle, 0)) <= length)
-      low = middle;
-    else
-      high = middle - 1;
-  }
-  for (std::size_t escaped = low; escaped + 8 > low && escaped > 0; --escaped)
-    for (std::size_t plain = 0; plain <= 255; ++plain)
-      if (const auto rdata = txt_rdata(escaped, plain); stored_length(owner, rdata) == length) return rdata;
-  ADD_FAILURE() << "no TXT RDATA is stored as " << length << " bytes";
-  return {};
-}
-
-// A record set an update would store past the store's bound on a value is
-// refused (REFUSED, signed), and nothing of the update is written; one at
-// the bound is written.
-TEST(Updates, RefusesARecordSetPastTheStoresBound) {
+// Any record set an update can carry is stored (RFC 2136 2.5.1): one whose
+// presentation form passes the store's bound on a value is stored in wire
+// form, and the update is NOERROR with every set written and read back.
+TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   const manannan::test::Sha256Ports ports;
   const auto& hmac = ports.hmac_sha256;
   dagda::test::Cluster cluster;
@@ -548,25 +524,22 @@ TEST(Updates, RefusesARecordSetPastTheStoresBound) {
   create_update_key(
       zones, {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
   Updates updates(zones, node, sealer, ports.tsig);
-  const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
 
-  // One byte past the bound, beside a set that fits: REFUSED, neither written.
-  const auto past = txt_stored_as("past.hosts.example.com", bound + 1);
-  const auto refused = update("example.com", {{dns_name("small.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)},
-                                              {dns_name("past.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 60, past}});
-  EXPECT_LT(refused.size(), 65535u);  // within DNS's own bound on a message
-  const dns::Message m = read(updates.handle(dns::append_tsig(refused, key, hmac, now, 300, {}), now));
-  EXPECT_EQ(m.header.rcode, dns::rcode::refused);
+  // 250 strings of 255 octets that presentation form escapes, four times
+  // its wire length as text, beside a set that fits either way.
+  const auto large = txt_rdata(250 * 255, 0);
+  const auto request = update("example.com", {{dns_name("small.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)},
+                                              {dns_name("large.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 60, large}});
+  const auto signed_request = dns::append_tsig(request, key, hmac, now, 300, {});
+  EXPECT_LE(signed_request.size(), 65535u);  // within DNS's own bound on a message
+  const dns::Message m = read(updates.handle(signed_request, now));
+  EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
   EXPECT_EQ(tsig_error_of(m), 0);
-  EXPECT_TRUE(zones.record_sets("example.com").empty());
-
-  // At the bound: written.
-  const auto at = txt_stored_as("at.hosts.example.com", bound);
-  const auto taken = update("example.com", {{dns_name("at.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 60, at}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(taken, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
   const auto sets = zones.record_sets("example.com");
-  ASSERT_EQ(sets.count({"at.hosts.example.com.", dns::rr_type::txt}), 1u);
-  EXPECT_EQ(sets.at({"at.hosts.example.com.", dns::rr_type::txt}).rdatas.front(), at);
+  ASSERT_EQ(sets.count({"large.hosts.example.com.", dns::rr_type::txt}), 1u);
+  EXPECT_EQ(sets.at({"large.hosts.example.com.", dns::rr_type::txt}).rdatas, std::vector<std::vector<std::uint8_t>>{large});
+  ASSERT_EQ(sets.count({"small.hosts.example.com.", dns::rr_type::a}), 1u);
+  EXPECT_EQ(sets.at({"small.hosts.example.com.", dns::rr_type::a}).rdatas, std::vector<std::vector<std::uint8_t>>{a_rdata(1)});
 }
 
 // RFC 2136 2: an update is a DNS message, and any number of its records that

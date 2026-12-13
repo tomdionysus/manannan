@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "dagda/heads/register_map.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/engine.h"
@@ -34,10 +35,14 @@ using manannan::daemon::build_snapshot;
 using manannan::daemon::decode_record_set;
 using manannan::daemon::decode_zone;
 using manannan::daemon::encode_record_set;
+using manannan::daemon::encode_record_set_wire;
 using manannan::daemon::encode_zone;
 using manannan::daemon::key_name;
 using manannan::daemon::RecordSet;
+using manannan::daemon::RecordSetTooLarge;
+using manannan::daemon::ServiceBinding;
 using manannan::daemon::Snapshot;
+using manannan::daemon::stored_value;
 using manannan::daemon::StoredRegister;
 using manannan::daemon::Zones;
 using manannan::daemon::ZoneSettings;
@@ -90,6 +95,54 @@ TEST(Zones, EncodesAZoneAndARecordSetAndBack) {
   EXPECT_THROW(decode_zone("[not, a, map]"), std::runtime_error);
   EXPECT_THROW(decode_zone("{primary: a, contact: b, refresh: x, retry: 1, expire: 1, minimum: 1, ttl: 1, ns: []}"), std::runtime_error);
   EXPECT_THROW(decode_record_set("a.", "A", "{ttl: 60"), std::runtime_error);
+}
+
+// TXT RDATA as text: `strings` strings of 255 octets each, every octet
+// escaped, so the text is four times the wire form.
+std::string escaped_txt(std::size_t strings) {
+  std::string text;
+  for (std::size_t i = 0; i < strings; ++i) {
+    text += i == 0 ? "\"" : " \"";
+    for (int octet = 0; octet < 255; ++octet) text += "\\001";
+    text += '"';
+  }
+  return text;
+}
+
+// A record set is stored as YAML, which 0.5 reads, whenever that fits the
+// store's bound on a value; past it, in wire form, which holds any set a DNS
+// message can carry. Every field comes back from either.
+TEST(Zones, StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound) {
+  const std::size_t bound = dagda::heads::RegisterMap::value_max_bytes;
+  const RecordSet small{"www.example.com.", "A", 60, {"192.0.2.1"}};
+  EXPECT_EQ(stored_value("example.com.", small), encode_record_set(small));
+
+  const RecordSet large{"big.example.com.", "TXT", 60, {escaped_txt(250)}, {}, true, std::nullopt, "inside"};
+  EXPECT_GT(encode_record_set(large).size(), bound);
+  const std::string value = stored_value("example.com.", large);
+  EXPECT_LE(value.size(), bound);
+  ASSERT_FALSE(value.empty());
+  EXPECT_EQ(value.front(), '\0');
+  const RecordSet back = decode_record_set(large.owner, large.type, value);
+  EXPECT_EQ(back, large);
+  EXPECT_EQ(stored_value("example.com.", back), value);
+
+  // A bound set and a service's, through the wire form and back.
+  const RecordSet bound_set{"h.example.com.", "AAAA", 300, {}, {std::string(32, 'a'), std::string(32, 'b')}};
+  EXPECT_EQ(decode_record_set(bound_set.owner, bound_set.type, encode_record_set_wire("example.com.", bound_set)), bound_set);
+  const RecordSet service{"_web._tcp.example.com.", "SRV", 30, {}, {}, false, ServiceBinding{"web", true, 443, 10, 5}};
+  EXPECT_EQ(decode_record_set(service.owner, service.type, encode_record_set_wire("example.com.", service)), service);
+
+  // Past the bound even in wire form: refused.
+  EXPECT_THROW(stored_value("example.com.", RecordSet{"big.example.com.", "TXT", 60, {escaped_txt(300)}}), RecordSetTooLarge);
+
+  // A wire value cut short, longer than it says, or of a later version is not read.
+  for (const std::size_t length : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{8}, value.size() - 1})
+    EXPECT_THROW(decode_record_set(large.owner, large.type, value.substr(0, length)), std::runtime_error) << length;
+  EXPECT_THROW(decode_record_set(large.owner, large.type, value + "x"), std::runtime_error);
+  std::string later = value;
+  later[2] = '\x02';
+  EXPECT_THROW(decode_record_set(large.owner, large.type, later), std::runtime_error);
 }
 
 TEST(Zones, KeysNamesLowercaseAndAbsolute) {
