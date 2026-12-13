@@ -1005,8 +1005,9 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with (e)): the parser reads $INCLUDE through a reader port in (e); the
     allow-list adapter and the settings (include directories, zone file
     bounds) land with (f)'s import route, the first whole-file reader, so
-    no setting exists with nothing that reads it. Include depth 16 is
-    ours (BIND and Knot bound nesting too, by their own limits).
+    no setting exists with nothing that reads it. Include depth 16 is a
+    protective default to check against BIND's and Knot's own nesting
+    limits (rule 3) before it becomes a setting in (f).
 89. CHAOS identity answers unset by default (2026-12-13): dns.version,
     dns.hostname and dns.server_id each answer only when set; unset is
     REFUSED. Reason: Knot's default, the reference's own; BIND answers its
