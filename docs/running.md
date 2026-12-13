@@ -240,7 +240,7 @@ A change to a zone is written only on the zone it was decided from. Where
 the zone, or the key that signed an update, changed in between, the change is
 decided again from what the store holds then, so a change of settings and a
 change of records on one node both stand, and a removed zone is not brought
-back. After eight tries nothing is written: the log says so, an update is
+back. After the tries `dns.change_tries` gives (eight by default) nothing is written: the log says so, an update is
 answered SERVFAIL and the admin API 503. This holds on one node. A change
 made on one node takes effect on another once it has arrived there, and of
 two nodes writing the same settings or record set at the same moment the
