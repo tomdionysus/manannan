@@ -645,14 +645,21 @@ serving, with the same packages.
    repository and unpacked aside, never installed and never a local build:
 
    ```sh
-   cd "$(mktemp -d)" && apt-get download dannan-tools=0.15.0
+   cd "$(mktemp -d)" && chmod 755 . && apt-get download dannan-tools=0.15.0
    dpkg-deb -x dannan-tools_*.deb tools
-   sudo tools/usr/bin/dannan-custody ceiling --state /var/lib/manannan
+   sudo systemd-run --wait --pipe --collect -p User=manannan \
+       -p LoadCredentialEncrypted=manannan-custody:/etc/credstore.encrypted/manannan-custody \
+       "$PWD/tools/usr/bin/dannan-custody" ceiling --state /var/lib/manannan \
+       --credential manannan-custody
    ```
 
    `apt-get download` checks the file against the signed index. The command
-   only reads. 0 is well; 3 is a node that would refuse to stamp, and the
-   upgrade waits until its clock has caught up (Dannan's guide to clocks,
+   only reads: it takes no lock and writes nothing, so it runs beside the
+   running node. It prints the node's `ahead_ms` against its
+   `max_ahead_ms`; it exits 1 when it cannot tell (a custody it cannot
+   open). A node whose custody is under a passphrase passes
+   `--passphrase-env VAR` in place of the credential. Exit 0 is well; 3
+   is a node that would refuse to stamp, and the upgrade waits until its clock has caught up (Dannan's guide to clocks,
    "How far ahead a node already is"). Way back: none needed.
 3. **Clocks kept right**: each node runs a time daemon, and its wait service
    is enabled, so that the service starts only once the clock is set (the
