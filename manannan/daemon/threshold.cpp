@@ -738,7 +738,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         const auto* r = value("sign/" + zone);
         std::optional<Request> request = r ? std::optional(decode_request(*r)) : std::nullopt;
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
-        const bool stalled = request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > request->asked + answer_within;
+        const bool stalled =
+            request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > std::uint64_t{request->asked} + answer_within;
         // A set no t distinct holders make, written by no coordinator of this key: asked again.
         const bool unsound = request && !request->set.empty() && !sound_set(request->set, key->t, key->holders);
         if (needed &&
