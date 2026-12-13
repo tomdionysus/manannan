@@ -27,6 +27,12 @@ to serving nodes (found while doing ask 2; Daemon.ANodeWithoutDnsMakesNoUpdateKe
 serving node: the others keep their shares and ceremonies, serve nothing; the
 coordinator told this differs from its wording). Venus once: targeted 27/27,
 full suite 473/473.
+The coordinator accepted all of it and the docs wording. Since, local and
+NOT YET BUILT (built with the roll's red tests, its order): 8184ce0 one
+warning naming the zones when KeySetFollowUp stops at its bound;
+27fefc3 CHANGELOG (keep "Fixed: an update key made through the admin API was
+sealed to non-serving nodes"). The input-handling read with the diff by parts
+includes said_of (the advert reader).
 - Then the roll's red tests (section below), the roll, the gate, the diff by
   parts to the coordinator with an input-handling read of every changed
   reader, the live read-only check, docs (the roll and its known limit).
