@@ -124,13 +124,26 @@ remove $S/w3d and the dannan-0.14.2 worktree
      Before the outage: 0.15.0's "dannan-custody ceiling --state" on each
      node (read-only; on the coordinator's word, at the rehearsal); OpenSSL
      3.5 or later; clocks synchronised (the time-sync step). While all are
-     stopped: "dannan-custody upgrade" once per node with its existing
-     credential (a node not upgraded refuses to start). Expect a member that
+     stopped: "manannan upgrade-custody" once per node (node.cpp:480; it
+     runs KeyCustody::upgrade and keeps a 0.5 revocation set aside; a node
+     not upgraded refuses to start). The ceiling read uses dannan-custody
+     unpacked from the signed, served dannan-tools 0.15.0 deb (apt-get
+     download, checked against the index; never a local build); no
+     Depends on dannan-tools. Expect a member that
      lost its state to take at least 11 s to recover. Packaging:
-     manannan Depends on dannan-tools (dannan-custody lives there), never a
-     copy. The repin waits for a Dagda built on 0.15 (one process cannot
+     The repin is one step, to Dannan 0.15.0 and Dagda 0.9.0 together
+     (Dagda's first on 0.15; wrap/2 ships in it; no branch before). The repin waits for a Dagda built on 0.15 (one process cannot
      link two libdannans); Dannan 0.15.0 is signed but not yet served.
      Until then the root's Ports/Suite changes are drafted locally, unbuilt.
+     Draft: local branch draft/dannan-0.15.0 (worktree $S/draft015,
+     unpushed): DANNAN_PIN 71bc650f; the admin listener takes the Suite's
+     groups (X25519MLKEM768 only) and sigalgs plus ecdsa_secp256r1_sha256
+     under the new relaxation admin.certificate (refusable, WARNs per
+     handshake). Its retirement (agreed): refuse by default and the ECDSA
+     sigalg dropped once browsers negotiate an ML-DSA certificate, read
+     from a per-certificate handshake count in status; that count needs
+     Dannan 0.16.0's two-certificate listener, into which admin.certificate
+     folds (0.15.0 has no per-handshake hook).
 
    - Clock (Dagda via the coordinator, 2026-12-13): the unit now has
      Wants/After=time-sync.target. At 0.6's deploy, on each of macnessa,
