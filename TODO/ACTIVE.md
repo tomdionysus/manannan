@@ -18,7 +18,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge, to a9a1355; 7a7beef and 1b92190 local, building). draft/dannan-0.15.0 (local,
+IN PROGRESS: feature/tir-laws (pushed, origin and forge, at 1b92190). draft/dannan-0.15.0 (local,
 unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
@@ -44,8 +44,8 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      form is written only while every roster.all member says it, else
      RecordSetTooLarge (update REFUSED, admin 400 too_large); the batch
      digest is over the YAML (canonical_record_set). Docs, CHANGELOG,
-     LLMS.yaml done. Red build, green build and suite once RUNNING on
-     neptune (claim held). Then push both remotes, report the number, (e).
+     LLMS.yaml done. Red failed to compile as expected; suite 505/505 on
+     neptune at 1b92190, pushed to both remotes, reported. NEXT: (e).
      Coordinator also settled: zone load = both, so (f) gains (ii) an RFC
      1035 import route with $INCLUDE under (e)'s allow-list, one design
      note with AXFR-in for the bulk write path. batch_limit: derived
