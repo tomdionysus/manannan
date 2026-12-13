@@ -842,7 +842,7 @@ class Serving {
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
     sources.signed_set = [this](const std::string& origin) { return _threshold ? _threshold->signed_set(origin) : std::nullopt; };
-    sources.sealing_keys = [this] { return _threshold ? _threshold->sealing_keys() : std::map<std::string, Sealer::Octets>{}; };
+    sources.sealing_keys = [this] { return serving_sealing_keys(); };
     sources.seal = [this](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
       return _sealing ? seal_secret(*_sealing, secret, to, context) : std::nullopt;
     };

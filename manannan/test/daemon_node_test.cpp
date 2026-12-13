@@ -948,6 +948,13 @@ class FaultyNode {
 
   // Makes a zone through the admin API, signed in as the administrator: the last answer.
   std::string make_zone(const std::string& zone, bool dnssec) const {
+    return admin_post("/api/v1/zones", R"({"name":")" + zone +
+                                           R"(","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,"ns":["ns1.example.com."],)" +
+                                           (dnssec ? R"("dnssec":true})" : R"("dnssec":false})"));
+  }
+
+  // A POST to the admin API, signed in as the administrator: the last answer.
+  std::string admin_post(const std::string& path, const std::string& body) const {
     const auto session = ask_https(_admin, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
     const auto between = [&](const std::string& from, char to) {
       const auto at = session.find(from);
@@ -957,9 +964,7 @@ class FaultyNode {
     };
     const auto cookie = between("Set-Cookie: ", ';');
     if (cookie.empty()) return session;
-    const std::string body = R"({"name":")" + zone + R"(","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,"ns":["ns1.example.com."],)" +
-                             (dnssec ? R"("dnssec":true})" : R"("dnssec":false})");
-    return ask_https(_admin, "/api/v1/zones", "POST", body, cookie, between(R"("csrf_token":")", '"'));
+    return ask_https(_admin, path, "POST", body, cookie, between(R"("csrf_token":")", '"'));
   }
 
  private:
@@ -1118,5 +1123,25 @@ TEST(Daemon, ANonServingHolderSignsItsPart) {
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
   EXPECT_TRUE(contains(output, "signed its part of the DNSKEY set of example.com.")) << output;
+}
+
+// Update keys are sealed only to the serving nodes (Decision 73): a node
+// without DNS, alone, has no node to seal a new one to, and makes none.
+TEST(Daemon, ANodeWithoutDnsMakesNoUpdateKey) {
+  FaultyNode node("daemon-non-serving-keys");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string zone, key;
+  std::tie(status, output) = node.run_without_dns(
+      40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+            [&](pid_t child) {
+              zone = node.make_zone("example.com.", false);
+              key = node.admin_post("/api/v1/zones/example.com./keys", R"({"name":"acme.example.com","subtree":"_acme-challenge.example.com","lifetime":600})");
+              ::kill(child, SIGTERM);
+            }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
+  EXPECT_TRUE(contains(key, "503 ")) << key << "\n" << output;
+  EXPECT_TRUE(contains(key, "no_sealing_key")) << key << "\n" << output;
 }
 }  // namespace
