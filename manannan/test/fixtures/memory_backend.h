@@ -112,6 +112,31 @@ class MemoryBackend : public admin::Backend {
     return hex(to) + "/" + context + "/" + hex(secret);
   }
   std::vector<std::uint8_t> random_octets(std::size_t size) override { return std::vector<std::uint8_t>(size, 0x5a); }
+  // A roll as a record of what was asked: staged as "next-<name>", refused
+  // with `roll_refusal` when set; the next secret 32 octets of 0x5b.
+  std::optional<std::vector<std::uint8_t>> stage_roll(const std::string& origin, const std::string& name, bool external) override {
+    if (roll_refusal) throw daemon::RollRefused(*roll_refusal);
+    meanwhile();
+    roll_calls.push_back("stage " + origin + " " + name + (external ? " external" : ""));
+    rolls[name] = {daemon::RollReport::State::waiting, "next-" + name, {{"a", "silent"}}};
+    if (!external) return std::nullopt;
+    return std::vector<std::uint8_t>(32, 0x5b);
+  }
+  void commit_roll(const std::string& origin, const std::string& name) override {
+    meanwhile();
+    roll_calls.push_back("commit " + origin + " " + name);
+    rolls.erase(name);
+  }
+  void abort_roll(const std::string& origin, const std::string& name) override {
+    meanwhile();
+    roll_calls.push_back("abort " + origin + " " + name);
+    rolls.at(name).state = daemon::RollReport::State::aborting;
+  }
+  daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override {
+    reported_at = now;
+    const auto found = rolls.find(name);
+    return found == rolls.end() ? daemon::RollReport{} : found->second;
+  }
 
   // Writes a zone's settings as they are given, with no condition.
   void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {
@@ -129,6 +154,10 @@ class MemoryBackend : public admin::Backend {
   }
 
   std::map<std::string, daemon::UpdateKey> keys;
+  std::map<std::string, daemon::RollReport> rolls;
+  std::vector<std::string> roll_calls;
+  std::optional<std::string> roll_refusal;
+  std::uint64_t reported_at = 1;
   std::map<std::string, daemon::Sealer::Octets> sealers;
   std::vector<admin::NodeInfo> roster;
   std::vector<admin::AuditEntry> log;

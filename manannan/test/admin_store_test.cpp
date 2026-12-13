@@ -223,6 +223,16 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   node_side.seal = [](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
     return context + ":" + std::to_string(to.size()) + ":" + std::to_string(secret.size());
   };
+  std::vector<std::string> staged;
+  node_side.stage_roll = [&staged](const std::string& origin, const std::string& name, bool external) -> std::optional<std::vector<std::uint8_t>> {
+    staged.push_back(origin + " " + name + (external ? " external" : ""));
+    return std::nullopt;
+  };
+  int retired_asked = 0;
+  node_side.retired = [&retired_asked] {
+    ++retired_asked;
+    return std::set<std::string>{};
+  };
   const manannan::test::Sha256Ports crypto;
   manannan::test::CountingEntropy entropy;
 
@@ -239,6 +249,14 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   EXPECT_THROW(backend.create_update_key(made), manannan::daemon::AlreadyExists);
   ASSERT_EQ(backend.update_keys().size(), 1u);
   EXPECT_EQ(backend.update_keys().at("k.example.com.").lifetime, 600u);
+  // A roll: staged by the node, which holds the sealer; reported, committed
+  // and aborted over the zones, the retired asked of the node.
+  EXPECT_FALSE(backend.stage_roll("example.com.", "k.example.com.", true));
+  EXPECT_EQ(staged, std::vector<std::string>{"example.com. k.example.com. external"});
+  EXPECT_EQ(backend.roll_report("k.example.com.", 1000).state, manannan::daemon::RollReport::State::none);
+  EXPECT_EQ(retired_asked, 1);
+  EXPECT_THROW(backend.commit_roll("example.com.", "k.example.com."), manannan::daemon::RollRefused);
+  EXPECT_THROW(backend.abort_roll("example.com.", "k.example.com."), manannan::daemon::RollRefused);
   backend.remove_update_key("example.com.", "k.example.com.");
   EXPECT_TRUE(backend.update_keys().empty());
 }

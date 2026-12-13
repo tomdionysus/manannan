@@ -1144,4 +1144,30 @@ TEST(Daemon, ANodeWithoutDnsMakesNoUpdateKey) {
   EXPECT_TRUE(contains(key, "503 ")) << key << "\n" << output;
   EXPECT_TRUE(contains(key, "no_sealing_key")) << key << "\n" << output;
 }
+
+// An update key's roll through the node's admin API: a key no node keeps an
+// ini for is refused unless external, and an external roll is staged with
+// the node's own sealer to the serving nodes, its next secret given once.
+TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
+  FaultyNode node("daemon-key-roll");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string zone, key, plain, external;
+  std::tie(status, output) = node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+                                            [&](pid_t child) {
+                                              zone = node.make_zone("example.com.", false);
+                                              key = node.admin_post("/api/v1/zones/example.com./keys", R"({"name":"acme.example.com"})");
+                                              plain = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", "{}");
+                                              external = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", R"({"external":true})");
+                                              ::kill(child, SIGTERM);
+                                            }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
+  EXPECT_TRUE(contains(key, "201 ")) << key << "\n" << output;
+  EXPECT_TRUE(contains(plain, "409 ")) << plain << "\n" << output;
+  EXPECT_TRUE(contains(plain, "roll_refused")) << plain << "\n" << output;
+  EXPECT_TRUE(contains(external, "202 ")) << external << "\n" << output;
+  EXPECT_TRUE(contains(external, R"("state":"waiting")")) << external << "\n" << output;
+  EXPECT_TRUE(contains(external, R"("secret":")")) << external << "\n" << output;
+}
 }  // namespace

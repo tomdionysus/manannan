@@ -460,6 +460,106 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
 }
 
+// An update key's roll: staged and reported with an ETag of its own, the
+// next secret given only to an external roll and only once; a commit or an
+// abort only with that ETag; a refusal a 409; every key staged at once, never
+// external; an administrator's alone.
+TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
+  backend.sealers = {{"a", {0x0a}}};
+  ASSERT_EQ(call("POST", "/{zone}/keys", {{"zone", "example.com"}}, R"({"name":"acme.example.com"})").status, 201);
+  ASSERT_EQ(call("POST", "/{zone}/keys", {{"zone", "example.com"}}, R"({"name":"host.example.com"})").status, 201);
+  const std::map<std::string, std::string> key{{"zone", "example.com"}, {"name", "ACME.example.com"}};
+
+  // No roll: the report says so, with no ETag.
+  const auto none = call("GET", "/{zone}/keys/{name}/roll", key);
+  ASSERT_EQ(none.status, 200);
+  EXPECT_EQ(none.body.at("state"), "none");
+  EXPECT_FALSE(none.body.as_object().contains("next_id"));
+  EXPECT_EQ(none.etag, "");
+  EXPECT_EQ(backend.reported_at, 0u);  // the call's time, in seconds
+
+  // Staged: no secret for a key the nodes rewrite.
+  const auto staged = call("POST", "/{zone}/keys/{name}/roll", key);
+  ASSERT_EQ(staged.status, 202);
+  EXPECT_EQ(backend.roll_calls.back(), "stage example.com. acme.example.com.");
+  EXPECT_EQ(staged.body.at("key"), "acme.example.com.");
+  EXPECT_EQ(staged.body.at("zone"), "example.com.");
+  EXPECT_EQ(staged.body.at("state"), "waiting");
+  EXPECT_EQ(staged.body.at("next_id"), "next-acme.example.com.");
+  EXPECT_EQ(staged.body.at("outstanding").at("a"), "silent");
+  EXPECT_FALSE(staged.body.as_object().contains("secret"));
+  EXPECT_EQ(staged.etag, "\"roll-next-acme.example.com.\"");
+  EXPECT_EQ(backend.log.back().action, "key.roll");
+  EXPECT_EQ(backend.log.back().detail, "acme.example.com.");
+  EXPECT_EQ(call("GET", "/{zone}/keys/{name}/roll", key).etag, staged.etag);
+
+  // A commit or an abort: 428 without the ETag, 412 with another, and no
+  // body.
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key)), "precondition_required");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, std::nullopt, "\"roll-other\"")), "precondition_failed");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, "{}", staged.etag)), "unexpected_body");
+  EXPECT_EQ(backend.roll_calls.size(), 1u);
+
+  // Aborted with it: 202, the report as it then stands.
+  const auto aborted = call("POST", "/{zone}/keys/{name}/roll/abort", key, std::nullopt, staged.etag);
+  ASSERT_EQ(aborted.status, 202);
+  EXPECT_EQ(backend.roll_calls.back(), "abort example.com. acme.example.com.");
+  EXPECT_EQ(aborted.body.at("state"), "aborting");
+  EXPECT_EQ(backend.log.back().action, "key.roll.abort");
+
+  // External: the next secret given here once (32 octets of 0x5b), never by
+  // the report; committed with the ETag.
+  backend.rolls.clear();
+  const auto external = call("POST", "/{zone}/keys/{name}/roll", key, R"({"external":true})");
+  ASSERT_EQ(external.status, 202);
+  EXPECT_EQ(backend.roll_calls.back(), "stage example.com. acme.example.com. external");
+  EXPECT_EQ(external.body.at("secret"), "W1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1s=");
+  EXPECT_EQ(backend.log.back().detail, "acme.example.com. (external)");
+  EXPECT_FALSE(call("GET", "/{zone}/keys/{name}/roll", key).body.as_object().contains("secret"));
+  const auto committed = call("POST", "/{zone}/keys/{name}/roll/commit", key, std::nullopt, external.etag);
+  ASSERT_EQ(committed.status, 200);
+  EXPECT_EQ(backend.roll_calls.back(), "commit example.com. acme.example.com.");
+  EXPECT_EQ(committed.body.at("state"), "none");
+  EXPECT_EQ(backend.log.back().action, "key.roll.commit");
+  // No roll left: any ETag is stale.
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key, std::nullopt, external.etag)), "precondition_failed");
+
+  // Refused: a field unknown, external not a boolean, a key not the zone's,
+  // and what the roll refuses, as a 409 naming why.
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"secret":"x"})")), "unknown_field");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"external":"yes"})")), "wrong_type");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", {{"zone", "example.com"}, {"name", "other.example.com"}})), "no_key");
+  backend.roll_refusal = "no node keeps an ini for acme.example.com.";
+  const auto refused = call("POST", "/{zone}/keys/{name}/roll", key);
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(code(refused), "roll_refused");
+  EXPECT_EQ(std::string(refused.body.at("error").at("message").as_string()), *backend.roll_refusal);
+
+  // Every key at once: the refused named with why, the others staged, no
+  // secret.
+  backend.roll_refusal.reset();
+  backend.rolls.clear();
+  backend.roll_calls.clear();
+  backend.before_write = [this] { backend.roll_refusal = "a roll of host.example.com. is staged"; };
+  const auto every = call("POST", "/api/v1/keys/roll");
+  ASSERT_EQ(every.status, 200);
+  const auto& keys = every.body.at("keys").as_array();
+  ASSERT_EQ(keys.size(), 2u);
+  EXPECT_EQ(keys[0].at("key"), "acme.example.com.");
+  EXPECT_EQ(keys[0].at("outcome"), "staged");
+  EXPECT_EQ(keys[1].at("key"), "host.example.com.");
+  EXPECT_EQ(keys[1].at("outcome"), "refused");
+  EXPECT_EQ(keys[1].at("why"), "a roll of host.example.com. is staged");
+  EXPECT_EQ(backend.roll_calls, std::vector<std::string>{"stage example.com. acme.example.com."});
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, "{}")), "unexpected_body");
+
+  // An administrator's alone.
+  const Identity zone_admin{"z", "Z", {{Role::administrator, {"example.com"}}}};
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, std::nullopt, std::nullopt, zone_admin)), "forbidden");
+  const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", key, std::nullopt, std::nullopt, editor)), "forbidden");
+}
+
 // Keys for signed dynamic updates: made with the secret given once and
 // sealed to every node with a sealing key, listed and read without it,
 // removed, and gone with their zone.

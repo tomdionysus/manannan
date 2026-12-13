@@ -858,6 +858,12 @@ class Serving {
     sources.seal = [this](std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) -> std::optional<std::string> {
       return _sealing ? seal_secret(*_sealing, secret, to, context) : std::nullopt;
     };
+    sources.stage_roll = [this](const std::string& origin, const std::string& name, bool external) {
+      if (!_sealing) throw std::runtime_error("this node has no sealing key: a node with key custody serving the zones stages a roll");
+      return stage_roll(*_zones, origin, name, *_sealing, serving_sealing_keys(), _entropy, static_cast<std::uint64_t>(wall_seconds()), external);
+    };
+    sources.retired = [this] { return _threshold ? _threshold->retired() : std::set<std::string>{}; };
+    sources.roll_settings = _roll_settings;
     const auto warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     sources.warn = warn;
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));

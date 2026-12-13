@@ -23,6 +23,7 @@
 #pragma once
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,13 @@ struct NodeSources {
   std::function<std::map<std::string, daemon::Sealer::Octets>()> sealing_keys;
   // A secret sealed with this node's sealer, as Backend::seal says.
   std::function<std::optional<std::string>(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context)> seal;
+  // A roll staged with this node's sealer to the serving nodes' sealing
+  // keys, as daemon::stage_roll; std::runtime_error (503) on a node that has
+  // no sealer.
+  std::function<std::optional<std::vector<std::uint8_t>>(const std::string& origin, const std::string& name, bool external)> stage_roll;
+  // The nodes the threshold has retired, and the roll's settings.
+  std::function<std::set<std::string>()> retired;
+  daemon::RollSettings roll_settings{};
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -109,6 +117,10 @@ class StoreBackend : public Backend {
   std::map<std::string, daemon::Sealer::Octets> sealing_keys() override;
   std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) override;
   std::vector<std::uint8_t> random_octets(std::size_t size) override;
+  std::optional<std::vector<std::uint8_t>> stage_roll(const std::string& origin, const std::string& name, bool external) override;
+  void commit_roll(const std::string& origin, const std::string& name) override;
+  void abort_roll(const std::string& origin, const std::string& name) override;
+  daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
 
  private:
   daemon::Zones& _zones;

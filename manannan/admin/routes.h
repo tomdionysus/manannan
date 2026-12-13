@@ -21,6 +21,7 @@
 
 #include "manannan/admin/model.h"
 #include "manannan/admin/roles.h"
+#include "manannan/daemon/key_roll.h"
 
 namespace manannan::admin {
 
@@ -91,6 +92,15 @@ class Backend {
   virtual std::optional<std::string> seal(std::span<const std::uint8_t> secret, std::span<const std::uint8_t> to, const std::string& context) = 0;
   // `size` random octets, for a key's secret.
   virtual std::vector<std::uint8_t> random_octets(std::size_t size) = 0;
+  // An update key's explicit roll (daemon/key_roll.h, Decision 74), the key
+  // checked by the route. A roll refused as asked throws daemon::RollRefused
+  // (409). stage_roll returns the next secret only when `external`.
+  virtual std::optional<std::vector<std::uint8_t>> stage_roll(const std::string& origin, const std::string& name, bool external) = 0;
+  virtual void commit_roll(const std::string& origin, const std::string& name) = 0;
+  virtual void abort_roll(const std::string& origin, const std::string& name) = 0;
+  // Where the key's roll stands at `now` (unix seconds), retired nodes not
+  // waited for.
+  virtual daemon::RollReport roll_report(const std::string& name, std::uint64_t now) = 0;
 };
 
 struct Route {

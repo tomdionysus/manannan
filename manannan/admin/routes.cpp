@@ -364,6 +364,120 @@ Reply delete_update_key(const Call& call, Backend& backend) {
   return {204, nullptr};
 }
 
+// An update key's explicit roll (Decision 74): staged, reported, committed
+// when external, aborted. A roll's ETag is its next id, so a commit or an
+// abort acts on the roll that was read and on no later one.
+const char* roll_state_name(daemon::RollReport::State state) {
+  static constexpr const char* names[] = {"none", "waiting", "stopped", "aborting"};
+  return names[static_cast<std::size_t>(state)];
+}
+
+std::string roll_etag(const daemon::RollReport& report) { return report.next_id.empty() ? "" : "\"roll-" + report.next_id + "\""; }
+
+std::uint64_t now_seconds(const Call& call) { return call.now_ns < 0 ? 0 : static_cast<std::uint64_t>(call.now_ns / 1000000000); }
+
+// {"key", "zone", "state", "next_id", "outstanding": {node: why}}: never a
+// secret.
+Reply roll_reply(int status, const daemon::UpdateKey& key, const daemon::RollReport& report) {
+  json::object outstanding;
+  for (const auto& [node, why] : report.outstanding) outstanding[node] = why;
+  json::object out{{"key", key.name}, {"zone", key.zone}, {"state", roll_state_name(report.state)}, {"outstanding", std::move(outstanding)}};
+  if (!report.next_id.empty()) out["next_id"] = report.next_id;
+  return {status, std::move(out), roll_etag(report)};
+}
+
+void no_body(const Call& call) {
+  if (call.body) throw ApiError(400, "unexpected_body", "this route takes no body");
+}
+
+Reply get_roll(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  const auto key = update_key_or_404(call, backend, origin);
+  return roll_reply(200, key, backend.roll_report(key.name, now_seconds(call)));
+}
+
+// Staged; {"external": true} for a key no node keeps an ini for, whose next
+// secret is then given here once, never again.
+Reply stage_roll(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto origin = zone_parameter(call);
+  zone_or_404(backend, origin);
+  const auto key = update_key_or_404(call, backend, origin);
+  bool external = false;
+  if (call.body) {
+    Reader reader(*call.body, "the roll");
+    external = reader.optional_boolean("external").value_or(false);
+    reader.done();
+  }
+  auto secret = backend.stage_roll(origin, key.name, external);
+  try {
+    note(call, backend, "key.roll", origin, key.name + (external ? " (external)" : ""));
+    auto reply = roll_reply(202, key, backend.roll_report(key.name, now_seconds(call)));
+    if (secret) reply.body.as_object()["secret"] = dannan::encoding::base64(*secret);
+    if (secret) dannan::identity::cleanse(*secret);
+    return reply;
+  } catch (...) {
+    if (secret) dannan::identity::cleanse(*secret);
+    throw;
+  }
+}
+
+// If-Match against the roll's ETag: 428 without it, 412 when another roll
+// stands, or none.
+daemon::UpdateKey matched_roll(const Call& call, Backend& backend, const std::string& origin) {
+  check_query(call, {});
+  no_body(call);
+  zone_or_404(backend, origin);
+  auto key = update_key_or_404(call, backend, origin);
+  if (!call.if_match) throw ApiError(428, "precondition_required", "a roll's commit or abort needs If-Match with the roll's ETag");
+  if (*call.if_match != roll_etag(backend.roll_report(key.name, now_seconds(call))))
+    throw ApiError(412, "precondition_failed", "the key's roll has changed since its ETag was read");
+  return key;
+}
+
+// An external roll made final: the next secret the only one.
+Reply commit_roll(const Call& call, Backend& backend) {
+  const auto origin = zone_parameter(call);
+  const auto key = matched_roll(call, backend, origin);
+  backend.commit_roll(origin, key.name);
+  note(call, backend, "key.roll.commit", origin, key.name);
+  return roll_reply(200, key, backend.roll_report(key.name, now_seconds(call)));
+}
+
+// The inis written back by the nodes that took the next secret; the next is
+// dropped once they all have (202: the report says who is outstanding).
+Reply abort_roll(const Call& call, Backend& backend) {
+  const auto origin = zone_parameter(call);
+  const auto key = matched_roll(call, backend, origin);
+  backend.abort_roll(origin, key.name);
+  note(call, backend, "key.roll.abort", origin, key.name);
+  return roll_reply(202, key, backend.roll_report(key.name, now_seconds(call)));
+}
+
+// Every key's roll staged, as after a node is retired; never external, so no
+// secret is given: a key refused (one staged already, or no node keeps its
+// ini) is named with why, and the others are staged.
+Reply roll_every_key(const Call& call, Backend& backend) {
+  check_query(call, {});
+  no_body(call);
+  json::array keys;
+  for (const auto& [name, key] : backend.update_keys()) {
+    json::object one{{"key", name}, {"zone", key.zone}};
+    try {
+      backend.stage_roll(key.zone, name, false);
+      note(call, backend, "key.roll", key.zone, name);
+      one["outcome"] = "staged";
+    } catch (const daemon::RollRefused& refused) {
+      one["outcome"] = "refused";
+      one["why"] = refused.what();
+    }
+    keys.emplace_back(std::move(one));
+  }
+  return {200, json::object{{"keys", std::move(keys)}}};
+}
+
 std::vector<Route> make_routes() {
   const Need read_zone_need{Role::read_only, Scope::zone};
   const Need read_cluster_need{Role::read_only, Scope::cluster};
@@ -384,6 +498,11 @@ std::vector<Route> make_routes() {
       {"POST", base + "/{zone}/keys", {Role::administrator, Scope::zone}, create_update_key},
       {"GET", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, get_update_key},
       {"DELETE", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, delete_update_key},
+      {"GET", base + "/{zone}/keys/{name}/roll", {Role::administrator, Scope::zone}, get_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll", {Role::administrator, Scope::zone}, stage_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll/commit", {Role::administrator, Scope::zone}, commit_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll/abort", {Role::administrator, Scope::zone}, abort_roll},
+      {"POST", root + "/keys/roll", {Role::administrator, Scope::cluster}, roll_every_key},
       {"GET", root + "/nodes", read_cluster_need, list_nodes},
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
@@ -413,6 +532,8 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return failed(412, "precondition_failed", error.what());
   } catch (const daemon::AlreadyExists& error) {
     return failed(409, "exists", error.what());
+  } catch (const daemon::RollRefused& error) {
+    return failed(409, "roll_refused", error.what());
   } catch (const std::invalid_argument& error) {
     return failed(400, "invalid", error.what());
   } catch (const std::exception& error) {
