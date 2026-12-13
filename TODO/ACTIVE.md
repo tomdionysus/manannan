@@ -36,27 +36,16 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      Still open inside the batch: most_batch_record (60000 octets, the
      store's value bound) caps a batch through the store; it goes with (d)
      and the lower-layer item below, not raised here.
-  d. IN PROGRESS (red tests written in the main tree, uncommitted):
-     Zones.StoresASetInWireFormOnlyWhenItsTextPassesTheStoresBound
-     (daemon_zones_test) and Updates.StoresAnyRecordSetAnUpdateCarries
-     (replaces RefusesARecordSetPastTheStoresBound and its txt_stored_as
-     helpers). Design (Decision 87): zones.h gains
-     stored_value(origin, set) (YAML when it fits value_max_bytes, else
-     wire; RecordSetTooLarge past the bound even as wire) and
-     encode_record_set_wire(origin, set); decode_record_set reads both,
-     wire first byte '\0'. Wire v1: "\0" 'W' 0x01, ttl u32, flags u8
-     (bit0 internal), view u8 len+bytes, nodes u16 count x 16 octets,
-     service u8 present [advert u8 len+bytes, health u8, port, priority,
-     weight u16], records u16 count x (u16 len + RDATA, parsed from the
-     text with the origin). Decoding renders each RDATA back to text the
-     way update_record_set does (factor out its field-stripping). Writers
-     switch: stored_record_set (admin) and update_writes. Then the
-     updates.cpp RecordSetTooLarge catch is unreachable for an update
-     (LCOV_EXCL with the reason). Docs: running.md (the "answered REFUSED"
-     paragraph on the 64 KiB value), CHANGELOG, LLMS.yaml.
-     Check before green: to_zone_text renders TXT as "\001" strings
-     joined by one space (dns/zone_file.cpp:555), or the test's
-     EXPECT_EQ(back, large) compares on re-storing only.
+  d. IN PROGRESS, feature/tir-laws: red eee4b78, green f81c853 (both
+     local, unbuilt). Wire form v1 past the text form's bound (Decision
+     87): stored_value/encode_record_set_wire in zones; decode reads both;
+     update_writes and stored_record_set write through stored_value; the
+     admin batch answers 400 too_large for a set past the bound even as
+     wire (admin_store_test); updates.cpp's RecordSetTooLarge catch is
+     LCOV_EXCL. Docs, CHANGELOG, LLMS.yaml ("One record set") done.
+     NEXT: red build at eee4b78 then green at f81c853 and the suite once
+     on a claimed Pi (all four were full at 17:20Z); push; report to the
+     coordinator.
      Coordinator, pending: admin.batch_limit default (I proposed the
      derived ~128 MiB in (d), once most_batch_record is lifted); the
      zone-load gap (no zone-file load: AXFR-in under (f) and an import
