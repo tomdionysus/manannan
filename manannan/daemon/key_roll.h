@@ -34,6 +34,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dannan/crypto/ports.h"
@@ -45,6 +46,18 @@ namespace manannan::daemon {
 
 constexpr const char* roll_claim_prefix = "tsig-ini/";
 constexpr const char* roll_status_prefix = "tsig-roll/";
+
+// A node's status of a roll, "tsig-roll/<key>/<node>" = "<id>: done",
+// "<id>: restored" or "<id>: failed: <why>", read as peer input by
+// roll_status_of: none, never thrown, when it is longer than
+// most_status_octets, names another roll's id, or holds a state not known.
+constexpr std::size_t most_status_octets = 512;
+struct RollStatus {
+  enum class State { done, restored, failed };
+  State state = State::done;
+  std::string why;  // failed: why
+};
+std::optional<RollStatus> roll_status_of(std::string_view value, std::string_view id);
 
 struct RollSettings {
   std::chrono::seconds lifetime{3600};        // a staged roll older than this aborts

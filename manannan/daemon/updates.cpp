@@ -76,6 +76,7 @@ std::string encode_update_key(const UpdateKey& key) {
     if (key.next->external) next["external"] = true;
     if (key.next->aborting) next["aborting"] = true;
     for (const auto& [node, sealed] : key.next->sealed) next["sealed"][node] = sealed;
+    for (const auto& node : key.next->restoring) next["restoring"].push_back(node);
     n["next"] = next;
   }
   YAML::Emitter out;
@@ -102,6 +103,7 @@ UpdateKey decode_update_key(const std::string& text) {
       staged.external = next["external"].as<bool>(false);
       staged.aborting = next["aborting"].as<bool>(false);
       for (const auto& entry : next["sealed"]) staged.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
+      for (const auto& node : next["restoring"]) staged.restoring.insert(node.as<std::string>());
       key.next = std::move(staged);
     }
     return key;

@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@ struct UpdateKeyNext {
   std::uint64_t staged = 0;                   // unix seconds
   bool external = false;                      // no node claims it: commits only when told
   bool aborting = false;
+  std::set<std::string> restoring;  // aborting: the nodes that took it, each to put its ini back
   bool operator==(const UpdateKeyNext&) const = default;
 };
 
