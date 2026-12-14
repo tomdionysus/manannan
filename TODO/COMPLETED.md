@@ -1199,7 +1199,7 @@ The explicit update-key roll, without its admin routes (feature/tir-laws,
 - The update-key roll's admin routes (a0b6929, ebbb7f9), OpenAPI (6c41e35),
   docs and CHANGELOG (e3420b3). Gate at e3420b3 on venus: full suite 495/495.
 
-## feature/tir-laws through E3b (moved from Resume here, 2026-12-14)
+## feature/tir-laws through E4 (moved from Resume here, 2026-12-14)
 
 IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5.
 Pushed c44d449, suite 520/520 once on venus: d2a7b4b (cluster.genesis,
@@ -1292,7 +1292,44 @@ IXFR/AXFR).
   questions, and an unparsable stored network or notify target; and
   LCOV_EXCL_LINE on the two unreachable lines (no settings for a catalog
   zone; transfer_messages empty).
-  NEXT: E4 (IXFR diffs from the journal), red first.
+  The owed coverage went in with E4.
+- E4: red cfc9344 (5 tests seen to fail), code 4182313, whole suite
+  546/546 once on corvus-venus, pushed, sent to the coordinator with
+  Decision 109 and the E3b internal-view leak it fixes. Design:
+- Zones::version(origin, serial) -> optional<ZoneVersion{registers (zone/,
+  rrset/<z>/, serial/, applied/), bool fixed}>: walk prev from the served
+  applied entry to `serial` within journal_depth/journal_octets counted
+  from the head (a subset of what trim keeps), build(zone, name, nullopt,
+  nullptr); none when not served from memory, above applied, not reached,
+  missing or Damaged. fixed = no set with nodes or service, no register
+  with expires_ns.
+- Transfers::handle(..., catalog, view, now): IXFR needs the client's SOA
+  in authority (else FORMERR, as Knot/BIND). Client serial >= current by
+  RFC 1982 (catalog SOA): the SOA alone. Map 32 -> 64 bits from the served
+  serial: client64 = N64 - ((c - client32) mod 2^32). Diff only when
+  provide_ixfr, !settings.dnssec, version(client64) and version(N64) both
+  fixed, and the old build's SOA serial == client32: old zone =
+  build_snapshot(version registers + list("view/")) picked by view name
+  (outside catalog), one condensed IxfrStep vs the catalog zone (removed =
+  old - new, added = new - old, SOA excluded; RFC 1995 allows condensing).
+  Else AXFR over TCP, SOA alone over UDP. UDP: the IXFR if one 512-octet
+  message holds it, else the SOA alone.
+- DnsServer: ViewCatalogs and Views::View gain `name`; TransferHandler
+  gains `std::string view`; a transfer gets the view's OUTSIDE catalog,
+  never the internal one (design B: internal sets are never transferred;
+  E3b gave an internal client the inside catalog: a leak, fixed here).
+  node.cpp: TransferJob.view, ViewCatalogs name from snapshot.views.
+- Tests: DnsServer.HandsTransfers... (internal_networks 127.0.0.0/8, view
+  "lab" inside != outside: gets outside and "lab"); Zones.BuildsAVersion
+  OfAZoneFromItsJournalForIxfr (Journalled: 1 zone, 2 www, 3 mail, 4 www
+  removed; versions 2 and 4; 5 and 0 none; depth bound; a bound set ->
+  fixed false); Transfers.AnswerIxfrWithTheChangesSinceTheClientsSerial
+  Rfc1995 (Served(journalled) with FakeAgreedRegisters: from 3 after mail
+  added and www cut to .80: SOA5 SOA3 www.81 SOA5 mail SOA5; from 5 and 6
+  SOA alone; UDP the same six; provide_ixfr off, dnssec, a bound set, a
+  serial off the chain -> AXFR; no SOA -> FORMERR). Existing IXFR tests
+  (Transfers apex test, Daemon.TransfersAZoneItsAccessListAllows at
+  daemon_node_test.cpp:1375) gain an authority SOA.
 
      C RED: b7863e6 (feature/tir-laws), tests only, in
      test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
