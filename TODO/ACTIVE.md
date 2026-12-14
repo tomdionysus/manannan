@@ -19,15 +19,13 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 IN PROGRESS (2026-12-14): feature/tir-laws, E (outbound transfers,
-Decisions 106-108). Done and pushed, each red seen, whole suite once:
+Decisions 106-110). Done and pushed, each red seen, whole suite once:
 C (518), the immutable model and tests 1-4, 6, 8 (527), journal depth
 (Decision 105), E1+E2 (535), E3a (537 at f2df106), E3b (542 at 934113c).
 History: TODO/COMPLETED.md, "feature/tir-laws through E4".
 E4 (Decision 109, IXFR from the journal; transfers from the view's
 outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
 pushed; the E3b coverage owed went in with it. Coordinator told.
-Open with the coordinator: its rulings on the Decision 107 amendment and
-on Decision 109.
 E5 (Decision 110, EDNS EXPIRE and EDNS on transfers): 550/550 at
 18557df, pushed; coordinator told (gap, Decision 110). COMPLETED.md.
 Open with the coordinator: rulings on the 107 amendment, 109 and 110.
