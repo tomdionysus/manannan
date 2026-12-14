@@ -1098,6 +1098,18 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+101. The signed zone is in the serial, direction (a) (2026-12-14, mine,
+    asked for by the coordinator): every RRSIG and the denial chain are
+    stored in the entries and snapshots, made by the node whose change is
+    agreed; re-signing (dnssec.refresh, default a quarter of the validity)
+    and key-state changes are counted changes that move the serial, as Knot
+    and BIND do. Reason: a secondary sees change only through the serial,
+    so a re-sign that does not move it leaves secondaries serving signatures
+    until they expire; per-node signatures make an AXFR from one node and an
+    IXFR from another disagree. This implements B(iii) (Decision 93, one
+    stored RRSIG per set), not a reversal: the note's first draft described
+    the current code, which still signs at build time, and that is what is
+    replaced; stored RRSIGs serve queries and transfers alike.
 100. Immutable zone state (the coordinator, 2026-12-14, accepting my
     proposal): the shared store holds only immutable, digest-named journal
     entries and snapshots (snapshot/<zone>/<serial>/<digest>) and the agreed

@@ -49,45 +49,59 @@ A change:
 Nothing in step 4 writes to the shared store, so there is nothing to lose to
 a stamp.
 
-## Condition 1: signing state
+## Condition 1: signing state (direction (a))
 
-Registers outside the serial that feed answers:
+The signed zone, as a secondary transfers it, is part of the serial's
+content. The data plus every RRSIG and the NSEC or NSEC3 chain are stored in
+the entries and snapshots, so every node serves and transfers the same bytes
+at a serial.
 
-- `rrsig/<zone>`, in the threshold space: one value holding the DNSKEY set
-  that the threshold key-signing key signed and the RRSIG over it (B(iii),
-  Decision 93). It is written whole, so a reader holds both or neither.
-  DNSKEY, CDS and CDNSKEY are served from that value's key list, with that
-  value's RRSIG over DNSKEY.
-- `dnskey/<node>`: each node's published zone-signing keys (current, next,
-  retiring). They feed the DNSKEY set only on the single-node path with a
-  local key-signing key, where the node signs the set it serves itself.
-- The node's zone-signing key: in its custody and never stored. RRSIGs over
-  everything other than DNSKEY are made in memory when the zone is built,
-  over exactly the records served.
+- A change signs as it is decided. The node making it signs the changed sets
+  and the changed denial records with its zone-signing key, and the entry
+  carries them. The agreement picks one entry per serial, so there is one
+  stored RRSIG per set. This is B(iii) (Decision 93), implemented, not
+  reversed: "first signer, conditional write" becomes "the signer whose
+  entry is agreed".
+- Re-signing is a counted change. When a set's RRSIG enters the refresh
+  window (`dnssec.refresh`, default a quarter of the validity, as BIND's
+  sig-validity-interval refresh does), any node makes a refresh change
+  carrying the new RRSIGs. The serial moves, as Knot and BIND move it on
+  every re-sign. Two nodes refreshing at once: one entry is agreed, and the
+  other is declined, decided again, and finds nothing left to refresh.
+- Key state goes into the serial too. The DNSKEY set, its threshold RRSIG
+  (rrsig/<zone>), CDS and CDNSKEY are folded into the zone by a counted
+  change when rrsig/<zone> changes. A zone-signing key roll is a counted
+  change that re-signs. The served DNSKEY set is therefore the one in the
+  content, and so are the RRSIGs.
+- No mixed signed state: everything a reader or a secondary sees is the
+  content at one serial, and that content was checked when its entry was
+  made. The deciding node refuses a change whose RRSIGs are not all made by
+  a key in the content's DNSKEY set.
+- Per-node signing at query time is gone for the public view: nothing is
+  signed per query or per build. The internal view alone is still signed
+  online (Decision 93).
+- An AXFR from node A and an IXFR from node B fit, because both carry the
+  same stored RRSIGs at each serial.
 
-No reader sees a mixed signed state:
+The cost: an entry carries its RRSIGs and denial changes, and a refresh
+writes entries proportional to the sets it refreshes. A refresh is spread
+by jitter over the window (as Knot's) so it is not one large entry.
 
-- The DNSKEY set and its RRSIG arrive in one value.
-- Every other RRSIG is made at build time by this node's key, over this
-  node's built records.
-- A node whose key is not in the signed DNSKEY set does not serve the zone
-  (zones.cpp, "not yet in its signed DNSKEY set").
+Limits added: `dnssec.refresh`, default a quarter of the signature validity
+(BIND re-signs a quarter before expiry; Knot's rrsig-refresh defaults to
+about a tenth of the lifetime). Neither bounds any use.
 
-The immutable model leaves all of this unchanged: signing is applied over
-the built content, as now. It is not part of the serial's content, so a key
-roll does not move the serial.
+Red tests:
 
-Existing test: Zones.ServesTheDnskeySetTheThresholdKeySigned (the set as
-signed, CDS and CDNSKEY, and refusal when the node's key is missing).
-
-New red test: Immutable.ABuiltZoneIsServedOnlyUnderASignedSetHoldingItsKey.
-It builds the zone from a snapshot plus entries, with the signed set first
-lacking and then holding the node's key.
-
-Open, for D: an outgoing IXFR of a signed zone carries RRSIG changes. RRSIGs
-are per node and not in the serial, so IXFR from a signed zone answers with
-AXFR, or with the content diff plus this node's re-signed sets. To be settled
-in D before it is written.
+- Immutable.ASecondarySeesARefreshAsANewSerial: a signed zone at serial s;
+  the clock reaches the refresh window; a refresh is agreed at s+1; an IXFR
+  from s carries the new RRSIGs, and validates at the old signatures' expiry.
+- Immutable.AnAxfrFromOneNodeAndAnIxfrFromAnotherFit: AXFR at s from node A,
+  a change, then IXFR s to s+1 from node B; the result validates.
+- Immutable.EveryServedRrsigIsByAKeyInTheServedDnskeySet: across a
+  zone-signing key roll, at every serial.
+- Existing Zones.ServesTheDnskeySetTheThresholdKeySigned is rewritten for
+  the stored model.
 
 ## Condition 2: digest checks
 
@@ -159,7 +173,9 @@ release once every node has resealed (the descope rule).
    after another applied k+1 changes nothing shared)
 3. Immutable.ADamagedSnapshotIsPassedOverAndRebuilt
 4. Immutable.ADamagedEntryIsNeverServed
-5. Immutable.ABuiltZoneIsServedOnlyUnderASignedSetHoldingItsKey
+5. Immutable.ASecondarySeesARefreshAsANewSerial,
+   Immutable.AnAxfrFromOneNodeAndAnIxfrFromAnotherFit,
+   Immutable.EveryServedRrsigIsByAKeyInTheServedDnskeySet
 6. Immutable.TheFirstChangeSnapshotsTheOldKeys
 7. Test (e)'s four, rewritten, with their IXFR and AXFR checks
 8. Immutable.TheSnapshotIntervalAndJournalFloorAreSettings
