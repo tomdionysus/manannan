@@ -39,6 +39,14 @@ to it, marker journalled/<z> with the entry, _unbuilt hides a zone with an
 agreed head that does not build, no agreed head: build_newest + reseed.
 Test (b) settles a itself; AReseedElsewhere is 3 now. 914e548: red test 2
 AStalledApplyCannotMixStates (Immutable.* 2/2; green at once: whole states).
+Coordinator's review of 914e548 (answer before tests 3-4 go far):
+(1) test 2 seen red once on c44d449 (pre-model), the red line sent;
+(2) AReseedElsewhere: the old 4 was a declined retry (3 tried on the lost
+register, passed), not a change; www (agreed) and mail (the reseed's) are
+both asserted served at 3; (3) a hidden zone is not silent: Zones::unbuilt()
+zone->why, status API "unbuilt": {zone: why}, settle line "the zone Z is not
+served here: its agreed serial does not build: ..." logged at WARN; test 2
+and admin_test assert them (written, uncommitted, to build).
 NEXT, tests 3 and 4 (design note Condition 2), planned:
 - Snapshot body's first line "manannan-snapshot 1 after <entry name>|seed";
   name digest = sha256 of the body. A periodic snapshot (every
