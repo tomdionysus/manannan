@@ -136,11 +136,20 @@ lists them all. The ones an operator sets:
 | `cluster.listen.address`, `.port` | loopback, any port, as a cluster of one | Where the node listens for its peers; `7437` once a cluster is named |
 | `cluster.listen.advertise` | none | The host the other nodes dial |
 | `cluster.name`, `cluster.domain` | none | A name for people; the node's failure domain, one per site |
+| `cluster.genesis` | a cluster of one's own node, otherwise none | The node ids that found the cluster's agreement, the same on every node for the cluster's life |
 | `cluster.custody.credential` | none | The systemd credential holding the key custody's root (see [running.md](running.md)) |
 
 With neither `cluster.key` nor `cluster.bootstrap` the node is a cluster of
 one, as 0.4 was a single process. Making several nodes one cluster is in
 [running.md](running.md).
+
+`cluster.genesis` names the nodes, by node id (the file `node-id` in the
+state directory), that found the cluster's agreement, which the zone journal
+needs (running.md). It is set once, when the cluster is formed, to the same
+value on every node, and never changed: a node with another value is refused
+by its peers. The first node alone is enough; the agreement moves onto the
+nodes that join. A node of the set founds the agreement when it starts.
+Without it a node agrees nothing and keeps the serial without the journal.
 
 ### `dns`
 

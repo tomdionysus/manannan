@@ -237,8 +237,8 @@ wraps, as RFC 1982 orders serials. Three limits:
   little lower than one of those nodes had already served.
 
 Once every member keeps the zone journal (each says so in its advert,
-`manannan/journal`, and only a node whose agreement has its voting members
-does; no setting gives them yet, so for now no node does), the last two
+`manannan/journal`, and a node does once its agreement is founded:
+`cluster.genesis` in configuration.md), the last two
 limits go: each change to
 what a zone answers is written first to the zone's journal, then given the
 zone's next serial by the cluster's agreement (a majority of the nodes that

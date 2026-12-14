@@ -24,6 +24,7 @@
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
+#include <dannan/identity/node_identity.h>
 #include <dannan/identity/password.h>
 #include <dannan/listen/certificates.h>
 #include <dannan/listen/listener.h>
@@ -108,6 +109,9 @@ void add_settings(dannan::config::Reader& reader) {
   // Read before 0.6.0 built the kinds in; taken so that an older configuration loads, and unused.
   add(reader, "manannan.plugin_directories", Kind::list, "unused since 0.6.0");
   add(reader, "dns.listen", Kind::list, "addresses to answer DNS on, ADDRESS:PORT or [ADDRESS]:PORT");
+  add(reader, "cluster.genesis", Kind::list,
+      "the node ids, 32 hex digits, that found the cluster's agreement: the same on every node for the cluster's life (default: a cluster of one's own "
+      "node, otherwise none)");
   add(reader, "dns.rate_limit", Kind::value, "responses a second to one client prefix over UDP, 0 for no limit");
   add(reader, "dns.internal_networks", Kind::list, "networks answered the internal record sets, ADDRESS/PREFIX");
   add(reader, "dns.update_records", Kind::value, "the most records an update may carry, every section's together, 1 to 13104 (default 13104, any message)");
@@ -328,6 +332,22 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
     }
   }
   return dns;
+}
+
+// The agreement's genesis set (cluster.genesis): the same node ids on every
+// node, fixed for the cluster's life, used once to found each space (Dannan's
+// docs/guide/founding.md); the first node alone is enough, as admission moves
+// each slot onto the nodes that join. A cluster of one is its own. None: this
+// node agrees nothing, and keeps the serial without the journal.
+std::vector<dannan::identity::NodeId> agreement_genesis(const dannan::config::Settings& settings, const dannan::NodeConfig& node, bool of_one) {
+  std::vector<dannan::identity::NodeId> genesis;
+  for (const auto& text : settings.list("cluster.genesis")) {
+    const auto id = dannan::identity::NodeId::parse(text);
+    if (!id) throw settings.refuse("cluster.genesis", "a node id, 32 hex digits");
+    genesis.push_back(*id);
+  }
+  if (genesis.empty() && of_one) genesis.push_back(dannan::identity::load_or_create_node_id(node.state_path));
+  return genesis;
 }
 
 // A cluster of one, when the operator names no cluster: no cluster.key and no
@@ -824,6 +844,8 @@ class Serving {
 
   // How long one of the zones' store operations may take, and where the zones say what a caller is only told.
   static constexpr std::chrono::milliseconds zone_deadline = std::chrono::seconds(30);
+  // The agreement space the zones' serials are agreed in.
+  static constexpr const char* serials_space = "manannan.serials";
   std::function<void(const std::string&)> zone_warnings() {
     return [this](const std::string& line) { _program.logger("manannan").warn(line); };
   }
@@ -834,6 +856,20 @@ class Serving {
   // serves them. Without, it still holds its share of the key-signing key
   // when it is chosen (Decision 73), and nothing else: no zone-signing key,
   // no update key, no acknowledgement of a batch.
+  // Founds the serials' space when this node is of the genesis set, by the
+  // zone deadline; true when it is founded or another member founds it.
+  bool founded(const dannan::agree::ReplicaSet& genesis) {
+    if (!genesis.contains(_program.context().identity().id())) return true;
+    auto done = std::make_shared<std::promise<dannan::agree::Outcome>>();
+    auto answer = done->get_future();
+    _program.context().agreement().found(serials_space, zone_deadline, _program.io().get_executor(),
+                                         [done](dannan::agree::Outcome outcome) { done->set_value(std::move(outcome)); });
+    const auto outcome = answer.get();
+    if (!outcome.committed)
+      _program.logger("manannan").warn("the zone serials' agreement is not founded yet, so zone changes are not journalled: " + outcome.why);
+    return outcome.committed;
+  }
+
   void serve_zones() {
     // Every node reads a record set stored in wire form, and says so; one is
     // written only while every member says it (Decision 88).
@@ -842,10 +878,14 @@ class Serving {
     // keeps a zone's changes in its journal under a serial the cluster agrees
     // on, and says so; changes are journalled only while every member says it
     // (design (f) C). Without one nothing can be agreed, and it says nothing.
+    // A member of the genesis set founds the serials' space (repeatable, so
+    // any of them may, and a founding left half done is finished by the next);
+    // until it is founded this node does not say it keeps the journal.
     Journal journal;
-    if (!_program.context().agreement().table().genesis.nodes.empty()) {
+    const auto& genesis = _program.context().agreement().table().genesis;
+    if (!genesis.nodes.empty() && founded(genesis)) {
       _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
-      _serials.emplace(_program.context().agreement(), "manannan.serials", &_time);
+      _serials.emplace(_program.context().agreement(), serials_space, &_time);
       _agreed.emplace(*_serials, _program.io().get_executor());
       journal = Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }};
     }
@@ -1724,6 +1764,7 @@ int run_node(int argc, char** argv) {
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     admin.state = node.state_path;
     auto key_file = cluster_of_one(settings, node);
+    node.agreement_genesis = agreement_genesis(settings, node, key_file.has_value());
     if (key_file) {
       node.key = cluster_key_v2(*key_file);
     } else {
