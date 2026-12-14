@@ -7,7 +7,9 @@
 // The DNS server's listeners on loopback, with the io context on threads of
 // its own as the daemon runs it: UDP and TCP answered, the catalog swapped
 // while queries are answered, rate limiting with its slip, a valid cookie
-// exempt, TCP bounded per client and by its timeout, and a stop that closes
+// exempt, TCP bounded per client and by its timeout (connections closed past
+// the bound counted and their clients named), transfers handed to their
+// handler with each message written in time, and a stop that closes
 // everything. Clauses proved: RFC 1035 4.2.1 and 4.2.2 (UDP, and TCP with a
 // two-octet length, several queries on one connection); RFC 7766 6.2.3
 // (idle connections closed by the server).
@@ -37,6 +39,7 @@
 #include "fixtures/dns_zone.h"
 #include "manannan/daemon/dns_server.h"
 #include "manannan/dns/message.h"
+#include "manannan/dns/transfer.h"
 #include "manannan/dns/writer.h"
 
 namespace {
@@ -193,14 +196,18 @@ std::uint16_t port_of(const DnsServer& server, bool tcp, const std::string& addr
   return 0;
 }
 
-// No default below the reference's: BIND serves 150 TCP clients and waits 30 s
-// on an idle connection. Eight a client is Manannan's own bound.
-TEST(DnsServer, TcpBoundsAreNoneBelowBinds) {
+// The reference's bounds (Knot 3.6): tcp-idle-timeout 10 s, tcp-io-timeout
+// 500 ms (which covers outgoing zone transfers). No default below BIND's 150
+// TCP clients. Sixteen a client is Manannan's own bound, above Knot's
+// background-workers (at most 10) and BIND's transfers-per-ns (2), so a
+// secondary's transfers are never refused below what either allows.
+TEST(DnsServer, TcpBoundsFollowTheReference) {
   const DnsServerSettings defaults;
   EXPECT_GE(defaults.tcp_connections, 150u);
   EXPECT_EQ(defaults.tcp_connections, 256u);
-  EXPECT_EQ(defaults.tcp_per_client, 8u);
-  EXPECT_EQ(defaults.tcp_timeout, std::chrono::milliseconds(30000));
+  EXPECT_EQ(defaults.tcp_per_client, 16u);
+  EXPECT_EQ(defaults.tcp_timeout, std::chrono::milliseconds(10000));
+  EXPECT_EQ(defaults.transfer_timeout, std::chrono::milliseconds(500));
 }
 
 TEST(DnsServer, ReadsListenAddresses) {
@@ -392,10 +399,18 @@ TEST(DnsServer, BoundsTcpPerClientAndClosesIdleConnections) {
   ASSERT_TRUE(first.connect("127.0.0.1", port));
   first.send_framed(query(1));
   ASSERT_TRUE(first.receive_framed());
-  // A second connection from the same address is closed at once.
+  // A second connection from the same address is closed at once, counted,
+  // and its client named once until the names are taken.
+  EXPECT_EQ(server.refused_connections(), 0u);
   Client second(SOCK_STREAM, AF_INET);
   ASSERT_TRUE(second.connect("127.0.0.1", port));
   EXPECT_TRUE(second.closed_by_server());
+  Client third(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(third.connect("127.0.0.1", port));
+  EXPECT_TRUE(third.closed_by_server());
+  EXPECT_EQ(server.refused_connections(), 2u);
+  EXPECT_EQ(server.take_refused_clients(), (std::vector<std::string>{"127.0.0.1"}));
+  EXPECT_TRUE(server.take_refused_clients().empty());
   // The first, left idle, is closed by its timeout; then another is admitted.
   EXPECT_TRUE(first.closed_by_server());
   for (int attempt = 0; attempt < 50; ++attempt) {
@@ -615,6 +630,143 @@ TEST(DnsServer, HandsUpdatesToTheirHandlerOffTheQueryPath) {
   tcp.send_framed(query(78));
   ASSERT_TRUE(tcp.receive_framed());
   EXPECT_EQ(handled.load(), 2);
+  server.stop();
+}
+
+std::vector<std::uint8_t> transfer_query(std::uint16_t id, std::uint16_t type) {
+  Writer writer;
+  writer.header().id = id;
+  EXPECT_TRUE(writer.add_question(Question{dns_name("example.com"), type, manannan::dns::rr_class::in}));
+  return writer.finish();
+}
+
+// A transfer's messages: `count` of them, the ID and a sequence number in
+// each, `padding` octets apiece.
+std::vector<std::vector<std::uint8_t>> numbered(const std::vector<std::uint8_t>& query, std::size_t count, std::size_t padding = 0) {
+  std::vector<std::vector<std::uint8_t>> out;
+  for (std::size_t i = 0; i < count; ++i) {
+    auto message = query;
+    message[2] |= 0x80;  // QR
+    message.push_back(static_cast<std::uint8_t>(i));
+    message.resize(message.size() + padding);
+    out.push_back(std::move(message));
+  }
+  return out;
+}
+
+// No transfer handler, no transfer: until a zone's transfer rules exist, a
+// server is handed none, and AXFR and IXFR over TCP and UDP are refused
+// (Decision 106: refused when no rule matches). The node sets no handler.
+TEST(DnsServer, RefusesEveryTransferWithoutAHandler) {
+  Io io;
+  manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
+  server.start();
+  server.serve(catalog_with(1));
+  for (const std::uint16_t type : {manannan::dns::rr_type_axfr, manannan::dns::rr_type_ixfr}) {
+    Client tcp(SOCK_STREAM, AF_INET);
+    ASSERT_TRUE(tcp.connect("127.0.0.1", port_of(server, true)));
+    tcp.send_framed(transfer_query(11, type));
+    const auto reply = tcp.receive_framed();
+    ASSERT_TRUE(reply) << type;
+    EXPECT_EQ(read(*reply).header.rcode, rcode::refused) << type;
+    Client udp(SOCK_DGRAM, AF_INET);
+    ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+    udp.send(transfer_query(12, type));
+    const auto datagram = udp.receive();
+    ASSERT_TRUE(datagram) << type;
+    EXPECT_EQ(read(*datagram).header.rcode, rcode::refused) << type;
+  }
+  server.stop();
+}
+
+// AXFR and IXFR over TCP, and IXFR over UDP, go to the transfer handler; its
+// messages are written in order on the connection, which then takes the next
+// query (RFC 5936 4.1). AXFR over UDP is not a transfer (RFC 5936 4.2).
+TEST(DnsServer, HandsTransfersToTheirHandlerAndWritesEveryMessage) {
+  Io io;
+  manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
+  std::atomic<int> handled{0};
+  server.on_transfer(
+      [&](std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, bool tcp, std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) {
+        EXPECT_EQ(client, (std::vector<std::uint8_t>{127, 0, 0, 1}));
+        ++handled;
+        std::thread([message = std::move(message), tcp, reply = std::move(reply)] {
+          // Id 99: no answer, and the connection ends.
+          if (message[1] == 99) return reply({});
+          reply(numbered(message, tcp ? 3 : 1));
+        }).detach();
+      });
+  server.start();
+  server.serve(catalog_with(1));
+  const std::uint16_t port = port_of(server, true);
+  for (const std::uint16_t type : {manannan::dns::rr_type_axfr, manannan::dns::rr_type_ixfr}) {
+    Client tcp(SOCK_STREAM, AF_INET);
+    ASSERT_TRUE(tcp.connect("127.0.0.1", port));
+    const auto asked = transfer_query(7, type);
+    tcp.send_framed(asked);
+    for (std::uint8_t i = 0; i < 3; ++i) {
+      const auto message = tcp.receive_framed();
+      ASSERT_TRUE(message) << type << " message " << int{i};
+      EXPECT_EQ(message->size(), asked.size() + 1);
+      EXPECT_EQ(message->back(), i);
+    }
+    tcp.send_framed(query(8));
+    const auto next = tcp.receive_framed();
+    ASSERT_TRUE(next);
+    EXPECT_EQ(read(*next).header.id, 8);
+  }
+  EXPECT_EQ(handled.load(), 2);
+  Client udp(SOCK_DGRAM, AF_INET);
+  ASSERT_TRUE(udp.connect("127.0.0.1", port_of(server, false)));
+  udp.send(transfer_query(9, manannan::dns::rr_type_ixfr));
+  auto reply = udp.receive();
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(reply->back(), 0);
+  EXPECT_EQ(handled.load(), 3);
+  udp.send(transfer_query(10, manannan::dns::rr_type_axfr));
+  reply = udp.receive();
+  ASSERT_TRUE(reply);
+  EXPECT_EQ(read(*reply).header.id, 10);
+  EXPECT_EQ(handled.load(), 3);
+  Client ended(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(ended.connect("127.0.0.1", port));
+  ended.send_framed(transfer_query(99, manannan::dns::rr_type_axfr));
+  EXPECT_TRUE(ended.closed_by_server());
+  server.stop();
+}
+
+// Each message of a transfer is written within dns.transfer_timeout (Knot
+// tcp-io-timeout), well inside the idle timeout: a secondary that stops
+// reading has its connection closed then, not left holding it.
+TEST(DnsServer, ClosesATransferAMessageOfWhichIsNotTakenInTime) {
+  Io io;
+  manannan::test::CountingEntropy entropy;
+  manannan::test::RealClocks clocks;
+  DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .transfer_timeout = std::chrono::milliseconds(200)}, entropy, clocks.time,
+                   clocks.wall);
+  constexpr std::size_t count = 600;  // 39 MB: past what the kernel's buffers hold
+  server.on_transfer([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, bool,
+                         std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) { reply(numbered(message, count, 65000)); });
+  server.start();
+  server.serve(catalog_with(1));
+  Client tcp(SOCK_STREAM, AF_INET);
+  ASSERT_TRUE(tcp.connect("127.0.0.1", port_of(server, true)));
+  const auto asked = transfer_query(7, manannan::dns::rr_type_axfr);
+  tcp.send_framed(asked);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  // The handler's messages, in order, until the connection closes short of them all.
+  std::size_t received = 0;
+  while (const auto message = tcp.receive_framed()) {
+    ASSERT_EQ(message->size(), asked.size() + 1 + 65000);
+    EXPECT_EQ(message->at(asked.size()), static_cast<std::uint8_t>(received));
+    ++received;
+  }
+  EXPECT_GT(received, 0u);
+  EXPECT_LT(received, count);
   server.stop();
 }
 

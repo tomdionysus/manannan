@@ -118,10 +118,11 @@ struct ClusterStatus {
   std::string journal_off{};                                  // why this node does not journal zone changes; empty while it does
   std::map<std::string, std::string> unbuilt{};               // journalled zones not served here, each with why (Decision 100)
   std::map<std::string, std::vector<std::string>> damaged{};  // their entries and snapshots found damaged, by key
+  std::uint64_t tcp_refused = 0;                              // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
 //  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?},
-//  "unbuilt": {zone: why}, "damaged": {zone: [key]}}.
+//  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"}}.
 json::object status_json(const ClusterStatus& status);
 
 // A zone's DNSSEC as Route 53's signing page shows it (spec 11.1): whether it

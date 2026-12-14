@@ -381,6 +381,10 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_TRUE(older_json.at("damaged").as_object().empty());
   older.damaged["example.com."] = {"journal/example.com./00000000000000000004/ab/"};
   EXPECT_EQ(status_json(older).at("damaged").at("example.com.").as_array().size(), 1u);
+  // DNS connections over TCP closed past the bounds (Decision 106).
+  EXPECT_EQ(older_json.at("dns").at("tcp_refused").to_number<int>(), 0);
+  older.tcp_refused = 5;
+  EXPECT_EQ(status_json(older).at("dns").at("tcp_refused").to_number<int>(), 5);
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);

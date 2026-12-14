@@ -730,4 +730,8 @@ std::vector<Bound> DnsServer::bound() const {
   return _shared->bound;
 }
 
+void DnsServer::on_transfer(TransferHandler) {}
+std::uint64_t DnsServer::refused_connections() const { return 0; }
+std::vector<std::string> DnsServer::take_refused_clients() { return {}; }
+
 }  // namespace manannan::daemon

@@ -41,8 +41,11 @@ struct DnsServerSettings {
   std::size_t udp_sockets = 2;
   std::size_t tcp_connections = 256;
   std::size_t tcp_per_client = 8;
-  // To wait for the next query on a connection, or to read or write one.
+  // To wait for the next query on a connection, or to read or write one
+  // (Knot's tcp-idle-timeout).
   std::chrono::milliseconds tcp_timeout{30000};
+  // To write each message of a zone transfer (Knot's tcp-io-timeout).
+  std::chrono::milliseconds transfer_timeout{0};
   dns::RateLimitSettings rate{};
   dns::EngineSettings engine{};
   // ADDRESS/PREFIX: queries from these are answered from the internal
@@ -112,6 +115,18 @@ class DnsServer {
   // Before start().
   void on_resolve(ResolveHandler handler);
 
+  // What answers a zone transfer: AXFR or IXFR over TCP, IXFR over UDP. The
+  // query, the client's address, the transport (true: TCP), and a reply to
+  // call once, from any thread, with the messages of the answer, written in
+  // order each within the transfer timeout (empty: the connection ends; over
+  // UDP only the first is sent). Without one, every transfer is refused
+  // (the engine refuses AXFR and IXFR): the node sets none until a zone's
+  // transfer rules exist.
+  using TransferHandler = std::function<void(std::vector<std::uint8_t> query, std::vector<std::uint8_t> client, bool tcp,
+                                             std::function<void(std::vector<std::vector<std::uint8_t>>)> reply)>;
+  // Before start().
+  void on_transfer(TransferHandler handler);
+
   // Binds every address and starts answering from an empty catalog (REFUSED
   // to every query). Throws std::runtime_error naming an address it cannot
   // read or bind; nothing is left listening then.
@@ -133,6 +148,11 @@ class DnsServer {
   void stop();
 
   std::vector<Bound> bound() const;
+  // TCP connections closed at once for being past tcp_connections or
+  // tcp_per_client, since start; and the addresses of their clients since
+  // the last call, each once, in order.
+  std::uint64_t refused_connections() const;
+  std::vector<std::string> take_refused_clients();
 
   struct Shared;
 
