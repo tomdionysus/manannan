@@ -620,7 +620,11 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
 // In a zone with dnssec on, the server makes the DNSSEC types itself, as BIND
 // does in a secure zone: an update that adds or deletes a DNSKEY, RRSIG, NSEC,
 // NSEC3, NSEC3PARAM, CDS or CDNSKEY set, or names one as a prerequisite, is
-// REFUSED, signed, and nothing is written. With dnssec off it is taken.
+// REFUSED, signed, and nothing is written. With dnssec off it is taken. A
+// prerequisite naming one is refused too, until S3 puts those sets in the
+// zone's content: a gap against BIND, which tests it against the signed zone.
+// GAP (closes at S3): invert the prerequisite case below to be evaluated
+// against the sets the zone serves (exists, not exists, value-dependent).
 TEST(Updates, AnUpdateToASignedZoneChangesNoDnssecTypes) {
   const manannan::test::Sha256Ports ports;
   const auto& hmac = ports.hmac_sha256;
@@ -659,7 +663,8 @@ TEST(Updates, AnUpdateToASignedZoneChangesNoDnssecTypes) {
   EXPECT_EQ(tsig_error_of(m), 0);
   EXPECT_EQ(answer(update("example.com", {{dns_name("example.com"), dns::rr_type::dnskey, dns::rr_class::in, 3600, dnskey}})).header.rcode,
             dns::rcode::refused);
-  // Deleting such a set, or an update conditional on one.
+  // Deleting such a set, or an update conditional on one (the prerequisite
+  // case is the GAP above, refused only until S3).
   EXPECT_EQ(answer(update("example.com", {{dns_name("www.example.com"), dns::rr_type::rrsig, dns::rr_class_any, 0, {}}})).header.rcode, dns::rcode::refused);
   EXPECT_EQ(answer(update("example.com", {{dns_name("www.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)}},
                           {{dns_name("www.example.com"), dns::rr_type::nsec, dns::rr_class_none, 0, {}}}))

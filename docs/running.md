@@ -560,6 +560,12 @@ what is served and signed, and one line among the zone repairs names the
 zone and the types. In a zone with DNSSEC off they are written and served
 as stored, so a zone signed elsewhere can be served as it is.
 
+A gap against BIND, to close in 0.6: BIND tests an update's prerequisite on
+one of those types against the signed zone. Here such a prerequisite is
+refused for now, because the zone's signatures and denial are still made at
+each node's build rather than kept with the zone's content; once they are
+kept with it, the prerequisite is tested against the sets the zone serves.
+
 No node is special. The key's holders are the cluster's agreed members
 that serve DNS, topped up to three by the members that do not, in node-id
 order, whether or not each is up at the moment; a member without a sealing
