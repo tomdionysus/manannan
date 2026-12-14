@@ -1705,6 +1705,55 @@ TEST(Zones, AnUpdateWaitingForAReseedPastItsDeadlineIsAnsweredServfail) {
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }
 
+// (e) The change deadline is the zones' own, as dns.change_deadline sets it
+// and the node hands it in: an UPDATE arriving at a zone with a reseed pending
+// is still waiting a moment before that deadline from its arrival, and is
+// answered SERVFAIL once it is reached, nothing written. Not the 30 s default.
+// Here 10 s, a bound no store call of the test comes near in real time.
+TEST(Zones, AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDeadline) {
+  Waiting w;
+  const std::chrono::milliseconds change_deadline = std::chrono::seconds(10);
+  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  w.agreed.lose();
+  Zones on_b(w.b.api(), change_deadline, {}, {}, Zones::default_tries, w.journal());
+  on_b.open();
+  w.put_key(on_b);
+  manannan::daemon::Updates updates(on_b, w.node, w.sealer, w.hashes.tsig);
+  const auto request = w.update();
+
+  bool waited = false;
+  bool early = true;
+  bool answered = false;
+  // Kept past the hook, so the test ends cleanly however the UPDATE ends.
+  std::future<std::vector<std::uint8_t>> answer;
+  w.agreed.before_change = [&] {
+    // The reseed is decided and held undecided here; the UPDATE arrives now.
+    const auto deadline = on_b.deadline_from(w.time.now());
+    answer = std::async(std::launch::async, [&] { return updates.handle(request, w.now, deadline); });
+    waited = w.waiting();
+    w.time.advance(change_deadline - std::chrono::milliseconds(1));
+    early = answer.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready;
+    w.time.advance(std::chrono::milliseconds(1));
+    answered = answer.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_TRUE(waited);
+  EXPECT_FALSE(early);
+  EXPECT_TRUE(answered);
+  ASSERT_TRUE(answer.valid());
+  std::vector<std::uint8_t> response;
+  EXPECT_NO_THROW(response = answer.get());
+  Message m;
+  ASSERT_EQ(manannan::dns::parse_message(response, m), manannan::dns::ParseError::none);
+  EXPECT_EQ(m.header.rcode, rcode::servfail);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
+  // The reseed agreed 3; the UPDATE wrote nothing.
+  EXPECT_EQ(w.agreed_serial(), 3u);
+}
+
 // (e) The sealing drop has its own deadline: past it, while the reseed is
 // pending, nothing is dropped and ReseedPending is thrown; the next load
 // drops the sealing.

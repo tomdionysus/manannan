@@ -700,6 +700,25 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(output, "cannot listen for DNS on 192.0.2.1:53")) << output;
 }
 
+// dns.change_deadline bounds a change to a zone (an UPDATE from its arrival,
+// its agreements and store calls, its wait for a reseed): an interval like the
+// other timeouts, set, and never nothing.
+TEST(Daemon, TakesAChangeDeadlineAndRefusesNone) {
+  Quiet quiet;
+  const Services services;
+  const auto config = configuration("daemon-change-deadline", services.config());
+  const auto state = (config.parent_path() / "state").string();
+  auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen",
+                                      "127.0.0.1:" + std::to_string(free_port()), "--dns-change-deadline", "2s"});
+  EXPECT_EQ(status, 0) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-change-deadline", "0s"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.change_deadline")) << output;
+  std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-change-deadline", "soon"});
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "dns.change_deadline")) << output;
+}
+
 TEST(Daemon, ServesTheZonesInItsStore) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

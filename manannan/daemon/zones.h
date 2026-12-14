@@ -511,6 +511,9 @@ class Zones {
   // warned of and counted (reseed_waits_refused). None: it waits as long as
   // the reseed is decided.
   void change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+  // The deadline of a change asked at `asked`, for change's `deadline`: `asked`
+  // and the constructor's `deadline` (dns.change_deadline).
+  dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
   // How many changes were refused for waiting past their deadline on a reseed.
   std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
   // The serial the zone's reseed proposes while another caller is deciding
