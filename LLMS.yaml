@@ -205,6 +205,10 @@ interfaces:
         value: 30000
         unit: milliseconds
         description: How long a change to a zone may take, an UPDATE's from its arrival (its time in the queue included), with each agreement and store call it makes, and how long an UPDATE, a roll step or a sealing drop waits for a zone with a reseed pending; dns.change_deadline sets it.
+      - name: Materialise interval
+        value: 60000
+        unit: milliseconds
+        description: How long a bound or service record set's stored value stands before the materialiser may store another, which transfers serve; from 1 s to 1 h; dns.materialise_interval sets it (BIND and Knot transfer what is stored; this is what stores a value that follows live state).
       - name: Snapshot interval
         value: 1000
         unit: serials

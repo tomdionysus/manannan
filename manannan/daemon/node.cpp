@@ -138,6 +138,9 @@ void add_settings(dannan::config::Reader& reader) {
       "how often a change to a zone, overtaken by another, is decided again before it is given up, 1 to 1048576 (default 8)");
   add(reader, "dns.change_deadline", Kind::value,
       "how long a change to a zone may take, an update's from its arrival, its wait for a reseed included, a number with ms, s, m or h (default 30s)");
+  add(reader, "dns.materialise_interval", Kind::value,
+      "how long a bound or service record set's stored value stands before a pass may store another, which transfers serve, 1s to 1h, a number with ms, "
+      "s, m or h (default 60s)");
   add(reader, "dns.snapshot_entries", Kind::value,
       "a journalled zone's snapshot every this many serials, which a node builds from, 1 to 4294967296 (default 1000)");
   add(reader, "dns.snapshot_octets", Kind::value,
@@ -372,6 +375,15 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
       throw settings.refuse("dns.change_deadline", "a number with ms, s, m or h");
     }
     if (dns.change_deadline <= std::chrono::milliseconds(0)) throw settings.refuse("dns.change_deadline", "more than nothing");
+  }
+  if (const auto text = settings.text("dns.materialise_interval")) {
+    try {
+      dns.materialise_interval = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.materialise_interval", "a number with ms, s, m or h");
+    }
+    if (dns.materialise_interval < std::chrono::seconds(1) || dns.materialise_interval > std::chrono::hours(1))
+      throw settings.refuse("dns.materialise_interval", "from 1s to 1h");
   }
   // RFC 4892: what the server says of itself in class CH, one TXT string each.
   for (const auto& [name, into] : {std::pair{"dns.version", &dns.engine.chaos.version}, std::pair{"dns.hostname", &dns.engine.chaos.hostname},
@@ -1101,6 +1113,10 @@ class Serving {
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
       status.reseed_waits_refused = _zones->reseed_waits_refused();
+      status.materialised_writes = _zones->materialised_writes();
+      status.materialised_restores = _zones->materialised_restores();
+      status.expired_removed = _zones->expired_removed();
+      status.unresolved_left_out = _transfers ? _transfers->unresolved_left_out() : 0;
       status.dangling = _dangling;
       status.key_set_signatures_due = _zones->key_set_signatures_due();
       status.key_set_signatures_expired = _zones->key_set_signatures_expired();
@@ -1572,7 +1588,8 @@ class Serving {
       log.warn(std::string("the zones' rule keys could not be checked: ") + error.what());  // LCOV_EXCL_LINE
     }
     try {
-      const auto snapshot = _zones->load(bindings(), signing_keys());
+      const auto bound = bindings();
+      const auto snapshot = _zones->load(bound, signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
       if (_follow_up.after(snapshot.key_sets)) _zone_reload->request();
       if (const auto zones = _follow_up.unsettled(); !zones.empty()) {
@@ -1626,6 +1643,10 @@ class Serving {
         log.info("serving " + std::to_string(snapshot.origins.size()) + " zones" + (names.empty() ? "" : ": " + names));
         _zone_origins = snapshot.origins;
       }
+      // The materialiser's pass (Decision 121): what this node resolves the
+      // journalled zones' bound and service sets to, stored for transfers,
+      // and the expired sets removed.
+      _zones->materialise(bound, _time.now(), _dns_settings.materialise_interval);
     } catch (const std::exception& error) {
       log.error(std::string("cannot load the zones: ") + error.what() + "; the last loaded are still served");  // LCOV_EXCL_LINE
     }

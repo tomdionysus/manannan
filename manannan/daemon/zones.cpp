@@ -235,18 +235,37 @@ std::vector<std::pair<std::string, const NodeView*>> service_members(const Servi
   return healthy.empty() ? not_ready : healthy;
 }
 
-// A service record set's records: the members' addresses, or for SRV each
-// member's port and own host name, with that name's addresses beside it.
-std::vector<dns::Record> service_records(const dns::Name& origin, const RecordSet& set, const Bindings& bindings) {
+// A service host as the materialiser stores it, "<name> <A|AAAA> <rdata>":
+// its owner, type and RDATA text.
+struct HostRecord {
+  std::string owner;
+  std::string type;
+  std::string rdata;
+};
+HostRecord host_record(const std::string& text) {
+  const auto first = text.find(' ');
+  const auto second = first == std::string::npos ? std::string::npos : text.find(' ', first + 1);
+  if (second == std::string::npos) throw std::invalid_argument("not a service host: " + text);
+  HostRecord host{text.substr(0, first), text.substr(first + 1, second - first - 1), text.substr(second + 1)};
+  if (host.type != "A" && host.type != "AAAA") throw std::invalid_argument("not a service host: " + text);
+  return host;
+}
+
+// What a service record set answers with, as record text: the members'
+// addresses, or for SRV each member's port and own host name; and beside an
+// SRV set, each such name's addresses, "<name> <A|AAAA> <address>".
+struct ServiceAnswer {
+  std::vector<std::string> records;
+  std::vector<std::string> hosts;
+};
+ServiceAnswer service_answer(const RecordSet& set, const Bindings& bindings) {
   const auto members = service_members(*set.service, bindings);
   if (members.empty()) throw std::invalid_argument("no node offers the service");
   const auto type = *dns::type_from_text(set.type);
-  RecordSet answered = set;
-  answered.service.reset();
-  std::vector<dns::Record> extra;
+  ServiceAnswer answer;
   for (const auto& [id, view] : members) {
-    if (type == dns::rr_type::a && !view->ipv4.empty()) answered.records.push_back(view->ipv4);
-    if (type == dns::rr_type::aaaa && !view->ipv6.empty()) answered.records.push_back(view->ipv6);
+    if (type == dns::rr_type::a && !view->ipv4.empty()) answer.records.push_back(view->ipv4);
+    if (type == dns::rr_type::aaaa && !view->ipv6.empty()) answer.records.push_back(view->ipv6);
     if (type != dns::rr_type::srv) continue;
     std::uint32_t port = set.service->port;
     if (port == 0) {
@@ -255,19 +274,34 @@ std::vector<dns::Record> service_records(const dns::Name& origin, const RecordSe
       port = static_cast<std::uint32_t>(std::stoul(text));
     }
     const std::string host = id.substr(0, 12) + "." + dns::Name::from_text(set.owner)->lowered().to_text();
-    answered.records.push_back(std::to_string(set.service->priority) + " " + std::to_string(set.service->weight) + " " + std::to_string(port) + " " + host);
-    for (const auto& [address, address_type] : {std::pair{view->ipv4, std::string("A")}, std::pair{view->ipv6, std::string("AAAA")}}) {
-      if (address.empty()) continue;
-      const auto records = set_records(origin, RecordSet{host, address_type, set.ttl, {address}});
-      extra.insert(extra.end(), records.begin(), records.end());
-    }
+    answer.records.push_back(std::to_string(set.service->priority) + " " + std::to_string(set.service->weight) + " " + std::to_string(port) + " " + host);
+    if (!view->ipv4.empty()) answer.hosts.push_back(host + " A " + view->ipv4);
+    if (!view->ipv6.empty()) answer.hosts.push_back(host + " AAAA " + view->ipv6);
   }
-  std::sort(answered.records.begin(), answered.records.end());
-  answered.records.erase(std::unique(answered.records.begin(), answered.records.end()), answered.records.end());
-  if (answered.records.empty()) throw std::invalid_argument("no node offering the service has what this record set answers");
-  auto records = set_records(origin, answered);
-  records.insert(records.end(), extra.begin(), extra.end());
-  return records;
+  std::sort(answer.records.begin(), answer.records.end());
+  answer.records.erase(std::unique(answer.records.begin(), answer.records.end()), answer.records.end());
+  if (answer.records.empty()) throw std::invalid_argument("no node offering the service has what this record set answers");
+  return answer;
+}
+
+// The records of a dynamic set answering with `records`, and its service hosts beside them.
+std::vector<dns::Record> answered_records(const dns::Name& origin, const RecordSet& set, const std::vector<std::string>& records,
+                                          const std::vector<std::string>& hosts) {
+  RecordSet answered = set;
+  answered.service.reset();
+  answered.records = records;
+  auto all = set_records(origin, answered);
+  for (const auto& text : hosts) {
+    const auto host = host_record(text);
+    const auto beside = set_records(origin, RecordSet{host.owner, host.type, set.ttl, {host.rdata}});
+    all.insert(all.end(), beside.begin(), beside.end());
+  }
+  return all;
+}
+
+std::vector<dns::Record> service_records(const dns::Name& origin, const RecordSet& set, const Bindings& bindings) {
+  const auto answer = service_answer(set, bindings);
+  return answered_records(origin, set, answer.records, answer.hosts);
 }
 
 // The addresses a bound record set answers with, and the bindings dropped.
@@ -647,13 +681,18 @@ std::string encode_record_set(const RecordSet& set) {
     out << YAML::Key << "service" << YAML::Value << YAML::Flow << YAML::BeginMap << YAML::Key << "advert" << YAML::Value << set.service->advert << YAML::Key
         << "health" << YAML::Value << set.service->follow_health << YAML::Key << "port" << YAML::Value << set.service->port << YAML::Key << "priority"
         << YAML::Value << set.service->priority << YAML::Key << "weight" << YAML::Value << set.service->weight << YAML::EndMap;
+  if (set.resolved) out << YAML::Key << "resolved" << YAML::Value << YAML::Flow << *set.resolved;
+  if (!set.hosts.empty()) out << YAML::Key << "hosts" << YAML::Value << YAML::Flow << set.hosts;
   out << YAML::EndMap;
   return out.c_str();
 }
 
 namespace {
 
+// Version 2 adds what the materialiser stored (Decision 121); a set without
+// it is written as version 1, as before.
 constexpr char wire_version = 1;
+constexpr char wire_version_resolved = 2;
 
 void put8(std::string& out, std::size_t value) { out += static_cast<char>(value & 0xff); }
 void put16(std::string& out, std::size_t value) {
@@ -709,7 +748,9 @@ RecordSet decode_wire(const std::string& owner, const std::string& type, const s
   const std::string what = "the record set " + owner + " " + type;
   WireReader in(value, what);
   in.take(2);  // "\0W"
-  if (in.get8() != static_cast<std::size_t>(wire_version)) throw std::runtime_error(what + " is of a later wire form");
+  const std::size_t version = in.get8();
+  if (version != static_cast<std::size_t>(wire_version) && version != static_cast<std::size_t>(wire_version_resolved))
+    throw std::runtime_error(what + " is of a later wire form");
   RecordSet set{owner, canonical_type(type), in.get32(), {}};
   set.internal = (in.get8() & 1) != 0;
   set.view = in.text();
@@ -726,14 +767,27 @@ RecordSet decode_wire(const std::string& owner, const std::string& type, const s
     service.weight = static_cast<std::uint16_t>(in.get16());
     set.service = std::move(service);
   }
-  const std::size_t count = in.get16();
-  if (count > 0) {
-    const auto name = dns::Name::from_text(owner);
-    const auto code = dns::type_from_text(type);
-    if (!name || !code) throw std::runtime_error(what + ": not an owner and type");
+  const auto name = dns::Name::from_text(owner);
+  const auto code = dns::type_from_text(type);
+  const auto rdata_texts = [&](std::vector<std::string>& into) {
+    const std::size_t count = in.get16();
+    if (count > 0 && (!name || !code)) throw std::runtime_error(what + ": not an owner and type");
     for (std::size_t n = count; n > 0; --n) {
       const auto rdata = in.take(in.get16());
-      set.records.push_back(rdata_text_of(*name, *code, set.ttl, std::vector<std::uint8_t>(rdata.begin(), rdata.end())));
+      into.push_back(rdata_text_of(*name, *code, set.ttl, std::vector<std::uint8_t>(rdata.begin(), rdata.end())));
+    }
+  };
+  rdata_texts(set.records);
+  if (version == static_cast<std::size_t>(wire_version_resolved)) {
+    if (in.get8() != 0) rdata_texts(set.resolved.emplace());
+    for (std::size_t n = in.get16(); n > 0; --n) {
+      const std::string host = in.text();
+      const auto host_type = static_cast<std::uint16_t>(in.get16());
+      const auto rdata = in.take(in.get16());
+      const auto host_name = dns::Name::from_text(host);
+      const auto type_text = dns::type_to_text(host_type);
+      if (!host_name || (host_type != dns::rr_type::a && host_type != dns::rr_type::aaaa)) throw std::runtime_error(what + ": not a service host");
+      set.hosts.push_back(host + " " + type_text + " " + rdata_text_of(*host_name, host_type, set.ttl, std::vector<std::uint8_t>(rdata.begin(), rdata.end())));
     }
   }
   in.finish();
@@ -744,7 +798,8 @@ RecordSet decode_wire(const std::string& owner, const std::string& type, const s
 
 std::string encode_record_set_wire(const std::string& origin, const RecordSet& set) {
   std::string out("\0W", 2);
-  put8(out, wire_version);
+  const bool resolved = set.resolved || !set.hosts.empty();
+  put8(out, resolved ? wire_version_resolved : wire_version);
   for (int shift = 24; shift >= 0; shift -= 8) put8(out, set.ttl >> shift);
   put8(out, set.internal ? 1 : 0);
   put_text(out, set.view, "a view's name");
@@ -762,15 +817,33 @@ std::string encode_record_set_wire(const std::string& origin, const RecordSet& s
     put16(out, set.service->priority);
     put16(out, set.service->weight);
   }
-  if (set.records.size() > 0xffff) throw std::invalid_argument("more than 65535 records");
-  put16(out, set.records.size());
-  if (!set.records.empty()) {
-    const auto name = dns::Name::from_text(origin);
+  const auto name = dns::Name::from_text(origin);
+  const auto put_rdata = [&](const std::vector<std::string>& texts) {
+    if (texts.size() > 0xffff) throw std::invalid_argument("more than 65535 records");
+    put16(out, texts.size());
+    if (texts.empty()) return;
     if (!name) throw std::invalid_argument("not a zone: " + origin);
-    for (const auto& record : set_records(*name, set)) {
+    RecordSet written = set;
+    written.records = texts;
+    for (const auto& record : set_records(*name, written)) {
       put16(out, record.rdata.size());
       out.append(record.rdata.begin(), record.rdata.end());
     }
+  };
+  put_rdata(set.records);
+  if (!resolved) return out;
+  put8(out, set.resolved ? 1 : 0);
+  if (set.resolved) put_rdata(*set.resolved);
+  if (set.hosts.size() > 0xffff) throw std::invalid_argument("more than 65535 service hosts");
+  put16(out, set.hosts.size());
+  for (const auto& host : set.hosts) {
+    const auto [owner, type, rdata] = host_record(host);
+    if (!name) throw std::invalid_argument("not a zone: " + origin);
+    const auto records = set_records(*name, RecordSet{owner, type, set.ttl, {rdata}});
+    put_text(out, owner, "a service host's name");
+    put16(out, records.front().type);
+    put16(out, records.front().rdata.size());
+    out.append(records.front().rdata.begin(), records.front().rdata.end());
   }
   return out;
 }
@@ -797,6 +870,8 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   if (node["nodes"]) set.nodes = field<std::vector<std::string>>(node, "nodes", what);
   if (node["internal"]) set.internal = field<bool>(node, "internal", what);
   if (node["view"]) set.view = field<std::string>(node, "view", what);
+  if (node["resolved"]) set.resolved = field<std::vector<std::string>>(node, "resolved", what);
+  if (node["hosts"]) set.hosts = field<std::vector<std::string>>(node, "hosts", what);
   if (node["service"]) {
     const YAML::Node s = node["service"];
     if (!s.IsMap()) throw std::runtime_error(what + ": service is not a map");
@@ -936,6 +1011,23 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           }
         check_binding(set);
         check_service(set);
+        const bool dynamic = !set.nodes.empty() || set.service;
+        if (bindings.from_store && dynamic) {
+          // A transfer's build (Decision 121): what the materialiser stored. An
+          // internal set is never transferred; one never resolved is left out, and named.
+          if (set.internal) continue;
+          if (!set.resolved) {
+            snapshot.unresolved.push_back(set.owner + " " + set.type + (set.view.empty() ? "" : " in view " + set.view));
+            continue;
+          }
+          if (set.resolved->empty()) continue;
+          auto records = answered_records(*origin, set, *set.resolved, set.hosts);
+          std::vector<dns::Record> alone = apex;
+          alone.insert(alone.end(), records.begin(), records.end());
+          dns::Zone check(*origin, alone, nullptr);
+          kept.push_back(Candidate{stored, std::move(set), std::move(records)});
+          continue;
+        }
         RecordSet answered = set;
         if (!set.nodes.empty()) {
           std::vector<std::string> dangling;
@@ -1310,24 +1402,17 @@ std::optional<std::uint64_t> Zones::served_serial(const std::string& origin) con
 namespace {
 
 // Whether a zone's registers name its content by its serial alone: the zone
-// not signed, no set bound to nodes or a service, and none that expires.
+// not signed. A transfer serves a dynamic set as the materialiser stored it,
+// and an expired set until a pass removes it (Decision 121), so neither
+// follows live state.
 bool fixed_content(const std::string& zone, const std::map<std::string, dagda::heads::Register>& registers) {
-  const std::string sets = set_prefix + zone + "/";
-  for (const auto& [key, held] : registers) {
-    if (held.expires_ns) return false;
-    try {
-      if (key == zone_prefix + zone && decode_zone(text(held.value)).dnssec) return false;
-      if (!key.starts_with(sets)) continue;
-      const std::string rest = key.substr(sets.size());
-      const auto slash = rest.rfind('/');
-      if (slash == std::string::npos) continue;  // not served either way
-      const RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(held.value));
-      if (!set.nodes.empty() || set.service) return false;
-    } catch (const std::exception&) {
-      // Dropped from every version alike.
-    }
+  const auto found = registers.find(zone_prefix + zone);
+  if (found == registers.end()) return true;
+  try {
+    return !decode_zone(text(found->second.value)).dnssec;
+  } catch (const std::exception&) {
+    return true;  // not served at any version
   }
-  return true;
 }
 
 }  // namespace
@@ -1353,7 +1438,8 @@ std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64
       if (octets > _journal.journal_octets || ++depth > _journal.journal_depth) return std::nullopt;
       at = parse_entry(*body).prev;
     }
-    const Served built = build(zone, *at, std::nullopt, nullptr);
+    // At the served serial, what is served: the registers in memory, whole.
+    const Served built = serial == state->serial ? *state : build(zone, *at, std::nullopt, nullptr);
     ZoneVersion version;
     version.fixed = fixed_content(zone, built.registers);
     version.head = state->serial;
@@ -2390,7 +2476,131 @@ std::vector<StoredRegister> Zones::journal_from(const std::string& zone, const s
   }
 }
 
-void Zones::materialise(const Bindings&, dannan::contract::TimePoint, std::chrono::milliseconds) {}
+void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint now, std::chrono::milliseconds interval) {
+  std::lock_guard pass(_materialise_mutex);
+  std::vector<std::string> zones;
+  {
+    std::lock_guard lock(_served_mutex);
+    for (const auto& [zone, state] : _served)
+      if (!state.applied.empty()) zones.push_back(zone);
+  }
+  const std::int64_t now_ns = _journal.wall ? static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000 : 0;
+  std::set<std::string> seen;
+  for (const auto& zone : zones) {
+    const auto read = served(zone);
+    if (!read) continue;  // LCOV_EXCL_LINE
+    const auto origin = dns::Name::from_text(zone);
+    const std::string sets = set_prefix + zone + "/";
+    std::map<std::string, Resolution> due;
+    std::set<std::string> expired;
+    for (const auto& [key, held] : read->registers) {
+      if (!key.starts_with(sets)) continue;
+      if (_journal.wall && held.expires_ns && *held.expires_ns <= now_ns) {
+        expired.insert(key);
+        continue;
+      }
+      const std::string rest = key.substr(sets.size());
+      const auto slash = rest.rfind('/');
+      if (slash == std::string::npos || !origin) continue;
+      RecordSet set;
+      try {
+        set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(held.value));
+      } catch (const std::exception&) {
+        continue;  // the build drops it, and says so
+      }
+      // Only what a transfer carries: an internal set never is.
+      if (set.internal || (set.nodes.empty() && !set.service)) continue;
+      seen.insert(key);
+      Resolution wanted{std::vector<std::string>{}, {}};
+      try {
+        if (set.service) {
+          auto answer = service_answer(set, bindings);
+          wanted = Resolution{std::move(answer.records), std::move(answer.hosts)};
+        } else {
+          std::vector<std::string> dangling;
+          wanted.records = bound_addresses(set, bindings, dangling);
+        }
+      } catch (const std::exception&) {
+        // Resolves to nothing: stored empty, left out of transfers.
+      }
+      const Resolution stored{set.resolved, set.hosts};
+      auto [tracked, fresh] = _tracked.try_emplace(key, Tracked{stored, now});
+      Tracked& memory = tracked->second;
+      if (!fresh && memory.stored != stored) {
+        // Another write landed: held for an interval from when this node saw it.
+        memory.before = memory.stored;
+        memory.stored = stored;
+        memory.since = now;
+      }
+      if (wanted == stored) {
+        memory.candidate.reset();
+        continue;
+      }
+      const bool agreed = memory.candidate == wanted;
+      memory.candidate = wanted;
+      if (!agreed) continue;
+      if (stored.records && now - memory.since < interval) continue;
+      due.emplace(key, std::move(wanted));
+    }
+    if (due.empty() && expired.empty()) continue;
+
+    std::vector<std::string> written;
+    std::uint64_t restored = 0;
+    std::uint64_t removed = 0;
+    try {
+      change(zone, "the materialised record sets of " + zone, [&](const std::optional<StoredRegister>& zone_register) -> std::optional<ZoneChange> {
+        written.clear();
+        restored = 0;
+        removed = 0;
+        const auto current = served(zone);
+        if (!zone_register || !current) return std::nullopt;
+        ZoneChange decided;
+        for (const auto& key : expired) {
+          const auto found = current->registers.find(key);
+          if (found == current->registers.end() || !found->second.expires_ns || *found->second.expires_ns > now_ns) continue;
+          decided.ops.push_back(dagda::heads::RegisterOp::remove(key));
+          ++removed;
+        }
+        for (const auto& [key, wanted] : due) {
+          // Only a set still as the pass read it: another write is weighed at the next pass.
+          const auto found = current->registers.find(key);
+          if (found == current->registers.end() || found->second.value != read->registers.at(key).value) continue;
+          const std::string rest = key.substr(sets.size());
+          const auto slash = rest.rfind('/');
+          RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(found->second.value));
+          set.resolved = wanted.records;
+          set.hosts = wanted.hosts;
+          decided.ops.push_back(
+              dagda::heads::RegisterOp::put(key, bytes(stored_value(zone, set, writes_wire())), found->second.refs, found->second.expires_ns));
+          written.push_back(key);
+          if (_tracked.at(key).before == wanted) ++restored;
+        }
+        if (decided.ops.empty()) {
+          written.clear();
+          restored = 0;
+          removed = 0;
+          return std::nullopt;
+        }
+        return decided;
+      });
+    } catch (const std::exception& error) {
+      if (_warn) _warn("the materialiser could not write " + zone + ": " + error.what());
+      continue;
+    }
+    _materialised_writes += written.size();
+    _materialised_restores += restored;
+    _expired_removed += removed;
+    for (const auto& key : written) {
+      Tracked& memory = _tracked.at(key);
+      memory.before = memory.stored;
+      memory.stored = due.at(key);
+      memory.since = now;
+      memory.candidate.reset();
+    }
+  }
+  // Forget the sets gone, or no longer dynamic.
+  std::erase_if(_tracked, [&](const auto& entry) { return !seen.count(entry.first); });
+}
 
 void Zones::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch();

@@ -66,6 +66,10 @@ struct DnsServerSettings {
   // call a change makes; and a wait for a zone's reseed. The node reads it;
   // the server does not.
   std::chrono::milliseconds change_deadline{30000};
+  // How long a bound or service set's stored value stands before the
+  // materialiser may store another (dns.materialise_interval, Decision 121),
+  // 1 s to 1 h. The node reads it; the server does not.
+  std::chrono::milliseconds materialise_interval{60000};
   // A zone's snapshot every this many entries (dns.snapshot_entries), or once
   // this many octets of entries are applied since the last
   // (dns.snapshot_octets, 0 for none); the entries' octets kept below the
@@ -80,7 +84,7 @@ struct DnsServerSettings {
 // A network as dns.internal_networks names it.
 struct Network {
   std::array<std::uint8_t, 16> address{};
-  std::size_t size = 0; // 4 or 16
+  std::size_t size = 0;  // 4 or 16
   unsigned prefix = 0;
 
   // Whether `address` (4 or 16 octets) is in it.
@@ -88,7 +92,7 @@ struct Network {
 };
 
 // Reads ADDRESS/PREFIX; throws std::invalid_argument.
-Network parse_network(const std::string &text);
+Network parse_network(const std::string& text);
 
 // An address and port a listener is bound to.
 struct Bound {
@@ -98,32 +102,27 @@ struct Bound {
 };
 
 class DnsServer {
-public:
+ public:
   // `entropy`: the root's, drawn on here for the cookie secret and the rate
   // limiter's key. `time` paces the rate limiter; `wall` dates the cookies.
-  DnsServer(boost::asio::io_context &io, DnsServerSettings settings,
-            dannan::crypto::Entropy &entropy,
-            const dannan::contract::TimeSource &time,
-            const dannan::contract::WallClock &wall);
+  DnsServer(boost::asio::io_context& io, DnsServerSettings settings, dannan::crypto::Entropy& entropy, const dannan::contract::TimeSource& time,
+            const dannan::contract::WallClock& wall);
   ~DnsServer();
-  DnsServer(const DnsServer &) = delete;
-  DnsServer &operator=(const DnsServer &) = delete;
+  DnsServer(const DnsServer&) = delete;
+  DnsServer& operator=(const DnsServer&) = delete;
 
   // What takes a dynamic update (opcode 5): the message and the client's
   // address (4 or 16 octets), and a reply to call once, from any thread,
   // with the response (empty: none). It must not wait on the io thread it
   // is called from. Without one, an update is answered NOTIMP.
-  using UpdateHandler = std::function<void(
-      std::vector<std::uint8_t> message, std::vector<std::uint8_t> client,
-      std::function<void(std::vector<std::uint8_t>)> reply)>;
+  using UpdateHandler =
+      std::function<void(std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, std::function<void(std::vector<std::uint8_t>)> reply)>;
   // Before start().
   void on_update(UpdateHandler handler);
   // What answers a query for a name in no zone the catalog holds, in place
   // of REFUSED: a resolver for internal clients (spec 8.4). The same shape
   // as an update's handler, with the transport the client used (true: TCP).
-  using ResolveHandler =
-      std::function<void(std::vector<std::uint8_t> query, bool tcp,
-                         std::function<void(std::vector<std::uint8_t>)> reply)>;
+  using ResolveHandler = std::function<void(std::vector<std::uint8_t> query, bool tcp, std::function<void(std::vector<std::uint8_t>)> reply)>;
   // Before start().
   void on_resolve(ResolveHandler handler);
 
@@ -137,10 +136,9 @@ public:
   // (the engine refuses AXFR and IXFR): the node sets one wherever it serves
   // zones (the store open, under key custody), and it refuses what no rule
   // of the zone lets in.
-  using TransferHandler = std::function<void(
-      std::vector<std::uint8_t> query, std::vector<std::uint8_t> client,
-      bool tcp, std::shared_ptr<const dns::Catalog> catalog, std::string view,
-      std::function<void(std::vector<std::vector<std::uint8_t>>)> reply)>;
+  using TransferHandler =
+      std::function<void(std::vector<std::uint8_t> query, std::vector<std::uint8_t> client, bool tcp, std::shared_ptr<const dns::Catalog> catalog,
+                         std::string view, std::function<void(std::vector<std::vector<std::uint8_t>>)> reply)>;
   // Before start().
   void on_transfer(TransferHandler handler);
 
@@ -160,9 +158,7 @@ public:
   // `internal` (`catalog` when none); a client in a view's networks from
   // that view's, the first that holds it. From any thread. A network that
   // cannot be read is passed over.
-  void serve(std::shared_ptr<const dns::Catalog> catalog,
-             std::shared_ptr<const dns::Catalog> internal = nullptr,
-             std::vector<ViewCatalogs> views = {});
+  void serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_ptr<const dns::Catalog> internal = nullptr, std::vector<ViewCatalogs> views = {});
   // Closes every listener and connection and waits, up to a second, for
   // them to finish. From any thread but the io context's.
   void stop();
@@ -176,12 +172,12 @@ public:
 
   struct Shared;
 
-private:
-  boost::asio::io_context &_io;
+ private:
+  boost::asio::io_context& _io;
   std::shared_ptr<Shared> _shared;
 };
 
 // Reads HOST:PORT as dns.listen has it; throws std::invalid_argument.
-std::pair<std::string, std::uint16_t> parse_listen(const std::string &text);
+std::pair<std::string, std::uint16_t> parse_listen(const std::string& text);
 
-} // namespace manannan::daemon
+}  // namespace manannan::daemon

@@ -127,10 +127,26 @@ bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client,
 Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _udp_payload(udp_payload) {}
 
+std::optional<std::vector<dns::Record>> Transfers::stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, bool count) {
+  Bindings from_store;
+  from_store.from_store = true;
+  const Snapshot built = build_snapshot(version.registers, from_store);
+  if (count) _unresolved_left_out += built.unresolved.size();
+  std::shared_ptr<const dns::Catalog> catalog = built.catalog;
+  if (!view.empty()) {
+    const auto found = built.views.find(view);
+    if (found == built.views.end()) return std::nullopt;
+    catalog = found->second.catalog;
+  }
+  const dns::Zone* zone = catalog->find(origin);
+  if (!zone || !(zone->origin().lowered() == origin.lowered())) return std::nullopt;
+  return dns::axfr_records(*zone);
+}
+
 std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
                                                                std::uint32_t behind, const std::string& view) {
   // Only where a serial names the content alone (Decision 109): a signed
-  // zone's signatures, and the answers of a bound or expiring set, are not.
+  // zone's signatures are not. Bound and expiring sets are, as stored (Decision 121).
   if (!settings.provide_ixfr || settings.dnssec) return std::nullopt;
   const std::string origin = zone.origin().to_text();
   const auto head = _zones.served_serial(origin);
@@ -140,16 +156,9 @@ std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& 
   const auto version = _zones.version(origin, *head - behind);
   if (!version || version->head != *head || !version->fixed || !version->head_fixed) return std::nullopt;
   // The version as this client's view served it: its outside catalog.
-  const Snapshot built = build_snapshot(version->registers);
-  std::shared_ptr<const dns::Catalog> catalog = built.catalog;
-  if (!view.empty()) {
-    const auto found = built.views.find(view);
-    if (found == built.views.end()) return std::nullopt;
-    catalog = found->second.catalog;
-  }
-  const dns::Zone* old = catalog->find(zone.origin());
-  if (!old || !(old->origin().lowered() == zone.origin().lowered())) return std::nullopt;
-  const auto before = dns::axfr_records(*old);
+  const auto old = stored_records(zone.origin(), *version, view, false);
+  if (!old) return std::nullopt;
+  const auto& before = *old;
   const auto old_body = body_of(before);
   const auto new_body = body_of(records);
   return dns::ixfr_records(records.front(),
@@ -211,6 +220,11 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
   if (!allowed || !*allowed) return answer(dns::rcode::refused);
 
   auto records = dns::axfr_records(*zone);
+  // An unsigned journalled zone: at its served serial, as its registers hold it (Decision 121).
+  if (!settings->dnssec)
+    if (const auto head = _zones.served_serial(zone->origin().to_text()))
+      if (const auto version = _zones.version(zone->origin().to_text(), *head))
+        if (auto stored = stored_records(zone->origin(), *version, view, true)) records = std::move(*stored);
   std::optional<dns::TransferSigning> signing;
   if (verified) signing.emplace(dns::TransferSigning{*checked.key, *mac, checked.check.record->mac, now, checked.check.record->fudge});
   // Authoritative: EXPIRE, asked for, is the zone's SOA EXPIRE (RFC 7314 3.1).

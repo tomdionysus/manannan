@@ -229,8 +229,9 @@ wraps, as RFC 1982 orders serials. Three limits:
 
 - Answers that change with no write to the zone do not raise it: the
   addresses of record sets bound to nodes, a service's members, renewed
-  signatures, and a self-registered record that expires. No zone transfer
-  is served, so nothing compares serials to fetch a zone.
+  signatures, and a self-registered record that expires. In a journalled
+  zone the materialiser stores the first three of those it can (below), so
+  a transfer at a serial always carries the same content.
 - Two nodes changing one zone at the same moment, before either has the
   other's change, may give both changes the same serial.
 - After more changes than seconds, two such changes may leave the serial a
@@ -523,9 +524,8 @@ let in, REFUSED.
 An IXFR carries the secondary's SOA (without it, FORMERR). A secondary at
 the zone's serial, or past it, gets the SOA alone. One behind gets the
 changes since its serial as one step (RFC 1995), built from the journal,
-when the zone is unsigned and has no record set bound to nodes or a
-service and none that expires, at its serial and now: only then does a
-serial name the zone's content alone. Otherwise, or when its serial is
+when the zone is unsigned: only then does a serial name the zone's content
+alone. Otherwise, or when its serial is
 older than `dns.journal_depth` changes or `dns.journal_octets`, or not
 one this zone had, it gets the whole zone over TCP, which RFC 1995 allows,
 and the SOA alone over UDP, so it asks again over TCP. Over UDP the
@@ -535,6 +535,24 @@ an OPT record gets one in every message; one asking for EXPIRE (RFC 7314)
 gets the zone's SOA EXPIRE, as every answer from the zone's own data does,
 since every node serves as a primary. Transfers wait for a thread of their own under the bound
 `dns.update_queue`, as updates do; past it they go unanswered.
+
+In a journalled zone that is not signed, a transfer serves the zone as its
+registers hold it at the serial served, not as queries answer now. Queries
+follow live state: a record set bound to nodes answers with its nodes'
+addresses as they are, a service's with its members as they are, and an
+UPDATE's record stops answering when its lease runs out (RFC 2136). The
+materialiser, a pass each DNS node makes after it loads the zones, about a
+minute apart, stores what those sets resolve to in the zone, in one change
+that raises the serial: a set once two passes in a row agree on its value
+and its stored value has stood for `dns.materialise_interval` (60 seconds
+unless set), and every expired set removed. Two nodes that see a set
+differently therefore write it at most once an interval each. Until a set
+is first stored, transfers leave it out; internal sets are never stored.
+So a transfer can trail what queries answer by up to
+`dns.materialise_interval` and one pass. The status (`GET /api/v1/status`)
+counts, under `materialise`, the sets stored, those stored back to their
+value before, the expired sets removed, and the sets transfers left out
+unstored. A signed zone is transferred as served, whole, as before.
 
 ## DNSSEC
 

@@ -62,6 +62,12 @@ class Transfers {
   // the serial does not name the content alone, or the version is not here.
   std::optional<std::vector<dns::Record>> incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
                                                       std::uint32_t behind, const std::string& view);
+  // A version of a zone's AXFR records as its registers hold it, through the
+  // view's outside catalog (Decision 121): a set bound to nodes or a service
+  // as the materialiser stored it, one never resolved left out (counted when
+  // `count`), and an expired one until a pass removes it. None: the version
+  // is not here, or does not build the zone.
+  std::optional<std::vector<dns::Record>> stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, bool count);
 
   Zones& _zones;
   std::string _node;

@@ -825,6 +825,25 @@ class Zones {
   bool deciding_here() const { return _decider == std::this_thread::get_id(); }
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
+  // What a dynamic set resolves to, as the materialiser stores it
+  // (RecordSet::resolved and hosts).
+  struct Resolution {
+    std::optional<std::vector<std::string>> records;
+    std::vector<std::string> hosts;
+
+    bool operator==(const Resolution&) const = default;
+  };
+  // The pass's memory of each dynamic set, by key (Decision 121): what this
+  // node last saw stored, since when, what was stored before that, and what
+  // the last pass resolved it to.
+  struct Tracked {
+    Resolution stored;
+    dannan::contract::TimePoint since;
+    std::optional<Resolution> before{};
+    std::optional<Resolution> candidate{};
+  };
+  std::map<std::string, Tracked> _tracked;
+  std::mutex _materialise_mutex;  // one pass at a time
   std::atomic<std::uint64_t> _materialised_writes{0};
   std::atomic<std::uint64_t> _materialised_restores{0};
   std::atomic<std::uint64_t> _expired_removed{0};
