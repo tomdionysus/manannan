@@ -929,6 +929,9 @@ class Zones {
   // How long a store or agreement call waits: the constructor's deadline,
   // and no later than `bound`'s, in the journal's time; at least a millisecond.
   std::chrono::milliseconds wait(const Bound& bound) const;
+  // Throws when the bound's try deadline has passed: a change that took the
+  // zone in its landing window ends there, before it writes anything.
+  void in_time(const Bound& bound, const std::string& what) const;
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
   std::atomic<std::uint64_t> _key_set_signatures_due{0};
   std::atomic<std::uint64_t> _key_set_signatures_expired{0};

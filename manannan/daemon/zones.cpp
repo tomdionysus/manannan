@@ -1614,6 +1614,12 @@ void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& 
 
 dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + _deadline; }
 
+void Zones::in_time(const Bound& bound, const std::string& what) const {
+  // The zone taken in the landing window, or after: no try is begun there. Nothing is written yet.
+  if (bound.deadline && _journal.time && _journal.time->now() >= *bound.deadline)
+    throw std::runtime_error("cannot write " + what + ": its deadline passed while it waited for the zone");
+}
+
 std::chrono::milliseconds Zones::wait(const Bound& bound) const {
   if (!bound.deadline || !_journal.time) return _deadline;
   const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(*bound.deadline - _journal.time->now());
@@ -1640,9 +1646,13 @@ Made Zones::change(const std::string& origin, const std::string& what, const Dec
         throw std::runtime_error("cannot write " + what + ": its deadline passed before its next try");
       converge(bound);                          // what overtook the last try is in this one's read
       take_serial(lock, zone, what, deadline);  // and no other change here overtakes this one
+      in_time(bound, what);
     }
     if (journalled() || (journal_ports() && served(zone))) {
-      if (!lock) take_serial(lock, zone, what, deadline);
+      if (!lock) {
+        take_serial(lock, zone, what, deadline);
+        in_time(bound, what);
+      }
       Made made = Made::no;
       if (journal_change(bound, zone, decide, what, reseed, made)) return made;
       continue;
@@ -1652,7 +1662,10 @@ Made Zones::change(const std::string& origin, const std::string& what, const Dec
     if (read) stored = StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
     auto decided = decide(stored, bound);
     if (!decided) return Made::no;
-    if (!lock) take_serial(lock, zone, what, deadline);
+    if (!lock) {
+      take_serial(lock, zone, what, deadline);
+      in_time(bound, what);
+    }
     if (commit_zone(bound, zone, read, std::move(*decided), what)) return Made::yes;
   }
   const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(_tries) + " tries";
@@ -2384,24 +2397,34 @@ std::optional<Zones::Served> Zones::build_newest(const Bound& bound, const std::
 bool Zones::on_chain(const Bound& bound, const std::string& zone, const std::string& head, const std::string& mine) {
   const auto ours = parse_entry_name(mine);
   if (!ours) return false;  // LCOV_EXCL_LINE: a change's own entry name always reads
-  std::optional<std::string> at = head;
+  std::string at = head;
   bool converged = false;
-  while (at) {
-    if (*at == mine) return true;
-    const auto name = parse_entry_name(*at);
-    if (!name || name->serial <= ours->serial) return false;  // the seed, or passed below it
-    const auto body = entry_text(bound, zone, *at);
+  for (;;) {
+    // Bounded as a whole, not only each read.
+    if (bound.deadline && _journal.time && _journal.time->now() >= *bound.deadline)
+      throw std::runtime_error("its deadline passed while the zone " + zone + "'s chain to " + head + " was read");
+    if (at == mine) return true;
+    const auto name = parse_entry_name(at);
+    if (!name) throw std::runtime_error("a journal entry of " + zone + " names one that cannot be read: " + at);
+    const auto body = entry_text(bound, zone, at);
     if (!body) {
+      // A snapshot, or a seed's: what it holds may include it.
+      if (snapshot_text(bound, zone, at)) throw std::runtime_error("the zone " + zone + "'s chain to " + head + " starts from a snapshot at " + at);
       // Written before its serial was agreed, so a peer holds it.
-      if (converged) throw std::runtime_error("the zone " + zone + "'s journal entry " + *at + " is not here yet");
+      if (converged) throw std::runtime_error("the zone " + zone + "'s journal entry " + at + " is not here yet");
       converge(bound);
       converged = true;
       continue;
     }
-    // Each name is its body's digest, the body naming its predecessor: the walk cannot come round again.
-    at = parse_entry(*body).prev;
+    // An entry below it, the chain passed by without it: it never took effect.
+    if (name->serial < ours->serial) return false;
+    const auto prev = parse_entry(*body).prev;
+    // A seed: built from a chain that may hold it.
+    if (!prev) throw std::runtime_error("the zone " + zone + "'s chain to " + head + " starts from a seed at " + at);
+    if (const auto earlier = parse_entry_name(*prev); !earlier || earlier->serial >= name->serial)
+      throw std::runtime_error("the zone " + zone + "'s journal entry " + at + " names one not before it: " + *prev);
+    at = *prev;
   }
-  return false;  // a chain that begins above it, from a seed: it does not pass it
 }
 
 std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body) {
