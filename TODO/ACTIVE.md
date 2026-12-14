@@ -44,9 +44,8 @@ claimed Pi (neptune tree /root/mn-115, build-d, prefix /root/mn-d-prefix,
 testing and keycheck ON), push, coordinator.
 Checks before S1: answered to the coordinator (2026-12-14). Two DNSSEC
 faults, F1 and F2, reported under Tom's disclosure ruling; details stay
-with the coordinator, not in this file. Fixes proposed red first ahead of
-S1; awaiting its ruling. Any 0.5.x patch is Tom's and the coordinator's
-call. SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
+with the coordinator, not in this file. Ruled (Decision 118): fixed red
+first ahead of S1, after Decision 116's work (both touch zones.cpp). SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
 (default false); no host cause, so no new guard; S3 reports it at load.
 THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
 (A), S2 key state in the serial (B1), S3 stored signatures and denial,
@@ -659,6 +658,16 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+118. DNSSEC types and the threshold signature's expiry (Tom, by
+   AskUserQuestion, and the coordinator, 2026-12-14): in a zone with dnssec
+   on, the admin API (400) and UPDATE (REFUSED) refuse DNSKEY, RRSIG, NSEC,
+   NSEC3, NSEC3PARAM, CDS and CDNSKEY sets; stored ones are dropped at
+   build with a repair line, also when dnssec is turned on for a zone that
+   holds them; unsigned zones keep them writable (pre-signed use). The
+   threshold signature keeps its expiration: WARN and a counter from the
+   refresh point, an ERROR at each load past expiry and a status flag, and
+   the zone is still served past it, as Knot does. 0.6.0 only, no 0.5.x
+   patch. Neutral wording in every public place until 0.6.0 is released.
 117. A+B staging and answers (coordinator, 2026-12-14): S1 materialiser
    (AXFR and IXFR both from stored values in the same commit), S2 key state
    (DNSKEY set, threshold RRSIG, CDS, CDNSKEY in the serial; signed IXFR
