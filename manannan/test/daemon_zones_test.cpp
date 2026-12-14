@@ -1360,3 +1360,82 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   EXPECT_EQ(fresh.unbuilt().count("example.com."), 1u);
   EXPECT_TRUE(fresh.load().origins.empty());
 }
+
+// Decision 100, condition 2: a snapshot whose parts do not hash to its name is
+// passed over for the one before it and the entries above; once the chain
+// proves its content, it is written again under its name.
+TEST(Immutable, ADamagedSnapshotIsPassedOverAndRebuilt) {
+  Journalled j;
+  auto journal = j.journal();
+  journal.snapshot_entries = 1;  // a snapshot after every entry
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  on_a.put_record_set("example.com", mail);
+  on_a.put_record_set("example.com", ftp);
+  ASSERT_EQ(j.agreed_serial(), 4u);
+  Zones plain(j.a.api());
+  plain.open();
+  const auto head_snapshot = plain.values("snapshot/example.com./00000000000000000004/");
+  ASSERT_EQ(head_snapshot.size(), 1u);
+  ASSERT_EQ(plain.values("snapshot/example.com./00000000000000000003/").size(), 1u);
+  plain.write_values({{head_snapshot.begin()->first, std::string("damaged")}});
+  // A node that has built nothing builds 4 from 3's snapshot and entry 4.
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  fresh.open();
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    fresh.converge();
+    return fresh.settle_pending().empty() && j.served(fresh) == 4u;
+  }));
+  const auto snapshot = fresh.load();
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  // Written again as it was, so no longer damaged.
+  EXPECT_EQ(fresh.values("snapshot/example.com./00000000000000000004/"), head_snapshot);
+  EXPECT_TRUE(fresh.damaged().empty());
+}
+
+// Decision 100, condition 2: an entry on the agreed chain whose parts do not
+// hash to its name is never served. A node goes on serving the state it built
+// below it, and one that built nothing serves none of the zone; both name the
+// damaged entry.
+TEST(Immutable, ADamagedEntryIsNeverServed) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  on_a.put_record_set("example.com", mail);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return on_b.settle_pending().empty() && j.served(on_b) == 3u;
+  }));
+  on_a.put_record_set("example.com", ftp);
+  ASSERT_EQ(j.agreed_serial(), 4u);
+  Zones plain(j.a.api());
+  plain.open();
+  const auto entry = plain.values("journal/example.com./00000000000000000004/");
+  ASSERT_EQ(entry.size(), 1u);
+  plain.write_values({{entry.begin()->first, std::string("damaged")}});
+  const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return !on_b.settle_pending().empty() && on_b.damaged().count("example.com.");
+  }));
+  EXPECT_EQ(on_b.damaged().at("example.com."), std::set<std::string>{damaged_key});
+  const auto served = on_b.load();
+  EXPECT_EQ(serial_of(served, "example.com."), 3u);
+  EXPECT_EQ(ask(served, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_TRUE(ask(served, "ftp.example.com.", rr_type::a).answers.empty());
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  const auto lines = fresh.settle_pending();
+  ASSERT_EQ(lines.size(), 1u);
+  EXPECT_TRUE(lines[0].starts_with("the zone example.com. is not served here")) << lines[0];
+  EXPECT_TRUE(fresh.load().origins.empty());
+  EXPECT_EQ(fresh.damaged().at("example.com."), std::set<std::string>{damaged_key});
+}

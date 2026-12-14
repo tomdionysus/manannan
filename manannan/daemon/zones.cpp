@@ -400,6 +400,11 @@ std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& r
   return body;
 }
 
+// An entry or snapshot whose parts do not hash to its name.
+struct Damaged : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 struct SnapshotBody {
   std::optional<std::string> after;
   std::map<std::string, dagda::heads::Register> registers;
@@ -1527,7 +1532,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     for (const auto& [key, held] : store_list(snapshot_of(zone)))
       if (const auto name = snapshot_of_key(zone, key)) highest = std::max(highest, name->serial);
     ours.serial = highest + 1;
-    if (!registers.empty()) prev = write_snapshot(zone, at, registers);
+    if (!registers.empty()) prev = write_snapshot(zone, at, registers, std::nullopt);
   }
   const std::string body = entry_body(prev, *decided);
   ours.digest = to_hex(_journal.sha256->digest(bytes(body)));
@@ -1652,10 +1657,21 @@ void Zones::settle_to(const std::string& zone, std::string head, std::set<std::s
     const auto base = served(zone);
     std::set<std::string> kept;
     if (base) kept.insert(base->applied);
+    std::uint64_t started = base ? base->serial : 0;
     if (!base || target->serial > base->serial) {
       // Built whole, in memory, from the agreed serial back to the entry
       // applied or to a snapshot, and served only once built.
-      auto built = build(zone, head, base, &kept);
+      auto built = build(zone, head, base, &kept, &started, true);
+      // After an entry (on the chain, so in `kept`), not a seeded snapshot.
+      const bool due = _journal.snapshot_entries > 0 && built.serial % _journal.snapshot_entries == 0 && kept.count(built.applied);
+      if (due) {
+        // Every node that reaches it writes the same one: no node is needed.
+        try {
+          write_snapshot(zone, built.serial, built.registers, built.applied);
+        } catch (const std::exception& error) {
+          if (_warn) _warn("cannot write the zone " + zone + "'s snapshot: " + error.what());
+        }
+      }
       std::lock_guard lock(_served_mutex);
       const auto found = _served.find(zone);
       if (found == _served.end() || found->second.serial < built.serial) _served.insert_or_assign(zone, std::move(built));
@@ -1663,10 +1679,12 @@ void Zones::settle_to(const std::string& zone, std::string head, std::set<std::s
     }
     if (chained) chained->insert(kept.begin(), kept.end());
 
-    // Swept: the entries from the one applied to the agreed serial that are
-    // not on the chain. None above the agreed serial: its change may land yet.
+    // Swept: the entries from where the build started to the agreed serial
+    // that are not on the chain. None below it (the chain under a snapshot is
+    // kept for transfers and rebuilds), none above the agreed serial: its
+    // change may land yet.
     std::vector<dagda::heads::RegisterOp> sweep;
-    const std::uint64_t from = base ? base->serial : 0;
+    const std::uint64_t from = started;
     const auto after = from > 0 ? std::optional(padded(from - 1) + "~") : std::nullopt;
     const auto in_window = [&](const std::string& key) {
       const auto name = entry_of_key(zone, key);
@@ -1688,8 +1706,10 @@ void Zones::settle_to(const std::string& zone, std::string head, std::set<std::s
   }
 }
 
-Zones::Served Zones::build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept) {
+Zones::Served Zones::build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
+                           std::uint64_t* started, bool write) {
   std::vector<std::pair<std::string, std::string>> chain;  // newest first
+  std::set<std::uint64_t> passed;                          // serials of damaged snapshots passed over
   std::optional<Served> start;
   std::optional<std::string> at = head;
   bool converged = false;
@@ -1704,6 +1724,15 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
     }
     const auto name = parse_entry_name(*at);
     if (!name) throw std::runtime_error("a journal entry of " + zone + " names one that cannot be read: " + *at);
+    if (_journal.snapshot_entries > 0 && name->serial % _journal.snapshot_entries == 0) {
+      bool passed_over = false;
+      if (const auto body = snapshot_after(zone, *at, &passed_over)) {
+        if (kept) kept->insert(*at);
+        start = Served{*at, name->serial, parse_snapshot(*body).registers};
+        break;
+      }
+      if (passed_over) passed.insert(name->serial);
+    }
     if (const auto body = entry_text(zone, *at)) {
       if (kept) kept->insert(*at);
       const auto prev = parse_entry(*body).prev;
@@ -1724,7 +1753,18 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
     converged = true;
   }
   Served state = std::move(*start);
-  for (auto entry = chain.rbegin(); entry != chain.rend(); ++entry) apply_in_memory(zone, state, entry->first, entry->second);
+  if (started) *started = state.serial;
+  for (auto entry = chain.rbegin(); entry != chain.rend(); ++entry) {
+    apply_in_memory(zone, state, entry->first, entry->second);
+    if (write && passed.count(state.serial)) {
+      // Proved by the chain: written again under its name if it is the same.
+      try {
+        write_snapshot(zone, state.serial, state.registers, state.applied);
+      } catch (const std::exception& error) {
+        if (_warn) _warn("cannot write the zone " + zone + "'s snapshot again: " + error.what());
+      }
+    }
+  }
   return state;
 }
 
@@ -1777,21 +1817,71 @@ std::optional<std::string> Zones::snapshot_text(const std::string& zone, const s
   std::string body;
   for (const auto& [key, part] : store_list(snapshot_key_prefix(zone, *named))) body += text(part.value);
   if (body.empty()) return std::nullopt;
-  if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest)
-    throw std::runtime_error("the zone " + zone + "'s snapshot " + name + " does not match its digest");
+  if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest) {
+    record_damage(zone, snapshot_key_prefix(zone, *named));
+    throw Damaged("the zone " + zone + "'s snapshot " + name + " does not match its digest");
+  }
   return body;
 }
 
-std::string Zones::write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers) {
-  const std::string body = snapshot_body(registers, std::nullopt);
+std::string Zones::write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers,
+                                  const std::optional<std::string>& after) {
+  const std::string body = snapshot_body(registers, after);
   const EntryName name{serial, to_hex(_journal.sha256->digest(bytes(body)))};
-  if (snapshot_text(zone, name.text())) return name.text();
+  bool rewrite = false;
+  try {
+    if (snapshot_text(zone, name.text())) return name.text();
+  } catch (const Damaged&) {
+    rewrite = true;  // its content proved by the chain: written again
+  }
   std::vector<dagda::heads::RegisterOp> parts;
-  for (std::size_t at = 0, part = 0; at < body.size(); at += entry_part_octets, ++part)
+  std::set<std::string> written_keys;
+  for (std::size_t at = 0, part = 0; at < body.size(); at += entry_part_octets, ++part) {
+    written_keys.insert(snapshot_key_prefix(zone, name) + padded(part, 6));
     parts.push_back(dagda::heads::RegisterOp::put(snapshot_key_prefix(zone, name) + padded(part, 6), bytes(body.substr(at, entry_part_octets))));
+  }
+  if (rewrite)
+    for (const auto& [key, held] : store_list(snapshot_key_prefix(zone, name)))
+      if (!written_keys.count(key)) parts.push_back(dagda::heads::RegisterOp::remove(key));
   const auto written = _store.registers().commit(_space, std::move(parts), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + zone + "'s snapshot: " + written.mutation.why);
+  if (rewrite) {
+    std::lock_guard lock(_served_mutex);
+    if (const auto found = _damaged.find(zone); found != _damaged.end()) {
+      found->second.erase(snapshot_key_prefix(zone, name));
+      if (found->second.empty()) _damaged.erase(found);
+    }
+  }
   return name.text();
+}
+
+std::optional<std::string> Zones::snapshot_after(const std::string& zone, const std::string& at, bool* passed_over) {
+  const auto named = parse_entry_name(at);
+  if (!named) return std::nullopt;
+  const std::string prefix = snapshot_of(zone) + padded(named->serial) + "/";
+  std::map<std::string, std::string> bodies;  // digest to body
+  for (const auto& [key, part] : store_list(prefix))
+    if (const auto name = snapshot_of_key(zone, key)) bodies[name->digest] += text(part.value);
+  for (const auto& [digest, body] : bodies) {
+    const EntryName name{named->serial, digest};
+    if (to_hex(_journal.sha256->digest(bytes(body))) != digest) {
+      record_damage(zone, snapshot_key_prefix(zone, name));
+      *passed_over = true;
+      continue;
+    }
+    if (parse_snapshot(body).after == at) return body;
+  }
+  return std::nullopt;
+}
+
+void Zones::record_damage(const std::string& zone, const std::string& key) {
+  std::lock_guard lock(_served_mutex);
+  _damaged[zone].insert(key);
+}
+
+std::map<std::string, std::set<std::string>> Zones::damaged() const {
+  std::lock_guard lock(_served_mutex);
+  return _damaged;
 }
 
 std::optional<std::string> Zones::entry_text(const std::string& zone, const std::string& name) {
@@ -1800,8 +1890,10 @@ std::optional<std::string> Zones::entry_text(const std::string& zone, const std:
   std::string body;
   for (const auto& part : list(entry_prefix(zone, *named))) body += part.value;
   if (body.empty()) return std::nullopt;
-  if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest)
-    throw std::runtime_error("the zone " + zone + "'s journal entry " + name + " does not match its digest");
+  if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest) {
+    record_damage(zone, entry_prefix(zone, *named));
+    throw Damaged("the zone " + zone + "'s journal entry " + name + " does not match its digest");
+  }
   return body;
 }
 

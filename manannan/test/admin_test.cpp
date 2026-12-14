@@ -378,6 +378,9 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_TRUE(older_json.at("unbuilt").as_object().empty());
   older.unbuilt["example.com."] = "an entry is missing";
   EXPECT_EQ(status_json(older).at("unbuilt").at("example.com."), "an entry is missing");
+  EXPECT_TRUE(older_json.at("damaged").as_object().empty());
+  older.damaged["example.com."] = {"journal/example.com./00000000000000000004/ab/"};
+  EXPECT_EQ(status_json(older).at("damaged").at("example.com.").as_array().size(), 1u);
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);

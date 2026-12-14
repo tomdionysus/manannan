@@ -357,6 +357,10 @@ struct Journal {
   const dannan::crypto::Hash* sha256 = nullptr;
   std::function<bool()> every_member{};
   const dannan::contract::WallClock* wall = nullptr;
+  // A snapshot of a zone is written after each entry whose serial is a
+  // multiple of this ("dns.snapshot_entries"), so a node builds from it and a
+  // damaged one is passed over for the one before.
+  std::uint64_t snapshot_entries = 1000;
 };
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
@@ -427,6 +431,10 @@ class Zones {
   // The journalled zones not served here because their agreed serial does not
   // build, each with why (Decision 100); the status API names them.
   std::map<std::string, std::string> unbuilt() const;
+  // The entries and snapshots of each journalled zone found damaged (their
+  // parts do not hash to their name), by key prefix; never served. A damaged
+  // snapshot rebuilt from the chain leaves the list.
+  std::map<std::string, std::set<std::string>> damaged() const;
   // Every register under `prefix`, key to value; and one written. Not for a
   // zone's own, which change() writes.
   std::map<std::string, std::string> values(const std::string& prefix);
@@ -524,8 +532,15 @@ class Zones {
   std::optional<std::string> entry_text(const std::string& zone, const std::string& name);
   // A snapshot's text by its name, "<serial> <digest>", checked; none when not held.
   std::optional<std::string> snapshot_text(const std::string& zone, const std::string& name);
-  // Writes the snapshot of `registers` at `serial` unless it is there; returns its name.
-  std::string write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers);
+  // Writes the snapshot of `registers` at `serial`, the state after the entry
+  // `after` (none: one a seeded change chains to), unless it is there; one
+  // there and damaged is written again. Returns its name.
+  std::string write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers,
+                             const std::optional<std::string>& after);
+  // The state a snapshot written after the entry `at` holds, checked; a
+  // damaged one is recorded, `passed_over` set, and passed over. None when none is held.
+  std::optional<std::string> snapshot_after(const std::string& zone, const std::string& at, bool* passed_over);
+  void record_damage(const std::string& zone, const std::string& key);
   // A journalled zone as this node serves it (Decision 100): its applied entry
   // and its registers (the zone's own and its record sets), built in memory
   // from a snapshot and the chain above it, never written back to the store.
@@ -536,8 +551,11 @@ class Zones {
   };
   // The state the chain from `head` back to a snapshot (or to `base`, when
   // the chain reaches its applied entry) gives; throws when part of it is not
-  // held here or fails its digest. `kept`, if given, gains every entry on it.
-  Served build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept);
+  // held here or fails its digest. `kept`, if given, gains every entry on it,
+  // and `started` the serial the build started from; with `write`, a damaged
+  // snapshot the chain passes is written again once the chain proves it.
+  Served build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
+               std::uint64_t* started = nullptr, bool write = false);
   // Applies one entry, named "<serial> <digest>", to `state`: the ops on the
   // zone's own keys, stamped with its serial; nothing is written.
   static void apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
@@ -572,6 +590,7 @@ class Zones {
   // Zones with an agreed serial this node could not build: served from
   // neither memory nor the store until they build.
   std::map<std::string, std::string> _unbuilt;  // zone to why
+  std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
 };
 

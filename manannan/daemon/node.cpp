@@ -980,6 +980,7 @@ class Serving {
       status.sealed_box = _older_forms.box;
       status.journal_off = _journal_off;
       status.unbuilt = _zones->unbuilt();
+      for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1418,6 +1419,11 @@ class Serving {
     }
     // A change agreed and not yet applied here (its node lost on the way) is applied first.
     for (const auto& line : _zones->settle_pending()) log.warn(line);
+    // Damage in a journal (an entry or snapshot not matching its name) is
+    // never served; each damaged key is logged once, at ERROR.
+    for (const auto& [zone, keys] : _zones->damaged())
+      for (const auto& key : keys)
+        if (_damage_logged.insert(key).second) log.error("the zone " + zone + "'s journal holds damage, not served: " + key);
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
@@ -1719,6 +1725,7 @@ class Serving {
   std::vector<std::string> _nsec3_zones;                  // as the last load signed them, on the zone thread
   std::vector<std::string> _signed_zones;                 // likewise
   OlderForms _older_forms;                                // as the last load counted them
+  std::set<std::string> _damage_logged;                   // damaged journal keys logged at ERROR, on the zone thread
   std::mutex _repairs_mutex;                              // _zone_repairs and _older_forms, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;

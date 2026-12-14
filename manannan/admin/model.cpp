@@ -265,6 +265,8 @@ json::object node_json(const NodeInfo& node) {
 json::object status_json(const ClusterStatus& status) {
   json::object unbuilt;
   for (const auto& [zone, why] : status.unbuilt) unbuilt[zone] = why;
+  json::object damaged;
+  for (const auto& [zone, keys] : status.damaged) damaged[zone] = strings_json(keys);
   std::size_t active = 0;
   std::size_t serving = 0;
   for (const auto& node : status.nodes) {
@@ -278,7 +280,8 @@ json::object status_json(const ClusterStatus& status) {
           {"repairs", strings_json(status.repairs)},
           {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}},
           {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}},
-          {"unbuilt", std::move(unbuilt)}};
+          {"unbuilt", std::move(unbuilt)},
+          {"damaged", std::move(damaged)}};
 }
 
 json::object dnssec_json(const DnssecState& state) {
