@@ -1594,7 +1594,10 @@ TEST(Daemon, LogsAKeySetSignaturePastExpiryAtErrorAndStillServesIt) {
 // A node without DNS serves no zone, so it says nothing of a key-set signature,
 // even with one run out in its store. Writes stay refused, so the signature
 // stays run out; the coordinator's refused request shows the zones were
-// loaded, and the set found wanting, before it.
+// loaded, and the set found wanting, before it. A guard that cannot fail
+// today: without DNS the node has no zone-signing key, so no load of its
+// finds a threshold-signed set. The forcing test is
+// Zones.ALoadNotServedCountsNoKeySetSignatureDecision118.
 TEST(Daemon, ANodeWithoutDnsSaysNothingOfAKeySetSignature) {
   FaultyNode node("daemon-key-set-without-dns");
   auto [status, output] = node.make_signed_zone_back(31 * 86400);
