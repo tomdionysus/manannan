@@ -1693,11 +1693,14 @@ void Zones::settle_to(const std::string& zone, std::string head, std::set<std::s
       // applied or to a snapshot, and served only once built.
       auto built = build(zone, head, base, &kept, &started, true);
       // After an entry (on the chain, so in `kept`), not a seeded snapshot.
-      const bool due = _journal.snapshot_entries > 0 && built.serial % _journal.snapshot_entries == 0 && kept.count(built.applied);
+      const bool due = kept.count(built.applied) && ((_journal.snapshot_entries > 0 && built.serial % _journal.snapshot_entries == 0) ||
+                                                     (_journal.snapshot_octets > 0 && built.octets >= _journal.snapshot_octets));
       if (due) {
         // Every node that reaches it writes the same one: no node is needed.
         try {
           write_snapshot(zone, built.serial, built.registers, built.applied);
+          built.octets = 0;
+          trim(zone, built.applied);
         } catch (const std::exception& error) {
           if (_warn) _warn("cannot write the zone " + zone + "'s snapshot: " + error.what());
         }
@@ -1793,6 +1796,7 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
   if (started) *started = state.serial;
   for (auto entry = chain.rbegin(); entry != chain.rend(); ++entry) {
     apply_in_memory(zone, state, entry->first, entry->second);
+    state.octets += entry->second.size();
     if (write && passed.count(state.serial)) {
       // Proved by the chain: written again under its name if it is the same.
       try {
@@ -1910,6 +1914,56 @@ std::optional<std::string> Zones::snapshot_after(const std::string& zone, const 
     if (parse_snapshot(body).after == at) return body;
   }
   return std::nullopt;
+}
+
+void Zones::trim(const std::string& zone, const std::string& after) {
+  const auto newest = parse_entry_name(after);
+  if (!newest) return;
+  // Down the chain from the newest snapshot, counting the entries' octets:
+  // the oldest snapshot after an entry on it (or the seed it starts from)
+  // with no more than the floor above it is where the journal starts.
+  std::uint64_t floor_serial = newest->serial;
+  std::uint64_t octets = 0;
+  std::optional<std::string> at = after;
+  std::set<std::uint64_t> indexed;
+  const std::string index_of = snapshot_index_prefix + zone + "/";
+  for (const auto& [key, held] : store_list(index_of)) {
+    std::uint64_t serial = 0;
+    const auto digits = key.substr(index_of.size());
+    if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc()) indexed.insert(serial);
+  }
+  try {
+    while (at) {
+      const auto name = parse_entry_name(*at);
+      if (!name) break;
+      bool passed_over = false;
+      if (indexed.count(name->serial) && (snapshot_after(zone, *at, &passed_over) || snapshot_text(zone, *at))) floor_serial = name->serial;
+      const auto body = entry_text(zone, *at);
+      if (!body) break;  // the seed, or an entry gone
+      octets += body->size();
+      if (octets > _journal.journal_octets) break;
+      at = parse_entry(*body).prev;
+    }
+  } catch (const Damaged&) {
+    // Damage below: the journal starts no lower than the snapshot found above it.
+  }
+  if (floor_serial == 0) return;
+  std::vector<dagda::heads::RegisterOp> removed;
+  const auto below = [&](const std::string& prefix) {
+    for (const auto& [key, held] : store_list(prefix)) {
+      std::uint64_t serial = 0;
+      const auto digits = key.substr(prefix.size(), 20);
+      if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc() && serial < floor_serial)
+        removed.push_back(dagda::heads::RegisterOp::remove(key));
+    }
+  };
+  below(journal_of(zone));
+  below(snapshot_of(zone));
+  below(index_of);
+  below(damage_prefix + zone + "/");
+  if (removed.empty()) return;
+  const auto swept = _store.registers().commit(_space, std::move(removed), _deadline);
+  if (!swept.mutation.finished && _warn) _warn("cannot trim the zone " + zone + "'s journal: " + swept.mutation.why);
 }
 
 void Zones::record_damage(const std::string& zone, const std::string& key) {

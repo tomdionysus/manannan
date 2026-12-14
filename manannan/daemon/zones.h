@@ -361,6 +361,13 @@ struct Journal {
   // multiple of this ("dns.snapshot_entries"), so a node builds from it and a
   // damaged one is passed over for the one before.
   std::uint64_t snapshot_entries = 1000;
+  // Or once the entries applied since the last snapshot reach this many
+  // octets ("dns.snapshot_octets"), 0 for none.
+  std::uint64_t snapshot_octets = 16u << 20;
+  // The entries' octets kept below the newest snapshot, for IXFR
+  // ("dns.journal_octets"): below the oldest snapshot inside it, entries,
+  // snapshots and their marks are removed.
+  std::uint64_t journal_octets = 100u << 20;
 };
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
@@ -548,7 +555,11 @@ class Zones {
     std::string applied;  // "<serial> <digest>"
     std::uint64_t serial = 0;
     std::map<std::string, dagda::heads::Register> registers;
+    std::uint64_t octets = 0;  // of the entries applied since the snapshot it was built from
   };
+  // Removes what lies below the oldest snapshot on the chain under `after`
+  // (the entry the newest snapshot follows) within the journal floor.
+  void trim(const std::string& zone, const std::string& after);
   // The state the chain from `head` back to a snapshot (or to `base`, when
   // the chain reaches its applied entry) gives; throws when part of it is not
   // held here or fails its digest. `kept`, if given, gains every entry on it,

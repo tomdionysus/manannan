@@ -121,6 +121,11 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 30s)");
   add(reader, "dns.change_tries", Kind::value,
       "how often a change to a zone, overtaken by another, is decided again before it is given up, 1 to 1048576 (default 8)");
+  add(reader, "dns.snapshot_entries", Kind::value,
+      "a journalled zone's snapshot every this many serials, which a node builds from, 1 to 4294967296 (default 1000)");
+  add(reader, "dns.snapshot_octets", Kind::value,
+      "or once this many octets of changes are applied since the last snapshot, 0 for none, to 1099511627776 (default 16777216)");
+  add(reader, "dns.journal_octets", Kind::value, "the octets of changes kept below a zone's newest snapshot, for IXFR, 0 to 1099511627776 (default 104857600)");
   add(reader, "dns.version", Kind::value, "the TXT answered in class CH at version.bind and version.server, at most 255 octets (default: refused)");
   add(reader, "dns.hostname", Kind::value, "the TXT answered in class CH at hostname.bind, at most 255 octets (default: refused)");
   add(reader, "dns.server_id", Kind::value, "the TXT answered in class CH at id.server, at most 255 octets (default: refused)");
@@ -307,6 +312,9 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
   if (const auto held = settings.number("dns.tcp_connections", 1, 1048576)) dns.tcp_connections = static_cast<std::size_t>(*held);
   if (const auto held = settings.number("dns.tcp_per_client", 1, 1048576)) dns.tcp_per_client = static_cast<std::size_t>(*held);
   if (const auto tries = settings.number("dns.change_tries", 1, 1048576)) dns.change_tries = static_cast<int>(*tries);
+  if (const auto every = settings.number("dns.snapshot_entries", 1, std::int64_t{1} << 32)) dns.snapshot_entries = static_cast<std::uint64_t>(*every);
+  if (const auto octets = settings.number("dns.snapshot_octets", 0, std::int64_t{1} << 40)) dns.snapshot_octets = static_cast<std::uint64_t>(*octets);
+  if (const auto octets = settings.number("dns.journal_octets", 0, std::int64_t{1} << 40)) dns.journal_octets = static_cast<std::uint64_t>(*octets);
   if (const auto text = settings.text("dns.tcp_timeout")) {
     try {
       dns.tcp_timeout = parse_duration(*text);
@@ -900,8 +908,13 @@ class Serving {
       _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
       _serials.emplace(_program.context().agreement(), serials_space, &_time);
       _agreed.emplace(*_serials, _program.io().get_executor());
-      journal =
-          Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }, &_wall};
+      journal = Journal{&*_agreed,
+                        &_sha256,
+                        [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); },
+                        &_wall,
+                        _dns_settings.snapshot_entries,
+                        _dns_settings.snapshot_octets,
+                        _dns_settings.journal_octets};
     }
     if (_journal_off.empty())
       _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");

@@ -167,6 +167,9 @@ it, and the journal stays off whatever `cluster.genesis` says.
 | `tcp_per_client` | `8` | DNS connections over TCP one address may hold, from 1 to 1048576 |
 | `tcp_timeout` | `30s` | How long a connection over TCP waits for its next query, or to read or write one: a number with `ms`, `s`, `m` or `h` |
 | `change_tries` | `8` | How often a change to a zone (an update, or an admin API write) that another node's change overtakes is decided again before it is given up, from 1 to 1048576 |
+| `snapshot_entries` | `1000` | A journalled zone is snapshotted every this many serials, from 1 to 4294967296; a node builds a zone from its newest snapshot and the changes above it |
+| `snapshot_octets` | `16777216` | Or once this many octets of changes are applied since the last snapshot, up to 1099511627776; `0` for none |
+| `journal_octets` | `104857600` | The octets of changes kept below a zone's newest snapshot, for IXFR, up to 1099511627776 (Knot's `journal-max-usage` is 100 MiB); below the oldest snapshot within it, changes and snapshots are removed |
 | `version` | none | The TXT answered in class CH at `version.bind` and `version.server`, at most 255 octets |
 | `hostname` | none | The TXT answered in class CH at `hostname.bind`, at most 255 octets |
 | `server_id` | none | The TXT answered in class CH at `id.server` (RFC 4892), at most 255 octets |

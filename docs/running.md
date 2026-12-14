@@ -249,8 +249,11 @@ written back to the store's copy of the zone. So a serial names one
 content on every node, and no serial is used again for other content. The
 first journalled change snapshots the zone as it was served and chains to
 that snapshot; its serial is one more than the one served. Later snapshots
-are written after every thousandth serial, by whichever nodes reach it (they
-write the same one). A change whose serial
+are written every `dns.snapshot_entries` serials, or once
+`dns.snapshot_octets` of changes have been applied since the last, by
+whichever nodes reach it (they write the same one). Changes are kept for
+`dns.journal_octets` below the newest snapshot; below the oldest snapshot
+within that, changes, snapshots and damage marks are removed. A change whose serial
 cannot be agreed (a node cut off from the majority) is refused, and
 nothing it wrote is served; entries no serial
 names are swept once a later serial passes them. Should the agreement lose

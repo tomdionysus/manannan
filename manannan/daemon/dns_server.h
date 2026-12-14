@@ -56,6 +56,13 @@ struct DnsServerSettings {
   // How often a zone change is decided before it is given up
   // (dns.change_tries). The node reads it; the server does not.
   int change_tries = 8;
+  // A zone's snapshot every this many entries (dns.snapshot_entries), or once
+  // this many octets of entries are applied since the last (dns.snapshot_octets,
+  // 0 for none); the entries' octets kept below the newest snapshot, for IXFR
+  // (dns.journal_octets). The node reads them; the server does not.
+  std::uint64_t snapshot_entries = 1000;
+  std::uint64_t snapshot_octets = 16u << 20;
+  std::uint64_t journal_octets = 100u << 20;
 };
 
 // A network as dns.internal_networks names it.
