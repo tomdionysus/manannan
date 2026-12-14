@@ -74,6 +74,8 @@ IXFR/AXFR).
   sets NO handler (Decision 107): every transfer REFUSED until E3;
   DnsServer.RefusesEveryTransferWithoutAHandler, its red by a throwaway
   forcing build without engine.cpp:383's AXFR/IXFR refusal.
+- E3 NEXT (Decision 108): E3a settings + key update flag + dangling
+  status, E3b the node's handler. Red first each.
 - RUNNING on venus (claimed, task btxo1bu4x): E1 red (DnsTransfer.*), E2
   red, the forcing red, then the whole suite once at 4b4a1d8. Then push
   feature/tir-laws, release venus, send the red lines and the count to the
@@ -1200,6 +1202,19 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+108. Transfer access (2026-12-14, my proposal, the coordinator's ruling):
+     a zone key gains "update" (default true); update:false keys get NOTAUTH
+     on UPDATE and serve transfers only, same sealing and roll, no second
+     store. Zone settings: an ordered "acl" list of rules {action:
+     "transfer" (notify and update can join later), networks, keys, deny},
+     each rule matching when every list it sets matches; first match
+     decides, deny or no match REFUSED; transfer_from_notify (default off)
+     the automatic rule after the list; notify [{address, key}], notify_ns
+     off, provide_ixfr on. TSIG failures answered per RFC 8945 5.2 before
+     the ACL. A rule key no longer in the zone matches nothing, shows in
+     status as dangling, WARN once. Test: two secondaries, A's key from B's
+     network REFUSED. Reason: Knot's acl list (capability principle); one
+     rule could not keep two secondaries apart.
 107. No transfer before E3's rules (2026-12-14, the coordinator): until
      zone transfer ACLs exist the node hands the server no transfer handler,
      so every AXFR and IXFR is REFUSED (rule 1: refused when no rule
