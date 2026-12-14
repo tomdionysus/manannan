@@ -29,7 +29,27 @@ pushed; the E3b coverage owed went in with it. Coordinator told.
 E5 (Decision 110, EDNS EXPIRE and EDNS on transfers): 550/550 at
 18557df, pushed; coordinator told (gap, Decision 110). COMPLETED.md.
 Open with the coordinator: rulings on the 107 amendment, 109 and 110.
-NOW: tests 5 (with dnssec.refresh_batch) and 7, red first.
+NOW: test 7 (design-f-immutable.md 7: test (e)'s four reseed tests gain
+IXFR checks through Zones::version). Fault found (Decision 111): a reseed
+seeded from build_newest (a chain this node never served; possibly an
+entry never agreed, sharing its serial with the agreed one) writes a seed
+snapshot that prev names, so version(s) answers IXFR from content a
+secondary may not hold: silent corruption. Fix per the design's condition
+3: Served gains `proven` (default true; build_newest returns false); the
+reseed writes the seed snapshot only when proven (or the pre-journal
+migration), else the entry has prev none and carries the whole zone (puts
+for every register of `from`, then the change's ops), so IXFR across it
+answers AXFR. Red checks (Journalled::version_sets helper): AReseedElsewhere
+on_b.version(2) none, version(3) www+mail; OneOfTwoReseedsWins
+first.version(2) none (second never built the zone, so it seeds unproven),
+version(3) present; ReseedsPastTheJournal version(2) www without ftp,
+version(3) none; ARestart after.version(2) mail without www, version(1)
+present. The last two guard what is already right (pass at red; say so).
+Expect 550 whole suite. Then report the gap: in the 1599 path the node
+serves the unproven chain before its reseed commits (left as is; tell the
+coordinator).
+Test 5 moves with B (it is B's red: stored RRSIGs, refresh as counted
+changes, dnssec.refresh_batch; nothing of it exists yet).
 Then, red first each: D,
 A+B, F, G, H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
@@ -1003,6 +1023,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+111. A reseed IXFR may cross only from content this node served
+     (2026-12-14, mine, to the coordinator with test 7's gate): seeded from
+     a chain it never served, the entry names no predecessor and carries
+     the whole zone (design-f-immutable condition 3), so IXFR across it is
+     AXFR. Reason: the newest chain in the journal may be an entry never
+     agreed at a serial another entry was agreed at; diffing from it
+     corrupts a secondary silently. Test 5 moves to B, whose red it is.
 110. Transfers speak EDNS (2026-12-14, mine, to the coordinator with E5's
      gate): a transfer request with an OPT record is answered with one in
      every message (RFC 6891 7, a MUST that E2-E4 missed), BADVERS for a
