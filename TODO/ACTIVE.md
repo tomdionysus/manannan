@@ -132,20 +132,13 @@ NEXT, in order:
      E. pidfd wait in DiesWithTheTestThatStartedIt, skipped off Linux;
         support.h notes the sweep needs the death signal. A store-wait check
         cannot be made: Dagda's Context is concrete, no store port. Asked.
-     Red 06ac858 (local) building on jupiter /root/mn-118 build-d (2 cores
-     claimed); logs /root/mn-s1c-red*.log. Then the fix, green, push,
-     cef0b2f..tip to the coordinator. No merge until it says. Then S2.
-   (c) test daemons: today run_daemon is a plain posix_spawn (no group,
-   no death signal) and work_directory(name) is a fixed test-work/<name>.
-   To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
-   check + execve; work dirs under test-work/run-<pid>/, dead runs swept;
-   a forcing test (a forked runner killed, its daemon must die; the
-   long-running daemon as at daemon_node_test.cpp:276, with unreachable
-   endpoints and a long --node-seconds). Comment by the prctl:
-   PDEATHSIG fires when the forking THREAD exits, so fork from the
-   test's main thread; keep the getppid check after prctl (accepted).
-   Then send the coordinator cef0b2f..<tip> with red and green counts;
-   no merge until it says.
+     Answered: red 06ac858 (614 tests, 610 passed, 4 failed: exactly the
+     four new or extended, each for its fault; 1 disabled), fix 1381962,
+     green 614/614 with 1 disabled (jupiter, one run each); pushed to
+     origin and forge, sent cef0b2f..1381962 with the counts. Open: the
+     store-wait check, (1) accept the structural argument (recommended) or
+     (2) a Manannan store port as its own item after S4. No merge until
+     the coordinator says; then S2.
    LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
