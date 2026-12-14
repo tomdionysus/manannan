@@ -1234,6 +1234,25 @@ TEST(Zones, OneOfTwoReseedsWins) {
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }
 
+// (e) A reseed on another node than the one that applied: it reads what is
+// applied at a caught-up view, so it seeds past it and chains to it.
+TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  on_b.put_record_set("example.com", mail);
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  const auto snapshot = on_b.load();
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+}
+
 // (e) A restart that keeps the agreed serial (a minority restarted, or a
 // durable store) does not reseed: the next serial is the agreed one's next,
 // though the journal holds an entry past it that no serial names.

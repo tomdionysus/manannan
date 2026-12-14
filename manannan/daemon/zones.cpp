@@ -1296,8 +1296,14 @@ bool Zones::journalled() const { return _journal.agreed && _journal.sha256 && _j
 
 bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed) {
   // Decided from this node's replica at the entry it has applied; a change
-  // decided from a stale one is declined, and decided again once settled.
-  const auto applied_held = held(applied_prefix + zone);
+  // decided from a stale one is declined, and decided again once settled. A
+  // reseed (or a node yet to apply any entry) reads it at a caught-up view,
+  // so it seeds past, and chains to, what the cluster has applied.
+  auto applied_held = held(applied_prefix + zone);
+  if (!applied_held || reseed) {
+    converge();
+    applied_held = held(applied_prefix + zone);
+  }
   const auto applied = applied_held ? parse_entry_name(text(applied_held->value)) : std::nullopt;
   const auto read = held(zone_prefix + zone);
   std::optional<StoredRegister> stored;
