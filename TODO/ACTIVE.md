@@ -84,9 +84,32 @@ IXFR/AXFR).
   flag (NOTAUTH), zone acl/transfer_from_notify/notify/notify_ns/
   provide_ixfr, admin validation and unknown_key, status dangling + WARN
   once, docs/openapi/CHANGELOG/LLMS.yaml (they say no transfer is served yet).
-- RUNNING on venus (task b36ijxxvb): E3a red at 33e26a5, then the whole
-  suite once at 8a3e2c8. Then push feature/tir-laws, release venus, send
-  the red lines and the count to the coordinator.
+- E3a red at 33e26a5: 5 tests failed as meant (AdminModel.ZonesAndRecordSets
+  AsJson, AdminRoutes.TheClusterItsDnssecAndTheChangeLog, AdminRoutes.Update
+  KeysAreMadeOnceListedAndRemoved, Updates.AKeyForTransfersOnly..., Zones.
+  KeepsAZones...). Suite at 8a3e2c8: 536 passed, 1 failed: the test read
+  zone_json (which carries "name") with read_zone(..., false); fixed in the
+  test, f2df106. RUNNING on venus (task ba0krccbn): whole suite once at
+  f2df106. Then: release venus, push feature/tir-laws, send the coordinator
+  the red lines and the count.
+- E3b IN PROGRESS (uncommitted in the repo working tree): red stage written:
+  daemon/transfers.{h,cpp} (Transfers class + acl_rule_matches, stubs return
+  {} / false), test/daemon_transfers_test.cpp (4 tests: acl_rule_matches;
+  access list incl. two-secondaries and transfer_from_notify; RFC 8945 5.2
+  BADKEY/BADSIG/BADTIME/FORMERR; NOTAUTH off-apex, IXFR TCP=AXFR, UDP=SOA
+  alone), CMake entries, TransferHandler gains shared_ptr<const Catalog>
+  (dns_server.cpp passes nullptr in the red; the E2 HandsTransfers test
+  expects its view's catalog). Still to add to the red: a Daemon test in
+  daemon_node_test.cpp (near AnswersDnsOnlyWhereItIsToldTo, line 557) that
+  the node transfers a zone with an acl rule for 127.0.0.0/8 over TCP.
+  Code stage: factor key opening + check_tsig + 5.2 answers out of
+  Updates::handle into updates.h functions shared by Transfers; settings
+  read by zones.values("zone/"+origin) exact key; catalog_for returns the
+  shared_ptr; node.cpp sets on_transfer always (amends Decision 107: the
+  handler refuses without a rule exactly as the engine did, and on_transfer
+  is before start(), before any zone's rules are read), on a queue and
+  thread of its own (UpdateQueue templated on the job), Transfers made
+  beside Updates (node.cpp:965).
 - E3b NEXT: the node's transfer handler (RFC 8945 5.2 before the ACL, first
   match, signed AXFR via transfer_messages), set only for zones with rules;
   two-secondaries cross test (A's key from B's network REFUSED); the docs'
