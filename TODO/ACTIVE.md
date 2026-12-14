@@ -119,9 +119,22 @@ NEXT, in order:
    - Red run at 2697e9d on neptune (/root/mn-115, build-d, Release, Werror):
      611 tests, 608 passed, 3 failed (exactly the three new: DiesWith...,
      AChangesReadsOnAnotherThread..., AnOutcomeNotKnown...), 1 disabled.
-   - Fix 9eadaa2, pushed. Green at 9eadaa2 on neptune: 611/611, 1
-     disabled. Reported cef0b2f..9eadaa2 to the coordinator; WAITING for
-     its review. No merge until it says. Then S2.
+   - Fix 9eadaa2, pushed; green 611/611. Coordinator's third review (held):
+     A. a change landed below the newest snapshot was decided again (the
+        chain check used build's visited set): fix, a walk of prev links to
+        our serial (on_chain).
+     B. a refused read-back after an unknown outcome: MayYetBeAgreed.
+     C. the work after agreement gets its own window: the change's span is
+        split, Zones::landing_share (a quarter) at its end is the landing
+        window (Bound.landing); the agreement and tries end before it. The
+        materialiser's whole change stays within now+interval.
+     D. keeps_absent counted only in settle_to's build (write=true).
+     E. pidfd wait in DiesWithTheTestThatStartedIt, skipped off Linux;
+        support.h notes the sweep needs the death signal. A store-wait check
+        cannot be made: Dagda's Context is concrete, no store port. Asked.
+     Red 06ac858 (local) building on jupiter /root/mn-118 build-d (2 cores
+     claimed); logs /root/mn-s1c-red*.log. Then the fix, green, push,
+     cef0b2f..tip to the coordinator. No merge until it says. Then S2.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
