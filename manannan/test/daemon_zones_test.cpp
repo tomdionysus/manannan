@@ -25,6 +25,7 @@
 
 #include "dagda/heads/register_map.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dannan/test/fixtures/stepped_time.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/engine.h"
 #include "manannan/dns/update.h"
@@ -994,9 +995,10 @@ struct Journalled {
   dagda::test::ClusterNode& b = cluster.add("b");
   manannan::test::FakeAgreedRegisters agreed;
   manannan::test::Sha256Ports hashes;
+  dannan::test::SteppedWall wall{1700000000000};
   bool every_member = true;
   Journal journal() {
-    return Journal{&agreed, &hashes.sha256, [this] { return every_member; }};
+    return Journal{&agreed, &hashes.sha256, [this] { return every_member; }, &wall};
   }
   Journalled() {
     cluster.start_all();
@@ -1140,7 +1142,8 @@ TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
     return j.served(on_b) == 2u;
   }));
   EXPECT_EQ(ask(on_b.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
-  EXPECT_TRUE(dagda::test::wait_until([&] { return j.served(on_a) == 2u; }));
+  // Each node builds what it serves itself: a, by settling (Decision 100).
+  EXPECT_TRUE(dagda::test::wait_until([&] { return on_a.settle_pending().empty() && j.served(on_a) == 2u; }));
 }
 
 // (c) Two changes at once: one is agreed, the other declined and decided
@@ -1234,9 +1237,9 @@ TEST(Zones, OneOfTwoReseedsWins) {
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }
 
-// (e) A reseed on another node than the one that applied: it reads what is
-// applied at a caught-up view, so it seeds past it and chains to it. Its first
-// try (3, on the lost register) is declined and its entry passed: 4.
+// (e) A reseed on another node than the one that applied: with no agreed
+// serial to build from, it builds the newest chain in the journal, at a
+// caught-up view, and seeds past it (3), on a snapshot of it.
 TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Journalled j;
   Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -1247,9 +1250,9 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   on_b.put_record_set("example.com", mail);
-  EXPECT_EQ(j.agreed_serial(), 4u);
+  EXPECT_EQ(j.agreed_serial(), 3u);
   const auto snapshot = on_b.load();
-  EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }
@@ -1271,4 +1274,43 @@ TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
   after.put_record_set("example.com", mail);
   EXPECT_EQ(j.agreed_serial(), 2u);
   EXPECT_EQ(j.served(after), 2u);
+}
+
+// Decision 100: a node serves a journalled zone from memory, built from the
+// newest snapshot at or below the agreed serial and the chain above it.
+// Applying writes nothing shared; a node that has applied nothing builds the
+// same zone from the store's snapshot and entries alone.
+TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  // Made before the journal: kept in the store as 0.5 keeps it.
+  j.every_member = false;
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  const std::uint32_t before = j.served(on_a);
+  Zones plain(j.a.api());
+  plain.open();
+  const auto counted = plain.values("serial/");
+  // The first journalled change snapshots the zone as served, and chains to it.
+  j.every_member = true;
+  on_a.apply_batch("example.com", {mail}, {});
+  EXPECT_EQ(j.served(on_a), before + 1);
+  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/").size(), 1u);
+  // Applying wrote nothing shared: the store holds the zone as it was.
+  EXPECT_TRUE(plain.values("applied/").empty());
+  EXPECT_EQ(plain.values("serial/"), counted);
+  EXPECT_EQ(plain.values("rrset/").size(), 1u);
+  EXPECT_EQ(ask(plain.load(), "mail.example.com.", rr_type::a).answers.size(), 0u);
+  // Another node builds the same zone from the store's snapshot and chain.
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return on_b.settle_pending().empty() && j.served(on_b) == before + 1;
+  }));
+  const auto snapshot = on_b.load();
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(on_b.zone("example.com")->sets.size(), 2u);
 }

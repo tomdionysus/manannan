@@ -49,6 +49,7 @@
 // serial was never agreed is swept once the agreed serial passes it.
 #pragma once
 #include <dagda/context.h>
+#include <dannan/contract/time_source.h>
 #include <dannan/crypto/ports.h>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -59,6 +60,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -346,12 +348,15 @@ constexpr const char* journal_advert = "manannan/journal";
 bool every_member_advertises(const std::map<std::string, std::map<std::string, std::string>>& adverts, const char* advert);
 
 // What a node journals its changes with: the agreed registers, SHA-256 for
-// the entries' digests, and whether every member keeps the journal now.
-// Without all three, nothing is journalled.
+// the entries' digests, whether every member keeps the journal now, and the
+// wall clock a journalled zone's sets expire by (it is served from memory,
+// not from the store, which expires its own). Without all four, nothing is
+// journalled.
 struct Journal {
   AgreedRegisters* agreed = nullptr;
   const dannan::crypto::Hash* sha256 = nullptr;
   std::function<bool()> every_member{};
+  const dannan::contract::WallClock* wall = nullptr;
 };
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
@@ -480,7 +485,14 @@ class Zones {
   void unwatch();
 
  private:
+  // Every register under `prefix`, a journalled zone's from this node's
+  // served state, not the store's.
   std::vector<StoredRegister> list(const std::string& prefix);
+  // The store's registers under `prefix`, as held.
+  std::map<std::string, dagda::heads::Register> store_list(const std::string& prefix);
+  // Whether this node has what journalling takes (a zone journalled once
+  // stays journalled, whatever the members say).
+  bool journal_ports() const { return _journal.agreed && _journal.sha256 && _journal.wall; }
   // The register of the zone keyed `zone`, if there is one.
   std::optional<StoredRegister> zone_register(const std::string& zone);
   // The zone's serial as a load would serve it now; 0 for one never written.
@@ -502,13 +514,40 @@ class Zones {
   // the journal (in), and the next must (out).
   bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed);
   // Brings the zone to `head` (the agreed register's value), sweeping, and on
-  // while the agreed serial moves; with _serial_mutex held.
-  void settle_to(const std::string& zone, std::string head);
-  // Applies one entry, named "<serial> <digest>", unless one at or past its
-  // serial is applied already.
-  void apply_entry(const std::string& zone, const std::string& name, const std::string& text);
+  // while the agreed serial moves; with _serial_mutex held. `chained`, if
+  // given, gains every entry on the chains it built.
+  void settle_to(const std::string& zone, std::string head, std::set<std::string>* chained = nullptr);
   // An entry's text by its name; none when this node does not hold it.
   std::optional<std::string> entry_text(const std::string& zone, const std::string& name);
+  // A snapshot's text by its name, "<serial> <digest>", checked; none when not held.
+  std::optional<std::string> snapshot_text(const std::string& zone, const std::string& name);
+  // Writes the snapshot of `registers` at `serial` unless it is there; returns its name.
+  std::string write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers);
+  // A journalled zone as this node serves it (Decision 100): its applied entry
+  // and its registers (the zone's own and its record sets), built in memory
+  // from a snapshot and the chain above it, never written back to the store.
+  struct Served {
+    std::string applied;  // "<serial> <digest>"
+    std::uint64_t serial = 0;
+    std::map<std::string, dagda::heads::Register> registers;
+  };
+  // The state the chain from `head` back to a snapshot (or to `base`, when
+  // the chain reaches its applied entry) gives; throws when part of it is not
+  // held here or fails its digest. `kept`, if given, gains every entry on it.
+  Served build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept);
+  // Applies one entry, named "<serial> <digest>", to `state`: the ops on the
+  // zone's own keys, stamped with its serial; nothing is written.
+  static void apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
+  // The registers this node serves for `zone`, with serial/<z> and
+  // applied/<z>, expired sets left out; none when it has not built the zone.
+  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const std::string& zone) const;
+  // The newest state any chain in the journal builds; none when none does.
+  std::optional<Served> build_newest(const std::string& zone);
+  // This node's served state of `zone`, if it has built one.
+  std::optional<Served> served(const std::string& zone) const;
+  // The zone a register of a zone served from memory belongs to: zone/<z>,
+  // serial/<z>, applied/<z> and rrset/<z>/...; none for any other key.
+  static std::optional<std::string> zone_of_key(const std::string& key);
   // The registers under journal/<zone>/ after `after` (none: from the
   // start), in key order, while `more` says so of each key.
   std::vector<StoredRegister> journal_from(const std::string& zone, const std::optional<std::string>& after,
@@ -525,6 +564,12 @@ class Zones {
   // Held from reading a zone's serial to committing the next, and by a change
   // that was overtaken from its next read to its commit.
   std::mutex _serial_mutex;
+  // The journalled zones as this node serves them; each replaced whole.
+  std::map<std::string, Served> _served;
+  // Zones with an agreed serial this node could not build: served from
+  // neither memory nor the store until they build.
+  std::set<std::string> _unbuilt;
+  mutable std::mutex _served_mutex;
 };
 
 // A name as the space keys it: lowercase, absolute. Throws

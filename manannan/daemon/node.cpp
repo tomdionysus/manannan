@@ -900,7 +900,8 @@ class Serving {
       _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
       _serials.emplace(_program.context().agreement(), serials_space, &_time);
       _agreed.emplace(*_serials, _program.io().get_executor());
-      journal = Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }};
+      journal =
+          Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }, &_wall};
     }
     if (_journal_off.empty())
       _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
