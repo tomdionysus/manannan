@@ -53,8 +53,9 @@ Building now (venus claimed, task bdtt6ugqg): 983cc05, tests 3-4:
   coordinator this departure from the design note.
 - Uncommitted after 983cc05: docs/running.md (in-memory serving, snapshots,
   damage, unbuilt) and openapi.json status "unbuilt"/"damaged".
-NEXT, in order: if green, push, release venus, report (with the departure
-above); commit the docs. Then red tests 5-8 (the note's order): the four
+Done since: 983cc05 (tests 3-4, 524/524), recovery b47a5ab (red seen) +
+1607854 (525/525 once), Decision 103.
+NEXT: red tests 5-8 (the note's order): the four
 Condition-1 tests, TheFirstChangeSnapshotsTheOldKeys, test (e)'s four with
 IXFR/AXFR, TheSnapshotIntervalAndJournalFloorAreSettings (wire
 dns.snapshot_entries, dns.snapshot_octets 16 MiB, dns.journal_octets 100
@@ -1148,6 +1149,19 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     MemoryStore in a daemon (an acceptor that forgets its promises breaks
     safety). A whole-daemon test founds and agrees through serve() with a
     fake behind the port, so a gap below a fake Agreement cannot hide again.
+103. Damage in the journal (2026-12-14, the coordinator's ruling): a
+    damaged entry is never served, and the entry below it cannot be named
+    (its name is in the damaged body). A node keeps serving the base it
+    built; a fresh node hides the zone, reports it and retries. Recovery:
+    the finder marks damage/<zone>/<serial>; every node built at or above
+    it writes a snapshot after the entry it applied (the same bytes on each
+    node, outside the schedule); builds find snapshots by
+    snapshot-index/<zone>/<serial>. If no node built through it, the zone
+    stays hidden and reported. Dagda (dagda-ee): at-rest damage fails its
+    sealed records' authentication and head repair re-fetches from a peer
+    by itself; a whole write with wrong bytes replicates as written, so the
+    digest check is the only guard there. Reason: the law of no special
+    node holds (any builder writes it), and nothing unagreed is served.
     Tests take time from an injected stepped clock, never the wall.
 101. The signed zone is in the serial, direction (a) (2026-12-14, mine,
     asked for by the coordinator): every RRSIG and the denial chain are
