@@ -28,29 +28,19 @@ outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
 pushed; the E3b coverage owed went in with it. Coordinator told.
 Open with the coordinator: its rulings on the Decision 107 amendment and
 on Decision 109.
-NOW: E5 (EDNS EXPIRE, RFC 7314). Red 6d08c76 (local, unpushed) building
-on corvus-venus (claimed); green not yet written. Gap found and fixed in
-E5: transfer answers carried no OPT record (RFC 6891 7 MUST); tell the
-coordinator with the gate. Design: transfer_messages(query, records,
-max, const Edns*, signing) puts the OPT in every message before the
-TSIG; Transfers(..., udp_payload = dns.udp_payload) answers OPT on every
-answer when asked, BADVERS for version != 0 (after the TSIG check),
-EXPIRE (code 9, 4 octets: SOA rdata[size-8..size-4]) only on authoritative
-answers (the transfer and the SOA-alone IXFR, never REFUSED/NOTAUTH/
-FORMERR); UDP IXFR size clamp(client payload, 512, dns.udp_payload) when
-the request has EDNS, else 512 (amends Decision 109's 512). Engine:
-EXPIRE when resolution.aa and asked, from catalog.find(qname)->soa().
-Helpers in dns/message.{h,cpp}: edns_octets(Edns), expire_answer(query
-Edns, soa rdata). Tests: DnsEngine.ExpireRfc7314Section3, DnsTransfer.
-EveryMessageCarriesTheOptRecordBeforeItsTsigRfc6891Section7, Transfers.
-AnswerEdnsAndTheZonesExpireRfc7314 (expect 546 + 3 = 549). Docs:
-running.md, CHANGELOG, LLMS.yaml conformance.
-Then tests 5 and 7, then D, A+B, F, G, H, (g).
-Then, red first each: E5, tests 5 and 7, then D, A+B, F, G, H, (g);
-LLMS.yaml rationalised before any release.
-- E (Decision 106 rules the limits): E1-E4 done (COMPLETED.md).
-  E5 EDNS EXPIRE (RFC 7314) on SOA, AXFR and IXFR answers.
-  Then tests 5 (with dnssec.refresh_batch) and 7.
+NOW: E5 (EDNS EXPIRE, RFC 7314; Decision 110). Red f304401 seen failing
+(the three new tests) on corvus-venus; green 18557df (both local, unpushed)
+building there with the filtered tests and the whole suite once; expect
+546 + 4 = 550 (the three plus DnsMessage.ExpireAnswerRfc7314Section3, the
+short-SOA case: a Zone refuses a short SOA, so the guard is forced on
+expire_answer directly). Docs done in the green: running.md, CHANGELOG,
+LLMS.yaml (EDNS line, new RFC 7314 entry). On green: push feature/tir-laws
+to origin and forge, release venus, send the coordinator the gate, the OPT
+gap (transfer answers carried no OPT, RFC 6891 7 MUST) and Decision 110,
+move E5 to COMPLETED.md.
+Then, red first each: tests 5 (with dnssec.refresh_batch) and 7, then D,
+A+B, F, G, H, (g); LLMS.yaml rationalised before any release.
+- E (Decisions 106-110): E1-E4 done (COMPLETED.md), E5 above.
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
@@ -1021,6 +1011,16 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+110. Transfers speak EDNS (2026-12-14, mine, to the coordinator with E5's
+     gate): a transfer request with an OPT record is answered with one in
+     every message (RFC 6891 7, a MUST that E2-E4 missed), BADVERS for a
+     version other than 0 (after the TSIG check), EXPIRE (RFC 7314) asked
+     for answered with the zone's SOA EXPIRE on authoritative answers only
+     (transfers, the SOA-alone IXFR, the engine's aa answers; never REFUSED,
+     NOTAUTH, FORMERR or a referral). An IXFR over UDP fills
+     clamp(client payload, 512, dns.udp_payload) with EDNS, else 512,
+     amending Decision 109's flat 512. Reason: every node is a primary
+     (no special node), and RFC 6891 binds every answer to an EDNS request.
 109. IXFR from the journal (2026-12-14, mine, sent to the coordinator
      with E4's gate, ruling awaited): one condensed step from the client's serial, built
      from the journal and diffed against what AXFR serves, only where a
