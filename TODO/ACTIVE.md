@@ -3,6 +3,8 @@
 The current state only. Finished work is in TODO/COMPLETED.md; older plan
 text is in git history.
 
+History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mail@tomcully.com>; trees are identical. Commit ids in this file before that date are the old ones: build/before-author-fix.bundle (in the main checkout) keeps them, and build/author-rewrite-commit-map.txt maps old to new.
+
 ## Resume here
 
 State (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
@@ -26,7 +28,7 @@ Jupiter tree /root/mn-118 (build-d, prefix /root/mn-d-prefix) is warm.
 g++ 14.2 there warns falsely (-Wstringop-overread) on ordering byte
 vectors: compare hex strings in tests.
 NOW, then in order, each red first with one whole-suite run:
-1. Decision 118 part 2: the threshold signature keeps its expiration;
+1. Decision 118 part 2 (test commit 2cab2ba pushed, mend uncommitted in the main checkout; next: red on the cluster, then the mend and the whole suite): the threshold signature keeps its expiration;
    WARN and a counter from the refresh point, ERROR each load past expiry,
    a status flag; still served past it (Knot).
 2. Mnemonics: every registered type mnemonic Knot accepts, in and out of
