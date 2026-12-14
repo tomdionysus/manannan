@@ -42,15 +42,12 @@ forcing test (a decider held past a waiting UPDATE's deadline) as a local
 "Test:" commit with the mend uncommitted; then red and the whole suite on a
 claimed Pi (neptune tree /root/mn-115, build-d, prefix /root/mn-d-prefix,
 testing and keycheck ON), push, coordinator.
-Checks before S1 (coordinator): (1) can a served RRSIG cover old data today
-(dns::sign_zone keeps a given RRSIG by owner and type alone)? So far: the
-only given RRSIG is the threshold RRSIG over DNSKEY, served with the DNSKEY
-set from the same rrsig/<zone> pair; still to check whether an operator's
-DNSKEY/RRSIG record set at the apex can merge into it. A live fault goes to
-the coordinator first, under Tom's disclosure ruling. (2) What makes a node
-refuse SHA-1 (keys.nsec3_sha1 null; "dnssec.nsec3")? If it is our own
-policy, allow SHA-1 for the NSEC3 name hash only, through the port; report
-the cause before any guard.
+Checks before S1: answered to the coordinator (2026-12-14). Two DNSSEC
+faults, F1 and F2, reported under Tom's disclosure ruling; details stay
+with the coordinator, not in this file. Fixes proposed red first ahead of
+S1; awaiting its ruling. Any 0.5.x patch is Tom's and the coordinator's
+call. SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
+(default false); no host cause, so no new guard; S3 reports it at load.
 THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
 (A), S2 key state in the serial (B1), S3 stored signatures and denial,
 refresh, signed IXFR (B2a, test 5's three), S4 refresh batches and jitter
