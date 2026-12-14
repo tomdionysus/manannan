@@ -1380,6 +1380,8 @@ Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   return snapshot;
 }
 
+void Zones::count_key_set_signatures(const Snapshot& served) { (void)served; }
+
 dns::RecordSets Zones::record_sets(const std::string& origin) {
   const std::string zone = key_name(origin);
   const auto name = dns::Name::from_text(zone);

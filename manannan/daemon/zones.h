@@ -556,6 +556,10 @@ class Zones {
   // found one run out: once per zone per load (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
   std::uint64_t key_set_signatures_expired() const { return _key_set_signatures_expired.load(); }
+  // Counts the key-set signatures due and run out in `served`, a snapshot the
+  // caller serves, once per zone (Decision 118). A load counts nothing by
+  // itself: the caller decides, so a node that serves no zone counts none.
+  void count_key_set_signatures(const Snapshot& served);
   // The serial the zone's reseed proposes while another caller is deciding
   // one (Decision 114); none to the caller deciding it, and for every other
   // zone. The admin API's create, change and removal of a zone ask it first.

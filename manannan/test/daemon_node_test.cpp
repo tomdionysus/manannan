@@ -8,7 +8,9 @@
 // registry with no records, JSON logs, the 0.4 migrate command, a cluster of
 // one that publishes the address against loopback services until its run
 // ends, with key custody, Dagda's store opened beside it, the DNS listeners
-// only where dns.listen names them, and a store that refuses writes for a while.
+// only where dns.listen names them, a store that refuses writes for a while,
+// and a key-set signature due or run out, logged and counted only where DNS is
+// served.
 
 #include <arpa/inet.h>
 #include <gtest/gtest.h>
@@ -28,14 +30,18 @@
 #include <boost/beast/http.hpp>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <future>
+#include <iomanip>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -43,6 +49,7 @@
 #include <utility>
 #include <vector>
 
+#include "dannan/json/json.h"
 #include "fixtures/custody_v1.h"
 #include "fixtures/http_server.h"
 #include "fixtures/support.h"
@@ -51,6 +58,7 @@
 extern char** environ;
 
 namespace {
+namespace json = dannan::json;
 using manannan::test::contains;
 using manannan::test::HttpRequest;
 using manannan::test::HttpResponse;
@@ -535,25 +543,73 @@ int ask_udp(int port) {
   return ask_udp(port, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 'w', 'w', 'w', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1});
 }
 
-int ask_udp(int port, const std::vector<std::uint8_t>& query) {
+// The answer to `query`, which must carry ID 0x1234, over UDP: the reply, or nothing for none.
+std::vector<std::uint8_t> answer_udp(int port, const std::vector<std::uint8_t>& query) {
   const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0) return -1;
+  if (fd < 0) return {};
   timeval timeout{1, 0};
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
   sockaddr_in to{};
   to.sin_family = AF_INET;
   to.sin_port = htons(static_cast<std::uint16_t>(port));
   to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  std::uint8_t reply[512];
-  int rcode = -1;
-  if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size())) {
-    const auto size = ::recv(fd, reply, sizeof reply, 0);
-    // Only a reply carrying the ID every query here is sent with, 0x1234, is this query's answer: a
-    // query sent with another ID gets -1, as a missing answer would, so every caller uses 0x1234.
-    if (size >= 12 && reply[0] == 0x12 && reply[1] == 0x34) rcode = reply[3] & 0x0f;
-  }
+  std::vector<std::uint8_t> reply(4096);
+  ssize_t size = -1;
+  if (::sendto(fd, query.data(), query.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == static_cast<ssize_t>(query.size()))
+    size = ::recv(fd, reply.data(), reply.size(), 0);
   ::close(fd);
-  return rcode;
+  // Only a reply carrying the ID every query here is sent with, 0x1234, is this query's answer: a
+  // query sent with another ID gets nothing, as a missing answer would, so every caller uses 0x1234.
+  if (size < 12 || reply[0] != 0x12 || reply[1] != 0x34) return {};
+  reply.resize(static_cast<std::size_t>(size));
+  return reply;
+}
+
+int ask_udp(int port, const std::vector<std::uint8_t>& query) {
+  const auto reply = answer_udp(port, query);
+  return reply.empty() ? -1 : reply[3] & 0x0f;
+}
+
+// What an answer for a DNSKEY set says: its RCODE, how many DNSKEY records it
+// answers, and the expiration of each RRSIG over the DNSKEY set it answers
+// (RFC 4034 3.1); an RCODE of -1 for no answer or one that does not parse.
+struct KeySetAnswer {
+  int rcode = -1;
+  int dnskeys = 0;
+  std::vector<std::uint32_t> expirations;
+};
+KeySetAnswer key_set_answer(const std::vector<std::uint8_t>& reply) {
+  KeySetAnswer out;
+  if (reply.size() < 12) return out;
+  const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(reply[at] << 8 | reply[at + 1]); };
+  // Past the name at `at`, labels or a pointer; past the end when it runs over.
+  const auto skip_name = [&](std::size_t at) {
+    while (at < reply.size()) {
+      const auto length = reply[at];
+      if (length == 0) return at + 1;
+      if ((length & 0xc0) == 0xc0) return at + 2;
+      at += 1u + length;
+    }
+    return reply.size() + 1;
+  };
+  const unsigned questions = u16(4), answers = u16(6);
+  std::size_t at = 12;
+  for (unsigned i = 0; i < questions; ++i) at = skip_name(at) + 4;
+  for (unsigned i = 0; i < answers; ++i) {
+    at = skip_name(at);
+    if (at + 10 > reply.size()) return {};
+    const unsigned type = u16(at);
+    const std::size_t length = u16(at + 8);
+    at += 10;
+    if (at + length > reply.size()) return {};
+    if (type == 48) ++out.dnskeys;
+    if (type == 46 && length >= 12 && u16(at) == 48)
+      out.expirations.push_back(static_cast<std::uint32_t>(reply[at + 8]) << 24 | static_cast<std::uint32_t>(reply[at + 9]) << 16 |
+                                static_cast<std::uint32_t>(reply[at + 10]) << 8 | reply[at + 11]);
+    at += length;
+  }
+  out.rcode = reply[3] & 0x0f;
+  return out;
 }
 
 TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
@@ -1159,6 +1215,25 @@ class FaultyNode {
   int ask() const { return ask_udp(_dns, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1}); }
   // The RCODE of the answer to `query`, ID 0x1234, over UDP.
   int ask(const std::vector<std::uint8_t>& query) const { return ask_udp(_dns, query); }
+  // The answer to `query`, ID 0x1234, over UDP: the reply, or nothing.
+  std::vector<std::uint8_t> answer(const std::vector<std::uint8_t>& query) const { return answer_udp(_dns, query); }
+
+  // Made `seconds` ago, by the shifted wall clock: its custody, and example.com. made signed and
+  // loaded again, so that its DNSKEY set is signed by the key-signing key then. The last run.
+  std::pair<int, std::string> make_signed_zone_back(long seconds) {
+    const ScopedEnvironment back("MANANNAN_TEST_CLOCK_BACK", std::to_string(seconds));
+    auto made = make();
+    if (made.first != 0) return made;
+    std::string zone;
+    auto ran =
+        run(60, {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && contains(so_far, "set aws_route53:a.example.com"); },
+                  [&](pid_t) { zone = make_zone("example.com.", true); }},
+                 {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
+                 {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
+                  [](pid_t child) { ::kill(child, SIGTERM); }}});
+    ran.second += "\nmaking the zone: " + zone;
+    return ran;
+  }
 
   // Makes a zone through the admin API, signed in as the administrator: the last answer.
   std::string make_zone(const std::string& zone, bool dnssec) const {
@@ -1418,5 +1493,122 @@ TEST(Daemon, TransfersAZoneItsAccessListAllows) {
   EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
   EXPECT_EQ(served, 0) << output;
   EXPECT_EQ(ixfr, 0) << output;
+}
+
+// ID 0x1234, one question, example.com DNSKEY IN, and an OPT record asking for
+// DNSSEC records (DO) in up to 1232 bytes (RFC 6891, RFC 3225).
+const std::vector<std::uint8_t> dnskey_query{0x12, 0x34, 0,   0,   0, 1, 0,  0, 0, 0, 0, 1,  7,    'e',  'x', 'a', 'm',  'p', 'l', 'e',
+                                             3,    'c',  'o', 'm', 0, 0, 48, 0, 1, 0, 0, 41, 0x04, 0xd0, 0,   0,   0x80, 0,   0,   0};
+
+// The node's zones loaded with every store write refused for the whole run,
+// so that no signing round lands: its output, and its answer for example.com's
+// DNSKEY set, read once `line` has been logged by two loads. The admin status
+// is not read here: signing in is a store write, and while writes are let
+// through the coordinator signs the set again (its fields are admin_test's
+// and the Zones tests').
+struct KeySetRun {
+  int status = -1;
+  std::string output;
+  KeySetAnswer answer;
+};
+KeySetRun run_refused_until_twice(FaultyNode& node, const std::string& line) {
+  KeySetRun out;
+  node.refuse();
+  std::tie(out.status, out.output) =
+      node.run(60, {{[&](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com.") && times(so_far, line) >= 2; },
+                     [&](pid_t child) {
+                       out.answer = key_set_answer(node.answer(dnskey_query));
+                       ::kill(child, SIGTERM);
+                     }}});
+  node.accept();
+  return out;
+}
+
+// The text of `output` before its first "serving" line: what the first load said.
+std::string first_load(const std::string& output) { return output.substr(0, output.find("serving 1 zones: example.com.")); }
+
+// The time `line` names right after it, as "2026-12-19T15:00:00Z", in seconds since the epoch; -1 when it is not there.
+std::int64_t time_after(const std::string& output, const std::string& line) {
+  const auto at = output.find(line);
+  if (at == std::string::npos) return -1;
+  std::tm parts{};
+  std::istringstream text(output.substr(at + line.size() + 1, 20));
+  text >> std::get_time(&parts, "%Y-%m-%dT%H:%M:%SZ");
+  return text.fail() ? -1 : static_cast<std::int64_t>(::timegm(&parts));
+}
+
+// Decision 118, whole: made twenty-five days ago, the DNSKEY set's signature
+// has five of its thirty days left. The daemon warns of it once a load, names
+// the zone, and serves the set with it.
+TEST(Daemon, WarnsOfAKeySetSignatureDueAndServesIt) {
+  FaultyNode node("daemon-key-set-due");
+  auto [status, output] = node.make_signed_zone_back(25 * 86400);
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "the DNSKEY set of example.com. is signed by the key-signing key")) << output;
+
+  const std::string due = "WARN manannan: the key-set signature of example.com. expires at";
+  const auto run = run_refused_until_twice(node, due);
+  const auto now = static_cast<std::int64_t>(std::time(nullptr));
+  EXPECT_EQ(run.status, 0) << run.output;
+  EXPECT_EQ(times(first_load(run.output), due), 1) << run.output;
+  EXPECT_TRUE(contains(run.output, "is due to be signed again")) << run.output;
+  EXPECT_FALSE(contains(run.output, "the key-set signature of example.com. expired at")) << run.output;
+  const auto expiration = time_after(run.output, due);
+  EXPECT_GT(expiration, now) << run.output;
+  EXPECT_LT(expiration, now + 15 * 86400) << run.output;
+
+  // Served: the DNSKEY set answered with that signature.
+  EXPECT_EQ(run.answer.rcode, 0) << run.output;
+  EXPECT_GE(run.answer.dnskeys, 1) << run.output;
+  EXPECT_NE(std::find(run.answer.expirations.begin(), run.answer.expirations.end(), static_cast<std::uint32_t>(expiration)), run.answer.expirations.end())
+      << run.output;
+}
+
+// Made thirty-one days ago, the signature ran out a day ago. The daemon logs it
+// at ERROR once a load, saying how long ago, and still answers the zone's
+// DNSKEY set with it.
+TEST(Daemon, LogsAKeySetSignaturePastExpiryAtErrorAndStillServesIt) {
+  FaultyNode node("daemon-key-set-expired");
+  auto [status, output] = node.make_signed_zone_back(31 * 86400);
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "the DNSKEY set of example.com. is signed by the key-signing key")) << output;
+
+  const std::string expired = "ERROR manannan: the key-set signature of example.com. expired at";
+  const auto run = run_refused_until_twice(node, expired);
+  const auto now = static_cast<std::int64_t>(std::time(nullptr));
+  EXPECT_EQ(run.status, 0) << run.output;
+  EXPECT_EQ(times(first_load(run.output), expired), 1) << run.output;
+  EXPECT_TRUE(contains(run.output, "seconds ago: the zone is still served with it")) << run.output;
+  EXPECT_FALSE(contains(run.output, "the key-set signature of example.com. expires at")) << run.output;
+  const auto expiration = time_after(run.output, expired);
+  EXPECT_GT(expiration, 0) << run.output;
+  EXPECT_LT(expiration, now) << run.output;
+
+  // Still served: the DNSKEY set answered with the signature run out.
+  EXPECT_EQ(run.answer.rcode, 0) << run.output;
+  EXPECT_GE(run.answer.dnskeys, 1) << run.output;
+  EXPECT_NE(std::find(run.answer.expirations.begin(), run.answer.expirations.end(), static_cast<std::uint32_t>(expiration)), run.answer.expirations.end())
+      << run.output;
+}
+
+// A node without DNS serves no zone, so it says nothing of a key-set signature,
+// even with one run out in its store. Writes stay refused, so the signature
+// stays run out; the coordinator's refused request shows the zones were
+// loaded, and the set found wanting, before it.
+TEST(Daemon, ANodeWithoutDnsSaysNothingOfAKeySetSignature) {
+  FaultyNode node("daemon-key-set-without-dns");
+  auto [status, output] = node.make_signed_zone_back(31 * 86400);
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "the DNSKEY set of example.com. is signed by the key-signing key")) << output;
+
+  const std::string refused = "the key-signing key's ceremony could not take its step: cannot write a signing request";
+  node.refuse();
+  std::tie(status, output) =
+      node.run_without_dns(60, {{[&](const std::string& so_far) { return contains(so_far, refused); }, [](pid_t child) { ::kill(child, SIGTERM); }}});
+  node.accept();
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, refused)) << output;
+  EXPECT_FALSE(contains(output, "answering DNS")) << output;
+  EXPECT_FALSE(contains(output, "the key-set signature of example.com.")) << output;
 }
 }  // namespace

@@ -752,8 +752,8 @@ TEST(Zones, AKeySetSignaturePastExpiryIsAnErrorAndStillServedDecision118) {
   EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, signed_set.ksk, dnssec.ed25519));
 }
 
-// Each load counts each zone whose key-set signature is due, and each whose
-// signature has run out, for the admin status.
+// Each load served counts each zone whose key-set signature is due, and each
+// whose signature has run out, for the admin status.
 TEST(Zones, LoadsCountTheKeySetSignaturesDueAndExpiredDecision118) {
   using manannan::dns::Ed25519Key;
   dagda::test::Cluster cluster;
@@ -772,22 +772,58 @@ TEST(Zones, LoadsCountTheKeySetSignaturesDueAndExpiredDecision118) {
 
   // Twenty days left: nothing counted.
   auto snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now + 20 * 86400).keys);
+  zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
   EXPECT_EQ(zones.key_set_signatures_due(), 0u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
 
   // Ten days left, two loads: two counted due.
   const auto due = threshold_signed(dnssec, zone_signing, group, key_set_now + 10 * 86400);
-  zones.load(at_key_set_now(), due.keys);
+  zones.count_key_set_signatures(zones.load(at_key_set_now(), due.keys));
   snapshot = zones.load(at_key_set_now(), due.keys);
+  zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.key_set_warnings.size(), 1u);  // one line a load, not more
   EXPECT_EQ(zones.key_set_signatures_due(), 2u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
 
   // Run out: one counted expired, the due count where it was.
   snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now - 1).keys);
+  zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
   EXPECT_EQ(zones.key_set_signatures_due(), 2u);
+  EXPECT_EQ(zones.key_set_signatures_expired(), 1u);
+}
+
+// A load counts nothing by itself: only a snapshot its caller serves is
+// counted, so a node without DNS, which loads the zones and serves none,
+// counts no key-set signature, due or run out (Decision 118).
+TEST(Zones, ALoadNotServedCountsNoKeySetSignatureDecision118) {
+  using manannan::dns::Ed25519Key;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  zones.create_zone("example.com", settings);
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+
+  // Due, and run out: each said in the snapshot, neither counted.
+  const auto due = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now + 10 * 86400).keys);
+  EXPECT_EQ(due.key_set_warnings.size(), 1u);
+  const auto expired = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now - 1).keys);
+  EXPECT_EQ(expired.key_set_errors.size(), 1u);
+  EXPECT_EQ(zones.key_set_signatures_due(), 0u);
+  EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
+
+  // Served, each is counted once.
+  zones.count_key_set_signatures(due);
+  zones.count_key_set_signatures(expired);
+  EXPECT_EQ(zones.key_set_signatures_due(), 1u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 1u);
 }
 
