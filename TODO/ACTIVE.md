@@ -31,7 +31,17 @@ Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed,
 COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
 111 accepted; test 5 to B. Order: D, then the 111 serve fault, then A+B
 with test 5.
-NOW: D (below): the adapter test on a real Agreement.
+NOW: D: the adapter test on a real Agreement,
+manannan/test/daemon_agreed_registers_test.cpp (uncommitted at the last
+plan push): ChangesAndReadsOnARealAgreement, AgreesWithAMajorityAndNotWithout
+(guards of existing code: report if never seen to fail), and the finding
+DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone (run once with
+--gtest_also_run_disabled_tests to see it red; Dannan's item 3 mends it).
+Pins moved for development only (coordinator OK, nothing packaged):
+tools/siblings.sh f81716d, Dannan 0.15.0 (71bc650f) and Dagda develop
+300a148b (has eafd589e, e0b77757). venus: prefix /root/mn-d-prefix, build
+dir /root/mn-red/build-d, task bbf10gtr0 (siblings, cmake, build; venus
+claimed to 13:09Z). Then: whole suite once on the new pins, then D's red.
 NEXT: the 111 serve fault (Decision 112): a node serves the newest chain
 it built (build_newest, head-lost path in journal_change) before its
 reseed commits, and keeps it if the reseed fails, until the next settle.
@@ -549,6 +559,7 @@ throws.
 | Before the first join: the Dagda in use has 0.8.6's two fixes (an empty node refilled with every object, and no writes lost after a restore; the coordinator says 0.9.0 must carry them), and a join to an empty node is tried in a test comparing every zone, key and share, a node leaving in the middle of its join included, and a node that lost its store joining empty with its old custody, as docs/running.md says (not tried here yet). Manannan keeps nothing outside register spaces: no objects of its own, no refs on a register; besides them it uses only leases | Manannan | Dagda 0.9.0 |
 | Rollover: the sealed counter moves before the state is saved, in 0.5.0 to 0.5.3 too. A lost save withdraws the old key at once and rolls a second time early. Fixed in 0.6.0; no 0.5.4 unless 0.6.0 is late. No rollover state is older than the code (f413fbe, 2026-12-01 19:06Z), so none is due before 2027-03-01. A second 0.5.x case (read in the code, not tried): the counter's own write fails. The log then says once, at that moment, `the key-signing key's ceremony could not take its step:` and the disk's reason; after it that node's signed answers fail validation while the other nodes' pass, since it signs with the old key but no longer publishes it, until it rolls again early. The cure as read, not tried: free the disk, then restart that node, which goes back to the old key from its counter. Not before 2027-03-01 19:06Z, as the first; a 0.5.4, if made, covers both. | Manannan | 0.6.0 on the nodes; by mid February without it, raise a 0.5.4 with the coordinator |
 | Condition for 0.6.0 on a live node (the coordinator's): on each node, before the first is touched, the stored stamps and the kept clock ceiling are read and neither is ahead of the clock | Manannan | Dannan 0.15.0's docs for how to read them, then the owner's go |
+| A node that joins after the agreement is founded is no slot acceptor, so its zone changes are refused (Tir laws: no special nodes). Finding, forced test DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone | Dannan | item 3, forwarding a change to a member (registers.h); the coordinator is asking whether it is in 0.16.0 |
 | Capability gap against Knot (Decision 109): a signed zone gets no IXFR (AXFR, the SOA over UDP), since its serial does not name the signed content while RRSIGs are made at answer time | Manannan | B: RRSIGs stored, the serial names the signed content; a test there |
 | 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
@@ -649,6 +660,13 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+113. Development pins move to Dannan 0.15.0 and Dagda develop 300a148b
+     (2026-12-14, the coordinator's OK, nothing packaged from them).
+     Reason: D's adapter test needs the cluster fixture's agreement
+     genesis (Cluster::found_agreement), and 300a148b carries the lease and
+     clock-wait mends a lease-held coordinator needs. Also: a node joining
+     after the founding is a finding, mended at Dannan's layer (item 3),
+     its test kept disabled until then.
 112. A node serves nothing unproven before its reseed commits (the
      coordinator, 2026-12-14, ruling on Decision 111's gap). Reason: a
      node serving a chain no majority agreed, until the next settle, is a
@@ -1022,7 +1040,7 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
 111. A reseed IXFR may cross only from content this node served
-     (2026-12-14, mine, to the coordinator with test 7's gate): seeded from
+     (2026-12-14, mine; accepted by the coordinator): seeded from
      a chain it never served, the entry names no predecessor and carries
      the whole zone (design-f-immutable condition 3), so IXFR across it is
      AXFR. Reason: the newest chain in the journal may be an entry never
