@@ -62,8 +62,13 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      sent to the coordinator with both OPEN questions. CHANGELOG 51b205b.
      The real-Agreement adapter test waits on OPEN (2) too (Dagda's
      ClusterNode sets no genesis; Dannan's sim is single-threaded and the
-     adapter blocks), reported. NEXT: D's red tests (IXFR from the journal),
-     on the fake agreed registers. A declined try does NOT
+     adapter blocks), reported; Dagda is adding ClusterNodeOptions::
+     agreement_genesis and Cluster::found_agreement() (dagda-ee, building).
+     cb9e3ff (local): a reseed reads applied at a caught-up view, test
+     AReseedElsewhereSeedsPastWhatIsApplied; suite running on venus.
+     Uncommitted: cluster.genesis + found-at-start (Decision 98), docs.
+     NEXT: build and suite once; push; then the mixed-state design
+     (Decision 99) to the coordinator before D; then D's red tests. A declined try does NOT
      delete its own entry (an identical change commits the same name); the
      sweep alone removes it.
      Then: an adapter test against a real Agreement (ClusterNode
@@ -1084,6 +1089,23 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+99. No cluster-wide RegisterExpect (dagda-ee, 2026-12-14): Dagda's
+    expectation is checked on the committing node's view only, in 0.9.0 and
+    after (a ballot would copy Dannan's Agreement into Dagda, stack rule 3).
+    Compare-and-set keys live in Dannan's Agreement; bulk data is named from
+    the agreed value. So the apply's mixed-state window (a lagging node
+    applying k after k+1, winning by stamp) is not documented away (the
+    coordinator: a DNS answer that never existed as a zone is a correctness
+    gap); it is closed in Manannan's own design, proposal owed.
+98. Genesis (the maintainer, through the coordinator, 2026-12-14): new
+    clusters set cluster.genesis (the same node ids on every node, the first
+    node alone enough; a cluster of one is its own); a genesis member founds
+    "manannan.serials" at start (repeatable, no init command); the journal
+    advert only once founded. Production stays on Decision 97's journal-off
+    path until the repin to Dannan 0.16.0, which brings founding without a
+    founder (live founding and adoption from the roster, no split, no
+    two-node restart); then the live-founding path is added as the
+    production migration and tested against a running cluster.
 97. The journal only where the agreement can agree (2026-12-13, mine, to be
     reported): a node whose agreement table has no genesis set neither
     advertises manannan/journal nor builds the agreed registers, so it
