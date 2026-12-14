@@ -3,6 +3,15 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Decision 114 and the guards forced red, 2026-12-14 (feature/tir-laws 5ad04c8, 9f73e2c)
+
+- AgreedRegisters guards forced red once each in a throwaway tree, never
+  committed: the decline of a stale compare-and-set (agreed_registers.cpp:48)
+  fails test lines 101, 103; the reason dropped (:23) fails 128, 131.
+- Zones.AReseedBeingDecidedShowsTheAdminNothingUnproven red at 5ad04c8
+  (1361, 1362: the admin read saw the zone); green at 9f73e2c.
+- Gate: 555/555 at 9f73e2c, one whole-suite run on venus. Coordinator told.
+
 ## D, the 112 serve fault and the Dannan 0.15.0 port, 2026-12-14 (feature/tir-laws f81716d..61ba068)
 
 - Pins (development only, nothing packaged; Decision 113): Dannan 0.15.0
