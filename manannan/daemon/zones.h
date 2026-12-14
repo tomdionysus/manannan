@@ -135,6 +135,12 @@ struct ThresholdSignedSet {
   std::uint32_t expiration = 0;
 };
 
+// Whether a DNSKEY set's signature expiring at `expiration` lasts half of
+// `window`, the one the coordinator would ask the set to be signed for now:
+// the coordinator asks for it to be signed again when it does not, and a
+// load says so until it is (Decision 118).
+bool key_set_signature_lasts(const dns::SignatureWindow& window, std::uint32_t expiration);
+
 // What this node signs with (spec section 6): its own zone-signing key, and
 // the zone's key-signing key where this node can sign with it. The DNSKEY
 // set is every node's published zone-signing key and the key-signing key's.

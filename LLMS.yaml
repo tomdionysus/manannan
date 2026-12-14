@@ -274,7 +274,8 @@ interfaces:
       Zones (with their transfer rules and NOTIFY targets), record sets,
       atomic change batches, update keys (or keys for transfers only) and
       their rolls, DNSSEC state, nodes, status (with what each node still
-      holds sealed in an older form, and rule keys left dangling) and the
+      holds sealed in an older form, rule keys left dangling, and DNSKEY set
+      signatures due to be signed again or past expiration) and the
       change log, under /api/v1/. Every node serves it,
       and a session works on any node. Changes to a zone are refused unless
       they name its current ETag, which moves with its records, settings and

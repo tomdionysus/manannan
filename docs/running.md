@@ -615,6 +615,19 @@ the key has moved on.
 A node serves a signed zone only once its own key is in the DNSKEY set the
 threshold key has signed; until then it leaves that zone to the others.
 
+The coordinator asks for a DNSKEY set to be signed again once less than half
+of its thirty days is left. Until it is, each node logs a WARN on every
+load of the zone, naming the zone and when the signature expires, and counts
+it in the admin status as `dnssec.key_set_signatures_due`. A signature past
+its expiration is logged at ERROR on every load, saying how long ago it
+expired, counted as `dnssec.key_set_signatures_expired`, and flagged for its
+zone (`dnssec.zones.<zone>.key_set_signature_expired`). The zone is still
+served with that signature, as Knot does, but validators refuse its DNSKEY
+set, and so the zone, until the set is signed again. Either line means that
+fewer than t of the key's holders are answering: bring enough of them back
+(or let the majority retire the ones gone, under `dnssec.retire_after`), and
+the next signing round clears it.
+
 Upgrading from 0.5 to 0.6, upgrade every node together. The key and every
 node's share carry over, but a 0.5 node and a 0.6 node take no part in each
 other's signing rounds or re-sharing: the signed DNSKEY sets already made

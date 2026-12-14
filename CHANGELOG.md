@@ -133,6 +133,12 @@ the configuration keeps its own value.
 - The admin API's bounds on a request's body are settings:
   `admin.body_limit` (64 KiB) and, for a change batch, `admin.batch_limit`
   (1 MiB).
+- A threshold-signed zone's DNSKEY set signature that is due to be signed
+  again (half its thirty days left) is logged at WARN on each load, and one
+  past its expiration at ERROR, saying how long ago; the zone is still served
+  with it. The admin status counts both (`dnssec.key_set_signatures_due`,
+  `dnssec.key_set_signatures_expired`) and shows each zone's expiration and
+  flags under `dnssec.zones`.
 
 ## 0.5.3
 

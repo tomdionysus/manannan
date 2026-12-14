@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <map>
 #include <set>
 #include <span>
@@ -777,6 +778,24 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   return set;
 }
 
+bool key_set_signature_lasts(const dns::SignatureWindow& window, std::uint32_t expiration) {
+  const std::uint32_t half = (window.expiration - window.inception) / 2;
+  return expiration >= window.inception + half;
+}
+
+namespace {
+// Unix seconds as UTC: 2027-01-15T08:00:00Z.
+std::string utc_text(std::uint32_t seconds) {
+  const std::chrono::sys_seconds at{std::chrono::seconds(seconds)};
+  const auto day = std::chrono::floor<std::chrono::days>(at);
+  const std::chrono::year_month_day date{day};
+  const std::chrono::hh_mm_ss time{at - day};
+  const auto two = [](long long n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+  return std::to_string(static_cast<int>(date.year())) + "-" + two(static_cast<unsigned>(date.month())) + "-" + two(static_cast<unsigned>(date.day())) + "T" +
+         two(time.hours().count()) + ":" + two(time.minutes().count()) + ":" + two(time.seconds().count()) + "Z";
+}
+}  // namespace
+
 Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings, const SigningKeys& keys) {
   std::sort(registers.begin(), registers.end(), [](const StoredRegister& a, const StoredRegister& b) { return a.key < b.key; });
   Snapshot snapshot;
@@ -922,6 +941,23 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
                                 threshold_set->second.dnskeys.end()) {
       snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
       continue;
+    }
+    // The threshold key's signature over the DNSKEY set (Decision 118): due
+    // once the coordinator would sign the set again and has not, run out past
+    // its expiration. The zone is served with it either way, as Knot does.
+    if (threshold_signed) {
+      const std::uint32_t expiration = threshold_set->second.expiration;
+      Snapshot::KeySetSignature signature{expiration, false, bindings.now_ns / 1000000000 > std::int64_t{expiration}};
+      signature.due = !signature.expired && !key_set_signature_lasts(keys.key_set_window, expiration);
+      if (signature.expired)
+        snapshot.key_set_errors.push_back("the key-set signature of " + origin_key + " expired at " + utc_text(expiration) + ", " +
+                                          std::to_string(bindings.now_ns / 1000000000 - std::int64_t{expiration}) +
+                                          " seconds ago: the zone is still served with it, and validators refuse its DNSKEY set until enough of the "
+                                          "key-signing key's holders answer to sign it again");
+      else if (signature.due)
+        snapshot.key_set_warnings.push_back("the key-set signature of " + origin_key + " expires at " + utc_text(expiration) +
+                                            " and is due to be signed again: it is once enough of the key-signing key's holders answer");
+      snapshot.key_set_signatures[origin_key] = signature;
     }
     if (settings.dnssec && !threshold_signed && !(keys.zone_signing && keys.key_signing))
       snapshot.repairs.push_back("zone " + origin_key +
@@ -1336,7 +1372,12 @@ void Zones::converge() {
 
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   converge();
-  return build_snapshot(list("", false), bindings, keys);
+  auto snapshot = build_snapshot(list("", false), bindings, keys);
+  for (const auto& [zone, signature] : snapshot.key_set_signatures) {
+    if (signature.due) ++_key_set_signatures_due;
+    if (signature.expired) ++_key_set_signatures_expired;
+  }
+  return snapshot;
 }
 
 dns::RecordSets Zones::record_sets(const std::string& origin) {

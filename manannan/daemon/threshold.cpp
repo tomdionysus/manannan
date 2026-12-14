@@ -887,8 +887,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         for (const auto& k : ordered) desired.push_back(from_hex(k));
         const auto* s = value("rrsig/" + zone);
         const std::optional<SignedKeySet> current = s ? decode_signed(*s) : std::nullopt;
-        const std::uint32_t half = (wanted.window.expiration - wanted.window.inception) / 2;
-        const auto lasts = [&](std::uint32_t expiration) { return expiration >= wanted.window.inception + half; };
+        // Asked again at half its window (zones.h, key_set_signature_lasts): a load warns of it from then (Decision 118).
+        const auto lasts = [&](std::uint32_t expiration) { return key_set_signature_lasts(wanted.window, expiration); };
         const bool needed = !current || current->dnskeys != desired || !lasts(current->expiration);
         const auto* r = value("sign/" + zone);
         std::optional<Request> request = r ? decode_request(*r) : std::nullopt;

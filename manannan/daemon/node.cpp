@@ -1102,6 +1102,9 @@ class Serving {
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
       status.reseed_waits_refused = _zones->reseed_waits_refused();
       status.dangling = _dangling;
+      status.key_set_signatures_due = _zones->key_set_signatures_due();
+      status.key_set_signatures_expired = _zones->key_set_signatures_expired();
+      status.key_set_signatures = _key_set_signatures;
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1303,6 +1306,10 @@ class Serving {
   std::int64_t wall_seconds() const { return static_cast<std::int64_t>(_wall.unix_ms() / 1000); }
   std::int64_t wall_ns() const { return static_cast<std::int64_t>(_wall.unix_ms()) * 1000000; }
 
+  // How long the threshold key signs a DNSKEY set for: the coordinator asks
+  // again at half of it, and a load warns from then (Decision 118).
+  static constexpr std::int64_t key_set_days = 30;
+
   // A signature window from an hour before the hour to `days` after it, so
   // builds within the hour sign alike.
   dns::SignatureWindow window_of(std::int64_t days) const {
@@ -1369,8 +1376,9 @@ class Serving {
     keys.zone_signing = _zone_signing;
     keys.sha256 = &_sha256;
     keys.window = window_of(14);
+    keys.key_set_window = window_of(key_set_days);
     if (_threshold)
-      for (auto& [zone, set] : _threshold->signed_sets()) keys.signed_sets[zone] = {set.dnskeys, set.rrsig};
+      for (auto& [zone, set] : _threshold->signed_sets()) keys.signed_sets[zone] = {std::move(set.dnskeys), std::move(set.rrsig), set.expiration};
     return keys;
   }
 
@@ -1413,7 +1421,7 @@ class Serving {
       wanted.lease = lease.lease;
     }
     wanted.key_sets = _key_sets;
-    wanted.window = window_of(30);
+    wanted.window = window_of(key_set_days);
     wanted.now = static_cast<std::uint32_t>(wall_seconds());
     auto lines = _threshold->step(wanted);
     // A holder the majority retired leaves Dannan's agreed roster too, so the partition reading no
@@ -1574,8 +1582,16 @@ class Serving {
                  " loads in a row; no more loads are asked for them until they settle: " + named);
       }
       _key_sets = snapshot.key_sets;
+      // The threshold key's signatures over the DNSKEY sets (Decision 118), counted by the zones and shown in the status.
+      {
+        std::lock_guard lock(_repairs_mutex);
+        _key_set_signatures = snapshot.key_set_signatures;
+      }
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
       if (!_dns) return;
+      // One line a load for each signature due, at WARN, and for each run out, at ERROR: the zone is served with it still.
+      for (const auto& line : snapshot.key_set_warnings) log.warn(line);
+      for (const auto& line : snapshot.key_set_errors) log.error(line);
       std::vector<DnsServer::ViewCatalogs> views;
       for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal, name});
       if (_resolver) _resolver->serve(snapshot.catalog, snapshot.internal, views);
@@ -1891,14 +1907,15 @@ class Serving {
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
-  std::vector<std::string> _nsec3_zones;                      // as the last load signed them, on the zone thread
-  std::vector<std::string> _signed_zones;                     // likewise
-  OlderForms _older_forms;                                    // as the last load counted them
-  std::set<std::string> _damage_logged;                       // damaged journal keys logged at ERROR, on the zone thread
-  std::map<std::string, std::vector<std::string>> _dangling;  // keys zones' rules name that are no key of theirs, as the last load found them
-  std::set<std::string> _dangling_logged;                     // "zone key" pairs logged at WARN, on the zone thread
-  std::mutex _repairs_mutex;                                  // _zone_repairs, _older_forms and _dangling, read by the admin API's workers
-  std::optional<std::vector<std::string>> _zone_origins;      // none before the first load
+  std::vector<std::string> _nsec3_zones;                                 // as the last load signed them, on the zone thread
+  std::vector<std::string> _signed_zones;                                // likewise
+  OlderForms _older_forms;                                               // as the last load counted them
+  std::set<std::string> _damage_logged;                                  // damaged journal keys logged at ERROR, on the zone thread
+  std::map<std::string, std::vector<std::string>> _dangling;             // keys zones' rules name that are no key of theirs, as the last load found them
+  std::set<std::string> _dangling_logged;                                // "zone key" pairs logged at WARN, on the zone thread
+  std::map<std::string, Snapshot::KeySetSignature> _key_set_signatures;  // each zone's key-set signature, as the last load served it
+  std::mutex _repairs_mutex;                              // _zone_repairs, _older_forms, _dangling and _key_set_signatures, read by the admin API's workers
+  std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;
   KeySettings _key_settings;
   std::unique_ptr<AdminLog> _admin_log;

@@ -370,6 +370,10 @@ json::object status_json(const ClusterStatus& status) {
   for (const auto& [zone, keys] : status.damaged) damaged[zone] = strings_json(keys);
   json::object dangling;
   for (const auto& [zone, keys] : status.dangling) dangling[zone] = strings_json(keys);
+  json::object key_set_zones;
+  for (const auto& [zone, signature] : status.key_set_signatures)
+    key_set_zones[zone] = json::object{
+        {"key_set_signature_expiration", signature.expiration}, {"key_set_signature_due", signature.due}, {"key_set_signature_expired", signature.expired}};
   std::size_t active = 0;
   std::size_t serving = 0;
   for (const auto& node : status.nodes) {
@@ -388,7 +392,10 @@ json::object status_json(const ClusterStatus& status) {
           {"unbuilt", std::move(unbuilt)},
           {"damaged", std::move(damaged)},
           {"dns", json::object{{"tcp_refused", status.tcp_refused}}},
-          {"dangling", std::move(dangling)}};
+          {"dangling", std::move(dangling)},
+          {"dnssec", json::object{{"key_set_signatures_due", status.key_set_signatures_due},
+                                  {"key_set_signatures_expired", status.key_set_signatures_expired},
+                                  {"zones", std::move(key_set_zones)}}}};
 }
 
 json::object dnssec_json(const DnssecState& state) {
