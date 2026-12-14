@@ -1314,3 +1314,40 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(on_b.zone("example.com")->sets.size(), 2u);
 }
+
+// Decision 100: a node whose chain is not whole (an entry not here, or gone)
+// goes on serving the state it built, whole; it never serves part of the
+// chain, nor the store's older keys.
+TEST(Immutable, AStalledApplyCannotMixStates) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return on_b.settle_pending().empty() && j.served(on_b) == 2u;
+  }));
+  on_a.put_record_set("example.com", mail);
+  on_a.put_record_set("example.com", ftp);
+  // Entry 3 gone from the store: b cannot build 4.
+  Zones plain(j.a.api());
+  plain.open();
+  std::map<std::string, std::optional<std::string>> gone;
+  for (const auto& [key, value] : plain.values("journal/example.com./00000000000000000003/")) gone[key] = std::nullopt;
+  ASSERT_FALSE(gone.empty());
+  plain.write_values(gone);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return Journalled::entries(on_b).size() == 3u;
+  }));
+  EXPECT_FALSE(on_b.settle_pending().empty());
+  const auto snapshot = on_b.load();
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 2u);
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_TRUE(ask(snapshot, "mail.example.com.", rr_type::a).answers.empty());
+  EXPECT_TRUE(ask(snapshot, "ftp.example.com.", rr_type::a).answers.empty());
+  EXPECT_EQ(j.served(on_a), 4u);
+}
