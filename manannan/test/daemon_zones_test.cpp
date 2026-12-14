@@ -1235,7 +1235,8 @@ TEST(Zones, OneOfTwoReseedsWins) {
 }
 
 // (e) A reseed on another node than the one that applied: it reads what is
-// applied at a caught-up view, so it seeds past it and chains to it.
+// applied at a caught-up view, so it seeds past it and chains to it. Its first
+// try (3, on the lost register) is declined and its entry passed: 4.
 TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Journalled j;
   Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -1246,9 +1247,9 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   on_b.put_record_set("example.com", mail);
-  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_EQ(j.agreed_serial(), 4u);
   const auto snapshot = on_b.load();
-  EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
 }
