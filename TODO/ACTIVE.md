@@ -20,7 +20,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws, then feature/materialise. Pushed through 58b12df, whole
+IN PROGRESS: feature/tir-laws, then feature/materialise. Pushed through 58b12df, whole
 suite 583/583 with 1 disabled (jupiter): Decision 119 (726d77a test, 56a3b86
 mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
 The whole-daemon key-set tests do not read the admin status: signing in is
@@ -54,23 +54,20 @@ NEXT, in order:
    skipped at apply for an absent register counted, (4) the pass's bound
    on every store and agreement call of the change, (5) fn's shared state
    by value (shared_ptr), plus the whole-zone seed copying keep_stamp, and
-   running.md: a pre-"keep" 0.6 dev node refuses these entries. IN
-   PROGRESS, red first, uncommitted in ~/devroot/manannan: zones.h done
-   (Landed, MayYetBeAgreed widened, keeps_absent, _bounds and wait(),
-   apply_in_memory returns the keeps passed over); zones.cpp stubs
-   (wait() returns _deadline, apply_in_memory returns 0); the fake
-   records longest()/forget_waits(). Next: the forcing tests (point 1
-   materialiser and admin put/create_zone via rerun_next+first_lands+
-   between peer put; lost serial and unreadable chain -> unknown; point 2
-   absent on a refused change and Landed via a dropped entry; point 3
-   keep on an absent key via change(); point 4 longest() <= interval
-   with journal.time set, and no try past the deadline; the seed's
-   keep_stamp on a lost serial), commit red, run on jupiter, then the
-   mend (shared_ptr rounds; declined after saw_expected reads the chain:
-   on it -> unknown, lost or unreadable -> MayYetBeAgreed; settle/finish
-   after landing throw Landed; absent counted in every catch; whole
-   seed clears keep_stamp; wait() everywhere; status keeps_absent;
-   running.md). 0.5.5 has no agreed registers: not a shipped fault.
+   running.md: a pre-"keep" 0.6 dev node refuses these entries. Red
+   98b02d1 pushed (the forcing tests; zones.cpp stubs), red run on
+   jupiter in progress. The mend is written, uncommitted in
+   ~/devroot/manannan (shared_ptr rounds; declined after a round saw the
+   decided-at entry reads the chain: on it -> unknown, lost or unreadable
+   -> MayYetBeAgreed; settle/finish after landing throw Landed; absent
+   counted in every catch; the whole seed clears keep_stamp; wait() on
+   every store and agreement call, no try past the deadline; status
+   materialise.keeps_absent; running.md). Next: green run, then the
+   report to the coordinator. Found while mending, to do next red first:
+   in the unknown-outcome branch, a lost agreed serial and a settle_to
+   failure at a later head are still decided again; both should be
+   MayYetBeAgreed, as in the declined branch. 0.5.5 has no agreed
+   registers: not a shipped fault.
    LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
