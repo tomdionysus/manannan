@@ -34,19 +34,12 @@ after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
 build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. Decision 117 S1: design sent to the coordinator, ruling awaited (no
-   code yet). Proposed: bound/service sets gain "resolved" (and SRV
-   "hosts"), YAML key and wire version 2, journalled zones only; AXFR and
-   IXFR from stored registers at the served serial (ZoneVersion.fixed true
-   for unsigned journalled zones), queries live; expiring sets stay in
-   stored content until the pass removes them (asked: queries too?); every
-   DNS node passes after each load, writes a set computed alike two passes
-   running and whose register is >= dns.materialise_interval old (60 s
-   proposed), one counted change per zone; internal sets not materialised.
-   Code map: build_snapshot zones.cpp ~827, bound_addresses ~274,
-   service_records ~240, record-set YAML ~640 and wire ~656 (version 1),
-   Transfers::incremental transfers.cpp ~130 (uses version->fixed).
-   Then S1 (A), S2 key state in the serial (B1), S3
+1. Decision 117 S1 (Decision 121 holds the rulings): red tests next, then
+   the mend, Release build and suite on a Pi, then the diff to the
+   coordinator before merging. Code map: build_snapshot zones.cpp ~827,
+   bound_addresses ~274, service_records ~240, record-set YAML ~640 and
+   wire ~656 (version 1), Transfers::incremental transfers.cpp ~130.
+   Then S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
    (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
@@ -665,6 +658,24 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+121. Decision 117 S1, the materialiser (coordinator, 2026-12-14). Bound
+   and service sets gain "resolved", service SRV sets "hosts" (wire
+   version 2), journalled zones only; a journal-off zone's stored form
+   stays byte-identical. Queries stay live; AXFR and IXFR come from the
+   stored registers at the served serial; ZoneVersion.fixed is true for
+   unsigned journalled zones; internal sets are not materialised, view
+   sets are; a dynamic set never resolved is left out of transfers and
+   counted. Expired leases stop answering at expiry (RFC 2136); stored
+   content keeps them until the pass removes them in a counted change.
+   Writes: two agreeing passes, register at least dns.materialise_interval
+   old (default 60 s, 1 s to 1 h, refused at load otherwise), one
+   conditional Zones::change per zone; a write restoring the value before
+   the last write is counted separately. Tests: the seven proposed plus
+   journal-off byte identity, the restore metric, expiry removal moving
+   the serial alone, the interval's range; time stepped, red first.
+   running.md says transfers trail queries by up to the interval plus one
+   pass. Reason: a serial's content must not depend on the clock or on
+   which node serves it; Knot and BIND have no materialiser to follow.
 120. Type mnemonics and store keys (2026-12-14): every registered type
    mnemonic Knot knows is read (any case) and written (upper case) in the
    admin API, listings and zone text; TYPEnnn for the rest; meta types
