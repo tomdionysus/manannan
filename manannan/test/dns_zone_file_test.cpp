@@ -13,13 +13,18 @@
 // - RFC 1035 3.3 and 3.4, RFC 3596 2.4, RFC 2782, RFC 8659 4.1: the
 //   presentation forms of A, AAAA, NS, CNAME, PTR, MX, SOA, TXT, SRV, CAA.
 // - RFC 3597 5: TYPEnnn and the generic \# form, for any type.
+// - The IANA RR type registry: every mnemonic it names, both ways, in any case.
 
 #include <gtest/gtest.h>
 
+#include <cctype>
+#include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fixtures/dns_zone.h"
@@ -31,6 +36,7 @@ using manannan::dns::parse_zone_file;
 using manannan::dns::Record;
 using manannan::dns::to_zone_text;
 using manannan::dns::type_from_text;
+using manannan::dns::type_mnemonics;
 using manannan::dns::type_to_text;
 using manannan::dns::ZoneFileLimits;
 using manannan::test::a_rdata;
@@ -220,8 +226,83 @@ TEST(DnsZoneFile, ClassAndType) {
   expect_refused("$TTL 1\na 5 5 A 192.0.2.1\n", "unknown type or class 5");
   expect_refused("$TTL 1\na 5 IN\n", "no type");
   expect_refused("$TTL 1\na \"A\" 192.0.2.1\n", "unknown type or class A");
-  expect_refused("$TTL 1\na HINFO \"x\" \"y\"\n", "unknown type or class HINFO");
-  expect_refused("$TTL 1\na TYPE13 \"x\" \"y\"\n", "TYPE13 is read only in the generic form");
+  // A type named but not read in presentation form is read in the generic form alone, by either name.
+  expect_refused("$TTL 1\na HINFO \"x\" \"y\"\n", "HINFO is read only in the generic form");
+  expect_refused("$TTL 1\na TYPE13 \"x\" \"y\"\n", "HINFO is read only in the generic form");
+}
+
+// Every RR type mnemonic IANA registers (and Knot reads), with its number:
+// the meta and query types, the obsolete and the experimental among them.
+const std::vector<std::pair<std::uint16_t, std::string>> registered_types{
+    {1, "A"},       {2, "NS"},     {3, "MD"},      {4, "MF"},      {5, "CNAME"},     {6, "SOA"},         {7, "MB"},         {8, "MG"},        {9, "MR"},
+    {10, "NULL"},   {11, "WKS"},   {12, "PTR"},    {13, "HINFO"},  {14, "MINFO"},    {15, "MX"},         {16, "TXT"},       {17, "RP"},       {18, "AFSDB"},
+    {19, "X25"},    {20, "ISDN"},  {21, "RT"},     {22, "NSAP"},   {23, "NSAP-PTR"}, {24, "SIG"},        {25, "KEY"},       {26, "PX"},       {27, "GPOS"},
+    {28, "AAAA"},   {29, "LOC"},   {30, "NXT"},    {31, "EID"},    {32, "NIMLOC"},   {33, "SRV"},        {34, "ATMA"},      {35, "NAPTR"},    {36, "KX"},
+    {37, "CERT"},   {38, "A6"},    {39, "DNAME"},  {40, "SINK"},   {41, "OPT"},      {42, "APL"},        {43, "DS"},        {44, "SSHFP"},    {45, "IPSECKEY"},
+    {46, "RRSIG"},  {47, "NSEC"},  {48, "DNSKEY"}, {49, "DHCID"},  {50, "NSEC3"},    {51, "NSEC3PARAM"}, {52, "TLSA"},      {53, "SMIMEA"},   {55, "HIP"},
+    {56, "NINFO"},  {57, "RKEY"},  {58, "TALINK"}, {59, "CDS"},    {60, "CDNSKEY"},  {61, "OPENPGPKEY"}, {62, "CSYNC"},     {63, "ZONEMD"},   {64, "SVCB"},
+    {65, "HTTPS"},  {66, "DSYNC"}, {99, "SPF"},    {100, "UINFO"}, {101, "UID"},     {102, "GID"},       {103, "UNSPEC"},   {104, "NID"},     {105, "L32"},
+    {106, "L64"},   {107, "LP"},   {108, "EUI48"}, {109, "EUI64"}, {249, "TKEY"},    {250, "TSIG"},      {251, "IXFR"},     {252, "AXFR"},    {253, "MAILB"},
+    {254, "MAILA"}, {255, "ANY"},  {256, "URI"},   {257, "CAA"},   {258, "AVC"},     {259, "DOA"},       {260, "AMTRELAY"}, {261, "RESINFO"}, {262, "WALLET"},
+    {32768, "TA"},  {32769, "DLV"}};
+
+std::string lowered(std::string text) {
+  for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return text;
+}
+
+TEST(DnsZoneFile, EveryRegisteredMnemonicNamesItsTypeBothWays) {
+  for (const auto& [number, name] : registered_types) {
+    EXPECT_EQ(type_to_text(number), name) << number;
+    EXPECT_EQ(type_from_text(name), number) << name;
+    EXPECT_EQ(type_from_text(lowered(name)), number) << name;
+    // The generic form names the same type, and is written back as the mnemonic.
+    EXPECT_EQ(type_from_text("TYPE" + std::to_string(number)), number) << name;
+  }
+  // The table is the one source: exactly these, each number and each name once,
+  // and every entry read back from its own text.
+  const auto table = type_mnemonics();
+  ASSERT_EQ(table.size(), registered_types.size());
+  std::set<std::uint16_t> numbers;
+  std::set<std::string> names;
+  for (const auto& [number, name] : table) {
+    EXPECT_TRUE(numbers.insert(number).second) << number;
+    EXPECT_TRUE(names.insert(std::string(name)).second) << name;
+    EXPECT_EQ(type_from_text(type_to_text(number)), number) << name;
+    EXPECT_EQ(type_to_text(*type_from_text(name)), name) << name;
+  }
+  // A number with no mnemonic stays TYPEnnn both ways, and an unregistered word names nothing.
+  for (const std::uint16_t unregistered : {std::uint16_t{0}, std::uint16_t{54}, std::uint16_t{110}, std::uint16_t{248}, std::uint16_t{300},
+                                           std::uint16_t{32770}, std::uint16_t{65280}, std::uint16_t{65535}}) {
+    EXPECT_EQ(type_to_text(unregistered), "TYPE" + std::to_string(unregistered));
+    EXPECT_EQ(type_from_text("TYPE" + std::to_string(unregistered)), unregistered);
+  }
+  for (const char* bad : {"NSAP_PTR", "NSAPPTR", "A 6", "HTTPS2", "TYPE65280X"}) EXPECT_FALSE(type_from_text(bad)) << bad;
+}
+
+// A type newly named keeps the RDATA rules its number had: read in the
+// generic form alone, written in it, under its mnemonic, and read back.
+TEST(DnsZoneFile, ANewlyNamedTypeIsReadAndWrittenInTheGenericForm) {
+  const std::vector<Record> records = parse("$TTL 1\na SVCB \\# 1 00\nb https \\# 1 00\nc RRSIG \\# 1 00\nd TYPE52 \\# 1 00\ne tsig \\# 1 00\n");
+  ASSERT_EQ(records.size(), 5u);
+  EXPECT_EQ(records[0].type, 64);
+  EXPECT_EQ(records[1].type, 65);
+  EXPECT_EQ(records[2].type, rr_type::rrsig);
+  EXPECT_EQ(records[3].type, 52);
+  EXPECT_EQ(records[4].type, 250);
+  EXPECT_EQ(to_zone_text(record("x.example.com", 64, 1, {0x00})), "x.example.com. 1 IN SVCB \\# 1 00");
+  EXPECT_EQ(to_zone_text(record("x.example.com", 65, 1, {0x00})), "x.example.com. 1 IN HTTPS \\# 1 00");
+  EXPECT_EQ(to_zone_text(record("x.example.com", rr_type::rrsig, 1, {0x00})), "x.example.com. 1 IN RRSIG \\# 1 00");
+  EXPECT_EQ(to_zone_text(record("x.example.com", 52, 1, {0xab})), "x.example.com. 1 IN TLSA \\# 1 ab");
+  for (const Record& written : records) {
+    const std::vector<Record> back = parse(to_zone_text(written) + "\n");
+    ASSERT_EQ(back.size(), 1u);
+    EXPECT_EQ(back[0].type, written.type);
+    EXPECT_EQ(back[0].rdata, written.rdata);
+  }
+  // Not widened: the presentation form of a newly named type is refused.
+  expect_refused("$TTL 1\na SVCB 1 . alpn=h2\n", "SVCB is read only in the generic form");
+  expect_refused("$TTL 1\na TLSA 3 1 1 abcd\n", "TLSA is read only in the generic form");
 }
 
 TEST(DnsZoneFile, TypeNamesRfc3597Section5) {

@@ -589,6 +589,8 @@ std::string type_to_text(std::uint16_t type) {
   return "TYPE" + std::to_string(type);
 }
 
+std::span<const std::pair<std::uint16_t, std::string_view>> type_mnemonics() { return type_names; }
+
 std::vector<Record> parse_zone_file(std::string_view text, const Name& origin, const ZoneFileLimits& limits, const IncludeReader& include) {
   return Reader(origin, limits, include).read(text);
 }

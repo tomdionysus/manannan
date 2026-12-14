@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dagda/heads/register_map.h"
@@ -1197,6 +1198,85 @@ TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
   EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}).size(), 1u);
   // With no zone register, every set is dropped.
   EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}).empty());
+}
+
+// A meta or query type (OPT, TKEY, TSIG, IXFR, AXFR, MAILB, MAILA, ANY)
+// cannot be held in a zone: named by its mnemonic, in any case, a set of one
+// is refused as it is named by its number, with the same repair.
+TEST(Zones, AMetaTypeByItsMnemonicIsRefusedAsByItsNumber) {
+  using manannan::daemon::batch_repairs;
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(100))};
+  // What a batch writing one set of `type` comes to: held, the repair it needs, or refused.
+  const auto outcome = [&](const std::string& type) -> std::string {
+    try {
+      const auto repairs = batch_repairs(registers, "example.com", {{"m.example.com", type, 60, {"\\# 1 00"}}}, {});
+      return repairs.empty() ? "held" : "repair: " + repairs.front();
+    } catch (const std::invalid_argument& error) {
+      return std::string("refused: ") + error.what();
+    }
+  };
+  for (const auto& [name, number] : std::vector<std::pair<std::string, std::string>>{{"OPT", "TYPE41"},
+                                                                                     {"TKEY", "TYPE249"},
+                                                                                     {"tsig", "TYPE250"},
+                                                                                     {"IXFR", "TYPE251"},
+                                                                                     {"AXFR", "TYPE252"},
+                                                                                     {"MAILB", "TYPE253"},
+                                                                                     {"MailA", "TYPE254"},
+                                                                                     {"ANY", "TYPE255"}}) {
+    const std::string by_number = outcome(number);
+    EXPECT_TRUE(by_number.starts_with("repair: ")) << number << ": " << by_number;
+    EXPECT_NE(by_number.find("cannot be held in a zone"), std::string::npos) << by_number;
+    EXPECT_EQ(outcome(name), by_number) << name;
+  }
+  // A type that can be held, by its mnemonic, is held.
+  EXPECT_EQ(outcome("TLSA"), "held");
+  EXPECT_EQ(outcome("svcb"), "held");
+}
+
+// A record set of a type that had no mnemonic before is keyed in the store as
+// it always was, TYPEnnn, whichever name a change gives it: one stored before
+// is read under its mnemonic, replaced and removed by it, and an update
+// writes the same key. The ten named from the start keep their mnemonics.
+TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", example);
+  const std::string legacy = "rrset/example.com./t.example.com./TYPE52";
+  zones.put_value(legacy, encode_record_set({"t.example.com.", "TYPE52", 60, {"\\# 1 00"}}));
+
+  auto held = zones.zone("example.com");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.type, "TLSA");
+  EXPECT_EQ(decode_record_set("t.example.com.", "TYPE52", encode_record_set({"t.example.com.", "TYPE52", 60, {"\\# 1 00"}})).type, "TLSA");
+
+  // Replaced by its mnemonic, in any case: the same key.
+  EXPECT_NO_THROW(zones.apply_batch("example.com", {{"t.example.com.", "tlsa", 120, {"\\# 1 ab"}}}, {}));
+  std::vector<std::string> keys;
+  for (const auto& [key, value] : zones.values("rrset/example.com./")) keys.push_back(key);
+  EXPECT_EQ(keys, std::vector<std::string>{legacy});
+  held = zones.zone("example.com");
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.ttl, 120u);
+  EXPECT_EQ(held->sets[0].set.type, "TLSA");
+
+  // Removed by it.
+  EXPECT_NO_THROW(zones.remove_record_set("example.com", "t.example.com.", "TLSA"));
+  EXPECT_TRUE(zones.values("rrset/example.com./").empty());
+
+  // An update keys it so too, and a type named from the start by its mnemonic.
+  const manannan::dns::UpdateChange tlsa{*manannan::dns::Name::from_text("t.example.com."), 52, std::nullopt};
+  const manannan::dns::UpdateChange caa{*manannan::dns::Name::from_text("c.example.com."), rr_type::caa, std::nullopt};
+  const auto ops = manannan::daemon::update_writes("example.com.", {tlsa, caa}, 0, false);
+  ASSERT_EQ(ops.size(), 2u);
+  EXPECT_EQ(ops[0].key, legacy);
+  EXPECT_EQ(ops[1].key, "rrset/example.com./c.example.com./CAA");
+  zones.put_record_set("example.com", {"c.example.com.", "caa", 60, {"0 issue \"ca.example\""}});
+  EXPECT_EQ(zones.values("rrset/example.com./").count("rrset/example.com./c.example.com./CAA"), 1u);
 }
 
 // Wire form is written only when every member of the cluster says in its

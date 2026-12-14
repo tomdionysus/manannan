@@ -675,6 +675,86 @@ TEST_F(AdminRoutes, AChangeToASignedZoneWritesNoDnssecTypes) {
   EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
 }
 
+// A record type is named by its registered mnemonic, in any case, as by its
+// TYPEnnn form (RFC 3597 5): the set is written, listed, filtered and read
+// back under the canonical mnemonic whichever form named it.
+TEST_F(AdminRoutes, ARecordTypeIsNamedByItsMnemonicAsByItsNumber) {
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  struct Named {
+    std::string name;
+    std::string number;
+    std::string canonical;
+    std::string rdata;
+  };
+  const std::vector<Named> types{{"RRSIG", "TYPE46", "RRSIG", R"(\\# 1 00)"},
+                                 {"caa", "TYPE257", "CAA", R"(\\# 9 000569737375656361)"},
+                                 {"SVCB", "TYPE64", "SVCB", R"(\\# 1 00)"},
+                                 {"HTTPS", "TYPE65", "HTTPS", R"(\\# 1 00)"}};
+  const auto create = [&](const std::string& owner, const std::string& type, const std::string& rdata) {
+    const std::string body =
+        R"({"changes":[{"action":"CREATE","record_set":{"name":")" + owner + R"(","type":")" + type + R"(","ttl":60,"records":[")" + rdata + R"("]}}]})";
+    return call("POST", "/{zone}/changes", zone, body, call("GET", "/{zone}", zone).etag);
+  };
+  const auto held_type = [&](const std::string& owner) -> std::string {
+    for (const auto& stored : backend.zones.at("example.com.").sets)
+      if (stored.set.owner == owner) return stored.set.type;
+    return "(none)";
+  };
+  const auto lowered = [](std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+  };
+  for (const Named& type : types) {
+    const std::string by_name = "name-" + lowered(type.number) + ".example.com.";
+    const std::string by_number = "number-" + lowered(type.number) + ".example.com.";
+    EXPECT_EQ(create(by_name, type.name, type.rdata).status, 201) << type.name;
+    EXPECT_EQ(create(by_number, type.number, type.rdata).status, 201) << type.number;
+    EXPECT_EQ(held_type(by_name), type.canonical);
+    EXPECT_EQ(held_type(by_number), type.canonical);
+
+    // Listed and filtered under the mnemonic, the filter in either form and any case.
+    for (const std::string& filter : {type.name, lowered(type.number), lowered(type.canonical)}) {
+      const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"type", filter}});
+      ASSERT_EQ(listed.status, 200) << filter;
+      const auto& sets = listed.body.at("record_sets").as_array();
+      ASSERT_EQ(sets.size(), 2u) << filter;
+      for (const auto& set : sets) EXPECT_EQ(std::string(set.at("type").as_string()), type.canonical) << filter;
+    }
+    // Read one by one under either form.
+    for (const std::string& asked : {type.name, type.number}) {
+      const auto one = call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", by_name}, {"type", asked}});
+      ASSERT_EQ(one.status, 200) << asked;
+      EXPECT_EQ(std::string(one.body.at("type").as_string()), type.canonical) << asked;
+    }
+  }
+
+  // A number with no mnemonic stays TYPEnnn, written, listed and read.
+  EXPECT_EQ(create("private.example.com.", "type65280", R"(\\# 1 00)").status, 201);
+  EXPECT_EQ(held_type("private.example.com."), "TYPE65280");
+  const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"type", "TYPE65280"}});
+  ASSERT_EQ(listed.body.at("record_sets").as_array().size(), 1u);
+  EXPECT_EQ(std::string(listed.body.at("record_sets").as_array()[0].at("type").as_string()), "TYPE65280");
+  EXPECT_EQ(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "private.example.com."}, {"type", "TYPE65280"}}).status, 200);
+  // A word that names no type is still refused.
+  EXPECT_EQ(code(create("bogus.example.com.", "BOGUS", R"(\\# 1 00)")), "invalid_type");
+}
+
+// In a zone with dnssec on, a DNSSEC type named by its mnemonic, in any case,
+// is refused as its number is (Decision 118).
+TEST_F(AdminRoutes, ASignedTypeByItsMnemonicIsRefusedInASignedZone) {
+  ASSERT_EQ(call("POST", "", {}, R"({"name":"signed.example","primary":"p.","contact":"c.","ns":["n."],"dnssec":true})").status, 201);
+  const std::map<std::string, std::string> zone{{"zone", "signed.example"}};
+  for (const std::string type : {"RRSIG", "rrsig", "DNSKEY", "Nsec3Param", "CDS"}) {
+    const std::string body =
+        R"({"changes":[{"action":"UPSERT","record_set":{"name":"www.signed.example.","type":")" + type + R"(","ttl":60,"records":["\\# 1 00"]}}]})";
+    const auto refused = call("POST", "/{zone}/changes", zone, body, call("GET", "/{zone}", zone).etag);
+    ASSERT_EQ(refused.status, 400) << type;
+    EXPECT_EQ(code(refused), "signed_type") << type;
+  }
+  EXPECT_TRUE(backend.zones.at("signed.example.").sets.empty());
+  EXPECT_TRUE(backend.batches.empty());
+}
+
 // An update key's roll: staged and reported with an ETag of its own, the
 // next secret given only to an external roll and only once; a commit or an
 // abort only with that ETag; a refusal a 409; every key staged at once, never

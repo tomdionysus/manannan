@@ -16,8 +16,10 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "manannan/dns/message.h"
@@ -52,5 +54,7 @@ std::string to_zone_text(const Record& record);
 // "A", "MX", "TYPE65280" and so on, in any case.
 std::optional<std::uint16_t> type_from_text(std::string_view text);
 std::string type_to_text(std::uint16_t type);
+// Every type with a mnemonic, and its mnemonic: the one table both of the above read.
+std::span<const std::pair<std::uint16_t, std::string_view>> type_mnemonics();
 
 }  // namespace manannan::dns

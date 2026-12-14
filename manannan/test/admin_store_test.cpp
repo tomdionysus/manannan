@@ -107,6 +107,23 @@ TEST(AdminStore, ABatchRecordReadsBackAndRefusesWhatIsNotOne) {
     EXPECT_THROW(read_batch_record("example.com.", batch.id, bad, nullptr), std::runtime_error) << bad;
 }
 
+// A batch recorded before its type had a mnemonic named it TYPEnnn: read
+// back, the type is the mnemonic the zone's sets now carry, so the batch is
+// not taken as superseded for the spelling alone.
+TEST(AdminStore, ABatchRecordReadsATypeUnderItsMnemonic) {
+  std::vector<BatchWrite> writes;
+  const auto read = read_batch_record("example.com.", std::string(32, 'c'),
+                                      R"({"submitted_by":"x","submitted_ns":1,
+                                          "changes":[{"name":"t.example.com.","type":"TYPE52","action":"UPSERT"}],
+                                          "writes":[{"name":"t.example.com.","type":"TYPE52","digest":"ab"},{"name":"u.example.com.","type":"TYPE65280"}]})",
+                                      &writes);
+  ASSERT_EQ(read.changes.size(), 1u);
+  EXPECT_EQ(read.changes[0].set.type, "TLSA");
+  ASSERT_EQ(writes.size(), 2u);
+  EXPECT_EQ(writes[0].key.type, "TLSA");
+  EXPECT_EQ(writes[1].key.type, "TYPE65280");
+}
+
 TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   dagda::test::Cluster cluster;
   auto& a = cluster.add("a");
