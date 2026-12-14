@@ -6,6 +6,7 @@
 //
 #include "manannan/daemon/transfers.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -24,7 +25,7 @@ namespace {
 
 // The most records a transfer request is read with: its question, an OPT and a TSIG.
 constexpr std::size_t max_request_records = 8;
-// The largest message over TCP, and over UDP before EDNS (RFC 1035 4.2.1).
+// The largest message over TCP, and over UDP without EDNS (RFC 1035 4.2.1).
 constexpr std::size_t tcp_message_octets = 65535;
 constexpr std::size_t udp_message_octets = 512;
 
@@ -34,8 +35,8 @@ std::string normal_key(const std::string& text) {
   return name ? name->lowered().to_text() : std::string();
 }
 
-// The answer's header and question, with `rcode`.
-std::vector<std::uint8_t> response(const dns::Message& request, std::uint16_t rcode) {
+// The answer's header and question, with `rcode`, and `edns` as its OPT record when given.
+std::vector<std::uint8_t> response(const dns::Message& request, std::uint16_t rcode, const dns::Edns* edns) {
   dns::Writer writer;
   writer.header().id = request.header.id;
   writer.header().qr = true;
@@ -43,6 +44,11 @@ std::vector<std::uint8_t> response(const dns::Message& request, std::uint16_t rc
   writer.header().rd = request.header.rd;
   writer.header().rcode = static_cast<std::uint8_t>(rcode & 0x0f);
   if (request.questions.size() == 1) writer.add_question(request.questions.front());
+  if (edns != nullptr) {
+    dns::Edns opt = *edns;
+    opt.extended_rcode = static_cast<std::uint8_t>(rcode >> 4);
+    writer.add_edns(opt);  // a question and an OPT record without options always fit
+  }
   return writer.finish();
 }
 
@@ -157,14 +163,17 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
     // FORMERR to what has a header to answer; nothing to what has not.
     if (query.size() < dns::header_octets) return {};
     request.questions.clear();
-    return {response(request, dns::rcode::formerr)};
+    return {response(request, dns::rcode::formerr, nullptr)};
   }
   if (request.header.qr) return {};
+  // RFC 6891 7: a request with an OPT record is answered with one.
+  std::optional<dns::Edns> edns;
+  if (request.edns) edns = dns::Edns{.udp_payload_size = _udp_payload};
 
   // RFC 8945 5.2, before the access list: a TSIG that cannot be read, or
   // names a key not held, or does not verify, is answered as such.
   const auto checked = check_request(query, _zones, _node, _sealer, now, _macs);
-  const auto plain = [&](std::uint16_t rcode) { return response(request, rcode); };
+  const auto plain = [&](std::uint16_t rcode) { return response(request, rcode, edns ? &*edns : nullptr); };
   if (checked.check.outcome == dns::TsigCheck::Outcome::malformed || checked.check.outcome == dns::TsigCheck::Outcome::refused)
     return {tsig_failure_answer(checked, plain, now, _macs)};
   const bool verified = checked.check.outcome == dns::TsigCheck::Outcome::verified;
@@ -176,6 +185,8 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
     return {dns::append_tsig(plain(rcode), *checked.key, *mac, now, checked.check.record->fudge, checked.check.record->mac)};
   };
 
+  // RFC 6891 6.1.3: a version this server does not speak.
+  if (request.edns && request.edns->version != 0) return answer(dns::rcode::badvers);
   if (request.questions.size() != 1) return answer(dns::rcode::formerr);
   const auto& question = request.questions.front();
   // An IXFR carries the client's SOA (RFC 1995 3).
@@ -202,21 +213,31 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
   auto records = dns::axfr_records(*zone);
   std::optional<dns::TransferSigning> signing;
   if (verified) signing.emplace(dns::TransferSigning{*checked.key, *mac, checked.check.record->mac, now, checked.check.record->fudge});
-  const std::size_t largest = tcp ? tcp_message_octets : udp_message_octets;
+  // Authoritative: EXPIRE, asked for, is the zone's SOA EXPIRE (RFC 7314 3.1).
+  if (edns) {
+    if (auto expire = dns::expire_answer(*request.edns, records.front().rdata)) edns->options.push_back(std::move(*expire));
+  }
+  const dns::Edns* opt = edns ? &*edns : nullptr;
+  // Over UDP, the payload both ends allow (RFC 6891 6.2.5), 512 octets without EDNS.
+  std::size_t largest = udp_message_octets;
+  if (tcp)
+    largest = tcp_message_octets;
+  else if (request.edns)
+    largest = std::clamp<std::size_t>(request.edns->udp_payload_size, udp_message_octets, std::max<std::size_t>(_udp_payload, udp_message_octets));
   if (ixfr) {
     // A client at the zone's serial or past it: the SOA alone (RFC 1995 2).
     const std::uint32_t current = soa_serial(records.front());
     const std::uint32_t behind = current - soa_serial(request.authorities.front());
-    if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, nullptr, signing ? &*signing : nullptr);
+    if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, opt, signing ? &*signing : nullptr);
     if (auto changes = incremental(*zone, *settings, records, behind, view)) {
-      auto messages = dns::transfer_messages(request, *changes, largest, nullptr, signing ? &*signing : nullptr);
+      auto messages = dns::transfer_messages(request, *changes, largest, opt, signing ? &*signing : nullptr);
       if (tcp ? !messages.empty() : messages.size() == 1) return messages;
     }
     // Otherwise the whole zone, which RFC 1995 4 allows, over TCP; over UDP
     // the SOA alone, for the client to come again over TCP (RFC 1995 2).
     if (!tcp) records.resize(1);
   }
-  auto messages = dns::transfer_messages(request, records, largest, nullptr, signing ? &*signing : nullptr);
+  auto messages = dns::transfer_messages(request, records, largest, opt, signing ? &*signing : nullptr);
   if (messages.empty()) return answer(dns::rcode::servfail);  // LCOV_EXCL_LINE: a record no message holds; the store bounds a set below it
   return messages;
 }

@@ -6,6 +6,7 @@
 //
 #include "manannan/dns/message.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -228,6 +229,20 @@ std::vector<std::size_t> rdata_name_offsets(std::uint16_t type, std::span<const 
 std::uint16_t full_rcode(const Message& message) {
   const std::uint16_t high = message.edns ? static_cast<std::uint16_t>(message.edns->extended_rcode << 4) : 0;
   return static_cast<std::uint16_t>(high | message.header.rcode);
+}
+
+std::size_t edns_octets(const Edns& edns) {
+  std::size_t octets = 11;  // the root, type, class, TTL and RDLENGTH
+  for (const EdnsOption& option : edns.options) octets += 4 + option.data.size();
+  return octets;
+}
+
+std::optional<EdnsOption> expire_answer(const Edns& asked, std::span<const std::uint8_t> soa_rdata) {
+  const bool asks = std::any_of(asked.options.begin(), asked.options.end(), [](const EdnsOption& o) { return o.code == expire_option; });
+  // EXPIRE is the second of the four fields before MINIMUM's end (RFC 1035 3.3.13).
+  if (!asks || soa_rdata.size() < 20) return std::nullopt;
+  const auto at = soa_rdata.end() - 8;
+  return EdnsOption{expire_option, {at, at + 4}};
 }
 
 std::string_view describe(ParseError error) {

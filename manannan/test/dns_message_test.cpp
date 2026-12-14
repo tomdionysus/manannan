@@ -17,11 +17,13 @@
 //   owned by the root; its payload size, extended RCODE, version, DO and
 //   options.
 // - RFC 3225 3: the DO bit.
+// - RFC 7314 3: EXPIRE answered from an SOA's EXPIRE field when asked.
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,8 @@
 
 namespace {
 using manannan::dns::Edns;
+using manannan::dns::expire_answer;
+using manannan::dns::expire_option;
 using manannan::dns::Message;
 using manannan::dns::Name;
 using manannan::dns::parse_message;
@@ -184,6 +188,20 @@ TEST(DnsMessage, RecordCountLimit) {
   EXPECT_EQ(parse(query(), message, ParseLimits{.max_records = 1}), ParseError::none);
   // Counts the header claims are checked before anything is read.
   EXPECT_EQ(parse(DnsBytes().header(1, 0, 0xffff, 0xffff, 0xffff, 0xffff), message), ParseError::too_many_records);
+}
+
+TEST(DnsMessage, ExpireAnswerRfc7314Section3) {
+  const Edns asks{.options = {{expire_option, {}}}};
+  std::vector<std::uint8_t> soa = name("example.com").wire();
+  for (std::uint8_t i = 0; i < 20; ++i) soa.push_back(i);
+  // EXPIRE is the 4 octets 8 before the end: serial, refresh, retry, EXPIRE, minimum.
+  const auto expire = expire_answer(asks, soa);
+  ASSERT_TRUE(expire);
+  EXPECT_EQ(expire->code, expire_option);
+  EXPECT_EQ(expire->data, (std::vector<std::uint8_t>{12, 13, 14, 15}));
+  // Not asked, or an SOA too short to hold the fields: none.
+  EXPECT_FALSE(expire_answer(Edns{}, soa));
+  EXPECT_FALSE(expire_answer(asks, std::span<const std::uint8_t>(soa).first(19)));
 }
 
 TEST(DnsMessage, RefusesTrailingOctets) {

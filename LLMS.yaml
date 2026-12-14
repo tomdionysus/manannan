@@ -365,7 +365,14 @@ standards:
     identifier: RFC 6891
     url: https://www.rfc-editor.org/rfc/rfc6891
     relationship: implements
-    conformance: Version 0. Any other version is answered BADVERS.
+    conformance: Version 0. Any other version is answered BADVERS. Zone transfers answer the OPT record in every message, and an IXFR over UDP fills the payload both ends allow.
+  - name: EDNS EXPIRE
+    title: EDNS EXPIRE Option
+    publisher: IETF
+    identifier: RFC 7314
+    url: https://www.rfc-editor.org/rfc/rfc7314
+    relationship: implements
+    conformance: Every node serves as a primary. EXPIRE, asked for, is answered with the zone's SOA EXPIRE in authoritative answers and zone transfers, and never in an answer that is not authoritative.
   - name: DNS Cookies
     title: Domain Name System (DNS) Cookies
     publisher: IETF

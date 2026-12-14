@@ -22,6 +22,10 @@ the configuration keeps its own value.
   secondary's serial, from the journal, where the serial names the zone's
   content alone (unsigned, no set bound to nodes or a service, none that
   expires); otherwise the whole zone over TCP and the SOA over UDP.
+- EDNS EXPIRE (RFC 7314): asked for, an authoritative answer or a zone
+  transfer carries the zone's SOA EXPIRE. Transfers answer the request's
+  OPT record in every message, BADVERS for a version not spoken, and an
+  IXFR over UDP fills the payload both ends allow.
 - What is sealed to a node (update keys' secrets, shares of the key-signing
   key) is sealed with X25519 and ML-KEM-768 together, and a node's own key is
   ML-DSA-65. What 0.5 sealed is still read, and sealed again in the new form.

@@ -146,6 +146,13 @@ struct Message {
 // record's eight (RFC 6891 6.1.3).
 std::uint16_t full_rcode(const Message& message);
 
+// The octets `edns` takes as an OPT record (RFC 6891 6.1.2).
+std::size_t edns_octets(const Edns& edns);
+// The EXPIRE option an authoritative answer gives a query whose OPT record
+// `asked` asks for it: the zone's SOA EXPIRE, from `soa_rdata` (RFC 7314
+// 3.1); none when not asked, or the SOA is too short to hold one.
+std::optional<EdnsOption> expire_answer(const Edns& asked, std::span<const std::uint8_t> soa_rdata);
+
 // Whether uncompressed RDATA is well formed: an A holds four octets, an
 // AAAA sixteen, and a type that holds names (RFC 3597 4) holds valid names
 // and fixed fields that fill it exactly. Other types are taken as they are.

@@ -358,7 +358,7 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
       if (cookie.check == CookieCheck::malformed) return finish(rcode::formerr);
       result.cookie_valid = cookie.check == CookieCheck::valid;
       edns->options.push_back(EdnsOption{cookie_option, {cookie.reply.begin(), cookie.reply.end()}});
-      writer.reserve(opt_octets + 4 + cookie.reply.size());
+      writer.reserve(edns_octets(*edns));
     }
   }
 
@@ -391,6 +391,14 @@ Answer answer(const Catalog& catalog, std::span<const std::uint8_t> query_octets
   resolution.dnssec = query.edns && query.edns->dnssec_ok;
   resolve(catalog, question.name, question.type, settings, resolution);
   header.aa = resolution.aa;
+  // RFC 7314 3.1: EXPIRE, asked for, in an authoritative answer: the zone's
+  // SOA EXPIRE; never in one that is not (3.3).
+  if (edns && resolution.aa) {
+    if (auto expire = expire_answer(*query.edns, catalog.find(question.name)->soa().rdatas.front())) {
+      edns->options.push_back(std::move(*expire));
+      writer.reserve(edns_octets(*edns));
+    }
+  }
   write_items(resolution.items, writer);
   return finish(resolution.rcode);
 }

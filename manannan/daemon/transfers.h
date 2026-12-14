@@ -13,7 +13,10 @@
 // (RFC 1995) is answered from the journal with one condensed step from the
 // client's serial, where that serial names the zone's content alone; else
 // as AXFR over TCP (RFC 1995 4 allows it) and with the SOA alone over UDP
-// (Decision 109).
+// (Decision 109). A request with an OPT record is answered with one in every
+// message (RFC 6891 7), BADVERS for a version not spoken, EXPIRE when asked
+// in an authoritative answer (RFC 7314 3.1), and over UDP within the payload
+// both ends allow.
 #pragma once
 #include <cstdint>
 #include <optional>

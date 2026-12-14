@@ -50,7 +50,8 @@ struct TransferSigning {
 
 // `records` in order over as many messages of at most `max_size` octets as
 // they need: each with the query's ID, opcode and RD, QR and AA set, the
-// question in the first (RFC 5936 2.2.1). With `signing`, every message is
+// question in the first (RFC 5936 2.2.1). With `edns`, every message carries
+// it as its OPT record (RFC 6891 7), before the TSIG. With `signing`, every message is
 // signed, the first over the request's MAC and each later one over the MAC
 // before it (RFC 8945 5.3.1). Empty when a record does not fit in a message
 // alone.

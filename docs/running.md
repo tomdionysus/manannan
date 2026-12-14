@@ -504,7 +504,11 @@ serial name the zone's content alone. Otherwise, or when its serial is
 older than `dns.journal_depth` changes or `dns.journal_octets`, or not
 one this zone had, it gets the whole zone over TCP, which RFC 1995 allows,
 and the SOA alone over UDP, so it asks again over TCP. Over UDP the
-changes go only when one message holds them. Transfers wait for a thread of their own under the bound
+changes go only when one message holds them: 512 octets, or with EDNS the
+smaller of the secondary's payload and `dns.udp_payload`. A request with
+an OPT record gets one in every message; one asking for EXPIRE (RFC 7314)
+gets the zone's SOA EXPIRE, as every answer from the zone's own data does,
+since every node serves as a primary. Transfers wait for a thread of their own under the bound
 `dns.update_queue`, as updates do; past it they go unanswered.
 
 ## DNSSEC
