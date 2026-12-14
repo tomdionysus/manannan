@@ -364,10 +364,14 @@ struct Journal {
   // Or once the entries applied since the last snapshot reach this many
   // octets ("dns.snapshot_octets"), 0 for none.
   std::uint64_t snapshot_octets = 16u << 20;
-  // The entries' octets kept below the newest snapshot, for IXFR
-  // ("dns.journal_octets"): below the oldest snapshot inside it, entries,
-  // snapshots and their marks are removed.
+  // IXFR answers from the versions whose changes, down from the newest
+  // snapshot, come to no more octets than this ("dns.journal_octets", Knot's
+  // journal-max-usage) and no more changes than this ("dns.journal_depth",
+  // Knot's journal-max-depth). An entry holds what it writes, not what it
+  // replaced, so the oldest is built from a snapshot at or below it: below
+  // the newest such, entries, snapshots, their index and marks are removed.
   std::uint64_t journal_octets = 100u << 20;
+  std::uint64_t journal_depth = 20;
 };
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);

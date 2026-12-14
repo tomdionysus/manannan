@@ -1367,9 +1367,11 @@ TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
 }
 
 // Design (f), condition 4: the snapshot interval, in entries or in octets
-// applied, and the journal floor are settings. Below the oldest snapshot
-// within the floor, entries, snapshots, their index and damage marks go, and a
-// node building afresh builds from what is left.
+// applied, and the journal floor are settings. IXFR answers from the
+// versions within the floor's octets and depth, each built from a snapshot at
+// or below it: below the newest snapshot under the oldest of them, entries,
+// snapshots, their index and damage marks go, and a node building afresh
+// builds from what is left.
 TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
   const auto four_changes = [](Zones& zones) {
     zones.put_zone("example.com", example);
@@ -1438,6 +1440,22 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     const auto served = fresh.load();
     EXPECT_EQ(ask(served, "www.example.com.", rr_type::a).answers.size(), 1u);
     EXPECT_EQ(ask(served, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  }
+  {
+    // A depth of two (Knot's journal-max-depth): IXFR answers from serial 2,
+    // built from the snapshot there; below it, nothing is kept.
+    Journalled j;
+    auto journal = j.journal();
+    journal.snapshot_entries = 1;
+    journal.snapshot_octets = 0;
+    journal.journal_depth = 2;
+    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    on_a.open();
+    four_changes(on_a);
+    Zones plain(j.a.api());
+    plain.open();
+    EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{2, 3, 4}));
+    EXPECT_EQ(serials(plain, "journal/example.com./"), (std::set<std::uint64_t>{2, 3, 4}));
   }
 }
 
