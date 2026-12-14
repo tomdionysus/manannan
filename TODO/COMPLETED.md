@@ -1481,3 +1481,14 @@ TheOptRecordBeforeItsTsigRfc6891Section7, Transfers.AnswerEdnsAndTheZones
 ExpireRfc7314, DnsMessage.ExpireAnswerRfc7314Section3 (the short-SOA guard,
 forced directly: a Zone refuses a short SOA). Docs: running.md, CHANGELOG,
 LLMS.yaml. Coordinator told, with the gap and Decision 110.
+
+## feature/tir-laws test 7: reseeds with IXFR checks (2026-12-14)
+
+Red 8be63b3 (OneOfTwoReseedsWins and AReseedElsewhereSeedsPastWhatIsApplied
+failed at IXFR-from-2; the checks added to ReseedsPastTheJournal... and
+ARestartThatKeeps... guard what was right and passed at red), green b9e7d92:
+whole suite 550/550 in one run on corvus-venus, pushed. Decision 111: a
+reseed on a chain the node never served names no predecessor and carries
+the whole zone, so IXFR across it answers AXFR. Docs: running.md, CHANGELOG.
+Coordinator told, with the open gap (the unproven chain served before the
+reseed commits) and test 5 moved to B.

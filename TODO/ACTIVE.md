@@ -26,32 +26,14 @@ History: TODO/COMPLETED.md, "feature/tir-laws through E4".
 E4 (Decision 109, IXFR from the journal; transfers from the view's
 outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
 pushed; the E3b coverage owed went in with it. Coordinator told.
-E5 (Decision 110, EDNS EXPIRE and EDNS on transfers): 550/550 at
-18557df, pushed; coordinator told (gap, Decision 110). COMPLETED.md.
-Open with the coordinator: rulings on the 107 amendment, 109 and 110.
-NOW: test 7 (design-f-immutable.md 7: test (e)'s four reseed tests gain
-IXFR checks through Zones::version). Fault found (Decision 111): a reseed
-seeded from build_newest (a chain this node never served; possibly an
-entry never agreed, sharing its serial with the agreed one) writes a seed
-snapshot that prev names, so version(s) answers IXFR from content a
-secondary may not hold: silent corruption. Fix per the design's condition
-3: Served gains `proven` (default true; build_newest returns false); the
-reseed writes the seed snapshot only when proven (or the pre-journal
-migration), else the entry has prev none and carries the whole zone (puts
-for every register of `from`, then the change's ops), so IXFR across it
-answers AXFR. Red checks (Journalled::version_sets helper): AReseedElsewhere
-on_b.version(2) none, version(3) www+mail; OneOfTwoReseedsWins
-first.version(2) none (second never built the zone, so it seeds unproven),
-version(3) present; ReseedsPastTheJournal version(2) www without ftp,
-version(3) none; ARestart after.version(2) mail without www, version(1)
-present. The last two guard what is already right (pass at red; say so).
-Expect 550 whole suite. Then report the gap: in the 1599 path the node
-serves the unproven chain before its reseed commits (left as is; tell the
-coordinator).
-Test 5 moves with B (it is B's red: stored RRSIGs, refresh as counted
-changes, dnssec.refresh_batch; nothing of it exists yet).
-Then, red first each: D,
-A+B, F, G, H, (g); LLMS.yaml rationalised before any release.
+E5 (Decision 110): 550/550 at 18557df, pushed, COMPLETED.md.
+Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed;
+coordinator told (COMPLETED.md). Open gap for its ruling: in the
+build_newest reseed path the node serves the unproven chain before its
+reseed commits. Test 5 moves to B (proposed to the coordinator).
+Open with the coordinator: rulings on the 107 amendment, 109, 110, 111.
+NOW: D, red first.
+Then, red first each: A+B (with test 5), F, G, H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
