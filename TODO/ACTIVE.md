@@ -28,19 +28,13 @@ outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
 pushed; the E3b coverage owed went in with it. Coordinator told.
 Open with the coordinator: its rulings on the Decision 107 amendment and
 on Decision 109.
-NOW: E5 (EDNS EXPIRE, RFC 7314; Decision 110). Red f304401 seen failing
-(the three new tests) on corvus-venus; green 18557df (both local, unpushed)
-building there with the filtered tests and the whole suite once; expect
-546 + 4 = 550 (the three plus DnsMessage.ExpireAnswerRfc7314Section3, the
-short-SOA case: a Zone refuses a short SOA, so the guard is forced on
-expire_answer directly). Docs done in the green: running.md, CHANGELOG,
-LLMS.yaml (EDNS line, new RFC 7314 entry). On green: push feature/tir-laws
-to origin and forge, release venus, send the coordinator the gate, the OPT
-gap (transfer answers carried no OPT, RFC 6891 7 MUST) and Decision 110,
-move E5 to COMPLETED.md.
-Then, red first each: tests 5 (with dnssec.refresh_batch) and 7, then D,
+E5 (Decision 110, EDNS EXPIRE and EDNS on transfers): 550/550 at
+18557df, pushed; coordinator told (gap, Decision 110). COMPLETED.md.
+Open with the coordinator: rulings on the 107 amendment, 109 and 110.
+NOW: tests 5 (with dnssec.refresh_batch) and 7, red first.
+Then, red first each: D,
 A+B, F, G, H, (g); LLMS.yaml rationalised before any release.
-- E (Decisions 106-110): E1-E4 done (COMPLETED.md), E5 above.
+- E (Decisions 106-110): E1-E5 done (COMPLETED.md).
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for

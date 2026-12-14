@@ -1466,3 +1466,18 @@ IXFR/AXFR).
        Dagda 0.9.0 gate), configuration.md if a setting, CHANGELOG,
        LLMS.yaml.
 
+
+## feature/tir-laws E5: EDNS EXPIRE and EDNS on transfers (2026-12-14)
+
+Red f304401 (three tests seen failing on corvus-venus), green 18557df:
+whole suite 550/550 in one run on corvus-venus, pushed (origin, forge).
+Decision 110. EXPIRE (RFC 7314) asked for is answered with the zone's SOA
+EXPIRE on authoritative answers (engine aa answers, transfers, the
+SOA-alone IXFR), never on others. Gap fixed: transfer answers now carry
+the request's OPT record in every message (RFC 6891 7), BADVERS for a
+version other than 0; an IXFR over UDP fills the payload both ends allow.
+Tests: DnsEngine.ExpireRfc7314Section3, DnsTransfer.EveryMessageCarries
+TheOptRecordBeforeItsTsigRfc6891Section7, Transfers.AnswerEdnsAndTheZones
+ExpireRfc7314, DnsMessage.ExpireAnswerRfc7314Section3 (the short-SOA guard,
+forced directly: a Zone refuses a short SOA). Docs: running.md, CHANGELOG,
+LLMS.yaml. Coordinator told, with the gap and Decision 110.
