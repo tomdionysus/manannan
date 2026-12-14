@@ -539,7 +539,7 @@ After 0.6.0:
 - Step D, once Dagda 0.10.0 is tagged: its layout v20 and contract 9
   (dagda-migrate --to-v20), retiring the storage-key bridge. Manannan does
   not move to Dannan 0.16, where derive_local_v1 goes, before that.
-- After Dagda 0.11.0, when Dagda names the releases: the registrar plugins
+- After Dagda 0.10.0, when Dagda names the releases: the registrar plugins
   (its lease-bound secret) and the version-checked write (219).
 - CORS on the admin API (the owner, 2026-12-11: "Every API needs to do
   CORS"): from Dannan's HTTP core in 0.16.0, never our own, so after Step D;
@@ -570,7 +570,7 @@ throws.
 | Condition for 0.6.0 on a live node (the coordinator's): on each node, before the first is touched, the stored stamps and the kept clock ceiling are read and neither is ahead of the clock | Manannan | Dannan 0.15.0's docs for how to read them, then the owner's go |
 | A node that joins after the agreement is founded is no slot acceptor, so its zone changes are refused (Tir laws: no special nodes). Finding, forced test DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone | Dannan | item 3, forwarding a change to a member (registers.h); the coordinator is asking whether it is in 0.16.0 |
 | Capability gap against Knot (Decision 109): a signed zone gets no IXFR (AXFR, the SOA over UDP), since its serial does not name the signed content while RRSIGs are made at answer time | Manannan | B: RRSIGs stored, the serial names the signed content; a test there |
-| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.11.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
+| 219: Version-checked RRset write, before two nodes take challenges for one name | Manannan | Dagda's G3, a version the cluster decides, after its 0.10.0: RegisterExpect checks one node's view only. Not in 0.6.0; until then one node takes a name's challenges |
 | Aonbharr's M1 first (the owner, 2026-12-07: Aonbharr waits on it): routing policies and health checks, spec section 10; design document first | Manannan | paused by the maintainer's order (2026-12-07), then 0.6.0 |
 | Aonbharr's M3 (ACME for many tenant names: a key limited to TXT at exactly its name; sealed keys scaling per node; the version-checked write; proved on a delegated test zone) | Manannan | paused by the maintainer's order (2026-12-07), then M1; the owner's go for the test zone |
 | Aonbharr's M2 (ECS steering) | Manannan | paused by the maintainer's order (2026-12-07), then M3 |
