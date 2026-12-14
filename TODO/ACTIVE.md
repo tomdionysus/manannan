@@ -56,6 +56,27 @@ NEXT, in order:
    rest counted; running.md says a write moves the zone register's stamp
    (operators' read preconditions); serves() comment. Send the diff and
    gates to the coordinator; do not merge until it says.
+   Test design (no code written yet; tests at the end of
+   daemon_zones_test.cpp, after serves()): CNAME-later forcing (bound A,
+   then CNAME at node.example.com.; two passes; CNAME still answers live
+   and in stored_build); A-later guard (CNAME, then bound A and AAAA);
+   absent register: two nodes, agreed.before_change makes a remove the set
+   so b's first try is declined and its re-decide finds it gone (counter
+   materialised_absent); unknown op: rewrite entry 4's body with a "frob"
+   line, its digest from j.hashes.sha256, the agreed register pointed at
+   it with j.agreed.change, a fresh node's settle line names "unknown
+   journal op frob"; counting: the fake gets rerun_next / first_lands /
+   between (rerun fn), race = between runs a's pass, b counts 0 and one
+   unknown; first_lands alone = unknown; unknown_next = unknown;
+   hold_next = the "may be agreed yet" throw (MayYetBeAgreed) = unknown;
+   mixed: every_member false, no write; several sets one change (guard);
+   transfers: handle with a view the stored build lacks gives SERVFAIL
+   and transfer_failures 1 (Transfers gains a warn). Change returns an
+   enum Made {no, yes, unknown}. Point 3 reading: a reseed is decided only
+   where the zone is not served (journal_change's !base) and _served is
+   never erased, so the materialiser (served zones only) never meets a
+   reseed pending: pass the deadline (min of deadline_from(now) and
+   now + interval) and tell the coordinator no forcing test can reach it.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
    (coordinator accepted); repin only on the coordinator's final id.
    Then S2 key state in the serial (B1), S3
