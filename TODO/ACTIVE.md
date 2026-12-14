@@ -37,12 +37,24 @@ Decision 114 (admin read gap): red at 5ad04c8 (1361, 1362), 555/555 at
 9f73e2c, pushed. Guards forced red; Dannan answered.
 Decision 115 (reseed pending): red at 74b4d42 (4 tests; the UPDATE test
 forced red by the refusal put back), 559/559 at 5a9fbb5 on neptune, pushed.
-Open (coordinator to rule): the UPDATE, roll-step and sealing-drop waits
-have no deadline of their own; each is bounded only by the deciding
-caller's store deadlines, with no logged or counted refusal.
-NOW: red first each: A+B (with test 5; closes 109's gap: signed zones
-get no IXFR until a serial names the signed content, with a test), F, G,
-H, (g); LLMS.yaml rationalised before any release.
+NOW: Decision 116 (each reseed waiter's own deadline): an agent writes the
+forcing test (a decider held past a waiting UPDATE's deadline) as a local
+"Test:" commit with the mend uncommitted; then red and the whole suite on a
+claimed Pi (neptune tree /root/mn-115, build-d, prefix /root/mn-d-prefix,
+testing and keycheck ON), push, coordinator.
+Checks before S1 (coordinator): (1) can a served RRSIG cover old data today
+(dns::sign_zone keeps a given RRSIG by owner and type alone)? So far: the
+only given RRSIG is the threshold RRSIG over DNSKEY, served with the DNSKEY
+set from the same rrsig/<zone> pair; still to check whether an operator's
+DNSKEY/RRSIG record set at the apex can merge into it. A live fault goes to
+the coordinator first, under Tom's disclosure ruling. (2) What makes a node
+refuse SHA-1 (keys.nsec3_sha1 null; "dnssec.nsec3")? If it is our own
+policy, allow SHA-1 for the NSEC3 name hash only, through the port; report
+the cause before any guard.
+THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
+(A), S2 key state in the serial (B1), S3 stored signatures and denial,
+refresh, signed IXFR (B2a, test 5's three), S4 refresh batches and jitter
+(B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
 Waiting: Dagda 0.9.0 (RegisterOptions::majority, DurableStore, the tag);
 Dannan 0.16.0 (register forwarding, founding without a founder, Tir Admin).
@@ -650,6 +662,30 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+117. A+B staging and answers (coordinator, 2026-12-14): S1 materialiser
+   (AXFR and IXFR both from stored values in the same commit), S2 key state
+   (DNSKEY set, threshold RRSIG, CDS, CDNSKEY in the serial; signed IXFR
+   stays AXFR), S3 stored RRSIGs and denial signed at decide time (each
+   RRSIG with a digest of what it covers; a key retires only when no stored
+   RRSIG by it remains; refresh re-signs a retiring key's sets first; docs
+   give the most it lasts), S4 refresh batches. Answers: B applies to
+   journalled zones; journal-off signed zones keep build-time signing and
+   AXFR only, listed as a gap against Knot with its cause (Dannan 0.16) and
+   the repin that closes it, in docs and plan. A view's definition goes into
+   the serial, signatures and denial per outside view. A node without SHA-1
+   refuses an NSEC3 zone, reported at load and counted (unless the cause is
+   ours: then fix the layer). A node whose ZSK is not in the content's set
+   refuses changes, retryable, clear reason. Expired sets answer until the
+   materialiser's removal (one pass, documented). Service host records are
+   stored under the service set. Reason: key state before signed IXFR, or
+   an IXFR misses key changes; capability principle throughout.
+116. Each reseed waiter has its own deadline (coordinator, 2026-12-14): an
+   UPDATE (its request deadline), a roll step and a sealing drop (their own)
+   wait for a pending reseed through the injected clock and timer port, never
+   the real clock; on timeout ReseedPending, a WARN with zone and serial, a
+   metrics counter; UPDATE SERVFAIL, roll and sealing retried at the next
+   load. Reason: "bounded through the decider" leaves a waiter's bound in
+   someone else's hands.
 115. A zone with a reseed pending (coordinator, 2026-12-14): the admin API
    lists it as "reseed_pending": N (the serial the reseed proposes) with
    no content, and refuses the admin's create, change or removal of it
