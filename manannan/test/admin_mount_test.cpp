@@ -10,6 +10,7 @@
 // core's own answers in the API's error body. Every far end is a plain socket
 // writing HTTP/1.1 by hand.
 
+#include <dannan/status/log.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -112,7 +113,8 @@ struct Mounted {
         [this] { return now.load(); });
     server_options.in_flight = in_flight;
     server_options.time = &time;
-    server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router));
+    server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router), nullptr,
+                                            dannan::status::ScopedLogger(std::make_shared<dannan::status::NullSink>(), "admin"));
     server->serve(listener);
   }
   ~Mounted() {
@@ -195,7 +197,8 @@ struct WithSessions {
     http::ServerOptions server_options;
     server_options.error_body = error_response;
     server_options.time = &time;
-    server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router));
+    server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router), nullptr,
+                                            dannan::status::ScopedLogger(std::make_shared<dannan::status::NullSink>(), "admin"));
     server->serve(listener);
   }
   ~WithSessions() {
