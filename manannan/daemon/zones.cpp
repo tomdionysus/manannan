@@ -1606,7 +1606,7 @@ void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& 
 
 dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + _deadline; }
 
-void Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
+bool Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
   bool reseed = false;
   for (int tries = 0; tries < _tries; ++tries) {
@@ -1617,16 +1617,17 @@ void Zones::change(const std::string& origin, const std::string& what, const Dec
     }
     if (journalled() || (journal_ports() && served(zone))) {
       if (!lock) take_serial(lock, zone, what, deadline);
-      if (journal_change(zone, decide, what, reseed)) return;
+      bool wrote = false;
+      if (journal_change(zone, decide, what, reseed, wrote)) return wrote;
       continue;
     }
     const auto read = held(zone_prefix + zone);
     std::optional<StoredRegister> stored;
     if (read) stored = StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
     auto decided = decide(stored);
-    if (!decided) return;
+    if (!decided) return false;
     if (!lock) take_serial(lock, zone, what, deadline);
-    if (commit_zone(zone, read, std::move(*decided), what)) return;
+    if (commit_zone(zone, read, std::move(*decided), what)) return true;
   }
   const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(_tries) + " tries";
   if (_warn) _warn(gave_up);
@@ -1872,7 +1873,8 @@ std::uint64_t Zones::past_journal(const std::string& zone, std::uint64_t at) {
   return highest + 1;
 }
 
-bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed) {
+bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, bool& wrote) {
+  wrote = false;
   // Decided from the zone as this node serves it, at the entry it has
   // applied; a change decided from a stale one is declined, and decided again
   // once settled. A node yet to build the zone builds it from the agreed
@@ -1934,13 +1936,13 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     // the same, so its serial is too. Before the zone is built here, written
     // as before, on the zone's register; once built, its keys are outside
     // the zone and written alone, each on its own condition.
-    if (!base) return commit_zone(zone, read, std::move(*decided), what);
+    if (!base) return wrote = commit_zone(zone, read, std::move(*decided), what);
     if (std::none_of(decided->ops.begin(), decided->ops.end(), inside)) {
       if (decided->ops.empty()) return true;
       const auto written = _store.registers().commit(_space, std::move(decided->ops), _deadline);
       if (written.conflict) return false;
       if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
-      return true;
+      return wrote = true;
     }
   }
   if (!decided->remove && !decided->settings && !read) throw NoZone(zone);
@@ -2009,14 +2011,20 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     for (const auto& op : decided->ops)
       if (!inside(op)) outside.push_back(op);
     if (outside.empty()) return;
-    const auto wrote = _store.registers().commit(_space, std::move(outside), _deadline);
-    if (!wrote.mutation.finished) throw std::runtime_error("cannot write " + what + ": what it writes outside the zone: " + wrote.mutation.why);
+    const auto committed = _store.registers().commit(_space, std::move(outside), _deadline);
+    if (!committed.mutation.finished) throw std::runtime_error("cannot write " + what + ": what it writes outside the zone: " + committed.mutation.why);
   };
   // Agreed only while the agreed serial is still the entry it was decided at.
   const std::string mine = ours.text();
+  // Found already named at the first look: another node decided the same
+  // change from the same entry, so it is that node's, made once. At a retry's
+  // look it may be this try's own, landed, so it is this node's.
+  bool found = false;
+  bool looked = false;
   const auto outcome = _journal.agreed->change(
       agreed_name(zone),
-      [mine, expected](const std::optional<std::string>& current) -> std::optional<std::string> {
+      [mine, expected, &found, &looked](const std::optional<std::string>& current) -> std::optional<std::string> {
+        if (!std::exchange(looked, true)) found = current == mine;
         if (current == mine || current == expected) return mine;
         return std::nullopt;
       },
@@ -2025,6 +2033,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   if (outcome.committed) {
     settle_to(zone, mine);
     finish();
+    wrote = !found;
     return true;
   }
   if (outcome.declined) {
@@ -2042,7 +2051,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   if (now.value == mine) {
     settle_to(zone, mine);
     finish();
-    return true;
+    return wrote = true;
   }
   if (now.value == expected) throw std::runtime_error("cannot write " + what + ": its serial may be agreed yet: " + outcome.why);
   if (now.value)
@@ -2052,7 +2061,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       // On the agreed chain, it is kept; passed by, it is swept.
       if (!kept.count(mine)) return false;
       finish();
-      return true;
+      return wrote = true;
     }
   return false;
 }
@@ -2547,8 +2556,9 @@ void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint no
     std::vector<std::string> written;
     std::uint64_t restored = 0;
     std::uint64_t removed = 0;
+    bool wrote = false;
     try {
-      change(zone, "the materialised record sets of " + zone, [&](const std::optional<StoredRegister>& zone_register) -> std::optional<ZoneChange> {
+      wrote = change(zone, "the materialised record sets of " + zone, [&](const std::optional<StoredRegister>& zone_register) -> std::optional<ZoneChange> {
         written.clear();
         restored = 0;
         removed = 0;
@@ -2587,6 +2597,8 @@ void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint no
       if (_warn) _warn("the materialiser could not write " + zone + ": " + error.what());
       continue;
     }
+    // Nothing written, or another node's identical change found agreed: theirs to count, and the next pass sees it stored.
+    if (!wrote) continue;
     _materialised_writes += written.size();
     _materialised_restores += restored;
     _expired_removed += removed;

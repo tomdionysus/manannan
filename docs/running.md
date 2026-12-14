@@ -550,8 +550,9 @@ differently therefore write it at most once an interval each. Until a set
 is first stored, transfers leave it out; internal sets are never stored.
 So a transfer can trail what queries answer by up to
 `dns.materialise_interval` and one pass. The status (`GET /api/v1/status`)
-counts, under `materialise`, the sets stored, those stored back to their
-value before, the expired sets removed, and the sets transfers left out
+counts, under `materialise`, the sets this node stored (two nodes making
+the same change at once make it once, and the one that made it counts it),
+those stored back to their value before, the expired sets removed, and the sets transfers left out
 unstored. A signed zone is transferred as served, whole, as before.
 
 ## DNSSEC

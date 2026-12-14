@@ -2568,6 +2568,15 @@ std::set<std::string> addresses(const Snapshot& snapshot) {
 
 constexpr std::chrono::seconds interval{60};
 
+// Whether `zones`, settling, comes to serve `serial`: another node's writes reach it through the cluster in their own time.
+bool serves(Zones& zones, std::uint64_t serial, const dannan::test::SteppedWall& wall) {
+  return dagda::test::wait_until([&] {
+    zones.settle("example.com");
+    zones.load(bound_to(7, wall));
+    return zones.served_serial("example.com") == serial;
+  });
+}
+
 }  // namespace
 
 TEST(Materialise, AJournalOffZoneKeepsItsStoredFormByteForByte) {
@@ -2658,6 +2667,7 @@ TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCoun
   pass(on_a, 7);
   ASSERT_EQ(on_a.materialised_writes(), 1u);
   const auto first = *on_a.served_serial("example.com");
+  ASSERT_TRUE(serves(on_b, first, j.wall));
   // b sees .8: within the interval of the write it saw, nothing, however many passes.
   for (int i = 0; i < 4; ++i) pass(on_b, 8);
   EXPECT_EQ(on_b.materialised_writes(), 0u);
@@ -2667,6 +2677,7 @@ TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCoun
   EXPECT_EQ(on_b.materialised_writes(), 1u);
   EXPECT_EQ(on_b.materialised_restores(), 0u);
   EXPECT_EQ(*on_b.served_serial("example.com"), first + 1);
+  ASSERT_TRUE(serves(on_a, first + 1, j.wall));
   // a sees .7 again: held for an interval from the write it saw, then written back, and counted as a restore.
   for (int i = 0; i < 4; ++i) pass(on_a, 7);
   EXPECT_EQ(on_a.materialised_writes(), 1u);
@@ -2687,16 +2698,15 @@ TEST(Materialise, TwoNodesPassingAtOnceWriteOnce) {
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", bound);
   on_a.load(bound_to(7, j.wall));
-  on_b.load(bound_to(7, j.wall));
   const auto before = *on_a.served_serial("example.com");
+  ASSERT_TRUE(serves(on_b, before, j.wall));
   on_a.materialise(bound_to(7, j.wall), time.now(), interval);
   on_b.materialise(bound_to(7, j.wall), time.now(), interval);
   // Both agree twice; a commits first, and b, decided again, finds the value there.
   on_a.materialise(bound_to(7, j.wall), time.now(), interval);
   on_b.materialise(bound_to(7, j.wall), time.now(), interval);
   EXPECT_EQ(on_a.materialised_writes() + on_b.materialised_writes(), 1u);
-  on_b.load(bound_to(7, j.wall));
-  EXPECT_EQ(*on_b.served_serial("example.com"), before + 1);
+  EXPECT_TRUE(serves(on_b, before + 1, j.wall));
   EXPECT_EQ(addresses(stored_build(on_b)), std::set<std::string>{"192.0.2.7"});
 }
 

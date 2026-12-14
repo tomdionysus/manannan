@@ -561,8 +561,10 @@ class Zones {
   // than its own `deadline`, in the journal's time: past it, while the reseed
   // is still pending, it throws ReseedPending, with nothing written, and is
   // warned of and counted (reseed_waits_refused). None: it waits as long as
-  // the reseed is decided.
-  void change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+  // the reseed is decided. True when this call's change was written; false
+  // when `decide` wrote nothing, or when another node had already made the
+  // same change, entry for entry, so the agreed serial already named it.
+  bool change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
   // The deadline of a change asked at `asked`, for change's `deadline`: `asked`
   // and the constructor's `deadline` (dns.change_deadline).
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
@@ -701,8 +703,10 @@ class Zones {
   // when done (or nothing was to be written); false when overtaken. Called
   // with _serial_mutex held.
   // `reseed`: the agreed serial was found absent, so this try seeds it past
-  // the journal (in), and the next must (out).
-  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed);
+  // the journal (in), and the next must (out). `wrote` (out): whether the
+  // change done was this call's own, not nothing to write nor another node's
+  // identical entry found already agreed.
+  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, bool& wrote);
   // The serial a change seeded on a state at `at` takes: past every serial
   // the zone's journal and its snapshots hold, and past `at`.
   std::uint64_t past_journal(const std::string& zone, std::uint64_t at);
