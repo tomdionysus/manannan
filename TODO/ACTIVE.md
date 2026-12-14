@@ -32,8 +32,9 @@ coordinator told (COMPLETED.md). Open gap for its ruling: in the
 build_newest reseed path the node serves the unproven chain before its
 reseed commits. Test 5 moves to B (proposed to the coordinator).
 Open with the coordinator: rulings on the 107 amendment, 109, 110, 111.
-NOW: D, red first.
-Then, red first each: A+B (with test 5), F, G, H, (g); LLMS.yaml rationalised before any release.
+NOW: A+B with test 5 (design-f-transfers.md A and B, design-f-immutable
+condition 1), red first. D waits on Dagda 0.9.0 (below).
+Then, red first each: D once Dagda 0.9.0 lands, F, G, H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
