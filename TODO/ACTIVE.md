@@ -20,37 +20,28 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws. Pushed through 496078b
-(Decision 118 part 2, 572/572); history in TODO/COMPLETED.md. LOCAL, not
-pushed, on feature/tir-laws above 496078b (ids after a fixup rebase):
-  726d77a Test / 56a3b86 mend: a node without DNS neither logs nor counts a
-    key-set signature (Decision 119). Whole-daemon tests assert the WARN and
-    ERROR lines once a load and the served DNSKEY answer, writes refused the
-    whole run. The admin status is NOT read whole-daemon: signing in is a
-    store write, and in that window the coordinator re-signs the set (seen
-    once); its fields are covered by admin_test and the Zones forcing test.
-    The no-DNS daemon test cannot fail today (no zone-signing key without
-    DNS); the Zones test is its forcing test. Red tree: scratch/redd
-    d38a06c (worktree scratchpad/redd), never pushed.
-  475cc42 Test / 58b12df mend: every registered type mnemonic (92, Knot's
-    list) both ways, meta types refused by name; store keys keep their
-    spelling (Decision 120). Red seen: 8/8 failed.
-  4076fd0 repin: DANNAN_PIN eb2441cc (b5ea978a's new id, register
-    forwarding), DAGDA_PIN c600382; ANodeThatJoinsAfterTheFoundingChangesAZone
-    enabled.
-Running on jupiter (task b6w8t5yke, claim 4 cores to 16:30Z, tree /root/mn-118
-build-d, prefix /root/mn-d-prefix): d38a06c red (due/expired must fail),
-58b12df whole suite (expect 583). Repin bundles ready in scratchpad
-(dannan-pin.bundle, dagda-pin.bundle: their develop branches); new prefix
-and build dir go beside build-d, never into it.
+IN PROGRESS (2026-12-14): feature/tir-laws. Pushed through 58b12df, whole
+suite 583/583 with 1 disabled (jupiter): Decision 119 (726d77a test, 56a3b86
+mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
+The whole-daemon key-set tests do not read the admin status: signing in is
+a store write, and the scheduled re-sign (a set made 31 days back) lands on
+the first step writes are let through (coordinator accepted). LOCAL, not
+pushed: 4076fd0 repin (DANNAN_PIN eb2441cc, DAGDA_PIN c600382,
+ANodeThatJoinsAfterTheFoundingChangesAZone enabled), aa947fe (the no-DNS
+daemon test's comment: a guard that cannot fail today, its forcing test).
+BLOCKED: the repin does not configure. Dannan develop at eb2441cc is 0.16.0;
+every Dagda develop commit (c600382, tip 37e5d90 0.8.6) asks for dannan
+0.15 (DAGDA_DANNAN_MINIMUM), so siblings.sh stops at Dagda's find_package.
+Sent to the coordinator as a finding; not adapted round. The prefix
+/root/mn-r-prefix on jupiter is partial (Dannan only).
 NEXT, in order:
-1. If green: push feature/tir-laws (origin, forge), release jupiter, report.
-2. Repin c7ee7b9: rebuild the sibling prefix once at the new pins
-   (tools/siblings.sh), adapt Manannan to Dannan's 131 commits in the same
-   commit (Unanswered::refused etc.); one whole suite; send the enabled
-   test's result and the count to the coordinator. A Dannan behaviour change
-   not in its notes goes to the coordinator as a finding, not adapted round.
-3. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
+1. On the coordinator's ruling for the pins: rebuild the prefix
+   (MANANNAN_DANNAN_REPOSITORY / MANANNAN_DAGDA_REPOSITORY bundles,
+   tools/siblings.sh /root/mn-r-prefix), build-r beside build-d, adapt
+   Manannan in the repin commit; one whole suite; send the enabled test's
+   result and the count. A Dannan behaviour change not in its notes is a
+   finding, not adapted round. Push when green.
+2. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
    (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
