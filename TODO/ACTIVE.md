@@ -27,71 +27,39 @@ status `journal` {journalled, why}; test binary manannan_serials_daemon
 hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
 the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
-NOW: the immutable model (coordinator: "go on with the immutable red
-tests"). Pushed feature/tir-laws 914e548: 33629f9 serves
-journalled zones from memory (suite 521/521 once on venus): _served
-(applied, serial, registers stamped by serial), list/held merge memory over
-the store, synthetic serial/ and applied/, expiry by Journal.wall,
-apply_in_memory writes nothing shared, outside-zone ops written by the
-committer after agreement, seeded changes snapshot their predecessor (own
-state, else build_newest, else the store's 0.5 keys at serial_now) and chain
-to it, marker journalled/<z> with the entry, _unbuilt hides a zone with an
-agreed head that does not build, no agreed head: build_newest + reseed.
-Test (b) settles a itself; AReseedElsewhere is 3 now. 914e548: red test 2
-AStalledApplyCannotMixStates (Immutable.* 2/2; green at once: whole states).
-Coordinator's review of 914e548 (answer before tests 3-4 go far):
-(1) test 2 seen red once on c44d449 (pre-model), the red line sent;
-(2) AReseedElsewhere: the old 4 was a declined retry (3 tried on the lost
-register, passed), not a change; www (agreed) and mail (the reseed's) are
-both asserted served at 3; (3) a hidden zone is not silent: Zones::unbuilt()
-zone->why, status API "unbuilt": {zone: why}, settle line "the zone Z is not
-served here: its agreed serial does not build: ..." logged at WARN; test 2
-and admin_test assert them (written, uncommitted, to build).
-NEXT, tests 3 and 4 (design note Condition 2), planned:
-- Snapshot body's first line "manannan-snapshot 1 after <entry name>|seed";
-  name digest = sha256 of the body. A periodic snapshot (every
-  dns.snapshot_entries) records the entry it follows. build(): at each entry
-  E walking back, list snapshot/<z>/<serial of E>/, verify, start from one
-  "after E"; a damaged one is passed over (keep walking the entries) and,
-  once the forward apply reaches E, written again under its name if the
-  rebuilt body's digest equals the name.
-- A damaged entry on the head's chain: build the newest chain below it
-  (build_newest limited to serials under the damaged one), serve that, ask
-  again next settle. Damage: ERROR log with the key, status `damaged` per
-  zone (count in ClusterStatus). Implementation plan, read from zones.cpp (journal_change 1297,
-settle_to 1419, apply_entry 1474, list 1018, held 1093, load 1036,
-commit_zone 1276; tests daemon_zones_test.cpp 985-1274, fixture Journalled):
-- Zones keeps per journalled zone, in memory: applied EntryName and the
-  zone's registers (zone/<z>, rrset/<z>/*, plus synthetic serial/<z> and
-  applied/<z> so build_snapshot serves the serial exactly), each with
-  value, expires_ns and stamp = the serial that wrote it (ETags stay
-  consistent). list(prefix) and held(key) merge it over the store, so
-  load, zone, record_sets, values and decide all read it; expired sets are
-  dropped on read with a WallClock added to Journal (tests: SteppedWall).
-- apply_entry applies to memory only; no applied/ or serial/ written to
-  the store. Entry ops outside the zone's keys (batch records, remove_zone's
-  also()) are written to the store by the committing node right after
-  commit (bookkeeping, not counted state).
-- Every chain bottoms out at a snapshot: a seeded change (first ever, or a
-  reseed) first writes snapshot/<z>/<p>/<digest>/<part:6> of its
-  predecessor at served serial p (0.5 keys for a zone never journalled),
-  and its entry's prev names "<p> <digest>"; walking back, a prev not in
-  the journal is looked up as a snapshot. Snapshot text: magic line, then
-  "put <hexkey> <expires|-> <hexvalue>" per register in key order.
-  Snapshot points every dns.snapshot_entries (1000) also write one.
-- A store marker "journalled/<z>" (written with a zone's first entry)
-  lists journalled zones at start; journalling is sticky per zone once
-  begun (every_member gates only the start). settle_pending: a zone is
-  pending when the journal holds an entry past memory's applied, or it is
-  not built yet; building reads the head, walks back to a snapshot,
-  applies in order.
-- A reseed: the node's own served state when it has one, else the newest
-  buildable verified chain; serial max(served, highest journal or
-  snapshot)+1.
-Then, in the note's order: its red tests,
-TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
-zone in the serial, re-sign a counted change): its red tests in the note's
-order, replacing C's apply; D follows. Waiting: the adapter test on a real Agreement (dagda-ee's
+NOW: the immutable model, TODO/design-f-immutable.md (Decisions 100-102).
+Code: manannan/daemon/zones.{h,cpp} (Served, build, settle_to,
+journal_change, snapshot_after, write_snapshot, unbuilt(), damaged()).
+Done and pushed (feature/tir-laws):
+- 33629f9 + 914e548: served from memory, built from snapshot + chain;
+  red tests 1-2 (test 2 seen red on c44d449; coordinator accepted).
+  AReseedElsewhere is 3: the old 4 was a declined try, no change lost.
+- d39c81e: a hidden zone says which and why: Zones::unbuilt(), status
+  "unbuilt", WARN "the zone Z is not served here: ...". 522/522 once.
+Building now (venus claimed, task bdtt6ugqg): 983cc05, tests 3-4:
+- Snapshot first line "manannan-snapshot 1 after <entry>|seed".
+  Journal.snapshot_entries (1000): settle_to writes a snapshot after an
+  entry whose serial is a multiple (any node that reaches it, same bytes).
+  build() at such an entry tries snapshot_after (verified, after == entry);
+  a damaged one is passed over and written again once the forward apply
+  proves it (write=true from settle_to only). Sweep starts at the serial
+  the build started from (chain under a snapshot kept).
+- Damage (Damaged exception from entry_text/snapshot_text): recorded in
+  Zones::damaged() zone->keys, status "damaged", node logs each key once at
+  ERROR. A damaged entry: the node keeps the state it built below it; one
+  that built nothing hides the zone. Not "build the newest chain below the
+  damaged entry": its prev is in its damaged body, so the entry below is
+  not known, and a lower unagreed entry must not be served. Tell the
+  coordinator this departure from the design note.
+- Uncommitted after 983cc05: docs/running.md (in-memory serving, snapshots,
+  damage, unbuilt) and openapi.json status "unbuilt"/"damaged".
+NEXT, in order: if green, push, release venus, report (with the departure
+above); commit the docs. Then red tests 5-8 (the note's order): the four
+Condition-1 tests, TheFirstChangeSnapshotsTheOldKeys, test (e)'s four with
+IXFR/AXFR, TheSnapshotIntervalAndJournalFloorAreSettings (wire
+dns.snapshot_entries, dns.snapshot_octets 16 MiB, dns.journal_octets 100
+MiB, dnssec.refresh_batch 1000 into config; configuration.md then).
+Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
 production. draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
