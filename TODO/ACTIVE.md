@@ -41,14 +41,19 @@ DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone, red until Dannan
 the root makes PosixFileSystem and ProcessEnvironment and hands them on;
 http::Client's argument order; http::Server's readiness and logger in the
 admin mount tests; keycheck likewise); 717005c (112's red test,
-Zones.AReseedNotAgreedServesNothingUnproven). The 112 mend is in the
-working tree, uncommitted until the red is seen: journal_change's
-head-lost path decides and seeds from build_newest without serving it.
-venus (prefix /root/mn-d-prefix, build dir /root/mn-red/build-d, now
-configured with tests, keycheck, warnings as errors): building 9b5e909,
-then AgreedRegisters.* with disabled tests and the 112 test, once. Then
-commit the mend, build, the whole suite once (expect 553 with the disabled
-one not run), push all, tell the coordinator, COMPLETED.md.
+Zones.AReseedNotAgreedServesNothingUnproven); both reds seen on venus at
+9b5e909 (later-member: change refused; 112: on_b served SOA and www after
+the failed reseed). 7edb1f0 is the 112 mend: the head-lost path decides
+from build_newest held in Zones::_deciding (read by held() and list(),
+never by load(), let go when journal_change ends) and seeds the reseed
+from it; the zone is served only once the reseed's serial is agreed. A
+first mend that only stopped serving it broke decide (NoZone in three
+reseed tests): fixed before anything was pushed. venus (prefix
+/root/mn-d-prefix, build dir /root/mn-red/build-d, configured with tests,
+keycheck, warnings as errors): building 7edb1f0 and the whole suite once
+(expect 553, the disabled one not run). Then push all, tell the
+coordinator (the two AgreedRegisters guards never seen to fail),
+COMPLETED.md.
 Then, red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
