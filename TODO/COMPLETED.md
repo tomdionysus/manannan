@@ -3,6 +3,16 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Decision 118 part 1 and dns.change_deadline, 2026-12-14 (feature/tir-laws 963c4e8..5a79e6a)
+
+In a zone with dnssec on, the admin API refuses DNSKEY, RRSIG, NSEC, NSEC3,
+NSEC3PARAM, CDS and CDNSKEY sets (400 signed_type; DELETE allowed), an
+UPDATE naming them is REFUSED (prerequisites too, a gap until S3), and
+stored ones are left out at build with a repair line. dns.change_deadline
+(default 30s) replaces node.cpp's fixed zone_deadline. Red at 963c4e8 (4
+tests) and 7fc70f3 (2); 566/566 at b763626, 568/568 at 5a79e6a on jupiter,
+one run each, 1 disabled, no warnings.
+
 ## Decision 116, each reseed waiter's own deadline, 2026-12-14 (feature/tir-laws 5d5125b, d9f574f)
 
 An UPDATE (arrival plus 30 s), a roll step and a sealing drop (load time

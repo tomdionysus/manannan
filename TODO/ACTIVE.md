@@ -20,20 +20,12 @@ keycheck on the live nodes; he approved it on copies.
 
 IN PROGRESS (2026-12-14): feature/tir-laws. Everything through Decision 116
 is done and pushed (562/562 at d9f574f); history in TODO/COMPLETED.md.
-LOCAL, NOT PUSHED (on feature/tir-laws above d9f574f, rewritten by
-autosquash, so hashes are current as of this note):
-  963c4e8 Test: Decision 118 part 1 (4 tests), b763626 its mend;
-  7fc70f3 Test: dns.change_deadline (2 tests), 735a177 its mend;
-  5a79e6a docs and the GAP comment for the prerequisite refusal.
-NOW: red run of 963c4e8 on corvus-jupiter (tree /root/mn-118, build-d,
-prefix /root/mn-d-prefix, testing and keycheck ON; claimed to 14:56Z).
-g++ 14 there gives a false -Wstringop-overread on ordering byte vectors:
-the tests compare hex strings instead. Then b763626 and the whole suite
-once; then 7fc70f3 red (Daemon.TakesAChangeDeadlineAndRefusesNone,
-Zones.AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDeadline)
-and 735a177 with the whole suite once; push (neutral subjects: F1 is not
-named in public until 0.6.0 is released); tell the coordinator.
-NEXT, in order, each red first with one whole-suite run:
+Decision 118 part 1 and dns.change_deadline: red at 963c4e8 (4) and
+7fc70f3 (2); 566/566 at b763626, 568/568 at 5a79e6a on jupiter, pushed.
+Jupiter tree /root/mn-118 (build-d, prefix /root/mn-d-prefix) is warm.
+g++ 14.2 there warns falsely (-Wstringop-overread) on ordering byte
+vectors: compare hex strings in tests.
+NOW, then in order, each red first with one whole-suite run:
 1. Decision 118 part 2: the threshold signature keeps its expiration;
    WARN and a counter from the refresh point, ERROR each load past expiry,
    a status flag; still served past it (Knot).
