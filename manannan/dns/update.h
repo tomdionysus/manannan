@@ -50,7 +50,9 @@ struct UpdateResult {
 };
 
 // Applies `update` to the zone at `origin` holding `sets`, for a key that
-// may change names at or below `subtree`.
-UpdateResult apply_update(const Message& update, const Name& origin, const RecordSets& sets, const Name& subtree);
+// may change names at or below `subtree`. In a zone the server signs
+// (`server_signs`), the types it makes itself (signer_type_name) are its
+// own: an update naming one, in a prerequisite or an update, is REFUSED.
+UpdateResult apply_update(const Message& update, const Name& origin, const RecordSets& sets, const Name& subtree, bool server_signs = false);
 
 }  // namespace manannan::dns

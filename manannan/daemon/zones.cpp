@@ -872,6 +872,9 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
 
     // Each record set on its own: readable, and one the zone could hold.
     std::vector<Candidate> kept;
+    // In a zone with dnssec on, the server makes the DNSSEC types itself:
+    // what the store holds of them is left out, named once for the zone.
+    std::set<std::string> signer_types;
     for (const auto& stored : parts.sets) {
       const std::string rest = stored.key.substr(std::char_traits<char>::length(set_prefix) + origin_key.size() + 1);
       const auto slash = rest.rfind('/');
@@ -879,6 +882,11 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       try {
         if (slash == std::string::npos) throw std::invalid_argument("its key names no type");
         RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), stored.value);
+        if (const auto type = dns::type_from_text(set.type); settings.dnssec && type)
+          if (const auto name = dns::signer_type_name(*type)) {
+            signer_types.emplace(*name);
+            continue;
+          }
         check_binding(set);
         check_service(set);
         RecordSet answered = set;
@@ -898,6 +906,11 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       } catch (const std::exception& error) {
         snapshot.repairs.push_back(label + " dropped: " + error.what());
       }
+    }
+    if (!signer_types.empty()) {
+      std::string names;
+      for (const auto& name : signer_types) names += (names.empty() ? "" : ", ") + name;
+      snapshot.repairs.push_back(origin_key + ": record sets of " + names + " dropped: in a zone with dnssec on the server makes those types itself");
     }
 
     if (settings.dnssec) snapshot.key_sets[origin_key] = published;

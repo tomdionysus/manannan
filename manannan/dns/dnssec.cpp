@@ -93,6 +93,19 @@ bool canonical_less(const Name& a, const Name& b) {
 
 bool is_rsa_algorithm(std::uint8_t algorithm) { return algorithm == 1 || algorithm == 5 || algorithm == 7 || algorithm == 8 || algorithm == 10; }
 
+std::optional<std::string_view> signer_type_name(std::uint16_t type) {
+  constexpr std::array<std::pair<std::uint16_t, std::string_view>, 7> names{{{rr_type::dnskey, "DNSKEY"},
+                                                                             {rr_type::rrsig, "RRSIG"},
+                                                                             {rr_type::nsec, "NSEC"},
+                                                                             {rr_type::nsec3, "NSEC3"},
+                                                                             {rr_type::nsec3param, "NSEC3PARAM"},
+                                                                             {rr_type::cds, "CDS"},
+                                                                             {rr_type::cdnskey, "CDNSKEY"}}};
+  for (const auto& [known, name] : names)
+    if (known == type) return name;
+  return std::nullopt;
+}
+
 std::uint16_t key_tag(std::span<const std::uint8_t> dnskey_rdata) {
   std::uint32_t accumulator = 0;
   for (std::size_t i = 0; i < dnskey_rdata.size(); ++i) accumulator += (i & 1) != 0 ? dnskey_rdata[i] : static_cast<std::uint32_t>(dnskey_rdata[i]) << 8;

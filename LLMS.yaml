@@ -274,7 +274,9 @@ interfaces:
       change log, under /api/v1/. Every node serves it,
       and a session works on any node. Changes to a zone are refused unless
       they name its current ETag, which moves with its records, settings and
-      update keys.
+      update keys. In a zone with DNSSEC on, a change writing a DNSKEY, RRSIG,
+      NSEC, NSEC3, NSEC3PARAM, CDS or CDNSKEY set is refused (400
+      signed_type): the server makes those records itself.
     versions: ["v1"]
     transports: [https]
     authentication: >-
@@ -388,7 +390,9 @@ standards:
     relationship: implements
     conformance: >-
       Every update must be signed. Records written by an update expire after
-      the key's lifetime, which the standard does not define.
+      the key's lifetime, which the standard does not define. In a zone with
+      DNSSEC on, an update naming DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS
+      or CDNSKEY is REFUSED: the server makes those records itself.
   - name: TSIG
     title: Secret Key Transaction Authentication for DNS (TSIG)
     publisher: IETF

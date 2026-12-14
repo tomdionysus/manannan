@@ -20,6 +20,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "dannan/crypto/ports.h"
@@ -43,6 +44,12 @@ bool canonical_less(const Name& a, const Name& b);
 // The RSA algorithms (RFC 8624 3.1: 1, 5, 7, 8, 10). Manannan neither makes,
 // serves nor names an RSA key: a zone holding one is refused.
 bool is_rsa_algorithm(std::uint8_t algorithm);
+
+// The types a signer makes in the zone it signs: DNSKEY, RRSIG, NSEC, NSEC3,
+// NSEC3PARAM, CDS and CDNSKEY. The type's mnemonic, or none for any other.
+// In a zone with dnssec on these are the server's alone: never written by a
+// client, and what the store holds of them is not served.
+std::optional<std::string_view> signer_type_name(std::uint16_t type);
 
 // RFC 4034 Appendix B.
 std::uint16_t key_tag(std::span<const std::uint8_t> dnskey_rdata);

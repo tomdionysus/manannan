@@ -471,7 +471,9 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     const auto subtree = dns::Name::from_text(key.subtree);
     if (!zone_now || !zone || !subtree || request.questions.size() != 1 || !(request.questions.front().name.lowered() == zone->lowered()))
       return answered(dns::rcode::notauth);
-    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree);
+    // In a zone with dnssec on, the server makes the DNSSEC types itself: an update naming one is refused.
+    const bool server_signs = decode_zone(zone_now->value).dnssec;
+    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree, server_signs);
     if (result.rcode != dns::rcode::noerror) return answered(result.rcode);
     for (auto& change : result.changes)
       if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;

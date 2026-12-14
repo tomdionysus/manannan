@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <set>
 
+#include "manannan/dns/dnssec.h"
+
 namespace manannan::dns {
 namespace {
 
@@ -30,7 +32,7 @@ bool in_use(const RecordSets& sets, const std::string& owner) {
 
 }  // namespace
 
-UpdateResult apply_update(const Message& update, const Name& origin, const RecordSets& sets, const Name& subtree) {
+UpdateResult apply_update(const Message& update, const Name& origin, const RecordSets& sets, const Name& subtree, bool server_signs) {
   UpdateResult out;
   const auto fail = [&](std::uint16_t rcode) {
     out.rcode = rcode;
@@ -46,6 +48,7 @@ UpdateResult apply_update(const Message& update, const Name& origin, const Recor
   for (const Record& rr : update.answers) {
     if (rr.ttl != 0) return fail(rcode::formerr);
     if (!rr.name.is_subdomain_of(origin)) return fail(rcode::notzone);
+    if (server_signs && signer_type_name(rr.type)) return fail(rcode::refused);
     const std::string owner = key_of(rr.name);
     if (rr.klass == rr_class_any) {
       if (!rr.rdata.empty()) return fail(rcode::formerr);
@@ -80,6 +83,7 @@ UpdateResult apply_update(const Message& update, const Name& origin, const Recor
   for (const Record& rr : update.authorities) {
     if (!rr.name.is_subdomain_of(origin)) return fail(rcode::notzone);
     if (!rr.name.is_subdomain_of(subtree)) return fail(rcode::refused);
+    if (server_signs && signer_type_name(rr.type)) return fail(rcode::refused);
     if (rr.klass == rr_class::in) {
       if (meta(rr.type)) return fail(rcode::formerr);
     } else if (rr.klass == rr_class_any) {

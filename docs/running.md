@@ -547,6 +547,19 @@ with it, and no node ever holds it. One node at a time coordinates (a
 Dagda lease); every node logs its part, each line beginning
 `key-signing key:`, including what a step waits for.
 
+In a zone with DNSSEC on, the server signs the zone and makes its DNSSEC
+records itself: DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS and CDNSKEY
+(the last two name the key-signing key for the parent, RFC 7344). They are
+not written from outside: the admin API answers a change creating or
+replacing a record set of one of those types with 400 `signed_type`, naming
+the type (a DELETE of one is taken, to clear a set stored earlier), and a
+dynamic update that adds, deletes or has a prerequisite on one is REFUSED,
+nothing written. A record set of those types the zone already holds, as when
+DNSSEC is turned on for a zone that was signed elsewhere, is left out of
+what is served and signed, and one line among the zone repairs names the
+zone and the types. In a zone with DNSSEC off they are written and served
+as stored, so a zone signed elsewhere can be served as it is.
+
 No node is special. The key's holders are the cluster's agreed members
 that serve DNS, topped up to three by the members that do not, in node-id
 order, whether or not each is up at the moment; a member without a sealing

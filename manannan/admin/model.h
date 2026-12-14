@@ -91,6 +91,12 @@ struct Resolved {
 };
 Resolved resolve(const std::vector<daemon::ZoneState::Stored>& sets, const std::vector<Change>& changes);
 
+// In a zone with dnssec on, the server signs the zone and makes its DNSKEY,
+// RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS and CDNSKEY records itself: a CREATE
+// or UPSERT of one of those types is an ApiError, 400 "signed_type" naming
+// it. A DELETE is taken, so a set stored before can be removed.
+void refuse_signer_types(const std::vector<Change>& changes);
+
 // A strong ETag from a stamp: "\"<16 hex digits>\"".
 std::string etag(std::uint64_t stamp);
 

@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include "manannan/daemon/dns_server.h"
+#include "manannan/dns/dnssec.h"
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/zone_file.h"
 
@@ -339,6 +340,19 @@ Resolved resolve(const std::vector<daemon::ZoneState::Stored>& sets, const std::
     if (!now && existed) resolved.removes.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key)});
   }
   return resolved;
+}
+
+void refuse_signer_types(const std::vector<Change>& changes) {
+  for (const auto& change : changes) {
+    if (change.action == Action::remove) continue;
+    const auto set = keyed(change.set);
+    const auto name = dns::signer_type_name(*dns::type_from_text(set.type));
+    if (!name) continue;
+    const std::string type(*name);
+    throw ApiError(
+        400, "signed_type",
+        type + " (" + set.type + ") at " + set.owner + ": in a zone with dnssec on, the server signs the zone and makes its " + type + " records itself");
+  }
 }
 
 json::object node_json(const NodeInfo& node) {

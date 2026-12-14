@@ -268,6 +268,7 @@ Reply submit_changes(const Call& call, Backend& backend) {
   const auto zone = zone_or_404(backend, origin);
   check_match(call, zone);
   auto request = read_change_request(body_of(call));
+  if (zone.settings.dnssec) refuse_signer_types(request.changes);
   const auto resolved = resolve(zone.sets, request.changes);
   for (auto& change : request.changes) change.set = keyed(std::move(change.set));
   Batch batch{backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
