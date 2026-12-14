@@ -50,10 +50,24 @@ from it; the zone is served only once the reseed's serial is agreed. A
 first mend that only stopped serving it broke decide (NoZone in three
 reseed tests): fixed before anything was pushed. venus (prefix
 /root/mn-d-prefix, build dir /root/mn-red/build-d, configured with tests,
-keycheck, warnings as errors): building 7edb1f0 and the whole suite once
-(expect 553, the disabled one not run). Then push all, tell the
-coordinator (the two AgreedRegisters guards never seen to fail),
-COMPLETED.md.
+keycheck, warnings as errors). Local commits since: 7edb1f0 (112 mend),
+6978068 (resolvers take entropy and files). Whole suite at 6978068:
+553 ran, 531 passed; every Zones and AgreedRegisters test green (112's
+red now green). The 22 failures are the rest of the 0.15.0 port, not yet
+written:
+  1. dagda::NodeOptions needs wall, files and store_files (a
+     store::PosixLocalStoreFiles the root makes): node.cpp (~1903) and
+     tools/keycheck/keycheck.cpp (~198). 17 Daemon tests.
+  2. TLS: TlsTuning's groups and signature_algorithms are required (the
+     Suite's, suite.tls), classical parts under Relaxations (Decision
+     39). Written, never compiled, on feature/dannan-0.15-tip (read it in
+     $S/plan): exchange.h's ecdsa_external_tls and rsa_external_tls; each
+     plugin's relaxation_name, relaxation_allows and client_options(settings,
+     tuning, relaxation); the root reads tls.relaxations.<name>.refuse.
+     Port that onto feature/tir-laws, with the tests (trace, route53,
+     check_ip) and docs/configuration.md. 5 Trace tests.
+Then the whole suite once, push all, tell the coordinator (two
+AgreedRegisters guards never seen to fail; 112's red and green), COMPLETED.md.
 Then, red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
