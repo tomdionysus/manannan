@@ -100,8 +100,9 @@ std::optional<Sealer::Secret> open_secret(const Sealer& sealer, const std::strin
 // current secret's and a staged roll's next, as `sealing` opens it.
 void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, OlderForms& counts);
 // Every update key the store holds, by name, the sealings added since it was
-// made in `sealed`; one that cannot be read is left out.
-std::map<std::string, UpdateKey> read_update_keys(Zones& zones);
+// made in `sealed`; one that cannot be read is left out. Read under `bound`:
+// a change's own, or Zones::Bound{} outside any change.
+std::map<std::string, UpdateKey> read_update_keys(Zones& zones, const Zones::Bound& bound);
 // The keys each zone's acl rules and notify targets name that are no key of
 // that zone (removed since), by zone: such a key matches nothing (Decision 108).
 std::map<std::string, std::vector<std::string>> dangling_keys(Zones& zones);
@@ -114,7 +115,7 @@ Zones::Decide update_key_creation(Zones& zones, UpdateKey key);
 // nothing when the zone has no such key. Throws NoZone when there is no such zone.
 void remove_update_key(Zones& zones, const std::string& origin, const std::string& name);
 // What removes every key of the zone `origin`, for the zone's own removal.
-std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const std::string& origin);
+std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const std::string& origin, const Zones::Bound& bound);
 // Seals each key's secret that `sealer` opens, as `node`'s, to each node of
 // `sealers` (node id to sealing public key) it is not yet sealed to in
 // `sealer`'s current form, this node among them; and, when this node is among
@@ -141,7 +142,7 @@ struct CheckedRequest {
   std::optional<UpdateKey> stored;  // that key as stored, when verified
 };
 CheckedRequest check_request(std::span<const std::uint8_t> message, Zones& zones, const std::string& node, const Sealer& sealer, std::uint64_t now,
-                             const dns::TsigMacs& macs);
+                             const dns::TsigMacs& macs, const Zones::Bound& bound);
 // The answer to a request whose TSIG is malformed (FORMERR) or refused
 // (NOTAUTH: for BADTIME signed, with the server's time, RFC 8945 5.2.3;
 // otherwise under an unsigned TSIG with the error, 5.3.2). `response` gives

@@ -131,10 +131,10 @@ std::string bounded(std::string why) {
 std::string status_key(const std::string& name, const std::string& node) { return roll_status_prefix + name + "/" + node; }
 
 // The nodes claiming the key's ini: a claim register's last part.
-std::set<std::string> claimants(Zones& zones, const std::string& name) {
+std::set<std::string> claimants(Zones& zones, const std::string& name, const Zones::Bound& bound) {
   const std::string prefix = roll_claim_prefix + name + "/";
   std::set<std::string> out;
-  for (const auto& [register_key, value] : zones.values(prefix)) {
+  for (const auto& [register_key, value] : zones.values(prefix, bound)) {
     const auto node = register_key.substr(prefix.size());
     if (!node.empty() && node.find('/') == std::string::npos) out.insert(node);
   }
@@ -142,10 +142,10 @@ std::set<std::string> claimants(Zones& zones, const std::string& name) {
 }
 
 // Each node's status of the roll `id`; a status not of it, or not read, is left out.
-std::map<std::string, RollStatus> statuses(Zones& zones, const std::string& name, const std::string& id) {
+std::map<std::string, RollStatus> statuses(Zones& zones, const std::string& name, const std::string& id, const Zones::Bound& bound) {
   const std::string prefix = roll_status_prefix + name + "/";
   std::map<std::string, RollStatus> out;
-  for (const auto& [register_key, value] : zones.values(prefix))
+  for (const auto& [register_key, value] : zones.values(prefix, bound))
     if (auto status = roll_status_of(value, id)) out[register_key.substr(prefix.size())] = std::move(*status);
   return out;
 }
@@ -158,15 +158,15 @@ bool is(const std::map<std::string, RollStatus>& said, const std::string& node, 
 // The key `name` of `zone` changed by `edit` (none: nothing to write), with
 // its register as read. Throws std::out_of_range when there is no such key;
 // ReseedPending when the zone's reseed is still decided past `deadline`.
-using KeyEdit = std::function<std::optional<std::vector<RegisterOp>>(UpdateKey& key)>;
+using KeyEdit = std::function<std::optional<std::vector<RegisterOp>>(UpdateKey& key, const Zones::Bound& bound)>;
 void change_key(Zones& zones, const std::string& zone, const std::string& name, const std::string& what, const KeyEdit& edit,
                 std::optional<dannan::contract::TimePoint> deadline = std::nullopt) {
   zones.change(
       zone, what,
-      [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
+      [&](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) -> std::optional<ZoneChange> {
         if (!zone_now) throw NoZone(zone);
         const std::string register_key = update_key_prefix + name;
-        const auto held = zones.held(register_key);
+        const auto held = zones.held(register_key, bound);
         std::optional<UpdateKey> key;
         if (held) try {
             key = decode_update_key(std::string(held->value.begin(), held->value.end()));
@@ -174,7 +174,7 @@ void change_key(Zones& zones, const std::string& zone, const std::string& name, 
           }
         if (!key || key->zone != zone) throw std::out_of_range("there is no update key " + name + " in " + zone);
         key->name = name;
-        auto ops = edit(*key);
+        auto ops = edit(*key, bound);
         if (!ops) return std::nullopt;
         ops->push_back(RegisterOp::put(register_key, text_bytes(encode_update_key(*key)), {}, {}, RegisterExpect::at(held->version())));
         return ZoneChange{.ops = std::move(*ops), .counted = false};
@@ -182,26 +182,26 @@ void change_key(Zones& zones, const std::string& zone, const std::string& name, 
       deadline);
 }
 
-std::vector<RegisterOp> removals_under(Zones& zones, const std::string& prefix) {
+std::vector<RegisterOp> removals_under(Zones& zones, const std::string& prefix, const Zones::Bound& bound) {
   std::vector<RegisterOp> ops;
-  for (const auto& [register_key, value] : zones.values(prefix)) ops.push_back(RegisterOp::remove(register_key));
+  for (const auto& [register_key, value] : zones.values(prefix, bound)) ops.push_back(RegisterOp::remove(register_key));
   return ops;
 }
 
 // The next made the key: the old sealings, added ones included, and the statuses go.
-std::vector<RegisterOp> commit_into(Zones& zones, UpdateKey& key) {
+std::vector<RegisterOp> commit_into(Zones& zones, UpdateKey& key, const Zones::Bound& bound) {
   key.id = key.next->id;
   key.sealed = key.next->sealed;
   key.next.reset();
-  auto ops = removals_under(zones, update_seal_prefix + key.name + "/");
-  for (auto& op : removals_under(zones, roll_status_prefix + key.name + "/")) ops.push_back(std::move(op));
+  auto ops = removals_under(zones, update_seal_prefix + key.name + "/", bound);
+  for (auto& op : removals_under(zones, roll_status_prefix + key.name + "/", bound)) ops.push_back(std::move(op));
   return ops;
 }
 
 // The abort begun: each node that took the next, or failed taking it, is to put its ini back.
-void begin_abort(Zones& zones, UpdateKey& key) {
+void begin_abort(Zones& zones, UpdateKey& key, const Zones::Bound& bound) {
   key.next->aborting = true;
-  for (const auto& [node, status] : statuses(zones, key.name, key.next->id))
+  for (const auto& [node, status] : statuses(zones, key.name, key.next->id, bound))
     if (status.state != RollStatus::State::restored) key.next->restoring.insert(node);
 }
 
@@ -241,11 +241,11 @@ std::optional<std::vector<std::uint8_t>> stage_roll(Zones& zones, const std::str
                                                     const std::map<std::string, Sealer::Octets>& serving, dannan::crypto::Entropy& entropy, std::uint64_t now,
                                                     bool external) {
   const std::string zone = key_name(origin);
-  if (!external && claimants(zones, name).empty())
+  if (!external && claimants(zones, name, Zones::Bound{}).empty())
     throw RollRefused("no node claims a certbot ini for the update key " + name + ": it can be rolled only as external");
   // The next secret as long as the key's hash. A key of the name made again
   // meanwhile is caught by change_key's read; its secret's length only follows.
-  const auto keys = read_update_keys(zones);
+  const auto keys = read_update_keys(zones, Zones::Bound{});  // outside any change
   const auto held = keys.find(name);
   std::vector<std::uint8_t> secret(held == keys.end() ? 32 : update_key_secret_size(held->second)), id(16);
   entropy.fill(secret);
@@ -258,7 +258,7 @@ std::optional<std::vector<std::uint8_t>> stage_roll(Zones& zones, const std::str
     for (const auto& [node, public_key] : serving)
       if (auto sealed = seal_secret(sealer, secret, public_key, update_key_context(name, node))) next.sealed[node] = std::move(*sealed);
     if (next.sealed.empty()) throw RollRefused("no serving node has a sealing key the next secret can be sealed to");
-    change_key(zones, zone, name, "the roll of the update key " + name, [&](UpdateKey& key) -> std::optional<std::vector<RegisterOp>> {
+    change_key(zones, zone, name, "the roll of the update key " + name, [&](UpdateKey& key, const Zones::Bound&) -> std::optional<std::vector<RegisterOp>> {
       if (key.next) throw RollRefused("a roll of the update key " + name + " is already staged");
       key.next = next;
       return std::vector<RegisterOp>{};
@@ -274,14 +274,14 @@ std::optional<std::vector<std::uint8_t>> stage_roll(Zones& zones, const std::str
 
 void claim_ini(Zones& zones, const std::string& name, const std::string& node) {
   const std::string register_key = roll_claim_prefix + name + "/" + node;
-  const auto held = zones.held(register_key);
+  const auto held = zones.held(register_key, Zones::Bound{});  // outside any change
   if (!held || std::string(held->value.begin(), held->value.end()) != "1") zones.put_value(register_key, "1");
 }
 
 void keep_claims(Zones& zones, const std::set<std::string>& names, const std::string& node) {
   std::map<std::string, std::optional<std::string>> writes;
   std::set<std::string> held;
-  for (const auto& [register_key, value] : zones.values(roll_claim_prefix)) {
+  for (const auto& [register_key, value] : zones.values(roll_claim_prefix, Zones::Bound{})) {  // outside any change
     const auto slash = register_key.rfind('/');
     if (slash == std::string::npos || slash < std::string_view(roll_claim_prefix).size() || register_key.substr(slash + 1) != node) continue;
     const auto claimed = register_key.substr(std::string_view(roll_claim_prefix).size(), slash - std::string_view(roll_claim_prefix).size());
@@ -297,32 +297,36 @@ void keep_claims(Zones& zones, const std::set<std::string>& names, const std::st
 }
 
 void commit_roll(Zones& zones, const std::string& origin, const std::string& name) {
-  change_key(zones, key_name(origin), name, "the commit of the update key " + name + "'s roll", [&](UpdateKey& key) -> std::optional<std::vector<RegisterOp>> {
-    if (!key.next) throw RollRefused("no roll of the update key " + name + " is staged");
-    if (key.next->aborting) throw RollRefused("the roll of the update key " + name + " is being aborted");
-    if (!key.next->external) throw RollRefused("the roll of the update key " + name + " commits when every claimed ini holds the next secret, not when told");
-    return commit_into(zones, key);
-  });
+  change_key(zones, key_name(origin), name, "the commit of the update key " + name + "'s roll",
+             [&](UpdateKey& key, const Zones::Bound& bound) -> std::optional<std::vector<RegisterOp>> {
+               if (!key.next) throw RollRefused("no roll of the update key " + name + " is staged");
+               if (key.next->aborting) throw RollRefused("the roll of the update key " + name + " is being aborted");
+               if (!key.next->external)
+                 throw RollRefused("the roll of the update key " + name + " commits when every claimed ini holds the next secret, not when told");
+               return commit_into(zones, key, bound);
+             });
 }
 
 void abort_roll(Zones& zones, const std::string& origin, const std::string& name) {
-  change_key(zones, key_name(origin), name, "the abort of the update key " + name + "'s roll", [&](UpdateKey& key) -> std::optional<std::vector<RegisterOp>> {
-    if (!key.next) throw RollRefused("no roll of the update key " + name + " is staged");
-    if (key.next->aborting) throw RollRefused("the roll of the update key " + name + " is already being aborted");
-    begin_abort(zones, key);
-    return std::vector<RegisterOp>{};
-  });
+  change_key(zones, key_name(origin), name, "the abort of the update key " + name + "'s roll",
+             [&](UpdateKey& key, const Zones::Bound& bound) -> std::optional<std::vector<RegisterOp>> {
+               if (!key.next) throw RollRefused("no roll of the update key " + name + " is staged");
+               if (key.next->aborting) throw RollRefused("the roll of the update key " + name + " is already being aborted");
+               begin_abort(zones, key, bound);
+               return std::vector<RegisterOp>{};
+             });
 }
 
 RollReport roll_report(Zones& zones, const std::string& name, const std::set<std::string>& retired, std::uint64_t now, const RollSettings& settings) {
-  const auto keys = read_update_keys(zones);
+  const Zones::Bound bound;  // outside any change
+  const auto keys = read_update_keys(zones, bound);
   const auto found = keys.find(name);
   if (found == keys.end() || !found->second.next) return {};
   const auto& next = *found->second.next;
   RollReport report;
   report.next_id = next.id;
-  const auto said = statuses(zones, name, next.id);
-  const auto claims = claimants(zones, name);
+  const auto said = statuses(zones, name, next.id, bound);
+  const auto claims = claimants(zones, name, bound);
   if (next.aborting) {
     report.state = RollReport::State::aborting;
     auto waited = next.restoring;
@@ -358,7 +362,8 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
                                     const std::map<std::string, std::filesystem::path>& inis, const std::set<std::string>& retired, std::uint64_t now,
                                     const RollSettings& settings, std::optional<dannan::contract::TimePoint> deadline) {
   std::vector<std::string> lines;
-  for (const auto& [name, key] : read_update_keys(zones)) {
+  const Zones::Bound outside;  // the reads outside any change
+  for (const auto& [name, key] : read_update_keys(zones, outside)) {
     if (!key.next) continue;
     const auto& next = *key.next;
     const std::string& id = next.id;
@@ -369,9 +374,9 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
         bool began = false;
         change_key(
             zones, key.zone, name, "the abort of the update key " + name + "'s roll",
-            [&](UpdateKey& k) -> std::optional<std::vector<RegisterOp>> {
+            [&](UpdateKey& k, const Zones::Bound& bound) -> std::optional<std::vector<RegisterOp>> {
               if (!same_roll(k) || k.next->aborting) return std::nullopt;
-              begin_abort(zones, k);
+              begin_abort(zones, k, bound);
               began = true;
               return std::vector<RegisterOp>{};
             },
@@ -382,7 +387,7 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
       // This node's own ini.
       const auto ini = inis.find(name);
       if (ini != inis.end() && !retired.count(node)) {
-        const auto said = statuses(zones, name, id);
+        const auto said = statuses(zones, name, id, outside);
         const auto mine = said.find(node);
         const auto say = [&](const std::string& what, const std::string& line) {
           const auto now_said = roll_status_of(id + ": " + what, id);
@@ -410,9 +415,9 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
           }
         }
       }
-      const auto said = statuses(zones, name, id);
+      const auto said = statuses(zones, name, id, outside);
       std::set<std::string> claims;
-      for (const auto& claimant : claimants(zones, name))
+      for (const auto& claimant : claimants(zones, name, outside))
         if (!retired.count(claimant)) claims.insert(claimant);
       if (!next.aborting) {
         // Committed once every claimant not retired holds the next.
@@ -421,13 +426,13 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
         bool committed = false;
         change_key(
             zones, key.zone, name, "the commit of the update key " + name + "'s roll",
-            [&](UpdateKey& k) -> std::optional<std::vector<RegisterOp>> {
+            [&](UpdateKey& k, const Zones::Bound& bound) -> std::optional<std::vector<RegisterOp>> {
               if (!same_roll(k) || k.next->aborting || k.next->external) return std::nullopt;
-              const auto again = statuses(zones, name, id);
-              for (const auto& claimant : claimants(zones, name))
+              const auto again = statuses(zones, name, id, bound);
+              for (const auto& claimant : claimants(zones, name, bound))
                 if (!retired.count(claimant) && !is(again, claimant, RollStatus::State::done)) return std::nullopt;
               committed = true;
-              return commit_into(zones, k);
+              return commit_into(zones, k, bound);
             },
             deadline);
         if (committed) lines.push_back("the update key " + name + " is rolled: the next secret (" + id + ") alone signs");
@@ -445,15 +450,15 @@ std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const
       bool ended = false;
       change_key(
           zones, key.zone, name, "the end of the update key " + name + "'s aborted roll",
-          [&](UpdateKey& k) -> std::optional<std::vector<RegisterOp>> {
+          [&](UpdateKey& k, const Zones::Bound& bound) -> std::optional<std::vector<RegisterOp>> {
             if (!same_roll(k) || !k.next->aborting) return std::nullopt;
             std::set<std::string> now_claims;
-            for (const auto& claimant : claimants(zones, name))
+            for (const auto& claimant : claimants(zones, name, bound))
               if (!retired.count(claimant)) now_claims.insert(claimant);
-            if (!settled(k, statuses(zones, name, id), now_claims)) return std::nullopt;
+            if (!settled(k, statuses(zones, name, id, bound), now_claims)) return std::nullopt;
             ended = true;
             k.next.reset();
-            return removals_under(zones, roll_status_prefix + name + "/");
+            return removals_under(zones, roll_status_prefix + name + "/", bound);
           },
           deadline);
       if (ended) lines.push_back("the roll of the update key " + name + " is aborted: the current secret alone signs");

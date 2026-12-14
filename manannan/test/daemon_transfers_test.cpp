@@ -418,7 +418,7 @@ TEST(Transfers, ServeAnExpiredSetUntilAPassRemovesItDecision121) {
   const RecordSet lease{"lease.example.com.", "A", 60, {"192.0.2.44"}};
   const std::string value = encode_record_set(lease);
   const std::int64_t expires = (static_cast<std::int64_t>(s.clock.wall.unix_ms()) + 1000) * 1000000;
-  s.zones->change("example.com", "a lease", [&](const std::optional<StoredRegister>&) {
+  s.zones->change("example.com", "a lease", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     return std::optional(ZoneChange{
         .ops = {dagda::heads::RegisterOp::put("rrset/example.com./lease.example.com./A", std::vector<std::uint8_t>(value.begin(), value.end()), {}, expires)}});
   });  // 4

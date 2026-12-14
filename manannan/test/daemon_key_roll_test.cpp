@@ -95,7 +95,7 @@ class Roll : public ::testing::Test {
   std::map<std::string, Sealer::Octets> serving() { return {{a, sealer_a.public_key()}, {b, sealer_b.public_key()}}; }
   std::map<std::string, std::filesystem::path> inis(const std::string& node) { return {{name, "/" + node.substr(0, 1) + ".ini"}}; }
   std::string ini(const std::string& node) { return files.files.at("/" + node.substr(0, 1) + ".ini"); }
-  UpdateKey key() { return read_update_keys(*zones).at(name); }
+  UpdateKey key() { return read_update_keys(*zones, Zones::Bound{}).at(name); }
   std::vector<std::uint8_t> next_secret() {
     const auto k = key();
     EXPECT_TRUE(k.next);
@@ -165,7 +165,7 @@ TEST_F(Roll, ARollKeepsTheKeysAlgorithmAndAHashLongSecret) {
   const auto next = stage_roll(*zones, "example.com", wide, sealer_a, serving(), entropy, now, true);
   ASSERT_TRUE(next);
   EXPECT_EQ(next->size(), 64u);
-  EXPECT_EQ(read_update_keys(*zones).at(wide).algorithm, "hmac-sha512");
+  EXPECT_EQ(read_update_keys(*zones, Zones::Bound{}).at(wide).algorithm, "hmac-sha512");
 }
 
 TEST_F(Roll, BothSecretsSignWhileARollIsStaged) {
@@ -186,7 +186,7 @@ TEST_F(Roll, ARollCommitsOnlyWhenEveryClaimedIniHoldsTheNextSecret) {
   const auto next_id = key().next->id;
   step(a);
   EXPECT_EQ(ini(a), ini_with(next));
-  EXPECT_EQ(zones->values(roll_status_prefix).at(std::string(roll_status_prefix) + name + "/" + a), next_id + ": done");
+  EXPECT_EQ(zones->values(roll_status_prefix, Zones::Bound{}).at(std::string(roll_status_prefix) + name + "/" + a), next_id + ": done");
   ASSERT_TRUE(key().next);
   const auto waiting = roll_report(*zones, name, {}, now, settings);
   EXPECT_EQ(waiting.state, RollReport::State::waiting);
@@ -419,7 +419,7 @@ TEST_F(Roll, NoSecretIsInAnyLineStatusOrReport) {
   take(step(a));
   ASSERT_FALSE(key().next);
   for (const auto& prefix : {roll_status_prefix, roll_claim_prefix})
-    for (const auto& [k, v] : zones->values(prefix)) said.push_back(k + "=" + v);
+    for (const auto& [k, v] : zones->values(prefix, Zones::Bound{})) said.push_back(k + "=" + v);
   ASSERT_FALSE(said.empty());
   for (const auto& secret : {current, first, second})
     for (const auto& line : said) {
@@ -492,15 +492,15 @@ TEST_F(Roll, KeptClaimsAreThisNodesInisAloneAndNoOtherNodesAreTouched) {
   claim_ini(*zones, "old.example.com.", a);
   claim_ini(*zones, "old.example.com.", b);
   keep_claims(*zones, {name}, a);
-  const auto claims = zones->values(roll_claim_prefix);
+  const auto claims = zones->values(roll_claim_prefix, Zones::Bound{});
   EXPECT_EQ(claims.count(roll_claim_prefix + name + "/" + a), 1u);
   EXPECT_EQ(claims.count(std::string(roll_claim_prefix) + "old.example.com./" + a), 0u);
   EXPECT_EQ(claims.count(std::string(roll_claim_prefix) + "old.example.com./" + b), 1u);
-  const auto version = zones->held(roll_claim_prefix + name + "/" + a)->version();
+  const auto version = zones->held(roll_claim_prefix + name + "/" + a, Zones::Bound{})->version();
   keep_claims(*zones, {name}, a);
-  EXPECT_EQ(zones->held(roll_claim_prefix + name + "/" + a)->version(), version);
+  EXPECT_EQ(zones->held(roll_claim_prefix + name + "/" + a, Zones::Bound{})->version(), version);
   keep_claims(*zones, {}, a);
-  EXPECT_FALSE(zones->held(roll_claim_prefix + name + "/" + a));
+  EXPECT_FALSE(zones->held(roll_claim_prefix + name + "/" + a, Zones::Bound{}));
 }
 
 // The configuration's update_keys block: names as the store keys them, an

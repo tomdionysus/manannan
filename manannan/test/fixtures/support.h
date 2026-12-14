@@ -10,6 +10,10 @@
 // build tree, and the
 // directories the build placed the plugins in.
 
+#include <signal.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -102,9 +106,22 @@ class FakeEnvironment final : public dannan::config::Environment {
   std::map<std::string, std::string> variables;
 };
 
-// A fresh directory for one test, inside the build tree.
+// A fresh directory for one test, inside the build tree, under this run's
+// own run-<pid>: two runs side by side never share one. A run whose process is
+// gone has its directory swept.
 inline std::filesystem::path work_directory(const std::string& name) {
-  const auto path = std::filesystem::path(MANANNAN_TEST_WORK_DIR) / name;
+  const std::filesystem::path root(MANANNAN_TEST_WORK_DIR);
+  const std::string mine = "run-" + std::to_string(::getpid());
+  std::error_code ignored;
+  for (const auto& entry : std::filesystem::directory_iterator(root, ignored)) {
+    const auto other = entry.path().filename().string();
+    if (!other.starts_with("run-") || other == mine) continue;
+    char* end = nullptr;
+    const long pid = std::strtol(other.c_str() + 4, &end, 10);
+    if (pid <= 0 || *end != '\0') continue;
+    if (::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) std::filesystem::remove_all(entry.path(), ignored);
+  }
+  const auto path = root / mine / name;
   std::filesystem::remove_all(path);
   std::filesystem::create_directories(path);
   return path;

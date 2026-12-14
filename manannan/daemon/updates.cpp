@@ -168,10 +168,10 @@ std::string seal_mark(const UpdateKey& key) { return key.id.empty() ? "" : key.i
 
 }  // namespace
 
-std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
+std::map<std::string, UpdateKey> read_update_keys(Zones& zones, const Zones::Bound& bound) {
   const std::size_t prefix = std::char_traits<char>::length(update_key_prefix);
   std::map<std::string, UpdateKey> keys;
-  for (const auto& [register_key, value] : zones.values(update_key_prefix)) {
+  for (const auto& [register_key, value] : zones.values(update_key_prefix, bound)) {
     try {
       UpdateKey key = decode_update_key(value);
       key.name = register_key.substr(prefix);
@@ -184,7 +184,7 @@ std::map<std::string, UpdateKey> read_update_keys(Zones& zones) {
   // key was written after it, so it stands over the key's own sealing to that
   // node; one made for another key of the name is none.
   const std::size_t seal_prefix = std::char_traits<char>::length(update_seal_prefix);
-  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix)) {
+  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix, bound)) {
     const auto slash = register_key.rfind('/');
     if (slash < seal_prefix) continue;  // LCOV_EXCL_LINE: the prefix ends in one
     const auto key = keys.find(register_key.substr(seal_prefix, slash - seal_prefix));
@@ -201,9 +201,9 @@ namespace {
 dagda::store::Bytes bytes(const std::string& text) { return dagda::store::Bytes(text.begin(), text.end()); }
 
 // The removal of each sealing added to the key `name`.
-std::vector<RegisterOp> added_sealing_removals(Zones& zones, const std::string& name) {
+std::vector<RegisterOp> added_sealing_removals(Zones& zones, const std::string& name, const Zones::Bound& bound) {
   std::vector<RegisterOp> ops;
-  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix + name + "/")) ops.push_back(RegisterOp::remove(register_key));
+  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix + name + "/", bound)) ops.push_back(RegisterOp::remove(register_key));
   return ops;
 }
 
@@ -220,8 +220,8 @@ std::optional<UpdateKey> key_held(const std::optional<dagda::heads::Register>& h
 // What removes the key `name`. Its register is kept, as a deleted key's, and
 // not removed: a removal is forgotten in time, and a store older than it would
 // bring the key back.
-std::vector<RegisterOp> key_removal(Zones& zones, const std::string& name) {
-  auto ops = added_sealing_removals(zones, name);
+std::vector<RegisterOp> key_removal(Zones& zones, const std::string& name, const Zones::Bound& bound) {
+  auto ops = added_sealing_removals(zones, name, bound);
   ops.push_back(RegisterOp::put(update_key_prefix + name, bytes(deleted_key)));
   return ops;
 }
@@ -229,20 +229,20 @@ std::vector<RegisterOp> key_removal(Zones& zones, const std::string& name) {
 }  // namespace
 
 Zones::Decide update_key_creation(Zones& zones, UpdateKey key) {
-  return [&zones, key = std::move(key)](const std::optional<StoredRegister>& zone_now) {
+  return [&zones, key = std::move(key)](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) {
     if (!zone_now) throw NoZone(key_name(key.zone));
     const std::string register_key = update_key_prefix + key.name;
     // On its own register too: a key of this name made meanwhile may be another zone's.
-    const auto held = zones.held(register_key);
+    const auto held = zones.held(register_key, bound);
     if (key_held(held)) throw AlreadyExists("the update key " + key.name + " exists");
-    auto ops = added_sealing_removals(zones, key.name);
+    auto ops = added_sealing_removals(zones, key.name, bound);
     ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(key)), {}, {}, held ? RegisterExpect::at(held->version()) : RegisterExpect::absent()));
     return std::optional(ZoneChange{.ops = std::move(ops), .counted = false});
   };
 }
 
 std::map<std::string, std::vector<std::string>> dangling_keys(Zones& zones) {
-  const auto keys = read_update_keys(zones);
+  const auto keys = read_update_keys(zones, Zones::Bound{});  // outside any change
   std::map<std::string, std::vector<std::string>> dangling;
   for (const auto& origin : zones.origins()) {
     const auto zone = zones.zone(origin);
@@ -259,20 +259,21 @@ void create_update_key(Zones& zones, const UpdateKey& key) { zones.change(key.zo
 
 void remove_update_key(Zones& zones, const std::string& origin, const std::string& name) {
   const std::string zone = key_name(origin);
-  zones.change(zone, "the removal of the update key " + name, [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
-    if (!zone_now) throw NoZone(zone);
-    const auto key = key_held(zones.held(update_key_prefix + name));
-    if (!key || key->zone != zone) return std::nullopt;
-    return ZoneChange{.ops = key_removal(zones, name), .counted = false};
-  });
+  zones.change(zone, "the removal of the update key " + name,
+               [&](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) -> std::optional<ZoneChange> {
+                 if (!zone_now) throw NoZone(zone);
+                 const auto key = key_held(zones.held(update_key_prefix + name, bound));
+                 if (!key || key->zone != zone) return std::nullopt;
+                 return ZoneChange{.ops = key_removal(zones, name, bound), .counted = false};
+               });
 }
 
-std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& origin) {
+std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& origin, const Zones::Bound& bound) {
   const std::string zone = key_name(origin);
   std::vector<RegisterOp> ops;
-  for (const auto& [name, key] : read_update_keys(zones)) {
+  for (const auto& [name, key] : read_update_keys(zones, bound)) {
     if (key.zone != zone) continue;
-    for (auto& op : key_removal(zones, name)) ops.push_back(std::move(op));
+    for (auto& op : key_removal(zones, name, bound)) ops.push_back(std::move(op));
   }
   return ops;
 }
@@ -283,7 +284,7 @@ void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, 
     if (mine == sealed.end()) return;
     if (const auto octets = from_hex(mine->second)) counts.add(sealing.form(*octets, context));
   };
-  for (const auto& [name, key] : read_update_keys(zones)) {
+  for (const auto& [name, key] : read_update_keys(zones, Zones::Bound{})) {  // outside any change
     count(key.sealed, update_key_context(name, node));
     if (key.next) count(key.next->sealed, update_key_context(name, node));
   }
@@ -295,7 +296,7 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
   std::size_t dropped_count = 0;
   // A drop refused for a reseed waited on past the deadline: the other keys go on, and it is thrown once they have.
   std::optional<ReseedPending> pending;
-  for (const auto& [name, key] : read_update_keys(zones)) {
+  for (const auto& [name, key] : read_update_keys(zones, Zones::Bound{})) {  // outside any change
     const auto mine = key.sealed.find(node);
     if (mine == key.sealed.end()) continue;
     std::optional<Sealer::Secret> secret;
@@ -325,12 +326,12 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
     try {
       zones.change(
           key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
-          [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&) -> std::optional<ZoneChange> {
-            const auto held = zones.held(register_key);
+          [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&, const Zones::Bound& bound) -> std::optional<ZoneChange> {
+            const auto held = zones.held(register_key, bound);
             auto now = key_held(held);
             if (!now || now->id != id) return std::nullopt;  // removed or made again meanwhile: the next load reads it anew
             std::vector<RegisterOp> ops;
-            for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/"))
+            for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/", bound))
               if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
             const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
             const bool next_dropped = now->next && std::erase_if(now->next->sealed, gone) > 0;
@@ -354,12 +355,12 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
 }
 
 CheckedRequest check_request(std::span<const std::uint8_t> message, Zones& zones, const std::string& node, const Sealer& sealer, std::uint64_t now,
-                             const dns::TsigMacs& macs) {
+                             const dns::TsigMacs& macs, const Zones::Bound& bound) {
   // The keys this node can open: each one's secret, sealed to this node.
   std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
   // And while a roll is staged (key_roll.h), its next secret, when sealed to this node.
   std::map<std::string, dns::TsigKey> nexts;
-  for (auto& [register_name, key] : read_update_keys(zones)) {
+  for (auto& [register_name, key] : read_update_keys(zones, bound)) {
     const auto sealed = key.sealed.find(node);
     const auto name = dns::Name::from_text(key.name);
     if (sealed == key.sealed.end() || !name) continue;
@@ -447,9 +448,9 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
 
   // The whole request judged from the zone as it is now, its key included:
   // sets `answer`, and gives what is to be written, if anything is.
-  const auto decide = [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
+  const auto decide = [&](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) -> std::optional<ZoneChange> {
     signing.reset();
-    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs);
+    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs, bound);
     if (checked.check.outcome == dns::TsigCheck::Outcome::unsigned_message) {
       answer = response(request, dns::rcode::refused);  // an update must be signed
       return std::nullopt;
@@ -473,7 +474,7 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
       return answered(dns::rcode::notauth);
     // In a zone with dnssec on, the server makes the DNSSEC types itself: an update naming one is refused.
     const bool server_signs = decode_zone(zone_now->value).dnssec;
-    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone), *subtree, server_signs);
+    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone, bound), *subtree, server_signs);
     if (result.rcode != dns::rcode::noerror) return answered(result.rcode);
     for (auto& change : result.changes)
       if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
@@ -495,12 +496,12 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     if (origin)
       _zones.change(*origin, "an update to the zone " + *origin, decide, deadline);
     else
-      decide(std::nullopt);
+      decide(std::nullopt, Zones::Bound{});  // no zone: nothing is read under a change
   } catch (const ReseedPending&) {
     // Its deadline passed while the zone's reseed was decided, before it was
     // judged: nothing is written. Answered as its TSIG allows, SERVFAIL when
     // it verifies; an unsigned update is refused, as ever.
-    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs);
+    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs, Zones::Bound{});  // outside any change
     if (checked.check.outcome == dns::TsigCheck::Outcome::unsigned_message) return response(request, dns::rcode::refused);
     if (checked.check.outcome != dns::TsigCheck::Outcome::verified)
       return tsig_failure_answer(checked, [&](std::uint16_t rcode) { return response(request, rcode); }, now, _macs);

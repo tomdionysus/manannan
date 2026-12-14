@@ -1070,7 +1070,7 @@ class OvertakenChange : public ::testing::Test {
   }
   // The change that puts www's A, `meanwhile` happening after it is decided: every time, or the first alone.
   Zones::Decide putting_www(std::function<void()> meanwhile, bool each = false) {
-    return [this, meanwhile = std::move(meanwhile), each](const std::optional<StoredRegister>& zone) {
+    return [this, meanwhile = std::move(meanwhile), each](const std::optional<StoredRegister>& zone, const Zones::Bound&) {
       ++decided;
       if (!zone) throw manannan::daemon::NoZone("example.com.");
       if (each || decided == 1) meanwhile();
@@ -1121,7 +1121,7 @@ TEST_F(OvertakenChange, DoesNotBringBackAZoneRemovedMeanwhile) {
   EXPECT_THROW(zones->change("example.com", "a record set", putting_www([&] { other->remove_zone("example.com"); })), manannan::daemon::NoZone);
   EXPECT_EQ(decided, 2);
   EXPECT_FALSE(zones->zone("example.com"));
-  EXPECT_TRUE(zones->values("rrset/").empty());
+  EXPECT_TRUE(zones->values("rrset/", Zones::Bound{}).empty());
 }
 
 // A zone removed and made again under its name is another zone to who read the first.
@@ -1259,7 +1259,7 @@ TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
   // Replaced by its mnemonic, in any case: the same key.
   EXPECT_NO_THROW(zones.apply_batch("example.com", {{"t.example.com.", "tlsa", 120, {"\\# 1 ab"}}}, {}));
   std::vector<std::string> keys;
-  for (const auto& [key, value] : zones.values("rrset/example.com./")) keys.push_back(key);
+  for (const auto& [key, value] : zones.values("rrset/example.com./", Zones::Bound{})) keys.push_back(key);
   EXPECT_EQ(keys, std::vector<std::string>{legacy});
   held = zones.zone("example.com");
   ASSERT_EQ(held->sets.size(), 1u);
@@ -1268,7 +1268,7 @@ TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
 
   // Removed by it.
   EXPECT_NO_THROW(zones.remove_record_set("example.com", "t.example.com.", "TLSA"));
-  EXPECT_TRUE(zones.values("rrset/example.com./").empty());
+  EXPECT_TRUE(zones.values("rrset/example.com./", Zones::Bound{}).empty());
 
   // An update keys it so too, and a type named from the start by its mnemonic.
   const manannan::dns::UpdateChange tlsa{*manannan::dns::Name::from_text("t.example.com."), 52, std::nullopt};
@@ -1278,7 +1278,7 @@ TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
   EXPECT_EQ(ops[0].key, legacy);
   EXPECT_EQ(ops[1].key, "rrset/example.com./c.example.com./CAA");
   zones.put_record_set("example.com", {"c.example.com.", "caa", 60, {"0 issue \"ca.example\""}});
-  EXPECT_EQ(zones.values("rrset/example.com./").count("rrset/example.com./c.example.com./CAA"), 1u);
+  EXPECT_EQ(zones.values("rrset/example.com./", Zones::Bound{}).count("rrset/example.com./c.example.com./CAA"), 1u);
 }
 
 // Wire form is written only when every member of the cluster says in its
@@ -1366,7 +1366,7 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
   ASSERT_TRUE(cluster.converged());
 
   Zones unopened(a.api());
-  EXPECT_THROW(unopened.values(""), std::runtime_error);
+  EXPECT_THROW(unopened.values("", Zones::Bound{}), std::runtime_error);
   EXPECT_THROW(unopened.origins(), std::runtime_error);
 
   Zones zones(a.api());
@@ -1376,22 +1376,22 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
     for (int i = 0; i < 100; ++i) fill["fill/" + std::to_string(1000 + batch * 100 + i)] = "x";
     zones.write_values(fill);
   }
-  EXPECT_EQ(zones.values("fill/").size(), 300u);
+  EXPECT_EQ(zones.values("fill/", Zones::Bound{}).size(), 300u);
 
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", {"www.example.com.", "A", 60, {"192.0.2.1"}});
   zones.put_value("rrset/example.com./bad.example.com./A", "{ttl: 60");
-  EXPECT_EQ(zones.record_sets("example.com").size(), 1u);
+  EXPECT_EQ(zones.record_sets("example.com", Zones::Bound{}).size(), 1u);
   const auto held = zones.zone("example.com");
   ASSERT_TRUE(held);
   ASSERT_EQ(held->sets.size(), 1u);
   EXPECT_EQ(held->sets[0].set.owner, "www.example.com.");
 
   const manannan::dns::UpdateChange removal{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, std::nullopt};
-  zones.change("example.com", "an update", [&](const std::optional<StoredRegister>&) {
+  zones.change("example.com", "an update", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     return std::optional(manannan::daemon::ZoneChange{.ops = manannan::daemon::update_writes("example.com.", {removal}, 0, false)});
   });
-  EXPECT_TRUE(zones.record_sets("example.com").empty());
+  EXPECT_TRUE(zones.record_sets("example.com", Zones::Bound{}).empty());
   EXPECT_TRUE(zones.zone("example.com")->sets.empty());
 }
 
@@ -1426,7 +1426,7 @@ struct Journalled {
   static std::set<std::string> entries(Zones& zones) {
     std::set<std::string> found;
     const std::string prefix = "journal/example.com./";
-    for (const auto& [key, value] : zones.values(prefix)) {
+    for (const auto& [key, value] : zones.values(prefix, Zones::Bound{})) {
       const auto rest = key.substr(prefix.size());
       found.insert(rest.substr(0, rest.rfind('/')));
     }
@@ -1472,11 +1472,11 @@ TEST(Zones, JournalsEachChangeUnderAnAgreedSerial) {
   for (const auto& entry : held) serials.insert(Journalled::serial_part(entry));
   EXPECT_EQ(serials, (std::set<std::uint64_t>{1, 2, 3}));
   // A change that is not counted (an update key's) is not journalled.
-  zones.change("example.com", "a value of its own", [](const std::optional<StoredRegister>&) {
+  zones.change("example.com", "a value of its own", [](const std::optional<StoredRegister>&, const Zones::Bound&) {
     return std::optional(manannan::daemon::ZoneChange{.ops = {dagda::heads::RegisterOp::put("key/x", {'1'})}, .counted = false});
   });
   EXPECT_EQ(j.agreed_serial(), 3u);
-  EXPECT_EQ(zones.values("key/x").size(), 1u);
+  EXPECT_EQ(zones.values("key/x", Zones::Bound{}).size(), 1u);
   // Removed and made again, it goes on from its last.
   zones.remove_zone("example.com");
   EXPECT_FALSE(zones.zone("example.com"));
@@ -1767,11 +1767,12 @@ TEST(Zones, AChangesReadsOnAnotherThreadAreTheChanges) {
   on_b.open();
   std::map<std::string, std::string> here;
   std::map<std::string, std::string> there;
-  on_b.change("example.com", "a read", [&](const std::optional<manannan::daemon::StoredRegister>&) -> std::optional<manannan::daemon::ZoneChange> {
-    here = on_b.values("");
-    there = std::async(std::launch::async, [&] { return on_b.values(""); }).get();
-    return std::nullopt;
-  });
+  on_b.change("example.com", "a read",
+              [&](const std::optional<manannan::daemon::StoredRegister>&, const Zones::Bound& within) -> std::optional<manannan::daemon::ZoneChange> {
+                here = on_b.values("", within);
+                there = std::async(std::launch::async, [&] { return on_b.values("", within); }).get();
+                return std::nullopt;
+              });
   EXPECT_TRUE(std::any_of(here.begin(), here.end(), [](const auto& entry) { return entry.first.find("example.com./www") != std::string::npos; }));
   EXPECT_EQ(there, here);
 }
@@ -2077,10 +2078,10 @@ TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   ASSERT_TRUE(resealed.valid());
   EXPECT_THROW(resealed.get(), manannan::daemon::ReseedPending);
   EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
-  EXPECT_TRUE(manannan::daemon::read_update_keys(on_b).at(w.name).sealed.count(w.gone));
+  EXPECT_TRUE(manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name).sealed.count(w.gone));
   // The next load, the reseed decided, drops it.
   EXPECT_EQ(manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving, w.time.now() + std::chrono::seconds(30)), 1u);
-  EXPECT_FALSE(manannan::daemon::read_update_keys(on_b).at(w.name).sealed.count(w.gone));
+  EXPECT_FALSE(manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name).sealed.count(w.gone));
 }
 
 // (e) A roll's step has its own deadline: past it, while the reseed is
@@ -2121,12 +2122,12 @@ TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   ASSERT_EQ(lines.size(), 1u);
   EXPECT_NE(lines.front().find("the roll of the update key " + w.name + ": the zone example.com. has a reseed pending at serial "), std::string::npos);
   EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
-  auto held = manannan::daemon::read_update_keys(on_b).at(w.name);
+  auto held = manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name);
   ASSERT_TRUE(held.next);
   EXPECT_FALSE(held.next->aborting);
   // The next load, the reseed decided, aborts it.
   manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings, w.time.now() + std::chrono::seconds(30));
-  held = manannan::daemon::read_update_keys(on_b).at(w.name);
+  held = manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name);
   ASSERT_TRUE(held.next);
   EXPECT_TRUE(held.next->aborting);
 }
@@ -2168,16 +2169,17 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   const std::uint32_t before = j.served(on_a);
   Zones plain(j.a.api());
   plain.open();
-  const auto counted = plain.values("serial/");
+  const auto counted = plain.values("serial/", Zones::Bound{});
   // The first journalled change snapshots the zone as served, and chains to it.
   j.every_member = true;
   on_a.apply_batch("example.com", {mail}, {});
   EXPECT_EQ(j.served(on_a), before + 1);
-  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/").size(), 1u);
+  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/", Zones::Bound{}).size(),
+            1u);
   // Applying wrote nothing shared: the store holds the zone as it was.
-  EXPECT_TRUE(plain.values("applied/").empty());
-  EXPECT_EQ(plain.values("serial/"), counted);
-  EXPECT_EQ(plain.values("rrset/").size(), 1u);
+  EXPECT_TRUE(plain.values("applied/", Zones::Bound{}).empty());
+  EXPECT_EQ(plain.values("serial/", Zones::Bound{}), counted);
+  EXPECT_EQ(plain.values("rrset/", Zones::Bound{}).size(), 1u);
   EXPECT_EQ(ask(plain.load(), "mail.example.com.", rr_type::a).answers.size(), 0u);
   // Another node builds the same zone from the store's snapshot and chain.
   Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -2209,7 +2211,8 @@ TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
   on_a.put_record_set("example.com", ftp);
   Zones plain(j.a.api());
   plain.open();
-  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/").size(), 1u);
+  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/", Zones::Bound{}).size(),
+            1u);
   Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
@@ -2258,7 +2261,7 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
   };
   const auto serials = [](Zones& plain, const std::string& prefix) {
     std::set<std::uint64_t> found;
-    for (const auto& [key, value] : plain.values(prefix)) found.insert(std::stoull(key.substr(prefix.size(), 20)));
+    for (const auto& [key, value] : plain.values(prefix, Zones::Bound{})) found.insert(std::stoull(key.substr(prefix.size(), 20)));
     return found;
   };
   {
@@ -2357,7 +2360,7 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   Zones plain(j.a.api());
   plain.open();
   std::map<std::string, std::optional<std::string>> gone;
-  for (const auto& [key, value] : plain.values("journal/example.com./00000000000000000003/")) gone[key] = std::nullopt;
+  for (const auto& [key, value] : plain.values("journal/example.com./00000000000000000003/", Zones::Bound{})) gone[key] = std::nullopt;
   ASSERT_FALSE(gone.empty());
   plain.write_values(gone);
   EXPECT_TRUE(dagda::test::wait_until([&] {
@@ -2398,9 +2401,9 @@ TEST(Immutable, ADamagedSnapshotIsPassedOverAndRebuilt) {
   ASSERT_EQ(j.agreed_serial(), 4u);
   Zones plain(j.a.api());
   plain.open();
-  const auto head_snapshot = plain.values("snapshot/example.com./00000000000000000004/");
+  const auto head_snapshot = plain.values("snapshot/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(head_snapshot.size(), 1u);
-  ASSERT_EQ(plain.values("snapshot/example.com./00000000000000000003/").size(), 1u);
+  ASSERT_EQ(plain.values("snapshot/example.com./00000000000000000003/", Zones::Bound{}).size(), 1u);
   plain.write_values({{head_snapshot.begin()->first, std::string("damaged")}});
   // A node that has built nothing builds 4 from 3's snapshot and entry 4.
   Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
@@ -2414,7 +2417,7 @@ TEST(Immutable, ADamagedSnapshotIsPassedOverAndRebuilt) {
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "ftp.example.com.", rr_type::a).answers.size(), 1u);
   // Written again as it was, so no longer damaged.
-  EXPECT_EQ(fresh.values("snapshot/example.com./00000000000000000004/"), head_snapshot);
+  EXPECT_EQ(fresh.values("snapshot/example.com./00000000000000000004/", Zones::Bound{}), head_snapshot);
   EXPECT_TRUE(fresh.damaged().empty());
 }
 
@@ -2439,7 +2442,7 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   ASSERT_EQ(j.agreed_serial(), 4u);
   Zones plain(j.a.api());
   plain.open();
-  const auto entry = plain.values("journal/example.com./00000000000000000004/");
+  const auto entry = plain.values("journal/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(entry.size(), 1u);
   plain.write_values({{entry.begin()->first, std::string("damaged")}});
   const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
@@ -2462,7 +2465,7 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   // No node here built 4, so none snapshots past it: still hidden, still named.
   on_b.converge();
   on_b.settle_pending();
-  EXPECT_TRUE(plain.values("snapshot/example.com./00000000000000000004/").empty());
+  EXPECT_TRUE(plain.values("snapshot/example.com./00000000000000000004/", Zones::Bound{}).empty());
   const auto again = fresh.settle_pending();
   ASSERT_EQ(again.size(), 1u);
   EXPECT_TRUE(again[0].starts_with("the zone example.com. is not served here")) << again[0];
@@ -2483,7 +2486,7 @@ TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
   ASSERT_EQ(j.served(on_a), 4u);
   Zones plain(j.a.api());
   plain.open();
-  const auto entry = plain.values("journal/example.com./00000000000000000004/");
+  const auto entry = plain.values("journal/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(entry.size(), 1u);
   plain.write_values({{entry.begin()->first, std::string("damaged")}});
   const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
@@ -2497,7 +2500,7 @@ TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
   // A, which built 4, sees the damage named and snapshots past it.
   EXPECT_TRUE(dagda::test::wait_until([&] {
     on_a.converge();
-    return on_a.settle_pending().empty() && !plain.values("snapshot/example.com./00000000000000000004/").empty();
+    return on_a.settle_pending().empty() && !plain.values("snapshot/example.com./00000000000000000004/", Zones::Bound{}).empty();
   }));
   EXPECT_TRUE(dagda::test::wait_until([&] {
     fresh.converge();
@@ -2615,9 +2618,9 @@ TEST(Materialise, AJournalOffZoneKeepsItsStoredFormByteForByte) {
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
   const std::string key = "rrset/example.com./node.example.com./A";
-  const std::string today = zones.values("rrset/").at(key);
+  const std::string today = zones.values("rrset/", Zones::Bound{}).at(key);
   for (int pass = 0; pass < 3; ++pass) zones.materialise(bound_to(7, wall), time.now(), interval);
-  EXPECT_EQ(zones.values("rrset/").at(key), today);
+  EXPECT_EQ(zones.values("rrset/", Zones::Bound{}).at(key), today);
   EXPECT_EQ(zones.materialised_writes(), 0u);
   // The wire form of a set that never resolved is version 1, as before.
   EXPECT_EQ(manannan::daemon::encode_record_set_wire("example.com.", bound).substr(0, 3), std::string("\0W\1", 3));
@@ -2665,7 +2668,7 @@ TEST(Materialise, WritesASetOnlyAfterTwoPassesAgreeAndTransfersServeIt) {
   EXPECT_EQ(zones.materialised_writes(), 1u);
   EXPECT_EQ(addresses(stored_build(zones)), std::set<std::string>{"192.0.2.7"});
   EXPECT_TRUE(stored_build(zones).unresolved.empty());
-  EXPECT_FALSE(decode_record_set(inside.owner, inside.type, zones.values("rrset/").at("rrset/example.com./inside.example.com./A")).resolved);
+  EXPECT_FALSE(decode_record_set(inside.owner, inside.type, zones.values("rrset/", Zones::Bound{}).at("rrset/example.com./inside.example.com./A")).resolved);
   // Live state moves; the stored value does not until a pass writes it.
   EXPECT_EQ(addresses(zones.load(bound_to(8, j.wall))), std::set<std::string>{"192.0.2.8"});
   EXPECT_EQ(addresses(stored_build(zones)), std::set<std::string>{"192.0.2.7"});
@@ -2743,7 +2746,7 @@ TEST(Materialise, AnExpiredSetStaysInTransfersUntilAPassRemovesItWhichMovesTheSe
   zones.put_zone("example.com", example);
   const std::int64_t expires = (static_cast<std::int64_t>(j.wall.unix_ms()) + 1000) * 1000000;
   const std::string value = encode_record_set(www);
-  zones.change("example.com", "a lease", [&](const std::optional<StoredRegister>&) {
+  zones.change("example.com", "a lease", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     return std::optional(
         manannan::daemon::ZoneChange{.ops = {dagda::heads::RegisterOp::put(www_key, std::vector<std::uint8_t>(value.begin(), value.end()), {}, expires)}});
   });
@@ -2827,7 +2830,7 @@ TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
   EXPECT_EQ(on_b.materialised_writes(), 0u);
   EXPECT_EQ(on_b.materialised_absent(), 1u);
   EXPECT_EQ(*on_b.served_serial("example.com"), before + 1);  // a's removal alone
-  EXPECT_EQ(on_b.values("rrset/").count("rrset/example.com./node.example.com./A"), 0u);
+  EXPECT_EQ(on_b.values("rrset/", Zones::Bound{}).count("rrset/example.com./node.example.com./A"), 0u);
 }
 
 // Decision 122, condition 3: an entry holding an op this build does not know
@@ -2843,7 +2846,7 @@ TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
   Zones plain(j.a.api());
   plain.open();
   const std::string at = "journal/example.com./00000000000000000003/";
-  const auto entry = plain.values(at);
+  const auto entry = plain.values(at, Zones::Bound{});
   ASSERT_EQ(entry.size(), 1u);
   std::string body = entry.begin()->second;
   // Its last line, mail's put, made an op this build does not know; under its own digest, and agreed.
@@ -2938,7 +2941,7 @@ TEST(Materialise, NothingIsWrittenWhileAMemberDoesNotAdvertiseTheJournal) {
   for (int pass = 0; pass < 3; ++pass) zones.materialise(bound_to(7, j.wall), time.now(), interval);
   EXPECT_EQ(zones.materialised_writes(), 0u);
   EXPECT_EQ(*zones.served_serial("example.com"), before);
-  EXPECT_FALSE(decode_record_set(bound.owner, bound.type, zones.values("rrset/").at("rrset/example.com./node.example.com./A")).resolved);
+  EXPECT_FALSE(decode_record_set(bound.owner, bound.type, zones.values("rrset/", Zones::Bound{}).at("rrset/example.com./node.example.com./A")).resolved);
 }
 
 // Point 6 (a guard): the sets one pass writes in a zone are one change, one serial.
@@ -2969,7 +2972,7 @@ void drop_entry(dagda::Context& api, std::uint64_t serial) {
   std::string padded = std::to_string(serial);
   padded.insert(0, 20 - padded.size(), '0');
   std::map<std::string, std::optional<std::string>> gone;
-  for (const auto& [key, value] : plain.values("journal/example.com./" + padded + "/")) gone.emplace(key, std::nullopt);
+  for (const auto& [key, value] : plain.values("journal/example.com./" + padded + "/", Zones::Bound{})) gone.emplace(key, std::nullopt);
   ASSERT_FALSE(gone.empty());
   plain.write_values(gone);
 }
@@ -3112,16 +3115,16 @@ TEST(Zones, AKeepAppliedWhereItsRegisterIsGoneIsCounted) {
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
-  const std::string value = zones.values("rrset/").at("rrset/example.com./node.example.com./A");
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at("rrset/example.com./node.example.com./A");
   const std::string gone = "rrset/example.com./gone.example.com./A";
-  zones.change("example.com", "a kept set not held", [&](const std::optional<StoredRegister>&) {
+  zones.change("example.com", "a kept set not held", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     manannan::daemon::ZoneChange change;
     change.ops.push_back(dagda::heads::RegisterOp::put(gone, dagda::store::Bytes(value.begin(), value.end())));
     change.keep_stamp.insert(gone);
     return std::optional(change);
   });
   EXPECT_EQ(zones.keeps_absent(), 1u);
-  EXPECT_EQ(zones.values("rrset/").count(gone), 0u);
+  EXPECT_EQ(zones.values("rrset/", Zones::Bound{}).count(gone), 0u);
 }
 
 // Point 4: the pass's bound governs every agreement call of its change, not
@@ -3181,17 +3184,17 @@ TEST(Zones, AStampKeepingChangeSeededOnTheWholeZoneKeepsItsSets) {
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
   const std::string key = "rrset/example.com./node.example.com./A";
-  const std::string value = zones.values("rrset/").at(key);
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
   j.agreed.lose();
   Zones fresh(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
-  fresh.change("example.com", "a kept set on a seeded zone", [&](const std::optional<StoredRegister>&) {
+  fresh.change("example.com", "a kept set on a seeded zone", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     manannan::daemon::ZoneChange change;
     change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
     change.keep_stamp.insert(key);
     return std::optional(change);
   });
-  EXPECT_EQ(fresh.values("rrset/").count(key), 1u);
+  EXPECT_EQ(fresh.values("rrset/", Zones::Bound{}).count(key), 1u);
   EXPECT_EQ(fresh.keeps_absent(), 0u);
 }
 

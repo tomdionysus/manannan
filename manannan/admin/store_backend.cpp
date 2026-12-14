@@ -230,7 +230,7 @@ void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSetting
 
 void StoreBackend::remove_zone(const std::string& origin, std::uint64_t read) {
   refuse_while_reseeding(origin);
-  _zones.remove_zone(origin, read, [&] { return daemon::update_key_removals(_zones, origin); });
+  _zones.remove_zone(origin, read, [&](const daemon::Zones::Bound& bound) { return daemon::update_key_removals(_zones, origin, bound); });
 }
 
 void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) {
@@ -317,7 +317,8 @@ std::optional<DnssecState> StoreBackend::dnssec(const std::string& origin) {
   if (!zone) return std::nullopt;
   // A zone with a reseed pending has no settings to tell (Decision 114).
   if (zone->reseed_pending) throw daemon::ReseedPending(daemon::key_name(origin), *zone->reseed_pending);
-  return dnssec_state(origin, zone->settings, _zones.values("dnskey/"), _sources.key(), _sources.signed_set(daemon::key_name(origin)), _sha256);
+  return dnssec_state(origin, zone->settings, _zones.values("dnskey/", daemon::Zones::Bound{}), _sources.key(), _sources.signed_set(daemon::key_name(origin)),
+                      _sha256);
 }
 
 void StoreBackend::record(const AuditEntry& entry) noexcept {
@@ -344,7 +345,7 @@ std::vector<AuditEntry> StoreBackend::audit(const std::optional<std::string>& be
   return entries;
 }
 
-std::map<std::string, daemon::UpdateKey> StoreBackend::update_keys() { return daemon::read_update_keys(_zones); }
+std::map<std::string, daemon::UpdateKey> StoreBackend::update_keys() { return daemon::read_update_keys(_zones, daemon::Zones::Bound{}); }
 
 void StoreBackend::create_update_key(const daemon::UpdateKey& key) { daemon::create_update_key(_zones, key); }
 

@@ -68,7 +68,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "manannan/daemon/agreed_registers.h"
@@ -543,10 +542,21 @@ class Zones {
   // How often a change is decided before it is given up, unless the
   // constructor is told otherwise (dns.change_tries).
   static constexpr int default_tries = 8;
+  // What every store and agreement call a change makes goes by, handed down
+  // to each, and to `decide`, by value: never found from the calling thread,
+  // so a call made on any thread keeps it. `deadline`: the change's (none
+  // outside a change: the constructor's `deadline` alone); each call waits
+  // no later than it. `deciding`: the zone whose reseed this change decides,
+  // whose unproven chain its reads see and no other caller's do (Decision 112).
+  struct Bound {
+    std::optional<dannan::contract::TimePoint> deadline;
+    std::string deciding;
+  };
   // Decides a change from the zone's register as it is now, none when there is
   // no such zone; none: nothing is to be written. What else it goes by it reads
   // itself, after that register, each time it is called.
-  using Decide = std::function<std::optional<ZoneChange>(const std::optional<StoredRegister>& zone)>;
+  // It reads through `bound`, the change's (held, values, record_sets).
+  using Decide = std::function<std::optional<ZoneChange>(const std::optional<StoredRegister>& zone, const Bound& bound)>;
 
   // `warn` is told, as one line, of a change given up. `every_member_reads_wire`
   // is asked at each write whether a set past the YAML's bound may be stored
@@ -567,6 +577,7 @@ class Zones {
   // Brings this node's replica to the cluster's newest head when that takes
   // no more than a few seconds; otherwise leaves it as it is.
   void converge();
+  void converge(const Bound& bound);
   // The catalogs from this node's replica, converged first.
   Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
   // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
@@ -575,7 +586,7 @@ class Zones {
   void publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys);
   // A zone's record sets that hold records of their own (not those bound
   // to nodes or a service), as an update reads them.
-  dns::RecordSets record_sets(const std::string& origin);
+  dns::RecordSets record_sets(const std::string& origin, const Bound& bound);
   // Every change to a zone, its record sets or its update keys goes through
   // this. What `decide` gives is committed with the zone's register, on that
   // register being the one `decide` was given; when it is another by then,
@@ -639,10 +650,11 @@ class Zones {
   void count_key_set_signatures(const Snapshot& served);
   // The serial the zone's reseed proposes while another caller is deciding
   // one (Decision 114); none to the caller deciding it, and for every other
-  // zone. The admin API's create, change and removal of a zone ask it first.
+  // zone; a change's decide reads the chain through its Bound instead. The
+  // admin API's create, change and removal of a zone ask it first.
   std::optional<std::uint64_t> reseed_pending(const std::string& origin) const;
   // The register `key` as it is now: its value and its version.
-  std::optional<dagda::heads::Register> held(const std::string& key);
+  std::optional<dagda::heads::Register> held(const std::string& key, const Bound& bound);
   // The journalled zones not served here because their agreed serial does not
   // build, each with why (Decision 100); the status API names them.
   std::map<std::string, std::string> unbuilt() const;
@@ -652,7 +664,7 @@ class Zones {
   std::map<std::string, std::set<std::string>> damaged() const;
   // Every register under `prefix`, key to value; and one written. Not for a
   // zone's own, which change() writes.
-  std::map<std::string, std::string> values(const std::string& prefix);
+  std::map<std::string, std::string> values(const std::string& prefix, const Bound& bound);
   void put_value(const std::string& key, const std::string& value);
   // Registers written and removed (a value of none) in one commit.
   void write_values(const std::map<std::string, std::optional<std::string>>& writes);
@@ -671,7 +683,7 @@ class Zones {
   // `also` gives, read with them. Its serial is kept, so the zone made again
   // goes on from it. With no such zone and no `read`, does nothing.
   void remove_zone(const std::string& origin, std::optional<std::uint64_t> read = std::nullopt,
-                   const std::function<std::vector<dagda::heads::RegisterOp>()>& also = {});
+                   const std::function<std::vector<dagda::heads::RegisterOp>(const Bound& bound)>& also = {});
   // Whether a set past the YAML's bound may be stored in wire form now.
   bool writes_wire() const { return _every_member_reads_wire && _every_member_reads_wire(); }
   // Writes a record set of an existing zone, replacing one of its owner and type.
@@ -723,24 +735,24 @@ class Zones {
 
  private:
   // Every register under `prefix`, a journalled zone's from this node's
-  // served state, not the store's; with `deciding`, to the caller deciding
-  // it, a zone a reseed is being decided on from the state it is decided
-  // from (never for what is served). To any other caller that zone holds
-  // nothing.
-  std::vector<StoredRegister> list(const std::string& prefix, bool deciding = true);
+  // served state, not the store's; to the change deciding it
+  // (`bound.deciding`), a zone a reseed is being decided on from the state it
+  // is decided from (never for what is served). To any other caller that
+  // zone holds nothing.
+  std::vector<StoredRegister> list(const Bound& bound, const std::string& prefix);
   // The store's registers under `prefix`, as held.
-  std::map<std::string, dagda::heads::Register> store_list(const std::string& prefix);
+  std::map<std::string, dagda::heads::Register> store_list(const Bound& bound, const std::string& prefix);
   // Whether this node has what journalling takes (a zone journalled once
   // stays journalled, whatever the members say).
   bool journal_ports() const { return _journal.agreed && _journal.sha256 && _journal.wall; }
   // The register of the zone keyed `zone`, if there is one.
-  std::optional<StoredRegister> zone_register(const std::string& zone);
+  std::optional<StoredRegister> zone_register(const Bound& bound, const std::string& zone);
   // The zone's serial as a load would serve it now; 0 for one never written.
-  std::uint64_t serial_now(const std::string& zone);
+  std::uint64_t serial_now(const Bound& bound, const std::string& zone);
   // Commits `change` with the zone's register, on that being `read` still;
   // false, with nothing written, when a condition does not hold. Called with
   // _serial_mutex held.
-  bool commit_zone(const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what);
+  bool commit_zone(const Bound& bound, const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what);
   // Commits `ops` as a change to a zone that is there.
   void commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what);
   // Whether a change is journalled now.
@@ -753,26 +765,26 @@ class Zones {
   // `reseed`: the agreed serial was found absent, so this try seeds it past
   // the journal (in), and the next must (out). `made` (out): whether the
   // change done was this call's own, as change() answers it.
-  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made);
+  bool journal_change(Bound bound, const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made);
   // The serial a change seeded on a state at `at` takes: past every serial
   // the zone's journal and its snapshots hold, and past `at`.
-  std::uint64_t past_journal(const std::string& zone, std::uint64_t at);
+  std::uint64_t past_journal(const Bound& bound, const std::string& zone, std::uint64_t at);
   // Brings the zone to `head` (the agreed register's value), sweeping, and on
   // while the agreed serial moves; with _serial_mutex held. `chained`, if
   // given, gains every entry on the chains it built.
-  void settle_to(const std::string& zone, std::string head, std::set<std::string>* chained = nullptr);
+  void settle_to(const Bound& bound, const std::string& zone, std::string head, std::set<std::string>* chained = nullptr);
   // An entry's text by its name; none when this node does not hold it.
-  std::optional<std::string> entry_text(const std::string& zone, const std::string& name);
+  std::optional<std::string> entry_text(const Bound& bound, const std::string& zone, const std::string& name);
   // A snapshot's text by its name, "<serial> <digest>", checked; none when not held.
-  std::optional<std::string> snapshot_text(const std::string& zone, const std::string& name);
+  std::optional<std::string> snapshot_text(const Bound& bound, const std::string& zone, const std::string& name);
   // Writes the snapshot of `registers` at `serial`, the state after the entry
   // `after` (none: one a seeded change chains to), unless it is there; one
   // there and damaged is written again. Returns its name.
-  std::string write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers,
+  std::string write_snapshot(const Bound& bound, const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers,
                              const std::optional<std::string>& after);
   // The state a snapshot written after the entry `at` holds, checked; a
   // damaged one is recorded, `passed_over` set, and passed over. None when none is held.
-  std::optional<std::string> snapshot_after(const std::string& zone, const std::string& at, bool* passed_over);
+  std::optional<std::string> snapshot_after(const Bound& bound, const std::string& zone, const std::string& at, bool* passed_over);
   void record_damage(const std::string& zone, const std::string& key);
   // A journalled zone as this node serves it (Decision 100): its applied entry
   // and its registers (the zone's own and its record sets), built in memory
@@ -788,13 +800,13 @@ class Zones {
   };
   // Removes what lies below the oldest snapshot on the chain under `after`
   // (the entry the newest snapshot follows) within the journal floor.
-  void trim(const std::string& zone, const std::string& after);
+  void trim(const Bound& bound, const std::string& zone, const std::string& after);
   // The state the chain from `head` back to a snapshot (or to `base`, when
   // the chain reaches its applied entry) gives; throws when part of it is not
   // held here or fails its digest. `kept`, if given, gains every entry on it,
   // and `started` the serial the build started from; with `write`, a damaged
   // snapshot the chain passes is written again once the chain proves it.
-  Served build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
+  Served build(const Bound& bound, const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
                std::uint64_t* started = nullptr, bool write = false);
   // Applies one entry, named "<serial> <digest>", to `state`: the ops on the
   // zone's own keys, stamped with its serial; nothing is written. Returns
@@ -802,11 +814,11 @@ class Zones {
   static std::size_t apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
-  // With `deciding`, to the caller deciding it, a zone not served whose
+  // To the change deciding it (`bound.deciding`), a zone not served whose
   // reseed is being decided gives the state it is decided from.
-  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const std::string& zone, bool deciding) const;
+  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const Bound& bound, const std::string& zone) const;
   // The newest state any chain in the journal builds, not proven; none when none does.
-  std::optional<Served> build_newest(const std::string& zone);
+  std::optional<Served> build_newest(const Bound& bound, const std::string& zone);
   // This node's served state of `zone`, if it has built one.
   std::optional<Served> served(const std::string& zone) const;
   // The zone a register of a zone served from memory belongs to: zone/<z>,
@@ -814,7 +826,7 @@ class Zones {
   static std::optional<std::string> zone_of_key(const std::string& key);
   // The registers under journal/<zone>/ after `after` (none: from the
   // start), in key order, while `more` says so of each key.
-  std::vector<StoredRegister> journal_from(const std::string& zone, const std::optional<std::string>& after,
+  std::vector<StoredRegister> journal_from(const Bound& bound, const std::string& zone, const std::optional<std::string>& after,
                                            const std::function<bool(const std::string&)>& more);
 
   dagda::Context& _store;
@@ -872,9 +884,6 @@ class Zones {
   // `_reseeds` holds from the moment the zone is in `_deciding` (Decision 114).
   std::map<std::string, Served> _deciding;
   std::map<std::string, std::uint64_t> _reseeds;
-  std::optional<std::thread::id> _decider;
-  // Whether this caller is the one deciding; under _served_mutex.
-  bool deciding_here() const { return _decider == std::this_thread::get_id(); }
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
   // What a dynamic set resolves to, as the materialiser stores it
@@ -903,14 +912,9 @@ class Zones {
   std::atomic<std::uint64_t> _materialised_absent{0};
   std::atomic<std::uint64_t> _materialise_failures{0};
   std::atomic<std::uint64_t> _keeps_absent{0};
-  // The deadline of the change each caller is in, by thread (change's
-  // `deadline`), under _bounds_mutex.
-  std::map<std::thread::id, dannan::contract::TimePoint> _bounds;
-  mutable std::mutex _bounds_mutex;
   // How long a store or agreement call waits: the constructor's deadline,
-  // and no later than the deadline of the change this caller is in, in the
-  // journal's time; at least a millisecond.
-  std::chrono::milliseconds wait() const;
+  // and no later than `bound`'s, in the journal's time; at least a millisecond.
+  std::chrono::milliseconds wait(const Bound& bound) const;
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
   std::atomic<std::uint64_t> _key_set_signatures_due{0};
   std::atomic<std::uint64_t> _key_set_signatures_expired{0};

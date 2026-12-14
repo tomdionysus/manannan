@@ -16,6 +16,9 @@
 #include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <spawn.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -94,20 +97,40 @@ std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments
   if (::pipe(input_ends) != 0) return {-1, {}};
   if (!input.empty() && ::write(input_ends[1], input.data(), input.size()) != static_cast<ssize_t>(input.size())) return {-1, {}};
   ::close(input_ends[1]);
+  std::vector<std::string> storage{daemon};
+  storage.insert(storage.end(), arguments.begin(), arguments.end());
+  std::vector<char*> argv;
+  for (auto& argument : storage) argv.push_back(argument.data());
+  argv.push_back(nullptr);
+#ifdef __linux__
+  // Forked so the daemon dies with the test process, however that ends
+  // (Decision 117's test daemons). PR_SET_PDEATHSIG fires when the THREAD that
+  // forked exits, not the process: the tests fork from their own thread. The
+  // child makes only async-signal-safe calls.
+  const pid_t parent = ::getpid();
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (::getppid() != parent) ::_exit(127);  // the parent died before the prctl
+    ::dup2(input_ends[0], STDIN_FILENO);
+    ::dup2(pipe_ends[1], STDOUT_FILENO);
+    ::dup2(pipe_ends[1], STDERR_FILENO);
+    ::close(pipe_ends[0]);
+    ::execve(daemon, argv.data(), environ);
+    ::_exit(127);
+  }
+  const int spawned = child > 0 ? 0 : errno;
+#else
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_adddup2(&actions, input_ends[0], STDIN_FILENO);
   posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDOUT_FILENO);
   posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDERR_FILENO);
   posix_spawn_file_actions_addclose(&actions, pipe_ends[0]);
-  std::vector<std::string> storage{daemon};
-  storage.insert(storage.end(), arguments.begin(), arguments.end());
-  std::vector<char*> argv;
-  for (auto& argument : storage) argv.push_back(argument.data());
-  argv.push_back(nullptr);
   pid_t child = 0;
   const auto spawned = posix_spawn(&child, daemon, &actions, nullptr, argv.data(), environ);
   posix_spawn_file_actions_destroy(&actions);
+#endif
   ::close(pipe_ends[1]);
   ::close(input_ends[0]);
   std::string output;

@@ -182,7 +182,7 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
 
   // RFC 8945 5.2, before the access list: a TSIG that cannot be read, or
   // names a key not held, or does not verify, is answered as such.
-  const auto checked = check_request(query, _zones, _node, _sealer, now, _macs);
+  const auto checked = check_request(query, _zones, _node, _sealer, now, _macs, Zones::Bound{});  // outside any change
   const auto plain = [&](std::uint16_t rcode) { return response(request, rcode, edns ? &*edns : nullptr); };
   if (checked.check.outcome == dns::TsigCheck::Outcome::malformed || checked.check.outcome == dns::TsigCheck::Outcome::refused)
     return {tsig_failure_answer(checked, plain, now, _macs)};
