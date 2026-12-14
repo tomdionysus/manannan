@@ -31,24 +31,24 @@ Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed,
 COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
 111 accepted; test 5 to B. Order: D, then the 111 serve fault, then A+B
 with test 5.
-NOW: D on feature/tir-laws, local commits f81716d (pins: Dannan 0.15.0
-71bc650f, Dagda develop 300a148b; development only, coordinator OK, nothing
-packaged), 6c2dca5 (manannan/test/daemon_agreed_registers_test.cpp:
-ChangesAndReadsOnARealAgreement, AgreesWithAMajorityAndNotWithout, guards
-of existing code, report if never seen to fail; and the finding
+NOW: D and the 112 serve fault, on feature/tir-laws, local commits (none
+pushed yet): f81716d (pins: Dannan 0.15.0 71bc650f, Dagda develop
+300a148b; development only, coordinator OK, nothing packaged); 6c2dca5
+(manannan/test/daemon_agreed_registers_test.cpp: two guards of existing
+code, report if never seen to fail, and the finding
 DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone, red until Dannan
-0.16.0's register forwarding), 6f1d0ca (the port to 0.15.0's ports: the
-root makes PosixFileSystem and ProcessEnvironment and hands them on; the
-HTTP client's new argument order; keycheck likewise). On venus (prefix
-/root/mn-d-prefix, build dir /root/mn-red/build-d): build, D's red with
---gtest_also_run_disabled_tests once, then the whole suite once (expect
-552). Then push the three, tell the coordinator, COMPLETED.md.
-NEXT: the 111 serve fault (Decision 112): a node serves the newest chain
-it built (build_newest, head-lost path in journal_change) before its
-reseed commits, and keeps it if the reseed fails, until the next settle.
-A finding with one forced test (the reseed failing after the chain is
-served), red first; mend: nothing unproven is served before its reseed
-commits.
+0.16.0's register forwarding); 6f1d0ca and 9b5e909 (the port to 0.15.0:
+the root makes PosixFileSystem and ProcessEnvironment and hands them on;
+http::Client's argument order; http::Server's readiness and logger in the
+admin mount tests; keycheck likewise); 717005c (112's red test,
+Zones.AReseedNotAgreedServesNothingUnproven). The 112 mend is in the
+working tree, uncommitted until the red is seen: journal_change's
+head-lost path decides and seeds from build_newest without serving it.
+venus (prefix /root/mn-d-prefix, build dir /root/mn-red/build-d, now
+configured with tests, keycheck, warnings as errors): building 9b5e909,
+then AgreedRegisters.* with disabled tests and the 112 test, once. Then
+commit the mend, build, the whole suite once (expect 553 with the disabled
+one not run), push all, tell the coordinator, COMPLETED.md.
 Then, red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
