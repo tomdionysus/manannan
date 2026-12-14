@@ -232,10 +232,30 @@ again). No stopgap, then:
   ours no lower) and the existing TCP bounds.
 - EDNS EXPIRE (RFC 7314), as both references offer it.
 
+E's limits, against Knot 3.6 (coordinator: listed before code). "Not
+documented" means Knot's reference does not state it.
+
+| Limit | Ours | Setting | Knot |
+| --- | --- | --- | --- |
+| Transfer access with no rule | refused | `transfer_keys`, `transfer_networks` per zone | refused: "outgoing zone transfers (XFR) require authorization"; acl `action: transfer`, rules by address and key, first match; `deny` rules |
+| Transfer to NOTIFY targets | allowed only with `transfer_from_notify: true` (default off) | per zone | `automatic-acl` (server default off) |
+| Concurrent outbound transfers | none of its own, under `dns.tcp_connections` (256) and `dns.tcp_per_client` (8) | existing | none (`remote-pool-limit` is connection reuse); `tcp-max-clients` half the fd limit |
+| Idle TCP connection | `dns.tcp_timeout` 30s (exists) | existing | `tcp-idle-timeout` 10 s |
+| Write of one transfer message | `dns.tcp_timeout` 30s per message, not per transfer | existing | `tcp-io-timeout` 500 ms, which covers outgoing transfers |
+| IXFR below the journal floor | answered as AXFR (RFC 1995 4) | `dns.journal_octets` (exists, 100 MiB) | `journal-max-usage` 100 MiB; the fallback is not documented; `provide-ixfr: off` forces AXFR |
+| Journal depth | unlimited | none | `journal-max-depth` 20 (summary text, to confirm) |
+| IXFR over UDP | the whole answer if it fits, else the SOA alone (RFC 1995 2) | none | not documented |
+| Transfer message size | 65535 octets (the TCP message bound) | none | not documented |
+| TSIG on a multi-message transfer | every message signed (RFC 8945 5.3.1) | none | per acl and remote key; signing of each message not documented |
+| EDNS EXPIRE (RFC 7314) | answered on transfers and SOA queries, the zone's SOA expire | none | used as a secondary (`no-edns` turns it off); serving it not documented |
+| Provide IXFR | on | `provide_ixfr` per zone | `provide-ixfr` on |
+
 ### F. NOTIFY out and in (RFC 1996)
 
 - Out: every DNS-serving node that sees a zone's serial rise sends NOTIFY,
-  jittered, to the zone's notify list and the apex NS hosts (not itself).
+  jittered, to the zone's notify list (Knot: `notify`, configured remotes
+  only, `notify-delay` 0; BIND also notifies the apex NS hosts: ours adds
+  them with `notify_ns: true`, default off, as Knot).
   Duplicate NOTIFYs are harmless (RFC 1996 3.7). Retries are bounded as in
   BIND.
 - In: opcode 4 stops being NOTIMP. For a secondary zone, a NOTIFY from a
