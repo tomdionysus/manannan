@@ -549,13 +549,16 @@ class Zones {
   static constexpr int landing_share = 4;
   // What every store and agreement call a change makes goes by, handed down
   // to each, and to `decide`, by value: never found from the calling thread,
-  // so a call made on any thread keeps it. `deadline`: the change's (none
-  // outside a change: the constructor's `deadline` alone); each call waits
-  // no later than it. `deciding`: the zone whose reseed this change decides,
-  // whose unproven chain its reads see and no other caller's do (Decision 112).
+  // so a call made on any thread keeps it. `deadline`: what the change's
+  // tries and agreement end by (none outside a change: the constructor's
+  // `deadline` alone); each call waits no later than it. `landing`: the end
+  // of the window what follows an agreed change runs in (landing_share).
+  // `deciding`: the zone whose reseed this change decides, whose unproven
+  // chain its reads see and no other caller's do (Decision 112).
   struct Bound {
     std::optional<dannan::contract::TimePoint> deadline;
     std::string deciding;
+    std::optional<dannan::contract::TimePoint> landing;
   };
   // Decides a change from the zone's register as it is now, none when there is
   // no such zone; none: nothing is to be written. What else it goes by it reads
@@ -775,9 +778,13 @@ class Zones {
   // the zone's journal and its snapshots hold, and past `at`.
   std::uint64_t past_journal(const Bound& bound, const std::string& zone, std::uint64_t at);
   // Brings the zone to `head` (the agreed register's value), sweeping, and on
-  // while the agreed serial moves; with _serial_mutex held. `chained`, if
-  // given, gains every entry on the chains it built.
-  void settle_to(const Bound& bound, const std::string& zone, std::string head, std::set<std::string>* chained = nullptr);
+  // while the agreed serial moves; with _serial_mutex held.
+  void settle_to(const Bound& bound, const std::string& zone, std::string head);
+  // Whether the entry `mine` is on the chain down from `head`: each entry's
+  // predecessor followed, through every snapshot, to `mine`'s serial. Throws
+  // when an entry on the way is not held here, even after converging, or
+  // cannot be read.
+  bool on_chain(const Bound& bound, const std::string& zone, const std::string& head, const std::string& mine);
   // An entry's text by its name; none when this node does not hold it.
   std::optional<std::string> entry_text(const Bound& bound, const std::string& zone, const std::string& name);
   // A snapshot's text by its name, "<serial> <digest>", checked; none when not held.
@@ -809,8 +816,10 @@ class Zones {
   // The state the chain from `head` back to a snapshot (or to `base`, when
   // the chain reaches its applied entry) gives; throws when part of it is not
   // held here or fails its digest. `kept`, if given, gains every entry on it,
-  // and `started` the serial the build started from; with `write`, a damaged
-  // snapshot the chain passes is written again once the chain proves it.
+  // and `started` the serial the build started from. With `write` (the build
+  // settle_to serves), a damaged snapshot the chain passes is written again
+  // once the chain proves it, and a kept set passed over is counted
+  // (keeps_absent): once, where the entry is applied to what is served.
   Served build(const Bound& bound, const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
                std::uint64_t* started = nullptr, bool write = false);
   // Applies one entry, named "<serial> <digest>", to `state`: the ops on the

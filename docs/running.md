@@ -579,8 +579,9 @@ land later, one that landed and may have been another node's, or one agreed
 whose applying here then failed; none is made again); `absent`, the
 sets due whose record set was removed before the change was decided, not
 written; `keeps_absent`, the stored resolutions passed over as a journal
-entry was applied because their record set was by then gone (the set stays
-removed); `failures`, the sets whose resolution failed and were left as
+entry was applied to what the node serves because their record set was by
+then gone (the set stays removed; counted once per node, not again by a
+transfer's build of an older version); `failures`, the sets whose resolution failed and were left as
 stored; and `stored_build_failures`, the transfers answered SERVFAIL as
 above. A signed zone is transferred as served, whole, as before.
 

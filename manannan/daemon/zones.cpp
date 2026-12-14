@@ -1622,13 +1622,21 @@ std::chrono::milliseconds Zones::wait(const Bound& bound) const {
 
 Made Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
-  // The deadline bounds every store and agreement call the change makes, handed to each.
-  const Bound bound{deadline, {}};
+  // The deadline bounds every store and agreement call the change makes,
+  // handed to each. Its span is split: what follows an agreed change here has
+  // the last landing_share of it to itself, so an agreement that takes all
+  // the time it is given leaves that work more than the floor; the tries and
+  // the agreement end before it.
+  Bound bound{deadline, {}, deadline};
+  if (deadline && _journal.time) {
+    const auto span = std::max(dannan::contract::TimePoint::duration::zero(), *deadline - _journal.time->now());
+    bound.deadline = *deadline - span / landing_share;
+  }
   bool reseed = false;
   for (int tries = 0; tries < _tries; ++tries) {
     std::unique_lock lock(*_serial_mutex, std::defer_lock);
     if (tries > 0) {
-      if (deadline && _journal.time && _journal.time->now() >= *deadline)
+      if (bound.deadline && _journal.time && _journal.time->now() >= *bound.deadline)
         throw std::runtime_error("cannot write " + what + ": its deadline passed before its next try");
       converge(bound);                          // what overtook the last try is in this one's read
       take_serial(lock, zone, what, deadline);  // and no other change here overtakes this one
@@ -2041,6 +2049,9 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   const auto written = _store.registers().commit(_space, std::move(parts), wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": its journal entry: " + written.mutation.why);
 
+  // What follows the agreement here runs in the window of its own the change
+  // was given (landing_share), not in what the agreement left.
+  const Bound after{bound.landing, bound.deciding, bound.landing};
   // Once on the agreed chain: what it writes outside the zone (a batch's
   // record, what a removal takes with it) is written by this node, as before.
   const auto finish = [&] {
@@ -2048,7 +2059,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     for (const auto& op : decided->ops)
       if (!inside(op)) outside.push_back(op);
     if (outside.empty()) return;
-    const auto committed = _store.registers().commit(_space, std::move(outside), wait(bound));
+    const auto committed = _store.registers().commit(_space, std::move(outside), wait(after));
     if (!committed.mutation.finished) throw std::runtime_error("cannot write " + what + ": what it writes outside the zone: " + committed.mutation.why);
   };
   // Agreed only while the agreed serial is still the entry it was decided at.
@@ -2086,7 +2097,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     }
   };
   if (outcome.committed) {
-    landed([&] { settle_to(bound, zone, mine); });
+    landed([&] { settle_to(after, zone, mine); });
     made = rounds->last_expected ? Made::yes : rounds->saw_expected ? Made::unknown : Made::no;
     return true;
   }
@@ -2104,24 +2115,25 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     // took effect, whose cannot be told; passed by, it never did, and is
     // decided again. Lost, or the chain not readable here: not known.
     if (!outcome.value) throw MayYetBeAgreed("cannot write " + what + ": the agreed serial was lost after a round may have taken it");
-    std::set<std::string> kept;
+    bool took = false;
     try {
-      settle_to(bound, zone, *outcome.value, &kept);
+      settle_to(after, zone, *outcome.value);
+      took = on_chain(after, zone, *outcome.value, mine);
     } catch (const std::exception& error) {
       throw MayYetBeAgreed("cannot write " + what + ": whether a round took it cannot be read: " + error.what());
     }
-    if (!kept.count(mine)) return false;
+    if (!took) return false;
     landed([] {});
     made = Made::unknown;
     return true;
   }
   if (!outcome.unknown) throw std::runtime_error("cannot write " + what + ": its serial is not agreed: " + outcome.why);
   // It may have taken effect: what the agreed serial is now says.
-  const auto now = _journal.agreed->read(agreed_name(zone), wait(bound));
-  if (!now.committed) throw std::runtime_error("cannot write " + what + ": whether its serial was agreed is not known: " + now.why);
+  const auto now = _journal.agreed->read(agreed_name(zone), wait(after));
+  if (!now.committed) throw MayYetBeAgreed("cannot write " + what + ": whether its serial was agreed cannot be read: " + now.why);
   // Landed, by this call or another node's identical change: whose cannot be told.
   if (now.value == mine) {
-    landed([&] { settle_to(bound, zone, mine); });
+    landed([&] { settle_to(after, zone, mine); });
     made = Made::unknown;
     return true;
   }
@@ -2129,14 +2141,15 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   // Lost since: whether it was agreed before it was lost cannot be read.
   if (!now.value) throw MayYetBeAgreed("cannot write " + what + ": the agreed serial was lost after its outcome was not known");
   if (const auto head = parse_entry_name(*now.value); head && head->serial >= ours.serial) {
-    std::set<std::string> kept;
+    bool took = false;
     try {
-      settle_to(bound, zone, *now.value, &kept);
+      settle_to(after, zone, *now.value);
+      took = on_chain(after, zone, *now.value, mine);
     } catch (const std::exception& error) {
       throw MayYetBeAgreed("cannot write " + what + ": whether its serial was agreed cannot be read: " + error.what());
     }
     // On the agreed chain, it is kept; passed by, it is swept.
-    if (!kept.count(mine)) return false;
+    if (!took) return false;
     landed([] {});
     made = Made::unknown;
     return true;
@@ -2223,7 +2236,7 @@ std::vector<std::string> Zones::settle_pending() {
   return failed;
 }
 
-void Zones::settle_to(const Bound& bound, const std::string& zone, std::string head, std::set<std::string>* chained) {
+void Zones::settle_to(const Bound& bound, const std::string& zone, std::string head) {
   for (int round = 0; round < _tries; ++round) {
     const auto target = parse_entry_name(head);
     if (!target) throw std::runtime_error("the agreed serial of " + zone + " cannot be read: " + head);
@@ -2253,7 +2266,6 @@ void Zones::settle_to(const Bound& bound, const std::string& zone, std::string h
       if (found == _served.end() || found->second.serial < built.serial) _served.insert_or_assign(zone, std::move(built));
       _unbuilt.erase(zone);
     }
-    if (chained) chained->insert(kept.begin(), kept.end());
 
     // Swept: the entries from where the build started to the agreed serial
     // that are not on the chain. None below it (the chain under a snapshot is
@@ -2338,7 +2350,8 @@ Zones::Served Zones::build(const Bound& bound, const std::string& zone, const st
   Served state = std::move(*start);
   if (started) *started = state.serial;
   for (auto entry = chain.rbegin(); entry != chain.rend(); ++entry) {
-    _keeps_absent += apply_in_memory(zone, state, entry->first, entry->second);
+    const auto passed_over = apply_in_memory(zone, state, entry->first, entry->second);
+    if (write) _keeps_absent += passed_over;
     state.octets += entry->second.size();
     if (write && passed.count(state.serial)) {
       // Proved by the chain: written again under its name if it is the same.
@@ -2366,6 +2379,29 @@ std::optional<Zones::Served> Zones::build_newest(const Bound& bound, const std::
     }
   }
   return std::nullopt;
+}
+
+bool Zones::on_chain(const Bound& bound, const std::string& zone, const std::string& head, const std::string& mine) {
+  const auto ours = parse_entry_name(mine);
+  if (!ours) return false;  // LCOV_EXCL_LINE: a change's own entry name always reads
+  std::optional<std::string> at = head;
+  bool converged = false;
+  while (at) {
+    if (*at == mine) return true;
+    const auto name = parse_entry_name(*at);
+    if (!name || name->serial <= ours->serial) return false;  // the seed, or passed below it
+    const auto body = entry_text(bound, zone, *at);
+    if (!body) {
+      // Written before its serial was agreed, so a peer holds it.
+      if (converged) throw std::runtime_error("the zone " + zone + "'s journal entry " + *at + " is not here yet");
+      converge(bound);
+      converged = true;
+      continue;
+    }
+    // Each name is its body's digest, the body naming its predecessor: the walk cannot come round again.
+    at = parse_entry(*body).prev;
+  }
+  return false;  // a chain that begins above it, from a seed: it does not pass it
 }
 
 std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body) {
