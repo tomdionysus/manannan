@@ -9,7 +9,9 @@
 // test: it reads the ip= address over an all-ECDSA chain, and refuses any
 // chain with an RSA key or an RSA signature in it (the leaf, an intermediate
 // or the root), an untrusted chain, an error status, a body past its cap, and
-// a body that names no single address.
+// a body that names no single address. The ECDSA chain is taken under the
+// connection's relaxation, cloudflare.trace, a WARN each handshake, and
+// refused when it is.
 
 #include <gtest/gtest.h>
 
@@ -26,15 +28,18 @@
 #include "fixtures/requester.h"
 #include "fixtures/support.h"
 #include "fixtures/tls_server.h"
+#include "fixtures/tls_tuning.h"
 #include "manannan/exchange.h"
 #include "trace_body.h"
 
 namespace {
+using dannan::status::LogLevel;
 using manannan::ClientRequester;
 using manannan::test::AnswerThread;
 using manannan::test::contains;
 using manannan::test::KeyKind;
 using manannan::test::RecordingLogger;
+using manannan::test::RecordingSink;
 using manannan::test::TestChain;
 using manannan::test::TlsServer;
 
@@ -51,12 +56,18 @@ class Trace : public ::testing::Test {
     return ipv6 ? source.get_ipv6_value() : source.get_value();
   }
 
+  // The kind's options on the Suite's tuning, its relaxation accepted unless `refuse`.
+  dannan::http::ClientOptions options(const manannan::trace::Settings& settings, bool refuse = false) {
+    return manannan::trace::client_options(settings, manannan::test::suite_tuning(tls),
+                                           manannan::test::relaxation(manannan::trace::relaxation_name, manannan::trace::relaxation_allows, refuse));
+  }
+
   // The answer of a server with `chain`, trusting its root.
-  std::string value_from(const TestChain& chain, int status = 200, const std::string& body = trace_body) {
+  std::string value_from(const TestChain& chain, int status = 200, const std::string& body = trace_body, bool refuse = false) {
     TlsServer server(chain, status, body);
     const auto ca = manannan::test::write_file(manannan::test::work_directory("trace") / "root.pem", chain.root_pem());
     const auto read_settings = settings("{endpoint: '" + server.url() + "', ca_file: '" + ca.string() + "', timeout_seconds: 5}");
-    return read(read_settings, manannan::trace::client_options(read_settings));
+    return read(read_settings, options(read_settings, refuse));
   }
 
   std::string error_from(const TestChain& chain, int status = 200, const std::string& body = trace_body) {
@@ -69,6 +80,8 @@ class Trace : public ::testing::Test {
   }
 
   std::shared_ptr<RecordingLogger> logger = std::make_shared<RecordingLogger>();
+  // Where the relaxations' lines go.
+  std::shared_ptr<RecordingSink> tls = std::make_shared<RecordingSink>();
   dannan::contract::SteadyTimeSource time;
   dannan::crypto::openssl::SystemEntropy entropy;
   dannan::storage::PosixFileSystem files;
@@ -92,6 +105,20 @@ TEST_F(Trace, ReadsTheAddressOverAnEcdsaChain) {
   EXPECT_EQ(value_from(TestChain(KeyKind::ecdsa, KeyKind::ecdsa)), "192.0.2.7");
   EXPECT_EQ(value_from(TestChain(KeyKind::ecdsa, KeyKind::ecdsa, KeyKind::ecdsa)), "192.0.2.7");
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "external address is 192.0.2.7"));
+  // Each handshake took the classical chain under the connection's relaxation, and said so.
+  EXPECT_TRUE(tls->logged(LogLevel::warn, "relaxation cloudflare.trace used"));
+}
+
+TEST_F(Trace, RefusesTheEcdsaChainWhenItsRelaxationIsRefused) {
+  const TestChain chain(KeyKind::ecdsa, KeyKind::ecdsa);
+  try {
+    (void)value_from(chain, 200, trace_body, true);
+    FAIL() << "a refused relaxation was used";
+  } catch (const std::runtime_error& error) {
+    EXPECT_TRUE(contains(error.what(), "trace request failed: ")) << error.what();
+  }
+  EXPECT_TRUE(tls->logged(LogLevel::info, "relaxation cloudflare.trace refused"));
+  EXPECT_FALSE(tls->logged(LogLevel::warn, "relaxation cloudflare.trace used"));
 }
 
 TEST_F(Trace, RefusesRsaAnywhereInTheChain) {
@@ -106,11 +133,15 @@ TEST_F(Trace, RefusesRsaOnlyForWantOfAllowingIt) {
   TlsServer server(chain, 200, trace_body);
   const auto ca = manannan::test::write_file(manannan::test::work_directory("trace-rsa") / "root.pem", chain.root_pem());
   const auto read_settings = settings("{endpoint: '" + server.url() + "', timeout_seconds: 5}");
-  auto options = manannan::trace::client_options(read_settings);
-  options.tls = manannan::check_ip::client_options({}).tls;  // checkip's TLS alone: RSA allowed
-  ASSERT_TRUE(options.tls.allow_rsa);
-  options.tls.trust = std::make_shared<const dannan::listen::ClientTrust>(ca);
-  EXPECT_EQ(read(read_settings, options), "192.0.2.7");
+  auto rsa = options(read_settings);
+  // checkip's TLS alone: RSA allowed, under aws.checkip.
+  rsa.tls = manannan::check_ip::client_options({}, manannan::test::suite_tuning(tls),
+                                               manannan::test::relaxation(manannan::check_ip::relaxation_name, manannan::check_ip::relaxation_allows))
+                .tls;
+  ASSERT_TRUE(rsa.tls.allow_rsa);
+  rsa.tls.trust = std::make_shared<const dannan::listen::ClientTrust>(ca);
+  EXPECT_EQ(read(read_settings, rsa), "192.0.2.7");
+  EXPECT_TRUE(tls->logged(LogLevel::warn, "relaxation aws.checkip used"));
 }
 
 TEST_F(Trace, RefusesAnUntrustedChain) {
@@ -118,7 +149,7 @@ TEST_F(Trace, RefusesAnUntrustedChain) {
   TlsServer server(chain, 200, trace_body);
   const auto untrusted = settings("{endpoint: '" + server.url() + "', timeout_seconds: 5}");  // the system's roots only
   try {
-    (void)read(untrusted, manannan::trace::client_options(untrusted));
+    (void)read(untrusted, options(untrusted));
     FAIL() << "an untrusted chain was read";
   } catch (const std::runtime_error& error) {
     EXPECT_TRUE(contains(error.what(), "trace request failed: ")) << error.what();
@@ -143,7 +174,7 @@ TEST_F(Trace, NeedsHttpsAndAPositiveTimeout) {
       EXPECT_TRUE(contains(error.what(), "must be")) << block << ": " << error.what();
     }
   }
-  EXPECT_THROW((void)manannan::trace::client_options(settings("{ca_file: /nonexistent/roots.pem}")), std::runtime_error);
+  EXPECT_THROW((void)options(settings("{ca_file: /nonexistent/roots.pem}")), std::runtime_error);
 }
 
 TEST_F(Trace, HasDefaults) {
@@ -151,10 +182,16 @@ TEST_F(Trace, HasDefaults) {
   const auto defaults = manannan::trace::read_settings(YAML::Node());
   EXPECT_EQ(defaults.endpoint, "https://1.1.1.1/cdn-cgi/trace");
   EXPECT_EQ(settings("{}").endpoint_ipv6, "https://[2606:4700:4700::1111]/cdn-cgi/trace");
-  const auto options = manannan::trace::client_options(defaults);
-  EXPECT_FALSE(options.tls.allow_rsa);
-  EXPECT_EQ(options.tls.trust, nullptr);
-  EXPECT_EQ(options.answer_limit, manannan::trace::max_body_bytes);
+  const auto made = options(defaults);
+  EXPECT_FALSE(made.tls.allow_rsa);
+  EXPECT_EQ(made.tls.trust, nullptr);
+  EXPECT_EQ(made.answer_limit, manannan::trace::max_body_bytes);
+  // The Suite's key exchange alone; ECDSA signatures added under the peer relaxation.
+  EXPECT_EQ(made.tls.tuning.groups, "X25519MLKEM768");
+  EXPECT_EQ(made.tls.tuning.signature_algorithms, "mldsa65:ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384");
+  EXPECT_FALSE(made.tls.tuning.classical.groups);
+  ASSERT_TRUE(made.tls.tuning.classical.peer);
+  EXPECT_EQ(made.tls.tuning.classical.peer->name, "cloudflare.trace");
   EXPECT_EQ(manannan::trace::schema().size(), 5u);
 }
 
@@ -163,15 +200,15 @@ TEST_F(Trace, ReadsTheIpv6AddressWhenAsked) {
   TlsServer server(chain, 200, "h=x\nip=2001:db8::7\n", true);
   const auto ca = manannan::test::write_file(manannan::test::work_directory("trace-v6") / "root.pem", chain.root_pem());
   const auto asked = settings("{endpoint_ipv6: '" + server.url() + "', ipv6: true, ca_file: '" + ca.string() + "', timeout_seconds: 5}");
-  EXPECT_EQ(read(asked, manannan::trace::client_options(asked), true), "2001:db8::7");
+  EXPECT_EQ(read(asked, options(asked), true), "2001:db8::7");
   EXPECT_TRUE(logger->logged(manannan::loggers::DEBUG, "external IPv6 address is 2001:db8::7"));
   const auto not_asked = settings("{endpoint_ipv6: '" + server.url() + "', ca_file: '" + ca.string() + "'}");
-  EXPECT_EQ(read(not_asked, manannan::trace::client_options(not_asked), true), "");
+  EXPECT_EQ(read(not_asked, options(not_asked), true), "");
   // An IPv4 answer where IPv6 was asked for is refused.
   TlsServer wrong(chain, 200, trace_body, true);
   const auto mistaken = settings("{endpoint_ipv6: '" + wrong.url() + "', ipv6: true, ca_file: '" + ca.string() + "', timeout_seconds: 5}");
   try {
-    (void)read(mistaken, manannan::trace::client_options(mistaken), true);
+    (void)read(mistaken, options(mistaken), true);
     ADD_FAILURE() << "an IPv4 answer was taken as IPv6";
   } catch (const std::runtime_error& error) {
     EXPECT_STREQ(error.what(), "trace answer's address is not IPv6");

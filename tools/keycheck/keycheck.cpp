@@ -32,7 +32,9 @@
 #include <dagda/domain/storage_key.h>
 #include <dagda/domain/wrap.h>
 #include <dagda/node.h>
+#include <dagda/store/local_store_files.h>
 #include <dannan/context.h>
+#include <dannan/contract/time_source.h>
 #include <dannan/crypto/openssl/adapters.h>
 #include <dannan/crypto/openssl/standard.h>
 #include <dannan/identity/cluster_key.h>
@@ -173,6 +175,9 @@ int main(int argc, char** argv) {
   const dannan::crypto::openssl::StandardSuite crypto;
   const auto& suite = crypto.suite();
   dannan::storage::PosixFileSystem files;
+  // The store's wall clock and its local files (Dagda 0.9's NodeOptions), declared before the store so they outlive it.
+  const dannan::contract::SystemWallClock store_wall;
+  dagda::store::PosixLocalStoreFiles store_files;
   dannan::supervise::ProgramSpec spec;
   spec.name = "manannan-keycheck";
   spec.prefix = "MANANNAN_KEYCHECK";
@@ -197,6 +202,9 @@ int main(int argc, char** argv) {
     store_key = storage_key_v1(files, *key_file);
     dagda::NodeOptions options;
     options.state = node.state_path / "store";
+    options.wall = &store_wall;
+    options.files = &files;
+    options.store_files = &store_files;
     store_options = std::move(options);
   };
   std::unique_ptr<dagda::Node> store;

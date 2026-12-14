@@ -94,11 +94,11 @@ std::vector<Pattern> patterns() {
        std::regex(
            R"(\b(?:SystemClock|ClientRequester|HybridSealer|SodiumBoxSealer|FrostEd25519|LoggerStdIO|LoggerDannan|SystemEntropy)\b|\bopenssl::[A-Z]\w*|\bEvp[A-Z]\w*)"),
        "const auto sealer = std::make_unique<HybridSealer>(kem, hkdf, aead, custody);"},
-      // Dannan's clocks, environment and disk are the process's: only the
-      // composition root reaches for them.
+      // Dannan's clocks, environment and disk, and Dagda's store files, are
+      // the process's: only the composition root reaches for them.
       {"Dannan clock, environment or disk",
-       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "ProcessEnvironment", "PosixFileSystem"},
-       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|ProcessEnvironment|PosixFileSystem)\b)"),
+       {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "ProcessEnvironment", "PosixFileSystem", "PosixLocalStoreFiles"},
+       std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|ProcessEnvironment|PosixFileSystem|PosixLocalStoreFiles)\b)"),
        "const auto& wall = dannan::contract::system_wall_clock();"},
   };
 }

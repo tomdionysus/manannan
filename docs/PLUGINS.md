@@ -72,9 +72,16 @@ in its own namespace, and offers:
   whether it is required; a default as YAML). A setting of kind `secret`
   (a credential) is never put in the store: it stays in each node's
   `secrets.yaml`, for the plugin's block and for each record.
-- `dannan::http::ClientOptions client_options(const Settings&)`, when it
-  makes HTTP requests: the connection's limits and TLS. TLS refuses RSA
-  anywhere in the chain by default; a plugin sets `tls.allow_rsa` only for
+- `dannan::http::ClientOptions client_options(const Settings&,
+  dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation)`,
+  when it makes HTTP requests: the connection's limits and TLS. The root
+  hands in `tuning` (the Suite's groups and signature algorithms, and the
+  logger) and the connection's own relaxation, read from
+  `tls.relaxations.<name>.refuse`, where the plugin names it with
+  `relaxation_name` and `relaxation_allows`. Anything classical the external
+  system forces is taken under that relaxation alone, through
+  `ecdsa_external_tls` or `rsa_external_tls` (manannan/exchange.h). TLS
+  refuses RSA anywhere in the chain by default; a plugin allows it only for
   an external system that serves nothing else, and says so.
 - The class, constructed from its settings and its ports: Dannan's
   `http::Requester` for its connection, the executor the exchanges run on,
