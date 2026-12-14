@@ -136,8 +136,12 @@ NEXT, in order:
      four new or extended, each for its fault; 1 disabled), fix 1381962,
      green 614/614 with 1 disabled (jupiter, one run each); pushed to
      origin and forge, sent cef0b2f..1381962 with the counts. Store-wait
-     check: the structural argument accepted for S1 (coordinator). Under
-     review; no merge until the coordinator sends the result.
+     check: the structural argument accepted for S1 (coordinator). Fourth
+     review (A: a seed or snapshot read as passed by; C: a zone taken in the
+     landing window) answered: red 86e2496 (616: 614 passed, the 2 new
+     failed), fix 5b60018, test corrected 3cebb9a (unknown is thrown as
+     MayYetBeAgreed), green 616/616, 1 disabled (jupiter). Pushed, sent.
+     No merge until the coordinator sends the result.
 1a. The Manannan store port (coordinator: owed under the IoC rule, the
    store being outside the process): its own branch straight after S1
    lands, ahead of S2. get, list, commit; a real adapter over
