@@ -1120,6 +1120,7 @@ class Serving {
       status.expired_removed = _zones->expired_removed();
       status.materialised_unknown = _zones->materialised_unknown();
       status.materialised_absent = _zones->materialised_absent();
+      status.keeps_absent = _zones->keeps_absent();
       status.materialise_failures = _zones->materialise_failures();
       status.unresolved_left_out = _transfers ? _transfers->unresolved_left_out() : 0;
       status.stored_build_failures = _transfers ? _transfers->stored_build_failures() : 0;

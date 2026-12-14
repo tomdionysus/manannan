@@ -133,13 +133,15 @@ struct ClusterStatus {
   // The materialiser (Decision 121): the bound and service sets it stored, those of them stored back to the value before,
   // the expired sets it removed, and the sets transfers left out for never having been stored resolved; its changes whose
   // outcome is not known here, the sets due whose register was gone by the decision (Decision 122), the sets whose
-  // resolution failed otherwise; and the transfers answered SERVFAIL because the stored build at the served serial failed.
+  // resolution failed otherwise; the stamp-keeping puts passed over where their register was gone as the entry was applied;
+  // and the transfers answered SERVFAIL because the stored build at the served serial failed.
   std::uint64_t materialised_writes = 0;
   std::uint64_t materialised_restores = 0;
   std::uint64_t expired_removed = 0;
   std::uint64_t unresolved_left_out = 0;
   std::uint64_t materialised_unknown = 0;
   std::uint64_t materialised_absent = 0;
+  std::uint64_t keeps_absent = 0;
   std::uint64_t materialise_failures = 0;
   std::uint64_t stored_build_failures = 0;
   std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)

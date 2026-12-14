@@ -397,6 +397,7 @@ json::object status_json(const ClusterStatus& status) {
                                        {"unresolved_left_out", status.unresolved_left_out},
                                        {"unknown", status.materialised_unknown},
                                        {"absent", status.materialised_absent},
+                                       {"keeps_absent", status.keeps_absent},
                                        {"failures", status.materialise_failures},
                                        {"stored_build_failures", status.stored_build_failures}}},
           {"dangling", std::move(dangling)},
