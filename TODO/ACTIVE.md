@@ -97,7 +97,7 @@ IXFR/AXFR).
   Transfers... (698), Daemon.TransfersAZoneItsAccessListAllows, and all four
   Transfers tests (AClients..., FollowTheZonesAccessList..., AnswerABadTsig
   ..., ServeAZoneAtItsApex...).
-- E3b code: 934113c (local, not built yet): updates.{h,cpp} check_request +
+- E3b code: 934113c, whole suite 542/542 once, pushed, sent to the coordinator: updates.{h,cpp} check_request +
   tsig_failure_answer shared by Updates and Transfers; Transfers::handle
   and acl_rule_matches; Zones::settings(origin) (settings without the
   sets, so a refused client never lists a zone); catalog_for returns the
@@ -105,8 +105,11 @@ IXFR/AXFR).
   (UpdateQueue, TransferQueue), on_transfer when _store and custody, a
   transfer thread, Transfers beside Updates; docs/running.md, configuration
   .md (update_queue bounds transfers too), CHANGELOG, LLMS.yaml.
-  NEXT: build and the whole suite once on a claimed Pi; if green, push,
-  send the coordinator the red lines and the count; then E4.
+  Owed with the next red: forcing tests for a request with QR set, two
+  questions, and an unparsable stored network or notify target; and
+  LCOV_EXCL_LINE on the two unreachable lines (no settings for a catalog
+  zone; transfer_messages empty).
+  NEXT: E4 (IXFR diffs from the journal), red first.
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
