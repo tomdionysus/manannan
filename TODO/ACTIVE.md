@@ -20,7 +20,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws. Pushed through 58b12df, whole
+IN PROGRESS (2026-12-14): feature/tir-laws, then feature/materialise. Pushed through 58b12df, whole
 suite 583/583 with 1 disabled (jupiter): Decision 119 (726d77a test, 56a3b86
 mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
 The whole-daemon key-set tests do not read the admin status: signing in is
@@ -35,64 +35,22 @@ build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
 1. Decision 117 S1 (Decision 121 holds the rulings), on branch
-   feature/materialise (from feature/tir-laws 773ca79, local, not pushed):
-   red tests committed d23baad against stubs (zones.h RecordSet::resolved,
-   hosts; Bindings::from_store; Snapshot::unresolved; Zones::materialise
-   and counters; Transfers::unresolved_left_out; empty materialise in
-   zones.cpp). Tests: Materialise.* in daemon_zones_test.cpp, two new
-   Transfers.*Decision121 plus the bound-set IXFR and signed-zone
-   additions, Daemon.TakesAMaterialiseIntervalWithinItsRange; the fixed
-   assertion in BuildsAVersionOfAZoneFromItsJournalForIxfr inverted.
-   Queued on jupiter (claim-board wait, --only, 4 cores) to see them red
-   once (task running: build-r, logs /root/s1-red-build.log and
-   s1-red-tests.log on jupiter). The mend, uncommitted in the working tree
-   of ~/devroot/manannan: done are the encoding (YAML keys, wire v2),
-   service_answer/answered_records split, build_snapshot from_store,
-   fixed_content (dnssec only), Zones::version at the served serial (served
-   registers), Zones::materialise (Tracked per set key: stored, since,
-   before, candidate; one counted change per zone), Transfers::stored_records
-   used by AXFR and IXFR. Left: node.cpp (dns.materialise_interval key ~139
-   and parse ~375, DnsServerSettings field, the pass after the origins log in
-   load_zones with the load's bindings and _time.now(), status counters
-   beside reseed_waits_refused: node.cpp ~1103, admin model.h ~132,
-   model.cpp ~389, openapi.json ~411, admin_test ~512), then compile. Then the
-   Release build and suite, docs (running.md, configuration.md, LLMS.yaml
-   if it lists config), push, the diff to the coordinator before merging.
+   feature/materialise (from feature/tir-laws 773ca79, local, not pushed).
+   d23baad red tests against stubs: seen red once on jupiter, 581 passed,
+   11 failed (all the new and changed tests). e34b801 the mend (encoding
+   YAML keys and wire v2, build_snapshot from_store, fixed_content dnssec
+   only, Zones::version at the served serial, Zones::materialise with a
+   tracker per set key, Transfers::stored_records for AXFR and IXFR,
+   dns.materialise_interval 1s..1h, status "materialise" counters, docs
+   running.md, configuration.md, LLMS.yaml). Release build clean; whole
+   suite 590 passed, 2 failed: Materialise.TwoNodesWhoseViewsDisagree...
+   and Materialise.TwoNodesPassingAtOnceWriteOnce (node b's served serial
+   reads as a garbage value, b writes nothing). Being read now; one fix,
+   then the build and one whole-suite run, push, the diff to the
+   coordinator before merging. Report to the coordinator: a materialise
+   write makes the set "later" in CNAME-conflict ordering.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
-   (coordinator accepted); repin only on the coordinator's final id. Code map: build_snapshot zones.cpp ~827,
-   bound_addresses ~274, service_records ~240, record-set YAML ~640 and
-   wire ~656 (version 1), Transfers::incremental transfers.cpp ~130,
-   fixed_content ~1314, Zones::version ~1335, served_view ~1372 (filters
-   expired; version() and served()->registers do not), node.cpp
-   load_zones ~1500 (pass goes after _dns->serve, only with _dns),
-   ZoneReload::next waits 1 min at most (so a pass a minute), status
-   fields ~1091, dns_settings ~331 (durations: parse_duration, refuse),
-   config keys ~125, DnsServerSettings dns_server.h ~55.
-   Implementation worked out (no code yet):
-   - RecordSet: optional<vector<string>> resolved (none: never; empty:
-     resolves to nothing, left out uncounted); vector<string> hosts
-     ("<name> <A|AAAA> <rdata>"). YAML keys only when present; wire
-     version 2 only when present (resolved as RDATA, hosts as name text,
-     type16, RDATA), else version 1 byte-identical; decode reads 1 and 2.
-   - Bindings gains `from_store`: build_snapshot answers a dynamic set
-     with resolved (+ hosts), skips internal dynamic sets silently, names
-     never-resolved ones in Snapshot::unresolved. Split service_records
-     into an answer + hosts helper shared with the pass.
-   - fixed_content: only dnssec makes a version unfixed. Zones::version:
-     at serial == served serial use served()->registers, no rebuild.
-   - Transfers::handle: unsigned zone with a served serial: records from
-     build_snapshot(version(origin, catalog SOA serial, else head)
-     registers, from_store) for the view's outside catalog; incremental
-     uses from_store too; count unresolved sets per transfer (metric).
-   - Zones::materialise(bindings, now (steady TimePoint), interval):
-     per journalled zone, served()->registers unfiltered; tracker per set
-     key {stored resolved, since, before, candidate}; eligible when the
-     candidate agrees two passes and (never resolved or now - since >=
-     interval); expired (wall) sets removed; one counted change() whose
-     decide re-reads served() and writes only sets whose register value
-     is still what the pass read; counters: writes, restores (written ==
-     before), overtakes (decide calls beyond the first), expired removed.
-   - Status fields for the counters; dns.materialise_interval 1s..1h.
+   (coordinator accepted); repin only on the coordinator's final id.
    Then S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
