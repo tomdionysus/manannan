@@ -1198,3 +1198,234 @@ The explicit update-key roll, without its admin routes (feature/tir-laws,
 
 - The update-key roll's admin routes (a0b6929, ebbb7f9), OpenAPI (6c41e35),
   docs and CHANGELOG (e3420b3). Gate at e3420b3 on venus: full suite 495/495.
+
+## feature/tir-laws through E3b (moved from Resume here, 2026-12-14)
+
+IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5.
+Pushed c44d449, suite 520/520 once on venus: d2a7b4b (cluster.genesis,
+Decision 98) and c44d449 (Decision 102: NodePorts{serials_store} through
+run_node into Serving; with a store, serve(space, space, store),
+advertise(space, {}), found; without, journal off, said in the log and in
+status `journal` {journalled, why}; test binary manannan_serials_daemon
+hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
+the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
+main.cpp hands DurableStore (options.fresh only from our own record).
+NOW: the immutable model, TODO/design-f-immutable.md (Decisions 100-102).
+Code: manannan/daemon/zones.{h,cpp} (Served, build, settle_to,
+journal_change, snapshot_after, write_snapshot, unbuilt(), damaged()).
+Done and pushed (feature/tir-laws):
+- 33629f9 + 914e548: served from memory, built from snapshot + chain;
+  red tests 1-2 (test 2 seen red on c44d449; coordinator accepted).
+  AReseedElsewhere is 3: the old 4 was a declined try, no change lost.
+- d39c81e: a hidden zone says which and why: Zones::unbuilt(), status
+  "unbuilt", WARN "the zone Z is not served here: ...". 522/522 once.
+Building now (venus claimed, task bdtt6ugqg): 983cc05, tests 3-4:
+- Snapshot first line "manannan-snapshot 1 after <entry>|seed".
+  Journal.snapshot_entries (1000): settle_to writes a snapshot after an
+  entry whose serial is a multiple (any node that reaches it, same bytes).
+  build() at such an entry tries snapshot_after (verified, after == entry);
+  a damaged one is passed over and written again once the forward apply
+  proves it (write=true from settle_to only). Sweep starts at the serial
+  the build started from (chain under a snapshot kept).
+- Damage (Damaged exception from entry_text/snapshot_text): recorded in
+  Zones::damaged() zone->keys, status "damaged", node logs each key once at
+  ERROR. A damaged entry: the node keeps the state it built below it; one
+  that built nothing hides the zone. Not "build the newest chain below the
+  damaged entry": its prev is in its damaged body, so the entry below is
+  not known, and a lower unagreed entry must not be served. Tell the
+  coordinator this departure from the design note.
+- Uncommitted after 983cc05: docs/running.md (in-memory serving, snapshots,
+  damage, unbuilt) and openapi.json status "unbuilt"/"damaged".
+Done since: 983cc05 (tests 3-4, 524/524), recovery b47a5ab (red seen) +
+1607854 (525/525 once), Decision 103.
+Order now (coordinator agreed, Decision 104): test 6, test 8, E (outbound
+AXFR/IXFR, judged against Knot: IXFR falls back to AXFR below the floor,
+ACL/TSIG as Knot, NOTIFY to configured secondaries; every limit E sets is
+listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
+IXFR/AXFR).
+- Test 6 DONE (f0585d0, red on c44d449). Test 8 DONE: 5dbf9a8, 01cd7e9,
+  fix a3bc784 (the chain start), whole suite 527/527 once on venus.
+- Journal depth (Decision 105) DONE: red at c57ec2e
+  (daemon_zones_test.cpp:1457/1458 {1,2,3,4} vs {2,3,4}), code 11eccdf,
+  whole suite 527/527 once; pushed; coordinator accepted.
+- E1 (local): b1d85db test + stubs, 49c86e8 code (dns/transfer.{h,cpp},
+  append_tsig_continued, tsig_octets, Zone::rrsets).
+- E2 (local): 148af67 test + stubs, 4b4a1d8 code. on_transfer in the
+  server (AXFR/IXFR TCP, IXFR UDP), each message written within
+  dns.transfer_timeout 500 ms; tcp_per_client 16, tcp_timeout 10 s (upgrade
+  note); status dns.tcp_refused and a WARN per client per cycle. The node
+  sets NO handler (Decision 107): every transfer REFUSED until E3;
+  DnsServer.RefusesEveryTransferWithoutAHandler, its red by a throwaway
+  forcing build without engine.cpp:383's AXFR/IXFR refusal.
+- E1 and E2 reds seen at their test commits (E1: 4 DnsTransfer failures;
+  E2: 5 failures, 49 passed); the coordinator accepted (tcp_refused needs no
+  separate red: the field did not exist before E2).
+- E2 whole suite at 4b4a1d8: 535/535 (sent to the coordinator).
+- E3a (local): 33e26a5 test + stubs, 8a3e2c8 code (rebuilt from d93d66d/
+  46e2d5a: the test file lacked using-declarations for AclRule,
+  NotifyTarget, named_keys; the red build failed to compile). Key "update"
+  flag (NOTAUTH), zone acl/transfer_from_notify/notify/notify_ns/
+  provide_ixfr, admin validation and unknown_key, status dangling + WARN
+  once, docs/openapi/CHANGELOG/LLMS.yaml (they say no transfer is served yet).
+- E3a red at 33e26a5: 5 tests failed as meant (AdminModel.ZonesAndRecordSets
+  AsJson, AdminRoutes.TheClusterItsDnssecAndTheChangeLog, AdminRoutes.Update
+  KeysAreMadeOnceListedAndRemoved, Updates.AKeyForTransfersOnly..., Zones.
+  KeepsAZones...). Suite at 8a3e2c8: 536 passed, 1 failed (a test bug: it read
+  zone_json, which carries "name", with read_zone(..., false); fixed in
+  f2df106). Whole suite at f2df106: 537/537. Pushed; sent to the coordinator
+  with the proposed Decision 107 amendment (below).
+- E3b red: bccc816 (pushed), tests with stubs. The first red run (d7ec83f)
+  crashed in AnswerABadTsig (.front() on the stub's empty answer), a test
+  defect; amended with a first_of() helper. Seen red: DnsServer.Hands
+  Transfers... (698), Daemon.TransfersAZoneItsAccessListAllows, and all four
+  Transfers tests (AClients..., FollowTheZonesAccessList..., AnswerABadTsig
+  ..., ServeAZoneAtItsApex...).
+- E3b code: 934113c, whole suite 542/542 once, pushed, sent to the coordinator: updates.{h,cpp} check_request +
+  tsig_failure_answer shared by Updates and Transfers; Transfers::handle
+  and acl_rule_matches; Zones::settings(origin) (settings without the
+  sets, so a refused client never lists a zone); catalog_for returns the
+  shared_ptr, both transfer call sites pass it; node.cpp JobQueue<Job>
+  (UpdateQueue, TransferQueue), on_transfer when _store and custody, a
+  transfer thread, Transfers beside Updates; docs/running.md, configuration
+  .md (update_queue bounds transfers too), CHANGELOG, LLMS.yaml.
+  Owed with the next red: forcing tests for a request with QR set, two
+  questions, and an unparsable stored network or notify target; and
+  LCOV_EXCL_LINE on the two unreachable lines (no settings for a catalog
+  zone; transfer_messages empty).
+  NEXT: E4 (IXFR diffs from the journal), red first.
+
+     C RED: b7863e6 (feature/tir-laws), tests only, in
+     test/daemon_zones_test.cpp (Journalled fixture, 9 tests: journals each
+     change, exact serial in build_snapshot, gating, (a) to (e)) and
+     test/fixtures/agreed_registers.h (FakeAgreedRegisters: fail_next,
+     hold_next+land, unknown_next, fail_reads, lose, before_change). GREEN: feature/tir-laws b02b56d + e7771f5 (zones.cpp journal mode,
+     daemon/agreed_registers.{h,cpp} over dannan::agree::Registers space
+     "manannan.serials", node.cpp wiring, settle_pending in load_zones,
+     running.md paragraph, test fix 3->4). Suite once at b02b56d on venus:
+     511 passed, 7 failed: six Daemon tests (the node has no agreement
+     genesis set, so the agreed register refuses: "a replica set has at
+     least one node") and (d) (b never converged to see a's entry). Fixed in
+     e7771f5: the journal (advert, registers, Journal) is built only where
+     agreement().table().genesis is not empty; (d) converges b on each poll.
+     GATE: e7771f5, whole suite once on venus, 518 passed, 0 failed; pushed;
+     sent to the coordinator with both OPEN questions. CHANGELOG 51b205b.
+     The real-Agreement adapter test waits on OPEN (2) too (Dagda's
+     ClusterNode sets no genesis; Dannan's sim is single-threaded and the
+     adapter blocks), reported; Dagda is adding ClusterNodeOptions::
+     agreement_genesis and Cluster::found_agreement() (dagda-ee, building).
+     cb9e3ff (local): a reseed reads applied at a caught-up view, test
+     AReseedElsewhereSeedsPastWhatIsApplied; suite running on venus.
+     Then (local, not pushed): 2d test fix (the reseed elsewhere passes its
+     own declined entry: 4, not 3; the run before had 518 OK + that one) and
+     "cluster.genesis" (Decision 98, docs/configuration.md, running.md).
+     Build + suite once RUNNING on venus (3 cores claimed, log
+     /root/mn-c4-suite.log, task br5s99tca). Then push and release venus.
+     NOW: Decision 100, the immutable model. Write TODO/design-f-immutable.md
+     (note) with the coordinator's four conditions, then red tests. Shared
+     store keys today (zones.cpp 27-36): zone/, rrset/, dnskey/, view/,
+     batch/, serial/, .../ack/, journal/, applied/, zone-serial/ (agreed).
+     Condition 1 needs: which non-counted registers feed answers (dnskey/,
+     the stored RRSIGs of B(iii), key rolls, CDS/CDNSKEY) and proof or a
+     test that no reader sees a mixed signed state. A declined try does NOT
+     delete its own entry (an identical change commits the same name); the
+     sweep alone removes it.
+     Then: an adapter test against a real Agreement (ClusterNode
+     context().agreement()), CHANGELOG, LLMS.yaml.
+     GREEN REFINED while tracing the tests (supersedes the
+     "change()" and "settle" bullets below where they differ):
+     - No head read before a change: propose on this node's applied/<zone>
+       (expected = applied name; applied absent -> reseed at once). Decline
+       -> its value is the head: delete our entry (a declined attempt never
+       lands), settle_to(value), retry; value absent -> reseed. Tests (b),
+       (d) need this (their one refused read is the post-unknown read).
+     - Fn: current == ours -> ours; current == expected -> ours; else
+       decline. Adapter sets Changed::repeatable = true.
+     - Unknown -> read: fails -> throw; == ours -> settle_to(ours); ==
+       expected -> throw (may yet land; no double apply); serial >= ours ->
+       settle_to(v), our entry still there -> done (on chain), else retry;
+       absent/lower -> retry. Not decided, not unknown -> throw, entry kept.
+     - settle_to(head): walk head back to applied (missing -> converge
+       once, then throw); apply oldest first (each: ops, zone register
+       put|rewrite current value for keep|remove, serial=s, applied=name,
+       conditional on applied's version; conflict -> re-read, skip if
+       applied >= s); sweep entries with serial in [applied, head] off the
+       walk (never above head); then read head again and go on while it
+       moved (bounded by tries). Window listing via Cursor{after}, so a
+       change costs O(window), not O(journal).
+     - Non-counted changes keep the old commit_zone path (conditional on
+       the zone register, which every apply rewrites).
+     - serial_now = applied serial when it equals the count, else the 0.5
+       formula. Reseed prev = applied only when applied's serial is the one
+       served, else none.
+     - Test fix: OneOfTwoReseedsWins expects 4, not 3 (the second's reseed
+       must pass the first's unnamed entry 2; the first then takes 4).
+     - Adapter test against a real Agreement: dagda::test ClusterNode
+       context().agreement().
+     - settle_pending() in load_zones before load (zones with an entry past
+       applied), lines logged.
+     OPEN (2), for the coordinator with the gate: Manannan sets no
+     agreement_genesis, so on a real node nothing can be agreed and the
+     journal stays off (Decision 97). The genesis set is in the slot table
+     fingerprint checked at every handshake, so it must be the same on every
+     node for the cluster's life, and a live cluster cannot gain one without
+     every node changing at once. How should a Manannan cluster (formed
+     without one) get its agreement under the Tir laws (no special nodes)?
+     Ask Dannan, through the coordinator, before writing anything.
+     OPEN (1), for the coordinator with the gate: Dagda's RegisterExpect holds
+     on the committing node's view only, so a lagging node can apply entry k
+     after another applied k+1 and win by stamp; the settle loop (re-read
+     head, apply on) heals it within one apply, but a reader can catch the
+     mixed state for that window. Ask whether Dagda 0.9.0 gives a cluster-
+     wide condition, or accept with the window documented.
+     RED
+     BUILT on corvus-venus (/root/mn-red, same Dagda/Dannan headers as
+     neptune): fails only on the missing daemon/agreed_registers.h. NOW:
+     the green (agreed_registers.h written, uncommitted), then its build
+     and the suite once.
+     GREEN, decided (write it to this):
+     - daemon/agreed_registers.h: struct Agreed{committed, declined,
+       unknown, optional<string> value, why}; class AgreedRegisters{using
+       Fn = function<optional<string>(const optional<string>&)> (nullopt
+       declines); virtual change(name, fn, deadline), read(name, deadline)}.
+       Adapter over dannan::agree::Registers (blocks on a promise; done
+       posted to an executor that is not the caller's); node.cpp builds
+       Registers(agreement, "manannan.serials", &time) once.
+     - zones.h: struct Journal{AgreedRegisters* agreed; const
+       dannan::crypto::Hash* sha256; function<bool()> every_member (none:
+       never)}; Zones ctor 6th arg `Journal journal = {}`; public
+       settle(origin); journal_advert = "manannan/journal";
+       every_member_advertises(adverts, advert) (every_member_reads_wire
+       stays). node.cpp advertises journal_advert and passes it.
+     - Registers: journal/<zone>/<serial 20 digits>/<sha256 hex>/<part 6
+       digits> (parts of at most 60000 octets, one commit); applied/<zone>
+       = "<serial> <digest>"; serial/<zone> = count, as now. Agreed name
+       zone-serial/<zone> = "<serial> <digest>".
+     - Entry text: "manannan-journal 1", "prev <s> <d>"|"prev none", "zone
+       keep|remove|put <hex>", then "put <hexkey> <expires|-> <hexvalue>" |
+       "remove <hexkey>". Digest = SHA-256 of the text. A counted op with a
+       condition is refused (none carries one today).
+     - change(), journal on (agreed && every_member()): lock; head =
+       settle-to-head (strict read; absent -> reseed); decide from the
+       replica; not counted -> commit its ops conditional on applied/<zone>
+       at its version (no zone register write), retry on conflict; counted
+       -> next = head+1, or reseed max(highest journal serial, applied,
+       serial_now)+1 with prev = applied; write the entry; agreed.change
+       (fn: current == head value (absent for reseed) ? "next digest" :
+       decline). Declined -> retry. Not taken (no unknown) -> throw. Unknown
+       -> read: fails -> throw; serial == next and digest ours -> applied;
+       above next -> ours if on the chain; else retry. Apply = one commit:
+       the ops, zone register (put settings or remove, untouched for keep),
+       serial/<zone> = next, applied/<zone> conditional at version read;
+       a conflict re-reads applied.
+     - settle(origin): strict read of the head; absent -> nothing; roll
+       forward the chain from applied to head (entry missing locally ->
+       converge once, then throw); sweep entries <= head not on the chain
+       from head (each names its prev); never above the head.
+     - build_snapshot: applied/<zone> whose serial equals the count ->
+       serve that exactly (not max with stamps); otherwise as now.
+     - The cycle calls settle for each zone whose journal holds an entry
+       above applied (a local check; reads the agreement only then).
+     - Docs with the green: running.md (serials agreed, the journal, the
+       Dagda 0.9.0 gate), configuration.md if a setting, CHANGELOG,
+       LLMS.yaml.
+
