@@ -359,14 +359,15 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
 // docs/guide/founding.md); the first node alone is enough, as admission moves
 // each slot onto the nodes that join. A cluster of one is its own. None: this
 // node agrees nothing, and keeps the serial without the journal.
-std::vector<dannan::identity::NodeId> agreement_genesis(const dannan::config::Settings& settings, const dannan::NodeConfig& node, bool of_one) {
+std::vector<dannan::identity::NodeId> agreement_genesis(const dannan::config::Settings& settings, const dannan::NodeConfig& node, bool of_one,
+                                                        dannan::storage::FileSystem& files, dannan::crypto::Entropy& entropy) {
   std::vector<dannan::identity::NodeId> genesis;
   for (const auto& text : settings.list("cluster.genesis")) {
     const auto id = dannan::identity::NodeId::parse(text);
     if (!id) throw settings.refuse("cluster.genesis", "a node id, 32 hex digits");
     genesis.push_back(*id);
   }
-  if (genesis.empty() && of_one) genesis.push_back(dannan::identity::load_or_create_node_id(node.state_path));
+  if (genesis.empty() && of_one) genesis.push_back(dannan::identity::load_or_create_node_id(node.state_path, files, entropy));
   return genesis;
 }
 
@@ -404,21 +405,19 @@ std::optional<std::filesystem::path> cluster_of_one(const dannan::config::Settin
 }
 
 // The cluster key file as Dannan takes it: version 2 (SHA-384, HKDF-SHA384).
-dannan::identity::ClusterKey cluster_key_v2(const std::filesystem::path& path) {
+dannan::identity::ClusterKey cluster_key_v2(dannan::storage::FileSystem& files, const std::filesystem::path& path) {
   const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha384);
-  return dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
-                                            std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
+  return dannan::identity::load_cluster_key(files, path, hash, std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
                                             dannan::identity::cluster_key_v2);
 }
 
 // Domain v1's storage key, Dagda's: the same file loaded as version 1 (SHA-256, HKDF-SHA256), so
 // the store's data sealed under it still opens. A bridge until Dagda's layout v20 re-keys the
 // store (Decision 46).
-std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(const std::filesystem::path& path) {
+std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(dannan::storage::FileSystem& files, const std::filesystem::path& path) {
   const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha256);
-  const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
-                                                     std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
-                                                     dannan::identity::cluster_key_v1);
+  const auto v1 = dannan::identity::load_cluster_key(
+      files, path, hash, std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256), dannan::identity::cluster_key_v1);
   return std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
 }
 
@@ -428,12 +427,12 @@ std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(const std::files
 // the custody it opens exists.
 constexpr const char* packaged_credential = "manannan-custody";
 
-void packaged_custody(dannan::NodeConfig& node) {
+void packaged_custody(dannan::NodeConfig& node, dannan::storage::FileSystem& files, const dannan::config::Environment& environment) {
   if (node.custody) return;
-  const char* directory = std::getenv("CREDENTIALS_DIRECTORY");
-  if (!directory || !std::filesystem::exists(std::filesystem::path(directory) / packaged_credential)) return;
-  if (!dannan::identity::KeyCustody::exists(node.state_path)) return;
-  node.custody = dannan::identity::KeySource::systemd_credential(packaged_credential);
+  const auto directory = environment.get("CREDENTIALS_DIRECTORY");
+  if (!directory || !std::filesystem::exists(std::filesystem::path(*directory) / packaged_credential)) return;
+  if (!dannan::identity::KeyCustody::exists(files, node.state_path)) return;
+  node.custody = dannan::identity::KeySource::systemd_credential(packaged_credential, std::filesystem::path(*directory));
 }
 
 // Replaces `path` whole with `text`, through a file beside it given `mode`
@@ -560,15 +559,16 @@ std::string magic_of(const std::filesystem::path& path) {
 // credential). Run again, it says the custody is version 2 and succeeds. A
 // 0.5 revocation set, which a 0.15 node refuses, is kept aside first, as
 // Dannan's dannan-custody does.
-int upgrade_custody_command(const dannan::config::Settings& settings, const dannan::crypto::Suite& suite) {
+int upgrade_custody_command(const dannan::config::Settings& settings, const dannan::crypto::Suite& suite, dannan::storage::FileSystem& files,
+                            const dannan::config::Environment& environment) {
   if (settings.positional.size() != 1) {
     std::cerr << "usage: manannan upgrade-custody   (with the node stopped)\n";
     return 2;
   }
   try {
-    auto node = dannan::config::node_config(settings, cluster_key_v2);
+    auto node = dannan::config::node_config(settings, environment, [&files](const std::filesystem::path& path) { return cluster_key_v2(files, path); });
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
-    packaged_custody(node);
+    packaged_custody(node, files, environment);
     const auto identity = node.state_path / "identity";
     const auto magic = magic_of(identity / "custody");
     if (magic == "DNNKEY02") {
@@ -583,7 +583,7 @@ int upgrade_custody_command(const dannan::config::Settings& settings, const dann
     // What version 1 was sealed and derived with, named here and nowhere else.
     const dannan::crypto::openssl::EvpHkdf sha256(dannan::crypto::algorithm::sha256);
     const dannan::crypto::openssl::EvpAead aes(dannan::crypto::algorithm::aes_256_gcm);
-    dannan::identity::KeyCustody::upgrade(node.state_path, *node.custody, suite, dannan::identity::CustodyV1{sha256, aes});
+    dannan::identity::KeyCustody::upgrade(files, node.state_path, *node.custody, suite, dannan::identity::CustodyV1{sha256, aes});
     std::cout << "the node's key custody in " << node.state_path.string() << " is upgraded to version 2\n";
     return 0;
   } catch (const std::exception& error) {
@@ -1739,7 +1739,9 @@ class Serving {
   // port.
   dannan::crypto::openssl::EvpSigner _es256_signer{dannan::crypto::algorithm::es256, _entropy};
   dannan::crypto::openssl::X509Certificates _x509;
-  AdminCertificates _admin_certificates{dannan::storage::posix_file_system(), _entropy, _es256_signer, _x509, _sha256};
+  // The disk the admin listener's certificate is kept on.
+  dannan::storage::PosixFileSystem _files;
+  AdminCertificates _admin_certificates{_files, _entropy, _es256_signer, _x509, _sha256};
   // DNSSEC validation (the resolver): a verifier per algorithm the zones of
   // the internet sign with, RSA among them because they force it (Decision
   // 31), and SHA-384 for DS digest 4.
@@ -1831,7 +1833,7 @@ class Serving {
   Config _config;
   std::shared_ptr<loggers::Logger> _logger;
   // The ports the kinds are built on, declared before the kinds, which hold them.
-  const dannan::config::Environment& _environment = dannan::config::process_environment();
+  const dannan::config::ProcessEnvironment _environment{};
   std::unique_ptr<dannan::dns::Resolver> _http_names;
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;
@@ -1857,9 +1859,12 @@ int run_node(int argc, char** argv, NodePorts ports) {
   // the same primitives, its verifier the node identities'.
   const dannan::crypto::openssl::StandardSuite crypto;
   const auto& suite = crypto.suite();
+  // The disk and the environment the root reads the keys, the custody and the credential through.
+  dannan::storage::PosixFileSystem files;
+  const dannan::config::ProcessEnvironment environment{};
   spec.commands["migrate"] = migrate_command;
   spec.commands["admin-password"] = admin_password_command;
-  spec.commands["upgrade-custody"] = [&suite](const dannan::config::Settings& settings) { return upgrade_custody_command(settings, suite); };
+  spec.commands["upgrade-custody"] = [&](const dannan::config::Settings& settings) { return upgrade_custody_command(settings, suite, files, environment); };
   const dagda::domain::WrapSuite store_wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
   std::optional<dagda::NodeOptions> store_options;
   std::shared_ptr<const dagda::domain::StorageKey> store_key;
@@ -1883,19 +1888,19 @@ int run_node(int argc, char** argv, NodePorts ports) {
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     admin.state = node.state_path;
     auto key_file = cluster_of_one(settings, node);
-    node.agreement_genesis = agreement_genesis(settings, node, key_file.has_value());
+    node.agreement_genesis = agreement_genesis(settings, node, key_file.has_value(), files, suite.entropy);
     if (key_file) {
-      node.key = cluster_key_v2(*key_file);
+      node.key = cluster_key_v2(files, *key_file);
     } else {
       key_file = settings.path_of("cluster.key");
     }
-    packaged_custody(node);
+    packaged_custody(node, files, environment);
     if (node.custody) custody_at.emplace(node.state_path, *node.custody);
     // The store needs key custody and the cluster key its storage key derives from.
     if (node.custody && key_file) {
       dagda::NodeOptions options;
       options.state = node.state_path / "store";
-      store_key = storage_key_v1(*key_file);
+      store_key = storage_key_v1(files, *key_file);
       store_options = std::move(options);
     }
   };
@@ -1904,7 +1909,7 @@ int run_node(int argc, char** argv, NodePorts ports) {
     // Dagda registers its message types here, before the node starts; it opens later.
     if (store_options) store = std::make_unique<dagda::Node>(node.context(), store_wrap, store_key, std::move(*store_options), dagda::Node::OpenLater{});
     // The node has made or opened its custody by now.
-    if (custody_at) custody.emplace(dannan::identity::KeyCustody::open(custody_at->first, custody_at->second, suite));
+    if (custody_at) custody.emplace(dannan::identity::KeyCustody::open(files, custody_at->first, custody_at->second, suite));
   };
   const Serving::DeriveV1 derive_v1 = [&](std::string_view label) {
     if (!custody) throw std::logic_error("this node has no key custody");  // LCOV_EXCL_LINE: Serving derives only with custody

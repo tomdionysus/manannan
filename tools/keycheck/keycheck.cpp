@@ -68,11 +68,10 @@ constexpr auto deadline = std::chrono::seconds(30);
 const std::set<std::string> read_by_0_6 = {"ceremony", "ksk", "deal", "held", "kem", "sign", "round1", "round2", "rrsig", "gone", "retired", "fence"};
 
 // As node.cpp's storage_key_v1: Dagda's storage key from the cluster key file, loaded as version 1.
-std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(const std::filesystem::path& path) {
+std::shared_ptr<const dagda::domain::StorageKey> storage_key_v1(dannan::storage::FileSystem& files, const std::filesystem::path& path) {
   const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha256);
-  const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
-                                                     std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
-                                                     dannan::identity::cluster_key_v1);
+  const auto v1 = dannan::identity::load_cluster_key(
+      files, path, hash, std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256), dannan::identity::cluster_key_v1);
   return std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
 }
 
@@ -173,6 +172,7 @@ int check(dagda::Context& store, const std::string& node, const Sealer& sealing,
 int main(int argc, char** argv) {
   const dannan::crypto::openssl::StandardSuite crypto;
   const auto& suite = crypto.suite();
+  dannan::storage::PosixFileSystem files;
   dannan::supervise::ProgramSpec spec;
   spec.name = "manannan-keycheck";
   spec.prefix = "MANANNAN_KEYCHECK";
@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
     custody_at.emplace(node.state_path, *node.custody);
     const auto key_file = settings.path_of("cluster.key");
     if (!key_file) throw std::runtime_error("the configuration names no cluster.key");
-    store_key = storage_key_v1(*key_file);
+    store_key = storage_key_v1(files, *key_file);
     dagda::NodeOptions options;
     options.state = node.state_path / "store";
     store_options = std::move(options);
@@ -202,7 +202,7 @@ int main(int argc, char** argv) {
   std::unique_ptr<dagda::Node> store;
   spec.prepare = [&](dannan::Node& node) {
     store = std::make_unique<dagda::Node>(node.context(), store_wrap, store_key, std::move(*store_options), dagda::Node::OpenLater{});
-    custody.emplace(dannan::identity::KeyCustody::open(custody_at->first, custody_at->second, suite));
+    custody.emplace(dannan::identity::KeyCustody::open(files, custody_at->first, custody_at->second, suite));
   };
 
   int result = 1;
