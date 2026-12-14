@@ -2568,7 +2568,9 @@ std::set<std::string> addresses(const Snapshot& snapshot) {
 
 constexpr std::chrono::seconds interval{60};
 
-// Whether `zones`, settling, comes to serve `serial`: another node's writes reach it through the cluster in their own time.
+// Whether `zones`, settling, comes to serve `serial`: another node's writes
+// reach it through the cluster in their own time. A bounded real-time wait
+// for loopback delivery, not a timing: nothing is asserted on how long it takes.
 bool serves(Zones& zones, std::uint64_t serial, const dannan::test::SteppedWall& wall) {
   return dagda::test::wait_until([&] {
     zones.settle("example.com");
@@ -2733,4 +2735,204 @@ TEST(Materialise, AnExpiredSetStaysInTransfersUntilAPassRemovesItWhichMovesTheSe
   EXPECT_EQ(zones.expired_removed(), 1u);
   EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
   EXPECT_TRUE(ask(stored_build(zones), "www.example.com.", rr_type::a).answers.empty());
+}
+
+// Decision 122: a materialise write keeps the register's stamp, so the
+// conflict order (a CNAME and other data at one name: the later change wins)
+// is what it was; the zone's stamp and serial still move. Here the CNAME is
+// the later change, and keeps answering, live and in transfers.
+TEST(Materialise, AWriteKeepsTheConflictOrderWithTheCnameLaterDecision122) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  zones.put_record_set("example.com", RecordSet{"node.example.com.", "CNAME", 60, {"web.example.net."}});
+  const auto cname_answers = [](const Snapshot& snapshot) {
+    const auto answers = ask(snapshot, "node.example.com.", rr_type::a).answers;
+    return !answers.empty() && answers.front().type == rr_type::cname;
+  };
+  ASSERT_TRUE(cname_answers(zones.load(bound_to(7, j.wall))));
+  const auto before = *zones.served_serial("example.com");
+  const auto stamp = zones.zone("example.com")->stamp;
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  ASSERT_EQ(zones.materialised_writes(), 1u);
+  EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
+  EXPECT_GT(zones.zone("example.com")->stamp, stamp);
+  EXPECT_TRUE(cname_answers(zones.load(bound_to(7, j.wall))));
+  EXPECT_TRUE(cname_answers(stored_build(zones)));
+}
+
+// Decision 122, the other way round (a guard): a bound set later than the
+// CNAME keeps winning after the pass writes it.
+TEST(Materialise, AWriteKeepsTheConflictOrderWithTheBoundSetsLaterDecision122) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", RecordSet{"node.example.com.", "CNAME", 60, {"web.example.net."}});
+  zones.put_record_set("example.com", bound);
+  ASSERT_EQ(addresses(zones.load(bound_to(7, j.wall))), std::set<std::string>{"192.0.2.7"});
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  ASSERT_EQ(zones.materialised_writes(), 1u);
+  EXPECT_EQ(addresses(zones.load(bound_to(7, j.wall))), std::set<std::string>{"192.0.2.7"});
+  EXPECT_EQ(addresses(stored_build(zones)), std::set<std::string>{"192.0.2.7"});
+}
+
+// Decision 122, condition 1: a set due whose register is gone by the time
+// the change is decided (here another node removed it, so the first try was
+// overtaken) is not written, so no stamp is ever made for it, and is counted.
+TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", bound);
+  on_a.load(bound_to(7, j.wall));
+  const auto before = *on_a.served_serial("example.com");
+  ASSERT_TRUE(serves(on_b, before, j.wall));
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  j.agreed.before_change = [&] { on_a.remove_record_set("example.com", "node.example.com.", "A"); };
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(on_b.materialised_writes(), 0u);
+  EXPECT_EQ(on_b.materialised_absent(), 1u);
+  EXPECT_EQ(*on_b.served_serial("example.com"), before + 1);  // a's removal alone
+  EXPECT_EQ(on_b.values("rrset/").count("rrset/example.com./node.example.com./A"), 0u);
+}
+
+// Decision 122, condition 3: an entry holding an op this build does not know
+// is refused by name, never passed over.
+TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  on_a.put_record_set("example.com", mail);
+  ASSERT_EQ(j.agreed_serial(), 3u);
+  Zones plain(j.a.api());
+  plain.open();
+  const std::string at = "journal/example.com./00000000000000000003/";
+  const auto entry = plain.values(at);
+  ASSERT_EQ(entry.size(), 1u);
+  std::string body = entry.begin()->second;
+  // Its last line, mail's put, made an op this build does not know; under its own digest, and agreed.
+  body = body.substr(0, body.rfind("\nput ") + 1) + "frob 00\n";
+  std::string digest;
+  for (const auto octet : j.hashes.sha256.digest(std::vector<std::uint8_t>(body.begin(), body.end()))) {
+    constexpr const char* digits = "0123456789abcdef";
+    digest += digits[octet >> 4];
+    digest += digits[octet & 15];
+  }
+  plain.write_values({{at + digest + "/000000", body}});
+  j.agreed.change(
+      "zone-serial/example.com.", [&](const std::optional<std::string>&) { return std::optional<std::string>("3 " + digest); }, std::chrono::seconds(1));
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  std::vector<std::string> lines;
+  // A bounded wait for the entry to reach b through the cluster, not a timing.
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    fresh.converge();
+    lines = fresh.settle_pending();
+    return lines.size() == 1 && lines[0].find("unknown journal op frob") != std::string::npos;
+  })) << (lines.empty() ? std::string() : lines[0]);
+}
+
+// The review of S1, point 5: a write is counted only by the node whose own
+// call turned the agreed serial from the entry it decided at to its own.
+// Both nodes decide the same change from the same entry; b's first round is
+// not taken, a's pass lands between, and b's second round finds the
+// identical entry agreed: whose it is cannot be told, so b counts it unknown.
+TEST(Materialise, TheLoserOfARaceCountsNoWriteButAnUnknownOutcome) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", bound);
+  on_a.load(bound_to(7, j.wall));
+  const auto before = *on_a.served_serial("example.com");
+  ASSERT_TRUE(serves(on_b, before, j.wall));
+  on_a.materialise(bound_to(7, j.wall), time.now(), interval);
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  j.agreed.rerun_next = true;
+  j.agreed.between = [&] { on_a.materialise(bound_to(7, j.wall), time.now(), interval); };
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(on_a.materialised_writes(), 1u);
+  EXPECT_EQ(on_b.materialised_writes(), 0u);
+  EXPECT_EQ(on_b.materialised_unknown(), 1u);
+  EXPECT_EQ(*on_b.served_serial("example.com"), before + 1);
+}
+
+// Point 5: an outcome not known here is counted as such, never as a write:
+// a retried round finding its own first round landed unseen, an agreement
+// ending unknown that took effect, and one that may land yet.
+TEST(Materialise, AnOutcomeNotKnownIsCountedAsSuchNeverAsAWrite) {
+  const auto after = [](const std::function<void(manannan::test::FakeAgreedRegisters&)>& arm) {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    arm(j.agreed);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    j.agreed.land();
+    return std::pair(zones.materialised_writes(), zones.materialised_unknown());
+  };
+  const std::pair<std::uint64_t, std::uint64_t> unknown{0, 1};
+  EXPECT_EQ(after([](auto& agreed) {
+              agreed.rerun_next = true;
+              agreed.first_lands = true;
+            }),
+            unknown);
+  EXPECT_EQ(after([](auto& agreed) { agreed.unknown_next = true; }), unknown);
+  EXPECT_EQ(after([](auto& agreed) { agreed.hold_next = true; }), unknown);
+}
+
+// Point 4: wire version 2 and the stamp-keeping op are read only by builds
+// that advertise the journal; while any member does not, the pass writes
+// nothing.
+TEST(Materialise, NothingIsWrittenWhileAMemberDoesNotAdvertiseTheJournal) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  const auto before = *zones.served_serial("example.com");
+  j.every_member = false;
+  for (int pass = 0; pass < 3; ++pass) zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(zones.materialised_writes(), 0u);
+  EXPECT_EQ(*zones.served_serial("example.com"), before);
+  EXPECT_FALSE(decode_record_set(bound.owner, bound.type, zones.values("rrset/").at("rrset/example.com./node.example.com./A")).resolved);
+}
+
+// Point 6 (a guard): the sets one pass writes in a zone are one change, one serial.
+TEST(Materialise, SeveralSetsAreOneChange) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  zones.put_record_set("example.com", RecordSet{"other.example.com.", "A", 60, {}, {bound_node}});
+  const auto before = *zones.served_serial("example.com");
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(zones.materialised_writes(), 2u);
+  EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
+  const auto stored = stored_build(zones);
+  EXPECT_EQ(addresses(stored), std::set<std::string>{"192.0.2.7"});
+  EXPECT_EQ(ask(stored, "other.example.com.", rr_type::a).answers.size(), 1u);
 }

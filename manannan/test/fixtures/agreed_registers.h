@@ -28,6 +28,15 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   daemon::Agreed change(const std::string& name, const Fn& fn, std::chrono::milliseconds) override {
     // What another proposer does first, outside the lock: it may change a name itself.
     if (auto first = std::exchange(before_change, nullptr)) first();
+    if (std::exchange(rerun_next, false)) {
+      // A proposer's first round, not taken as far as it knows: fn is run again on what is held after it.
+      {
+        std::lock_guard lock(_mutex);
+        const auto first_round = fn(held(name));
+        if (first_round && std::exchange(first_lands, false)) _values[name] = *first_round;
+      }
+      if (auto hook = std::exchange(between, nullptr)) hook();
+    }
     std::lock_guard lock(_mutex);
     ++changes;
     if (std::exchange(fail_next, false)) return refused("no majority");
@@ -72,6 +81,9 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   bool fail_next = false;               // the next change is not taken
   bool hold_next = false;               // the next change ends unknown, and lands at land()
   bool unknown_next = false;            // the next change takes effect and ends unknown
+  bool rerun_next = false;              // the next change runs fn twice, as a retried round does
+  bool first_lands = false;             // with rerun_next: the first round's value is written, unseen
+  std::function<void()> between;        // with rerun_next: run between the rounds, outside the lock
   int fail_reads = 0;                   // so many reads are refused
   int changes = 0;
 

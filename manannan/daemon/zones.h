@@ -581,6 +581,14 @@ class Zones {
   std::uint64_t materialised_writes() const { return _materialised_writes.load(); }
   std::uint64_t materialised_restores() const { return _materialised_restores.load(); }
   std::uint64_t expired_removed() const { return _expired_removed.load(); }
+  // The pass's changes whose outcome is not known here: one that may have
+  // landed, or landed identical to another node's (counted by neither as a
+  // write); the sets due whose register was gone by the decision, not
+  // written (Decision 122); and the sets whose resolution failed otherwise
+  // than by having nothing to answer with, left as stored.
+  std::uint64_t materialised_unknown() const { return _materialised_unknown.load(); }
+  std::uint64_t materialised_absent() const { return _materialised_absent.load(); }
+  std::uint64_t materialise_failures() const { return _materialise_failures.load(); }
   // How many times a snapshot served held a zone's key-set signature due, and
   // how many held one run out: once per zone per load served (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
@@ -851,6 +859,9 @@ class Zones {
   std::atomic<std::uint64_t> _materialised_writes{0};
   std::atomic<std::uint64_t> _materialised_restores{0};
   std::atomic<std::uint64_t> _expired_removed{0};
+  std::atomic<std::uint64_t> _materialised_unknown{0};
+  std::atomic<std::uint64_t> _materialised_absent{0};
+  std::atomic<std::uint64_t> _materialise_failures{0};
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
   std::atomic<std::uint64_t> _key_set_signatures_due{0};
   std::atomic<std::uint64_t> _key_set_signatures_expired{0};

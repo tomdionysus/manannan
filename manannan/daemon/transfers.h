@@ -54,6 +54,10 @@ class Transfers {
   // How many dynamic sets transfers left out for never having been resolved
   // (Decision 121), one per set per transfer.
   std::uint64_t unresolved_left_out() const { return _unresolved_left_out.load(); }
+  // How many transfers of an unsigned journalled zone were answered SERVFAIL
+  // because its stored build at the served serial failed: never live state
+  // under that serial (Decision 121).
+  std::uint64_t stored_build_failures() const { return _stored_build_failures.load(); }
 
  private:
   // An IXFR's records (RFC 1995 4) from the serial `behind` changes before the
@@ -75,6 +79,7 @@ class Transfers {
   const dns::TsigMacs& _macs;
   std::uint16_t _udp_payload;
   std::atomic<std::uint64_t> _unresolved_left_out{0};
+  std::atomic<std::uint64_t> _stored_build_failures{0};
 };
 
 }  // namespace manannan::daemon

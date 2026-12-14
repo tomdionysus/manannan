@@ -435,6 +435,19 @@ TEST(Transfers, ServeAnExpiredSetUntilAPassRemovesItDecision121) {
             (std::vector<std::string>{"example.com. 5", "example.com. 4", "lease.example.com. 192.0.2.44", "example.com. 5", "example.com. 5"}));
 }
 
+// Decision 121: a transfer of an unsigned journalled zone whose stored build
+// fails is answered SERVFAIL and counted, never with live state under the
+// served serial (two nodes would then serve two contents at one serial).
+// Forced by a view the stored build does not hold.
+TEST(Transfers, AnswerServfailWhenTheStoredBuildFailsNeverLiveStateDecision121) {
+  Served s(true);
+  s.rules({AclRule{"transfer", {}, {}, false}});  // 3
+  const auto snapshot = s.zones->load();
+  const auto answer = s.transfers->handle(query("example.com", dns::rr_type_axfr), a_net, true, *snapshot.catalog, "no-such-view", s.clock.now());
+  EXPECT_EQ(rcode_of(answer), dns::rcode::servfail);
+  EXPECT_EQ(s.transfers->stored_build_failures(), 1u);
+}
+
 // A signed zone's serial does not name its signatures: AXFR (Decision 109).
 TEST(Transfers, AnswerIxfrOfASignedZoneWithTheWholeZoneDecision109) {
   Served s(true);
