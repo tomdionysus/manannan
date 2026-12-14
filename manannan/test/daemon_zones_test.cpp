@@ -1050,7 +1050,18 @@ struct Journalled {
     return found;
   }
   static std::uint64_t serial_part(const std::string& entry) { return std::stoull(entry.substr(0, entry.find('/'))); }
+  // The record sets IXFR diffs from at `serial`; none when it answers AXFR.
+  static std::optional<std::set<std::string>> ixfr_sets(Zones& zones, std::uint64_t serial) {
+    const auto version = zones.version("example.com", serial);
+    if (!version) return std::nullopt;
+    std::set<std::string> sets;
+    for (const auto& stored : version->registers)
+      if (stored.key.starts_with("rrset/")) sets.insert(stored.key);
+    return sets;
+  }
 };
+const std::string www_key = "rrset/example.com./www.example.com./A";
+const std::string mail_key = "rrset/example.com./mail.example.com./A";
 
 const RecordSet www{"www.example.com.", "A", 60, {"192.0.2.1"}};
 const RecordSet mail{"mail.example.com.", "A", 60, {"192.0.2.25"}};
@@ -1245,6 +1256,10 @@ TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
   std::set<std::uint64_t> serials;
   for (const auto& entry : Journalled::entries(zones)) serials.insert(Journalled::serial_part(entry));
   EXPECT_EQ(serials, (std::set<std::uint64_t>{1, 2, 4}));
+  // Seeded on the zone this node served at 2: IXFR from 2 diffs from it; 3,
+  // agreed and lost, is off the chain, so a secondary that has it gets AXFR.
+  EXPECT_EQ(Journalled::ixfr_sets(zones, 2), (std::set<std::string>{www_key}));
+  EXPECT_FALSE(Journalled::ixfr_sets(zones, 3));
 }
 
 // (e) Two nodes reseeding at once: one wins, the other is decided again. The
@@ -1264,11 +1279,17 @@ TEST(Zones, OneOfTwoReseedsWins) {
   EXPECT_EQ(serial_of(snapshot, "example.com."), 4u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  // The second never served the zone, so it seeded on the newest chain, an
+  // entry never agreed: IXFR crosses no serial below its seed.
+  EXPECT_EQ(Journalled::ixfr_sets(first, 3), (std::set<std::string>{www_key, mail_key}));
+  EXPECT_FALSE(Journalled::ixfr_sets(first, 2));
+  EXPECT_FALSE(Journalled::ixfr_sets(first, 1));
 }
 
 // (e) A reseed on another node than the one that applied: with no agreed
 // serial to build from, it builds the newest chain in the journal, at a
-// caught-up view, and seeds past it (3), on a snapshot of it.
+// caught-up view, and seeds past it (3) with the whole zone, naming no
+// predecessor: it never served that chain, so IXFR across the seed is AXFR.
 TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Journalled j;
   Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -1284,6 +1305,9 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   EXPECT_EQ(serial_of(snapshot, "example.com."), 3u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(Journalled::ixfr_sets(on_b, 3), (std::set<std::string>{www_key, mail_key}));
+  EXPECT_FALSE(Journalled::ixfr_sets(on_b, 2));
+  EXPECT_FALSE(Journalled::ixfr_sets(on_b, 1));
 }
 
 // (e) A restart that keeps the agreed serial (a minority restarted, or a
@@ -1303,6 +1327,9 @@ TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
   after.put_record_set("example.com", mail);
   EXPECT_EQ(j.agreed_serial(), 2u);
   EXPECT_EQ(j.served(after), 2u);
+  // Two entries at 2: IXFR diffs from the agreed one, never the other.
+  EXPECT_EQ(Journalled::ixfr_sets(after, 2), (std::set<std::string>{mail_key}));
+  EXPECT_EQ(Journalled::ixfr_sets(after, 1), (std::set<std::string>{}));
 }
 
 // Decision 100: a node serves a journalled zone from memory, built from the
