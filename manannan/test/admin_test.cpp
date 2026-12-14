@@ -138,6 +138,37 @@ TEST(AdminModel, ZonesAndRecordSetsAsJson) {
   EXPECT_EQ(patched.ns.size(), 2u);
   EXPECT_EQ(patch_zone(parse("{}"), zone), zone);
 
+  // Transfer rules and NOTIFY targets (Decision 108): shown at their
+  // defaults, read in order, a notify address given its port, and refused
+  // when an action, a network, an address or a key name is not one.
+  EXPECT_EQ(out.at("acl"), json::array{});
+  EXPECT_EQ(out.at("notify"), json::array{});
+  EXPECT_EQ(out.at("transfer_from_notify"), false);
+  EXPECT_EQ(out.at("notify_ns"), false);
+  EXPECT_EQ(out.at("provide_ixfr"), true);
+  const auto rules = patch_zone(parse(R"({"acl":[{"action":"transfer","networks":["192.0.2.0/24"],"keys":["B.Key"],"deny":true},{"action":"transfer"}],
+      "transfer_from_notify":true,"notify":[{"address":"192.0.2.1"},{"address":"2001:db8::1","key":"a.key"},{"address":"[2001:db8::2]:5353"},
+      {"address":"198.51.100.9:5300"}],"notify_ns":true,"provide_ixfr":false})"),
+                                zone);
+  ZoneSettings wanted = zone;
+  wanted.acl = {manannan::daemon::AclRule{"transfer", {"192.0.2.0/24"}, {"b.key."}, true}, manannan::daemon::AclRule{"transfer", {}, {}, false}};
+  wanted.transfer_from_notify = true;
+  wanted.notify = {{"192.0.2.1:53", ""}, {"[2001:db8::1]:53", "a.key."}, {"[2001:db8::2]:5353", ""}, {"198.51.100.9:5300", ""}};
+  wanted.notify_ns = true;
+  wanted.provide_ixfr = false;
+  EXPECT_EQ(rules, wanted);
+  EXPECT_EQ(read_zone(zone_json("example.com.", rules), false), rules);
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":{}})"), zone); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"update"}]})"), zone); }), "invalid_action");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"transfer","networks":["192.0.2.1"]}]})"), zone); }), "invalid_network");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"transfer","keys":["a..b"]}]})"), zone); }), "invalid_name");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"transfer","colour":1}]})"), zone); }), "unknown_field");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"notify":{}})"), zone); }), "wrong_type");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"notify":[{"address":"ns1.example.com"}]})"), zone); }), "invalid_address");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"notify":[{"address":"192.0.2.1:99999"}]})"), zone); }), "invalid_address");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"notify":[{"address":"192.0.2.1:0"}]})"), zone); }), "invalid_address");
+  EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"notify":[{"address":"192.0.2.1","key":"a..b"}]})"), zone); }), "invalid_name");
+
   RecordSet bound{"ns.example.com.", "AAAA", 60, {}, {std::string(32, 'c')}, true};
   bound.view = "office";
   EXPECT_EQ(read_record_set(record_set_json(bound)), bound);
@@ -385,6 +416,10 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_EQ(older_json.at("dns").at("tcp_refused").to_number<int>(), 0);
   older.tcp_refused = 5;
   EXPECT_EQ(status_json(older).at("dns").at("tcp_refused").to_number<int>(), 5);
+  // Keys a zone's rules name that are no key of the zone (Decision 108).
+  EXPECT_TRUE(older_json.at("dangling").as_object().empty());
+  older.dangling["example.com."] = {"gone.example.com."};
+  EXPECT_EQ(status_json(older).at("dangling").at("example.com.").as_array().at(0), "gone.example.com.");
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);
@@ -666,6 +701,27 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   EXPECT_EQ(got.body.at("subtree"), "_acme-challenge.git.example.com.");
   EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "other.example.org"}})), "no_key");
   EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "a..b"}})), "no_key");
+
+  // A key for zone transfers only (Decision 108), and every key says which it is.
+  EXPECT_EQ(got.body.at("update"), true);
+  const auto transfer = call("POST", "/{zone}/keys", zone, R"({"name":"xfr.example.com","update":false})");
+  ASSERT_EQ(transfer.status, 201);
+  EXPECT_EQ(transfer.body.at("update"), false);
+  EXPECT_FALSE(backend.keys.at("xfr.example.com.").update);
+  EXPECT_TRUE(backend.keys.at("acme.example.com.").update);
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","update":"no"})")), "wrong_type");
+  // A zone's rules and notify targets name only its own keys: not another
+  // zone's, not one there is not; and a new zone, which has none, names none.
+  const auto rules = [&](const std::string& body) { return call("PATCH", "/{zone}", zone, body, call("GET", "/{zone}", zone).etag); };
+  EXPECT_EQ(rules(R"({"acl":[{"action":"transfer","keys":["XFR.example.com"]}],"notify":[{"address":"192.0.2.1","key":"xfr.example.com"}]})").status, 200);
+  EXPECT_EQ(backend.zones.at("example.com.").settings.acl.front().keys, std::vector<std::string>{"xfr.example.com."});
+  EXPECT_EQ(code(rules(R"({"acl":[{"action":"transfer","keys":["other.example.org"]}]})")), "unknown_key");
+  EXPECT_EQ(code(rules(R"({"notify":[{"address":"192.0.2.1","key":"none.example.com"}]})")), "unknown_key");
+  EXPECT_EQ(backend.zones.at("example.com.").settings.notify.front().key, "xfr.example.com.");
+  EXPECT_EQ(code(call("POST", "", {},
+                      R"({"name":"example.net","primary":"p.","contact":"c.","ns":["n."],"acl":[{"action":"transfer","keys":["xfr.example.com"]}]})")),
+            "unknown_key");
+  EXPECT_FALSE(backend.zones.contains("example.net."));
 
   // Removed.
   EXPECT_EQ(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}}).status, 204);

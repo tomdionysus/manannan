@@ -71,6 +71,7 @@ struct UpdateKey {
   std::string id = {};                        // of this making of the key (hex), another each time; empty for 0.5's
   std::optional<UpdateKeyNext> next = {};     // a staged roll, as "next"
   std::string algorithm = {};                 // "hmac-sha384" or "hmac-sha512"; empty for HMAC-SHA256, as 0.5 made every key
+  bool update = true;                         // false: for zone transfers only, and an UPDATE it signs is NOTAUTH (Decision 108)
 };
 
 // What `algorithm` is stored as in UpdateKey::algorithm.
@@ -99,6 +100,9 @@ void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, 
 // Every update key the store holds, by name, the sealings added since it was
 // made in `sealed`; one that cannot be read is left out.
 std::map<std::string, UpdateKey> read_update_keys(Zones& zones);
+// The keys each zone's acl rules and notify targets name that are no key of
+// that zone (removed since), by zone: such a key matches nothing (Decision 108).
+std::map<std::string, std::vector<std::string>> dangling_keys(Zones& zones);
 // A key made for its zone, over what a deleted one of its name left. Throws
 // AlreadyExists when there is one of its name, NoZone when there is no such zone.
 void create_update_key(Zones& zones, const UpdateKey& key);

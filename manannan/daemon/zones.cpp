@@ -302,6 +302,8 @@ std::string key_name(const std::string& text) {
   return out;
 }
 
+std::vector<std::string> named_keys(const ZoneSettings&) { return {}; }
+
 std::string encode_zone(const ZoneSettings& zone) {
   YAML::Emitter out;
   out << YAML::BeginMap << YAML::Key << "primary" << YAML::Value << zone.primary << YAML::Key << "contact" << YAML::Value << zone.contact << YAML::Key

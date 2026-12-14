@@ -34,6 +34,7 @@
 #include "manannan/test/fixtures/crypto.h"
 
 namespace {
+using manannan::daemon::AclRule;
 using manannan::daemon::build_snapshot;
 using manannan::daemon::decode_record_set;
 using manannan::daemon::decode_zone;
@@ -44,6 +45,8 @@ using manannan::daemon::every_member_reads_wire;
 using manannan::daemon::Journal;
 using manannan::daemon::journal_advert;
 using manannan::daemon::key_name;
+using manannan::daemon::named_keys;
+using manannan::daemon::NotifyTarget;
 using manannan::daemon::reads_wire_advert;
 using manannan::daemon::RecordSet;
 using manannan::daemon::RecordSetTooLarge;
@@ -103,6 +106,32 @@ TEST(Zones, EncodesAZoneAndARecordSetAndBack) {
   EXPECT_THROW(decode_zone("[not, a, map]"), std::runtime_error);
   EXPECT_THROW(decode_zone("{primary: a, contact: b, refresh: x, retry: 1, expire: 1, minimum: 1, ttl: 1, ns: []}"), std::runtime_error);
   EXPECT_THROW(decode_record_set("a.", "A", "{ttl: 60"), std::runtime_error);
+}
+
+// A zone's transfer rules and NOTIFY targets (Decision 108) are kept in
+// order, each field left out at its default, as 0.5 reads the zone.
+TEST(Zones, KeepsAZonesTransferRulesAndNotifyTargetsDecision108) {
+  EXPECT_EQ(encode_zone(example).find("acl"), std::string::npos);
+  EXPECT_EQ(encode_zone(example).find("notify"), std::string::npos);
+  EXPECT_EQ(encode_zone(example).find("ixfr"), std::string::npos);
+  EXPECT_TRUE(decode_zone(encode_zone(example)).provide_ixfr);
+  ZoneSettings zone = example;
+  zone.acl = {AclRule{"transfer", {"192.0.2.0/24", "2001:db8::/32"}, {"b.key."}, true}, AclRule{"transfer", {}, {"a.key.", "b.key."}, false},
+              AclRule{"transfer", {"198.51.100.7/32"}, {}, false}};
+  zone.transfer_from_notify = true;
+  zone.notify = {NotifyTarget{"192.0.2.1:53", "a.key."}, NotifyTarget{"[2001:db8::1]:5353", ""}};
+  zone.notify_ns = true;
+  zone.provide_ixfr = false;
+  EXPECT_EQ(decode_zone(encode_zone(zone)), zone);
+  EXPECT_EQ(named_keys(zone), (std::vector<std::string>{"a.key.", "b.key."}));
+  EXPECT_TRUE(named_keys(example).empty());
+  const std::string base = "{primary: a., contact: b., refresh: 1, retry: 1, expire: 1, minimum: 1, ttl: 1, ns: [n.], ";
+  EXPECT_THROW(decode_zone(base + "acl: transfer}"), std::runtime_error);
+  EXPECT_THROW(decode_zone(base + "acl: [transfer]}"), std::runtime_error);
+  EXPECT_THROW(decode_zone(base + "acl: [{networks: [192.0.2.0/24]}]}"), std::runtime_error);
+  EXPECT_THROW(decode_zone(base + "notify: 192.0.2.1}"), std::runtime_error);
+  EXPECT_THROW(decode_zone(base + "notify: [192.0.2.1]}"), std::runtime_error);
+  EXPECT_THROW(decode_zone(base + "notify: [{key: a.key.}]}"), std::runtime_error);
 }
 
 // TXT RDATA as text: `strings` strings of 255 octets each, every octet

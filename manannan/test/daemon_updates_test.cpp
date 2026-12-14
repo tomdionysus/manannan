@@ -125,6 +125,49 @@ TEST(Updates, TakesAKeyOfItsOwnAlgorithmAndSignsWithItRfc8945Section6) {
   EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, narrow, ports.hmac_sha256, clock.now(), 300, {}), clock.now()))), dns::tsig_error::badkey);
 }
 
+// A key made for zone transfers only (Decision 108) is kept as such, and an
+// UPDATE it signs, however good, is NOTAUTH, signed, and writes nothing; and
+// a zone's rules naming a key that is no key of the zone show it as dangling.
+TEST(Updates, AKeyForTransfersOnlyChangesNothingDecision108) {
+  const manannan::test::Sha256Ports ports;
+  Clock clock;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a", clock.node());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
+  zones.put_zone("example.com", settings);
+  const std::string node(32, 'a');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string name = key.name.to_text();
+  UpdateKey stored{name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}};
+  EXPECT_TRUE(decode_update_key(encode_update_key(stored)).update);
+  EXPECT_EQ(encode_update_key(stored).find("update"), std::string::npos);  // left out at its default, as 0.5 reads it
+  stored.update = false;
+  EXPECT_FALSE(decode_update_key(encode_update_key(stored)).update);
+  zones.put_value("tsig/" + name, encode_update_key(stored));
+  Updates updates(zones, node, sealer, ports.tsig);
+  const auto add = update("example.com", {{dns_name("pc.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
+  const dns::Message m = read(updates.handle(dns::append_tsig(add, key, ports.hmac_sha256, clock.now(), 300, {}), clock.now()));
+  EXPECT_EQ(m.header.rcode, dns::rcode::notauth);
+  EXPECT_EQ(tsig_error_of(m), 0);
+  EXPECT_EQ(zones.record_sets("example.com").count({"pc.example.com.", dns::rr_type::a}), 0u);
+
+  // The rules name the key, a key of another zone, and one there is not.
+  zones.put_zone("example.org", ZoneSettings{"ns1.example.org.", "h.example.org.", 3600, 600, 1209600, 300, 3600, {"ns1.example.org."}});
+  EXPECT_TRUE(dangling_keys(zones).empty());
+  settings.acl = {AclRule{"transfer", {"192.0.2.0/24"}, {name, "gone.example.com."}, false}};
+  settings.notify = {NotifyTarget{"192.0.2.1:53", "other.example.org."}};
+  zones.put_zone("example.com", settings);
+  zones.put_value("tsig/other.example.org.", encode_update_key(UpdateKey{"other.example.org.", "example.org.", "example.org.", 600, {}}));
+  const auto dangling = dangling_keys(zones);
+  ASSERT_EQ(dangling.size(), 1u);
+  EXPECT_EQ(dangling.at("example.com."), (std::vector<std::string>{"gone.example.com.", "other.example.org."}));
+}
+
 // The key taken away and made again as `k`.
 void make_again(Zones& zones, const UpdateKey& k) {
   remove_update_key(zones, k.zone, k.name);

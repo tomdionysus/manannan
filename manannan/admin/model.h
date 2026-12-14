@@ -20,9 +20,13 @@
 namespace manannan::admin {
 
 // A zone: {"name", "primary", "contact", "refresh", "retry", "expire",
-// "minimum", "ttl", "ns", "dnssec", "nsec"}. On reading, each field but
+// "minimum", "ttl", "ns", "dnssec", "nsec", "acl": [{"action", "networks",
+// "keys", "deny"}], "transfer_from_notify", "notify": [{"address", "key"?}],
+// "notify_ns", "provide_ixfr"} (Decision 108). On reading, each field but
 // primary, contact and ns may be left out for its default; `name` is read
-// only when `with_name`, since a zone's own route names it.
+// only when `with_name`, since a zone's own route names it. An acl rule's
+// action is "transfer"; its networks ADDRESS/PREFIX; a notify address
+// ADDRESS or ADDRESS:PORT, stored with its port (53 when none is given).
 json::object zone_json(const std::string& origin, const daemon::ZoneSettings& zone);
 daemon::ZoneSettings read_zone(const json::value& value, bool with_name, std::string* name = nullptr);
 // The same fields, each optional, over `zone` as it is (PATCH).
@@ -112,17 +116,19 @@ struct ClusterStatus {
   std::string version;  // Manannan's
   std::vector<NodeInfo> nodes;
   std::size_t zones = 0;
-  std::vector<std::string> repairs;                           // what the last build of the zones dropped
-  std::size_t sealed_custody_v1 = 0;                          // values sealed to the answering node's custody version 1 key
-  std::size_t sealed_box = 0;                                 // and in 0.5's X25519 box (Decision 79)
-  std::string journal_off{};                                  // why this node does not journal zone changes; empty while it does
-  std::map<std::string, std::string> unbuilt{};               // journalled zones not served here, each with why (Decision 100)
-  std::map<std::string, std::vector<std::string>> damaged{};  // their entries and snapshots found damaged, by key
-  std::uint64_t tcp_refused = 0;                              // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
+  std::vector<std::string> repairs;                            // what the last build of the zones dropped
+  std::size_t sealed_custody_v1 = 0;                           // values sealed to the answering node's custody version 1 key
+  std::size_t sealed_box = 0;                                  // and in 0.5's X25519 box (Decision 79)
+  std::string journal_off{};                                   // why this node does not journal zone changes; empty while it does
+  std::map<std::string, std::string> unbuilt{};                // journalled zones not served here, each with why (Decision 100)
+  std::map<std::string, std::vector<std::string>> damaged{};   // their entries and snapshots found damaged, by key
+  std::uint64_t tcp_refused = 0;                               // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
+  std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
 //  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?},
-//  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"}}.
+//  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
+//  "dangling": {zone: [key]}}.
 json::object status_json(const ClusterStatus& status);
 
 // A zone's DNSSEC as Route 53's signing page shows it (spec 11.1): whether it
@@ -160,9 +166,10 @@ struct AuditEntry {
 json::object audit_json(const AuditEntry& entry);
 
 // A key for signed dynamic updates to a zone (spec 8.4): {"name", "zone",
-// "subtree", "lifetime", "algorithm", "nodes"}, nodes being those its secret
-// is sealed to; never the secret. Asked for as {"name", "subtree",
-// "lifetime", "algorithm"}: the name is the TSIG key's; the subtree, at or
+// "subtree", "lifetime", "algorithm", "update", "nodes"}, nodes being those its
+// secret is sealed to; never the secret. Asked for as {"name", "subtree",
+// "lifetime", "algorithm", "update"}: update false makes a key for zone
+// transfers only (Decision 108), true by default; the name is the TSIG key's; the subtree, at or
 // below the zone, defaults to the zone; the lifetime its records get defaults
 // to 3600 seconds, from 60 to 604800; the algorithm, "hmac-sha256" (the
 // default), "hmac-sha384" or "hmac-sha512", in any case.
@@ -171,6 +178,7 @@ struct UpdateKeyRequest {
   std::string subtree;
   std::uint32_t lifetime = 3600;
   std::string algorithm{};  // as UpdateKey stores it
+  bool update = true;
 };
 UpdateKeyRequest read_update_key_request(const json::value& value, const std::string& origin);
 json::object update_key_json(const daemon::UpdateKey& key);

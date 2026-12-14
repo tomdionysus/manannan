@@ -239,6 +239,8 @@ Zones::Decide update_key_creation(Zones& zones, UpdateKey key) {
   };
 }
 
+std::map<std::string, std::vector<std::string>> dangling_keys(Zones&) { return {}; }
+
 void create_update_key(Zones& zones, const UpdateKey& key) { zones.change(key.zone, "the update key " + key.name, update_key_creation(zones, key)); }
 
 void remove_update_key(Zones& zones, const std::string& origin, const std::string& name) {

@@ -73,7 +73,33 @@
 
 namespace manannan::daemon {
 
+// A rule of a zone's access list (Decision 108, Knot's acl): what it is for
+// ("transfer"; notify and update may join), the networks (ADDRESS/PREFIX)
+// and the zone's keys (TSIG key names) it matches, each list only when set,
+// and whether a match is refused. The first rule that matches decides.
+struct AclRule {
+  std::string action = "transfer";
+  std::vector<std::string> networks;
+  std::vector<std::string> keys;
+  bool deny = false;
+
+  bool operator==(const AclRule&) const = default;
+};
+
+// Where a zone's NOTIFY goes: ADDRESS:PORT ([ADDRESS]:PORT for IPv6), and
+// the zone key it is signed with, if any.
+struct NotifyTarget {
+  std::string address;
+  std::string key;
+
+  bool operator==(const NotifyTarget&) const = default;
+};
+
 // A zone's settings: the SOA's fields but its serial, and the apex NS names.
+struct ZoneSettings;
+// The zone keys a zone's acl rules and notify targets name, each once, in order.
+std::vector<std::string> named_keys(const ZoneSettings& zone);
+
 struct ZoneSettings {
   std::string primary;  // the SOA's MNAME
   std::string contact;  // the SOA's RNAME, as a name (hostmaster.example.com.)
@@ -85,6 +111,15 @@ struct ZoneSettings {
   std::vector<std::string> ns;
   bool dnssec = false;  // signed, where this node holds the keys
   bool nsec = false;    // denial by NSEC rather than NSEC3
+  // Zone transfers out and NOTIFY (Decision 108): no rule that matches, no
+  // transfer. A NOTIFY target may transfer, as a rule after the list, only
+  // with transfer_from_notify (Knot's automatic-acl). IXFR is answered from
+  // the journal unless provide_ixfr is off (every IXFR then answered as AXFR).
+  std::vector<AclRule> acl{};
+  bool transfer_from_notify = false;
+  std::vector<NotifyTarget> notify{};
+  bool notify_ns = false;  // NOTIFY to the apex NS hosts too
+  bool provide_ixfr = true;
 
   bool operator==(const ZoneSettings&) const = default;
 };
