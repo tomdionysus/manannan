@@ -3246,14 +3246,16 @@ TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
     peer->put_record_set("example.com", mail);
   };
   int decided = 0;
-  const auto made = zones.change("example.com", "a set written again", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
-    ++decided;
-    manannan::daemon::ZoneChange change;
-    change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
-    return std::optional(change);
-  });
+  // Not known: thrown as MayYetBeAgreed, as a reseed's seed cannot say.
+  EXPECT_THROW(zones.change("example.com", "a set written again",
+                            [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+                              ++decided;
+                              manannan::daemon::ZoneChange change;
+                              change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+                              return std::optional(change);
+                            }),
+               manannan::daemon::MayYetBeAgreed);
   ASSERT_GT(j.agreed_serial(), ours) << "the zone was not reseeded past the change";
-  EXPECT_EQ(made, manannan::daemon::Made::unknown);
   EXPECT_EQ(decided, 1);
 }
 
