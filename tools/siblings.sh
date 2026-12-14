@@ -25,7 +25,7 @@ set -eu
 # Dannan 0.15.0, and until Dagda 0.9.0 is tagged, Dagda's develop on it (wrap/2, and the
 # cluster fixture's agreement genesis for tests on a real Agreement).
 DANNAN_PIN=71bc650f0d2336bc78258b712bed53b41fec2f9d
-DAGDA_PIN=300a148b10f7378754b4d7a9c38dc15ea8146f42
+DAGDA_PIN=c60038235354040025fc9b80c1c13361a3a10eeb
 
 if [ $# -lt 1 ]; then
   echo "usage: tools/siblings.sh <prefix> [cmake arguments]" >&2
