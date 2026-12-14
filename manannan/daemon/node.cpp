@@ -1559,6 +1559,8 @@ class Serving {
     if (!_http_names) {
       dannan::dns::ResolverOptions options;
       options.time = &_time;
+      options.entropy = &_entropy;  // each query's ID (RFC 5452)
+      options.files = &_files;      // resolv.conf
       _http_names = std::make_unique<dannan::dns::Resolver>(_program.io().get_executor(), std::move(options));
     }
     return *_http_names;

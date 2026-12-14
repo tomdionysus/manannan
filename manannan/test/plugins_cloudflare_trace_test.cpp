@@ -20,7 +20,9 @@
 
 #include "amazon_check_ip.h"
 #include "cloudflare_trace.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "dannan/dns/resolver.h"
+#include "dannan/storage/file_system.h"
 #include "fixtures/requester.h"
 #include "fixtures/support.h"
 #include "fixtures/tls_server.h"
@@ -68,14 +70,19 @@ class Trace : public ::testing::Test {
 
   std::shared_ptr<RecordingLogger> logger = std::make_shared<RecordingLogger>();
   dannan::contract::SteadyTimeSource time;
+  dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::storage::PosixFileSystem files;
   AnswerThread answers;
   // No name is looked up: every endpoint here is an address.
-  dannan::dns::Resolver names{answers.executor(), resolver_options(time)};
+  dannan::dns::Resolver names{answers.executor(), resolver_options(time, entropy, files)};
 
  private:
-  static dannan::dns::ResolverOptions resolver_options(const dannan::contract::TimeSource& time) {
+  static dannan::dns::ResolverOptions resolver_options(const dannan::contract::TimeSource& time, dannan::crypto::Entropy& entropy,
+                                                       dannan::storage::FileSystem& files) {
     dannan::dns::ResolverOptions options;
     options.time = &time;
+    options.entropy = &entropy;
+    options.files = &files;
     options.servers = {{boost::asio::ip::make_address("127.0.0.1"), 53}};
     return options;
   }
