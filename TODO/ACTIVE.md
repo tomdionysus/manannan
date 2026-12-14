@@ -24,11 +24,21 @@ Pushed 3aeaa63: cb9e3ff (the reseed reads applied at a caught-up view),
 expired keys late in a long suite; unbuilt). Suite at c3624a3: 514/519, the
 four Updates failures that defect, the fifth the GAP below. Local, held:
 d2a7b4b (cluster.genesis, Decision 98).
-GAP (reported to the coordinator): the daemon never serves the
-"manannan.serials" acceptors (agreement().serve(space, capability,
-AcceptorStore)), so found() waits 30 s and is refused; C's agreed serial has
-only run against the fake. Needs a durable AcceptorStore (Dannan has only
-MemoryStore); asked dagda-ee whether Dagda 0.9.0 provides one. Then the immutable model,
+GAP, ruled by the coordinator (Decision 102): the daemon never served the
+"manannan.serials" acceptors, so found() waited 30 s and was refused. Doing
+now, in one run with d2a7b4b: (1) the AcceptorStore is a port the root
+hands Serving (run_node(argc, argv, ports)); production passes none until
+Dagda 0.9.0's dagda::agree::DurableStore (dagda-ee: Parts{files, directory,
+key, domain, space, disk, completions, logger} + v2 suite fields;
+options.fresh only from our own record), so it neither serves nor founds,
+stays journal-off, with a Status line saying why; never MemoryStore in the
+daemon. With a store: serve(space, capability = space, store),
+advertise(space, {}), then found. (2) A whole-daemon test that founds and
+agrees through the real serve() path: a test-only daemon binary whose main
+passes a MemoryStore behind the port. (3) The Updates tests on a stepped
+wall (ClusterNodeOptions::wall = SteppedWall), the expiry case by stepping
+past 600 s (written, uncommitted, in the working tree).
+Then the immutable model,
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
 zone in the serial, re-sign a counted change): its red tests in the note's
 order, replacing C's apply; D follows. Waiting: the coordinator on the
@@ -1114,6 +1124,14 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+102. The serials' acceptor store is a port (2026-12-14, the coordinator):
+    the root hands Serving a dannan::agree::AcceptorStore; Dagda 0.9.0's
+    DurableStore is the only production store (Mimir's too); none until
+    then, so no serve, no founding, journal off, said in Status. Never
+    MemoryStore in a daemon (an acceptor that forgets its promises breaks
+    safety). A whole-daemon test founds and agrees through serve() with a
+    fake behind the port, so a gap below a fake Agreement cannot hide again.
+    Tests take time from an injected stepped clock, never the wall.
 101. The signed zone is in the serial, direction (a) (2026-12-14, mine,
     asked for by the coordinator): every RRSIG and the denial chain are
     stored in the entries and snapshots, made by the node whose change is
