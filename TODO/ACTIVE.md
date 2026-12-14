@@ -67,15 +67,26 @@ NEXT, in order:
    IsLostOrUnreadableIsNeverDecidedAgain. Next: commit red, run, mend
    (journal_change after the read: !now.value -> MayYetBeAgreed; settle_to
    at a later head wrapped -> MayYetBeAgreed), green.
-   (b) the per-thread bound is a Zones member map keyed by
-   std::thread::id (no static, no thread_local; ioc check allows
-   thread::id; _decider uses the same) - told to the coordinator.
+   (b) RULED (coordinator): pass the bound explicitly. Remove _bounds,
+   _bounds_mutex and wait(); a small Bound value (deadline + time, or
+   the ms wait) is handed down to every store and agreement call of
+   change(), with NO default argument, so a call that forgets it does
+   not compile. A forcing test, red against the map: a store/agreement
+   call made off the change() thread still honours the pass's bound
+   (e.g. the fake runs the call on another std::thread and records the
+   wait). Also report on _decider (zones.cpp ~1948, keyed by
+   this_thread::get_id): what it carries, whether any reader can run
+   on another thread; if one can, make it explicit too, else say why
+   with code evidence.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
    check + execve; work dirs under test-work/run-<pid>/, dead runs swept;
    a forcing test (a forked runner killed, its daemon must die; the
-   long-running daemon as at daemon_node_test.cpp:276).
+   long-running daemon as at daemon_node_test.cpp:276, with unreachable
+   endpoints and a long --node-seconds). Comment by the prctl:
+   PDEATHSIG fires when the forking THREAD exits, so fork from the
+   test's main thread; keep the getppid check after prctl (accepted).
    Then send the coordinator cef0b2f..<tip> with red and green counts;
    no merge until it says.
    LLMS.yaml is rationalised before any release.
