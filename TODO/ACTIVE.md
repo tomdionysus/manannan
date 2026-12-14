@@ -68,6 +68,26 @@ IXFR/AXFR).
   journal and snapshots {2,3,4}) then the whole suite at 11eccdf. Then push
   feature/tir-laws (origin and forge), send the red line and the count to
   the coordinator, release venus.
+- E1 committed locally on feature/tir-laws: b1d85db (tests + stubs: red
+  build pending), 49c86e8 (code: dns/transfer.{h,cpp}, append_tsig_continued,
+  tsig_octets, Zone::rrsets). Not yet built: build b1d85db (expect red in
+  DnsTransfer.*), then 49c86e8 whole suite, once each.
+- E2 IN PROGRESS, uncommitted in the working tree: daemon_dns_server_test.cpp
+  (TcpBoundsFollowTheReference 16/10 s/500 ms; refused count and names in
+  BoundsTcpPerClient...; HandsTransfersToTheirHandlerAndWritesEveryMessage;
+  ClosesATransferAMessageOfWhichIsNotTakenInTime) and dns_server.{h,cpp}
+  (on_transfer, query_type, send_messages under transfer_timeout,
+  refused_connections(), take_refused_clients()). Left: node.cpp
+  dns.transfer_timeout setting (add() text + parse like tcp_timeout, node
+  test accept/refuse rows near daemon_node_test.cpp:672), defaults text for
+  tcp_per_client 16 and tcp_timeout 10s; status.refused_connections
+  (admin/model.h ClusterStatus near journal_off, model.cpp:282 JSON,
+  openapi, admin_test.cpp:374); log take_refused_clients() once per client
+  in _service->on_cycle (node.cpp:1576); docs configuration.md:167,
+  running.md:528, CHANGELOG upgrade note (tcp_timeout 30 s -> 10 s,
+  tcp_per_client 8 -> 16), LLMS.yaml:191. Then split into a test commit
+  with stubs (old defaults, no handler call, zero counts) and the code
+  commit; build red then whole suite.
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
