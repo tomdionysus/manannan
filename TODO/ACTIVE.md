@@ -109,6 +109,30 @@ NEXT, in order:
    mutex), so neither the map nor _decider can be shown red through a
    public path; the explicit Pass makes it structural (a call without
    it does not compile). Say so with the tip.
+   PROGRESS (uncommitted, ~/devroot/manannan working tree, on 9f6ad9b):
+   - (a) mended in journal_change's unknown branch (lost -> MayYetBeAgreed,
+     later-head settle_to failure -> MayYetBeAgreed).
+   - zones.h/.cpp converted: public struct Zones::Bound {optional deadline;
+     string deciding}; Decide(zone, const Bound&); private helpers take
+     `const Bound& bound` FIRST (no default); journal_change takes Bound by
+     value and sets bound.deciding = zone at a reseed; wait(bound);
+     _bounds, _bounds_mutex, _decider, deciding_here removed;
+     held/values/record_sets(x, const Bound&); public converge() =
+     converge(Bound{}); entry points declare `const Bound bound;  // outside
+     any change`; remove_zone's `also` takes the Bound; reseed_pending no
+     longer asks the thread.
+   - NEXT: callers outside zones.cpp: updates.cpp (read_update_keys,
+     added_sealing_removals, key_removal, update_key_removals,
+     check_request, update_key_creation, remove_update_key, the sealing
+     change ~326, the update decide ~450 -> bound to record_sets and
+     check_request), updates.h, key_roll.cpp change_key (~164) and its
+     values/held calls, admin/store_backend.cpp:233 (also), model.cpp:272,
+     tests (values/held/record_sets/Decide lambdas/check_request/
+     read_update_keys: add `Zones::Bound{}` or the lambda's bound). Then
+     the forcing test (a decide reading on another std::thread with the
+     Bound keeps the deadline: the fake agreed registers record the
+     longest wait), red against 9f6ad9b. Then (c) mend. Then build on
+     jupiter (compile errors guide the rest), red/green runs, report.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
