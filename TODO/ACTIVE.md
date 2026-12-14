@@ -34,21 +34,16 @@ after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
 build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. Decision 117 S1 (Decision 121 holds the rulings), on branch
-   feature/materialise (from feature/tir-laws 773ca79, local, not pushed).
-   d23baad red tests against stubs: seen red once on jupiter, 581 passed,
-   11 failed (all the new and changed tests). e34b801 the mend (encoding
-   YAML keys and wire v2, build_snapshot from_store, fixed_content dnssec
-   only, Zones::version at the served serial, Zones::materialise with a
-   tracker per set key, Transfers::stored_records for AXFR and IXFR,
-   dns.materialise_interval 1s..1h, status "materialise" counters, docs
-   running.md, configuration.md, LLMS.yaml). Release build clean; whole
-   suite 590 passed, 2 failed: Materialise.TwoNodesWhoseViewsDisagree...
-   and Materialise.TwoNodesPassingAtOnceWriteOnce (node b's served serial
-   reads as a garbage value, b writes nothing). Being read now; one fix,
-   then the build and one whole-suite run, push, the diff to the
-   coordinator before merging. Report to the coordinator: a materialise
-   write makes the set "later" in CNAME-conflict ordering.
+1. Decision 117 S1 (Decision 121 holds the rulings): branch
+   feature/materialise, pushed (origin, forge), 773ca79..331e752. d23baad
+   red tests (seen red: 581 passed, 11 failed, the new and changed ones);
+   e34b801 the mend; 331e752 Zones::change returns whether this call made
+   the change (an identical entry another node made first is not counted)
+   and the two-node tests wait for each node to serve the other's writes.
+   Gate: Release build, whole suite 592/592, 1 disabled (jupiter). Diff
+   sent to the coordinator; WAITING on its review before squashing onto
+   develop. Reported: a materialise write makes the set "later" in
+   CNAME-conflict ordering.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
    (coordinator accepted); repin only on the coordinator's final id.
    Then S2 key state in the serial (B1), S3
