@@ -1438,4 +1438,53 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   EXPECT_TRUE(lines[0].starts_with("the zone example.com. is not served here")) << lines[0];
   EXPECT_TRUE(fresh.load().origins.empty());
   EXPECT_EQ(fresh.damaged().at("example.com."), std::set<std::string>{damaged_key});
+  // No node here built 4, so none snapshots past it: still hidden, still named.
+  on_b.converge();
+  on_b.settle_pending();
+  EXPECT_TRUE(plain.values("snapshot/example.com./00000000000000000004/").empty());
+  const auto again = fresh.settle_pending();
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_TRUE(again[0].starts_with("the zone example.com. is not served here")) << again[0];
+  EXPECT_TRUE(fresh.load().origins.empty());
+}
+
+// A node that built through a damaged entry snapshots its state after it, so
+// a node building afresh serves the head without the damaged entry.
+TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  on_a.put_record_set("example.com", mail);
+  on_a.put_record_set("example.com", ftp);
+  ASSERT_EQ(j.agreed_serial(), 4u);
+  ASSERT_EQ(j.served(on_a), 4u);
+  Zones plain(j.a.api());
+  plain.open();
+  const auto entry = plain.values("journal/example.com./00000000000000000004/");
+  ASSERT_EQ(entry.size(), 1u);
+  plain.write_values({{entry.begin()->first, std::string("damaged")}});
+  const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    fresh.converge();
+    return !fresh.settle_pending().empty() && fresh.damaged().count("example.com.");
+  }));
+  EXPECT_TRUE(fresh.load().origins.empty());
+  // A, which built 4, sees the damage named and snapshots past it.
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_a.converge();
+    return on_a.settle_pending().empty() && !plain.values("snapshot/example.com./00000000000000000004/").empty();
+  }));
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    fresh.converge();
+    return fresh.settle_pending().empty() && j.served(fresh) == 4u;
+  }));
+  const auto served = fresh.load();
+  EXPECT_EQ(ask(served, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(served, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(served, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(fresh.damaged().at("example.com."), std::set<std::string>{damaged_key});
 }
