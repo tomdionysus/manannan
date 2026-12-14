@@ -37,6 +37,11 @@ constexpr const char* agreed_prefix = "zone-serial/";
 constexpr const char* snapshot_prefix = "snapshot/";
 // A zone with an entry in the journal: the zones a node builds at start.
 constexpr const char* journalled_prefix = "journalled/";
+// Each snapshot's serial, written with it: what a build looks for snapshots at.
+constexpr const char* snapshot_index_prefix = "snapshot-index/";
+// An entry found damaged, by serial: a node that built through it snapshots
+// its state, so the zone builds without it.
+constexpr const char* damage_prefix = "damage/";
 constexpr const char* snapshot_magic = "manannan-snapshot 1";
 // A journal entry's parts are each well within the store's bound on a value.
 constexpr std::size_t entry_part_octets = 60000;
@@ -1647,6 +1652,31 @@ std::vector<std::string> Zones::settle_pending() {
                                             : "cannot settle the zone " + zone + ": " + error.what());
     }
   }
+  // An entry another node found damaged, at or below what this node built:
+  // its state is snapshotted after the entry it applied (the same bytes on
+  // any node that built it), so a node building afresh never reads the
+  // damaged entry. A node that built none of it writes nothing.
+  for (const auto& zone : zones) {
+    try {
+      const std::string marks = damage_prefix + zone + "/";
+      const auto found = store_list(marks);
+      if (found.empty()) continue;
+      std::lock_guard lock(_serial_mutex);
+      const auto state = served(zone);
+      if (!state) continue;
+      bool below = false;
+      for (const auto& [key, held] : found) {
+        std::uint64_t serial = 0;
+        const auto digits = key.substr(marks.size());
+        if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc() && serial <= state->serial) below = true;
+      }
+      bool passed_over = false;
+      if (!below || snapshot_text(zone, state->applied) || snapshot_after(zone, state->applied, &passed_over)) continue;
+      write_snapshot(zone, state->serial, state->registers, state->applied);
+    } catch (const std::exception& error) {
+      failed.push_back("cannot snapshot the zone " + zone + " past its damaged journal entry: " + error.what());
+    }
+  }
   return failed;
 }
 
@@ -1710,6 +1740,13 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
                            std::uint64_t* started, bool write) {
   std::vector<std::pair<std::string, std::string>> chain;  // newest first
   std::set<std::uint64_t> passed;                          // serials of damaged snapshots passed over
+  std::set<std::uint64_t> indexed;                         // serials a snapshot was written at
+  const std::string index_of = snapshot_index_prefix + zone + "/";
+  for (const auto& [key, held] : store_list(index_of)) {
+    std::uint64_t serial = 0;
+    const auto digits = key.substr(index_of.size());
+    if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc()) indexed.insert(serial);
+  }
   std::optional<Served> start;
   std::optional<std::string> at = head;
   bool converged = false;
@@ -1724,7 +1761,7 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
     }
     const auto name = parse_entry_name(*at);
     if (!name) throw std::runtime_error("a journal entry of " + zone + " names one that cannot be read: " + *at);
-    if (_journal.snapshot_entries > 0 && name->serial % _journal.snapshot_entries == 0) {
+    if (indexed.count(name->serial)) {
       bool passed_over = false;
       if (const auto body = snapshot_after(zone, *at, &passed_over)) {
         if (kept) kept->insert(*at);
@@ -1843,6 +1880,7 @@ std::string Zones::write_snapshot(const std::string& zone, std::uint64_t serial,
   if (rewrite)
     for (const auto& [key, held] : store_list(snapshot_key_prefix(zone, name)))
       if (!written_keys.count(key)) parts.push_back(dagda::heads::RegisterOp::remove(key));
+  parts.push_back(dagda::heads::RegisterOp::put(snapshot_index_prefix + zone + "/" + padded(serial), bytes("1")));
   const auto written = _store.registers().commit(_space, std::move(parts), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + zone + "'s snapshot: " + written.mutation.why);
   if (rewrite) {
@@ -1892,6 +1930,10 @@ std::optional<std::string> Zones::entry_text(const std::string& zone, const std:
   if (body.empty()) return std::nullopt;
   if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest) {
     record_damage(zone, entry_prefix(zone, *named));
+    // Told to the cluster, so a node that built through it snapshots past it.
+    const auto marked =
+        _store.registers().commit(_space, {dagda::heads::RegisterOp::put(damage_prefix + zone + "/" + padded(named->serial), bytes("1"))}, _deadline);
+    if (!marked.mutation.finished && _warn) _warn("cannot mark the zone " + zone + "'s damaged journal entry: " + marked.mutation.why);
     throw Damaged("the zone " + zone + "'s journal entry " + name + " does not match its digest");
   }
   return body;
