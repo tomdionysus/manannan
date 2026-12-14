@@ -37,15 +37,15 @@ Decision 114 (admin read gap): red at 5ad04c8 (1361, 1362), 555/555 at
 9f73e2c, pushed. Guards forced red; Dannan answered.
 Decision 115 (reseed pending): red at 74b4d42 (4 tests; the UPDATE test
 forced red by the refusal put back), 559/559 at 5a9fbb5 on neptune, pushed.
-NOW: Decision 116 (each reseed waiter's own deadline): an agent writes the
-forcing test (a decider held past a waiting UPDATE's deadline) as a local
-"Test:" commit with the mend uncommitted; then red and the whole suite on a
-claimed Pi (neptune tree /root/mn-115, build-d, prefix /root/mn-d-prefix,
-testing and keycheck ON), push, coordinator.
+Decision 116 (each waiter's own deadline): red at 5d5125b (3 tests),
+562/562 at d9f574f on neptune, pushed.
+NOW: Decision 118, DNSSEC types refused in a signed zone (red first), then
+the threshold signature's expiry kept and reported (red first), each with
+one whole-suite run; neptune tree /root/mn-115 is warm at d9f574f.
 Checks before S1: answered to the coordinator (2026-12-14). Two DNSSEC
 faults, F1 and F2, reported under Tom's disclosure ruling; details stay
-with the coordinator, not in this file. Ruled (Decision 118): fixed red
-first ahead of S1, after Decision 116's work (both touch zones.cpp). SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
+with the coordinator, not in this file. Ruled: Decision 118.
+SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
 (default false); no host cause, so no new guard; S3 reports it at load.
 THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
 (A), S2 key state in the serial (B1), S3 stored signatures and denial,

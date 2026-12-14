@@ -3,6 +3,15 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Decision 116, each reseed waiter's own deadline, 2026-12-14 (feature/tir-laws 5d5125b, d9f574f)
+
+An UPDATE (arrival plus 30 s), a roll step and a sealing drop (load time
+plus 30 s) waiting on a zone with a reseed pending give up at their own
+deadline through the injected clock and timer: SERVFAIL, or retried at the
+next load, each with a WARN and journal.reseed_waits_refused. Red at
+5d5125b: the three PastItsDeadline tests failed. 562/562 at d9f574f on
+neptune, one run, 1 disabled, no warnings.
+
 ## Decision 115, reseed pending in the admin API, 2026-12-14 (feature/tir-laws 74b4d42, 5a9fbb5)
 
 - Red at 74b4d42 on neptune: AdminRoutes.AZoneWithAReseedPendingShowsItsSerialAndNothingElse
