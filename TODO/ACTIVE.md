@@ -28,7 +28,24 @@ outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
 pushed; the E3b coverage owed went in with it. Coordinator told.
 Open with the coordinator: its rulings on the Decision 107 amendment and
 on Decision 109.
-NOW: E5 (EDNS EXPIRE), then tests 5 and 7, then D, A+B, F, G, H, (g).
+NOW: E5 (EDNS EXPIRE, RFC 7314). Red 6d08c76 (local, unpushed) building
+on corvus-venus (claimed); green not yet written. Gap found and fixed in
+E5: transfer answers carried no OPT record (RFC 6891 7 MUST); tell the
+coordinator with the gate. Design: transfer_messages(query, records,
+max, const Edns*, signing) puts the OPT in every message before the
+TSIG; Transfers(..., udp_payload = dns.udp_payload) answers OPT on every
+answer when asked, BADVERS for version != 0 (after the TSIG check),
+EXPIRE (code 9, 4 octets: SOA rdata[size-8..size-4]) only on authoritative
+answers (the transfer and the SOA-alone IXFR, never REFUSED/NOTAUTH/
+FORMERR); UDP IXFR size clamp(client payload, 512, dns.udp_payload) when
+the request has EDNS, else 512 (amends Decision 109's 512). Engine:
+EXPIRE when resolution.aa and asked, from catalog.find(qname)->soa().
+Helpers in dns/message.{h,cpp}: edns_octets(Edns), expire_answer(query
+Edns, soa rdata). Tests: DnsEngine.ExpireRfc7314Section3, DnsTransfer.
+EveryMessageCarriesTheOptRecordBeforeItsTsigRfc6891Section7, Transfers.
+AnswerEdnsAndTheZonesExpireRfc7314 (expect 546 + 3 = 549). Docs:
+running.md, CHANGELOG, LLMS.yaml conformance.
+Then tests 5 and 7, then D, A+B, F, G, H, (g).
 Then, red first each: E5, tests 5 and 7, then D, A+B, F, G, H, (g);
 LLMS.yaml rationalised before any release.
 - E (Decision 106 rules the limits): E1-E4 done (COMPLETED.md).
