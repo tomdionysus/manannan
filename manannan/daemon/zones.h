@@ -52,6 +52,7 @@
 #include <dannan/contract/time_source.h>
 #include <dannan/crypto/ports.h>
 
+#include <atomic>
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
 #include <cstdint>
@@ -421,6 +422,11 @@ struct Journal {
   // the newest such, entries, snapshots, their index and marks are removed.
   std::uint64_t journal_octets = 100u << 20;
   std::uint64_t journal_depth = 20;
+  // The steady time a change's deadline is in, and where its wait for a
+  // reseed is woken at that deadline. Without both, a change waits for a
+  // reseed as long as it is decided.
+  const dannan::contract::TimeSource* time = nullptr;
+  boost::asio::any_io_executor executor{};
 };
 // A version of a zone, for IXFR (Decision 109): its registers as they stood
 // at one serial (zone/, rrset/ of the zone, serial/ and applied/), and
@@ -498,8 +504,14 @@ class Zones {
   // std::runtime_error, naming `what`, with nothing written, when as many
   // tries as the constructor was given have each been overtaken. While
   // another caller decides a reseed of the zone, it waits for the decision
-  // and is then decided from the agreed content (Decision 114).
-  void change(const std::string& origin, const std::string& what, const Decide& decide);
+  // and is then decided from the agreed content (Decision 114), but no later
+  // than its own `deadline`, in the journal's time: past it, while the reseed
+  // is still pending, it throws ReseedPending, with nothing written, and is
+  // warned of and counted (reseed_waits_refused). None: it waits as long as
+  // the reseed is decided.
+  void change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+  // How many changes were refused for waiting past their deadline on a reseed.
+  std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
   // The serial the zone's reseed proposes while another caller is deciding
   // one (Decision 114); none to the caller deciding it, and for every other
   // zone. The admin API's create, change and removal of a zone ask it first.
@@ -707,6 +719,7 @@ class Zones {
   bool deciding_here() const { return _decider == std::this_thread::get_id(); }
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
+  std::atomic<std::uint64_t> _reseed_waits_refused{0};
 };
 
 // A name as the space keys it: lowercase, absolute. Throws

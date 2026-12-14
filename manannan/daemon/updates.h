@@ -121,7 +121,11 @@ std::vector<dagda::heads::RegisterOp> update_key_removals(Zones& zones, const st
 // them and opens a key, drops the key's sealings to nodes that are not (a
 // node that stopped serving), never its own. Returns how many sealings it
 // wrote or dropped.
-std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers);
+// A sealing's drop waits for a reseed of its zone no later than `deadline`
+// (Zones::change): past it, the other keys are still sealed and dropped, and
+// then ReseedPending is thrown, so the next load tries again.
+std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers,
+                               std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
 
 // The most records, questions among them, that a message of 65535 octets
 // holds: twelve octets of header, and five for each root-named question. An
@@ -154,9 +158,12 @@ class Updates {
 
   // The response to `message`, an update, at `now` (unix seconds): empty
   // when none should be sent. Waits on the store; never on an io thread.
-  std::vector<std::uint8_t> handle(std::span<const std::uint8_t> message, std::uint64_t now);
+  // While the zone's reseed is decided it waits no later than `deadline`
+  // (Zones::change), and past it answers SERVFAIL, nothing written.
+  std::vector<std::uint8_t> handle(std::span<const std::uint8_t> message, std::uint64_t now,
+                                   std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
   // reseal_update_keys as this node.
-  std::size_t reseal(const std::map<std::string, Sealer::Octets>& sealers);
+  std::size_t reseal(const std::map<std::string, Sealer::Octets>& sealers, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
 
  private:
   Zones& _zones;

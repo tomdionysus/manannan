@@ -13,7 +13,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <map>
@@ -29,6 +31,7 @@
 #include "dannan/test/fixtures/stepped_time.h"
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/updates.h"
 #include "manannan/daemon/zones.h"
@@ -1486,6 +1489,202 @@ TEST(Zones, AnUpdateDuringAReseedWaitsForItAndIsTakenAfter) {
   EXPECT_EQ(ask(snapshot, "host.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+namespace {
+
+// A Journalled whose changes have deadlines in stepped time: a change's wait
+// for a reseed is woken on `io`, run on a thread of its own. With the update
+// key host-key.example.com. of example.com., sealed to b.
+struct Waiting : Journalled {
+  dannan::test::SteppedTime time;
+  boost::asio::io_context io;
+  boost::asio::executor_work_guard<boost::asio::io_context::executor_type> work = boost::asio::make_work_guard(io);
+  std::thread runner{[this] { io.run(); }};
+  const manannan::test::SealingAdapters adapters;
+  const manannan::daemon::HybridSealer sealer = adapters.hybrid(9);
+  const manannan::daemon::HybridSealer other = adapters.hybrid(10);
+  const std::string node = std::string(32, 'b');
+  const std::string gone = std::string(32, 'c');
+  const std::vector<std::uint8_t> secret = std::vector<std::uint8_t>(32, 0x77);
+  const manannan::dns::TsigKey key{manannan::test::dns_name("host-key.example.com"), secret};
+  const std::string name = key.name.to_text();
+  const std::uint64_t now = static_cast<std::uint64_t>(manannan::test::RealClocks{}.wall.unix_ms() / 1000);
+
+  ~Waiting() {
+    work.reset();
+    runner.join();
+  }
+  Journal journal() {
+    auto made = Journalled::journal();
+    made.time = &time;
+    made.executor = io.get_executor();
+    return made;
+  }
+  // Whether a change has begun to wait on `time`, within a few seconds of
+  // real time: what is waited for is another thread.
+  bool waiting() {
+    for (int i = 0; i < 500 && time.watchers() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return time.watchers() > 0;
+  }
+  // The key put in `zones`, sealed to b, and to `gone` (a node that no longer serves) when `to_gone`.
+  void put_key(Zones& zones, bool to_gone = false) {
+    std::map<std::string, std::string> sealed{
+        {node, *manannan::daemon::seal_secret(sealer, secret, sealer.public_key(), manannan::daemon::update_key_context(name, node))}};
+    if (to_gone) sealed[gone] = *manannan::daemon::seal_secret(sealer, secret, other.public_key(), manannan::daemon::update_key_context(name, gone));
+    zones.put_value(std::string(manannan::daemon::update_key_prefix) + name,
+                    manannan::daemon::encode_update_key({name, "example.com.", "example.com.", 600, sealed}));
+  }
+  // An UPDATE signed with the key, adding host.example.com.
+  std::vector<std::uint8_t> update() {
+    manannan::dns::Writer writer;
+    writer.header().id = 0x1234;
+    writer.header().opcode = manannan::dns::opcode_update;
+    EXPECT_TRUE(writer.add_question({manannan::test::dns_name("example.com"), rr_type::soa, manannan::dns::rr_class::in}));
+    EXPECT_TRUE(writer.add_record(manannan::dns::Writer::Section::authority,
+                                  {manannan::test::dns_name("host.example.com"), rr_type::a, manannan::dns::rr_class::in, 60, manannan::test::a_rdata(7)}));
+    return manannan::dns::append_tsig(writer.finish(), key, hashes.hmac_sha256, now, 300, {});
+  }
+};
+
+// Certbot inis: none here, and none read.
+class NoFiles final : public manannan::daemon::SecretFiles {
+ public:
+  std::string read(const std::filesystem::path&) override { throw manannan::daemon::SecretFileRefused("not here"); }
+  void replace(const std::filesystem::path&, const std::string&) override { throw manannan::daemon::SecretFileRefused("not here"); }
+};
+
+}  // namespace
+
+// (e) Every change has a deadline of its own: an UPDATE still waiting for a
+// reseed when its deadline passes is answered SERVFAIL, nothing written, and
+// counted, though the caller deciding the reseed has not decided it yet. Its
+// wait is on injected time, so time is stepped past the deadline, not slept.
+TEST(Zones, AnUpdateWaitingForAReseedPastItsDeadlineIsAnsweredServfail) {
+  Waiting w;
+  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  w.agreed.lose();
+  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_b.open();
+  w.put_key(on_b);
+  manannan::daemon::Updates updates(on_b, w.node, w.sealer, w.hashes.tsig);
+  const auto request = w.update();
+
+  bool waited = false;
+  bool answered = false;
+  // Kept past the hook, so the test ends cleanly however the UPDATE ends.
+  std::future<std::vector<std::uint8_t>> answer;
+  w.agreed.before_change = [&] {
+    // The reseed is decided and held undecided here, past the UPDATE's deadline.
+    const auto deadline = w.time.now() + std::chrono::seconds(30);
+    answer = std::async(std::launch::async, [&] { return updates.handle(request, w.now, deadline); });
+    waited = w.waiting();
+    w.time.advance(std::chrono::seconds(31));
+    answered = answer.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_TRUE(waited);
+  EXPECT_TRUE(answered);
+  ASSERT_TRUE(answer.valid());
+  std::vector<std::uint8_t> response;
+  EXPECT_NO_THROW(response = answer.get());
+  Message m;
+  ASSERT_EQ(manannan::dns::parse_message(response, m), manannan::dns::ParseError::none);
+  EXPECT_EQ(m.header.rcode, rcode::servfail);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
+  // The reseed agreed 3; the UPDATE wrote nothing.
+  EXPECT_EQ(w.agreed_serial(), 3u);
+  const auto snapshot = on_b.load();
+  EXPECT_EQ(ask(snapshot, "host.example.com.", rr_type::a).answers.size(), 0u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+// (e) The sealing drop has its own deadline: past it, while the reseed is
+// pending, nothing is dropped and ReseedPending is thrown; the next load
+// drops the sealing.
+TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
+  Waiting w;
+  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  w.agreed.lose();
+  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_b.open();
+  w.put_key(on_b, true);
+  const std::map<std::string, manannan::daemon::Sealer::Octets> serving{{w.node, w.sealer.public_key()}};
+
+  bool waited = false;
+  bool answered = false;
+  std::future<std::size_t> resealed;
+  w.agreed.before_change = [&] {
+    const auto deadline = w.time.now() + std::chrono::seconds(30);
+    resealed = std::async(std::launch::async, [&] { return manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving, deadline); });
+    waited = w.waiting();
+    w.time.advance(std::chrono::seconds(31));
+    answered = resealed.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_TRUE(waited);
+  EXPECT_TRUE(answered);
+  ASSERT_TRUE(resealed.valid());
+  EXPECT_THROW(resealed.get(), manannan::daemon::ReseedPending);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
+  EXPECT_TRUE(manannan::daemon::read_update_keys(on_b).at(w.name).sealed.count(w.gone));
+  // The next load, the reseed decided, drops it.
+  EXPECT_EQ(manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving, w.time.now() + std::chrono::seconds(30)), 1u);
+  EXPECT_FALSE(manannan::daemon::read_update_keys(on_b).at(w.name).sealed.count(w.gone));
+}
+
+// (e) A roll's step has its own deadline: past it, while the reseed is
+// pending, the key's step is left with a line naming the reseed; the next
+// load takes it.
+TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
+  Waiting w;
+  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  // A roll staged, external, so no ini is claimed; it outlives its lifetime below.
+  w.put_key(on_a);
+  manannan::test::CountingEntropy entropy;
+  manannan::daemon::stage_roll(on_a, "example.com", w.name, w.sealer, {{w.node, w.sealer.public_key()}}, entropy, w.now, true);
+  w.agreed.lose();
+  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_b.open();
+  NoFiles files;
+  const manannan::daemon::RollSettings settings;
+  const auto later = w.now + static_cast<std::uint64_t>(settings.lifetime.count()) + 1;
+
+  bool waited = false;
+  bool answered = false;
+  std::future<std::vector<std::string>> stepped;
+  w.agreed.before_change = [&] {
+    const auto deadline = w.time.now() + std::chrono::seconds(30);
+    stepped = std::async(std::launch::async, [&] { return manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings, deadline); });
+    waited = w.waiting();
+    w.time.advance(std::chrono::seconds(31));
+    answered = stepped.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_TRUE(waited);
+  EXPECT_TRUE(answered);
+  ASSERT_TRUE(stepped.valid());
+  const auto lines = stepped.get();
+  ASSERT_EQ(lines.size(), 1u);
+  EXPECT_NE(lines.front().find("the roll of the update key " + w.name + ": the zone example.com. has a reseed pending at serial "), std::string::npos);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
+  auto held = manannan::daemon::read_update_keys(on_b).at(w.name);
+  ASSERT_TRUE(held.next);
+  EXPECT_FALSE(held.next->aborting);
+  // The next load, the reseed decided, aborts it.
+  manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings, w.time.now() + std::chrono::seconds(30));
+  held = manannan::daemon::read_update_keys(on_b).at(w.name);
+  ASSERT_TRUE(held.next);
+  EXPECT_TRUE(held.next->aborting);
 }
 
 // (e) A restart that keeps the agreed serial (a minority restarted, or a

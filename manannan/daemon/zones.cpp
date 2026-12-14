@@ -1357,7 +1357,7 @@ std::optional<std::uint64_t> Zones::reseed_pending(const std::string& origin) co
   return found->second;
 }
 
-void Zones::change(const std::string& origin, const std::string& what, const Decide& decide) {
+void Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint>) {
   const std::string zone = key_name(origin);
   bool reseed = false;
   for (int tries = 0; tries < _tries; ++tries) {

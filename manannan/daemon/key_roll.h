@@ -132,8 +132,11 @@ RollReport roll_report(Zones& zones, const std::string& name, const std::set<std
 // claims (`inis`, key name to path) to the next secret, or back when
 // aborting, and says so; commits a roll every claimant has taken; aborts one
 // past its lifetime; drops the next once an abort is done. Returns what to log.
+// A step waits for a reseed of its zone no later than `deadline`
+// (Zones::change): past it, that key's step is left, with a line saying so,
+// for the next load.
 std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const Sealer& sealer, SecretFiles& files,
                                     const std::map<std::string, std::filesystem::path>& inis, const std::set<std::string>& retired, std::uint64_t now,
-                                    const RollSettings& settings);
+                                    const RollSettings& settings, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
 
 }  // namespace manannan::daemon

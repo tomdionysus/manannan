@@ -351,7 +351,7 @@ RollReport roll_report(Zones& zones, const std::string& name, const std::set<std
 
 std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const Sealer& sealer, SecretFiles& files,
                                     const std::map<std::string, std::filesystem::path>& inis, const std::set<std::string>& retired, std::uint64_t now,
-                                    const RollSettings& settings) {
+                                    const RollSettings& settings, std::optional<dannan::contract::TimePoint>) {
   std::vector<std::string> lines;
   for (const auto& [name, key] : read_update_keys(zones)) {
     if (!key.next) continue;
