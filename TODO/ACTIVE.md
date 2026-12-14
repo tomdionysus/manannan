@@ -25,8 +25,9 @@ applied at a caught-up view), 7dea521 (test (e) fix), c3624a3
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
 zone in the serial, re-sign a counted change): its red tests in the note's
 order, replacing C's apply; D follows. Waiting: the coordinator on the
-direction (a) answer; dagda-ee's agreement_genesis option (then the adapter
-test on a real Agreement); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
+direction (a) answer; the adapter test on a real Agreement (dagda-ee's
+ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
+on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
 production. draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
