@@ -56,6 +56,10 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
 
   daemon::Agreed read(const std::string& name, std::chrono::milliseconds wait) override {
     waited(wait);
+    {
+      std::lock_guard lock(_mutex);
+      _last_read = wait;
+    }
     // What happens before the read, outside the lock: it may change a name itself.
     if (auto first = std::exchange(before_read, nullptr)) first();
     std::lock_guard lock(_mutex);
@@ -96,6 +100,11 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   std::chrono::milliseconds longest() {
     std::lock_guard lock(_mutex);
     return _longest;
+  }
+  // What the last read was let wait.
+  std::chrono::milliseconds last_read_wait() {
+    std::lock_guard lock(_mutex);
+    return _last_read;
   }
   void forget_waits() {
     std::lock_guard lock(_mutex);
@@ -138,6 +147,7 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
 
   std::mutex _mutex;
   std::chrono::milliseconds _longest{0};
+  std::chrono::milliseconds _last_read{0};
   std::map<std::string, std::string> _values;
   std::optional<std::pair<std::string, std::string>> _held;
 };

@@ -3125,6 +3125,100 @@ TEST(Zones, AKeepAppliedWhereItsRegisterIsGoneIsCounted) {
   });
   EXPECT_EQ(zones.keeps_absent(), 1u);
   EXPECT_EQ(zones.values("rrset/", Zones::Bound{}).count(gone), 0u);
+  // Counted once, where the entry is applied to what is served: not again by
+  // every build that passes it (an IXFR's version below the served serial).
+  const auto kept_at = j.agreed_serial();
+  zones.put_record_set("example.com", www);
+  ASSERT_TRUE(zones.version("example.com", kept_at));
+  ASSERT_TRUE(zones.version("example.com", kept_at));
+  EXPECT_EQ(zones.keeps_absent(), 1u);
+}
+
+// A change whose outcome was not known, found on the chain to a later agreed
+// serial, is made, however far below the snapshot that serial's build starts
+// from it sits: it is never decided again.
+TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
+  Journalled j;
+  auto journal = j.journal();
+  journal.snapshot_entries = 2;
+  journal.snapshot_octets = 0;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  zones.open();
+  peer.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", ftp);
+  const std::string key = "rrset/example.com./ftp.example.com./A";
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
+  const auto ours = j.agreed_serial() + 1;
+  j.agreed.unknown_next = true;
+  // Before it is read back, others agree past a snapshot above it.
+  j.agreed.before_read = [&] {
+    peer.put_record_set("example.com", www);
+    peer.put_record_set("example.com", mail);
+  };
+  int decided = 0;
+  const auto made = zones.change("example.com", "a set written again", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+    ++decided;
+    manannan::daemon::ZoneChange change;
+    change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+    return std::optional(change);
+  });
+  std::set<std::uint64_t> snapshots;
+  for (const auto& [index, held] : zones.values("snapshot-index/example.com./", Zones::Bound{}))
+    snapshots.insert(std::stoull(index.substr(index.rfind('/') + 1)));
+  ASSERT_TRUE(snapshots.count(ours + 1)) << "no snapshot above the change";
+  EXPECT_EQ(made, manannan::daemon::Made::unknown);
+  EXPECT_EQ(decided, 1);
+  EXPECT_EQ(j.agreed_serial(), ours + 2);
+}
+
+// The read-back of a change whose outcome was not known, refused: whether it
+// took effect is not known, so it is counted unknown, not as a failure.
+TEST(Materialise, AReadBackRefusedAfterAnOutcomeNotKnownIsCountedUnknown) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  j.agreed.unknown_next = true;
+  j.agreed.fail_reads = 1;
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(zones.materialised_unknown(), 1u);
+  EXPECT_EQ(zones.materialised_writes(), 0u);
+}
+
+// What follows an agreed change here (settling, what it writes outside the
+// zone, the read-back of an outcome not known) has a window of its own: an
+// agreement that takes all the time it is given leaves it Zones::landing_share
+// of the change's span, not the floor.
+TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  auto journal = j.journal();
+  journal.time = &time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", ftp);
+  const std::string key = "rrset/example.com./ftp.example.com./A";
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
+  j.agreed.forget_waits();
+  // The agreement takes every moment it is let wait.
+  j.agreed.before_change = [&] { time.advance(j.agreed.longest()); };
+  const auto span = std::chrono::seconds(30);  // the constructor's deadline: the agreement may take all of it
+  const auto made = zones.change(
+      "example.com", "a set written again",
+      [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+        manannan::daemon::ZoneChange change;
+        change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+        return std::optional(change);
+      },
+      time.now() + span);
+  EXPECT_EQ(made, manannan::daemon::Made::yes);
+  EXPECT_GE(j.agreed.last_read_wait(), std::chrono::duration_cast<std::chrono::milliseconds>(span) / Zones::landing_share);
 }
 
 // Point 4: the pass's bound governs every agreement call of its change, not

@@ -108,7 +108,10 @@ class FakeEnvironment final : public dannan::config::Environment {
 
 // A fresh directory for one test, inside the build tree, under this run's
 // own run-<pid>: two runs side by side never share one. A run whose process is
-// gone has its directory swept.
+// gone has its directory swept. The sweep is safe only where the death signal
+// exists (Linux's PR_SET_PDEATHSIG, run_daemon): there a daemon a dead run
+// started is gone with it; elsewhere one may still be writing into the
+// directory swept.
 inline std::filesystem::path work_directory(const std::string& name) {
   const std::filesystem::path root(MANANNAN_TEST_WORK_DIR);
   const std::string mine = "run-" + std::to_string(::getpid());

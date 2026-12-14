@@ -17,7 +17,9 @@
 #include <netinet/in.h>
 #include <spawn.h>
 #ifdef __linux__
+#include <poll.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #endif
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -36,6 +38,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -174,6 +177,9 @@ struct Services {
 // (a timeout, a signal) leaves none behind to write into the next run's
 // directories. And each run's directories are its own.
 TEST(Daemon, DiesWithTheTestThatStartedIt) {
+#ifndef __linux__
+  GTEST_SKIP() << "the death signal (PR_SET_PDEATHSIG) is Linux's alone: elsewhere a daemon is not tied to the test that started it";
+#else
   Quiet quiet;
   const auto config =
       configuration("daemon-orphan",
@@ -195,20 +201,24 @@ TEST(Daemon, DiesWithTheTestThatStartedIt) {
     ::_exit(0);
   }
   ::close(told[1]);
+  // Bounded: the runner says the daemon's pid within thirty seconds, or the test fails.
   pid_t daemon = 0;
-  const auto got = ::read(told[0], &daemon, sizeof daemon);
+  pollfd said{told[0], POLLIN, 0};
+  const bool heard = ::poll(&said, 1, 30000) == 1 && ::read(told[0], &daemon, sizeof daemon) == static_cast<ssize_t>(sizeof daemon);
   ::close(told[0]);
+  // Held before the runner dies, so its end is seen however soon it comes.
+  const int handle = heard ? static_cast<int>(::syscall(SYS_pidfd_open, daemon, 0)) : -1;
   ::kill(runner, SIGKILL);
   ::waitpid(runner, nullptr, 0);
-  ASSERT_EQ(got, static_cast<ssize_t>(sizeof daemon));
-  // Bounded: gone within ten seconds of its runner, or it was left behind.
-  bool gone = false;
-  for (int waited = 0; waited < 100 && !gone; ++waited) {
-    gone = ::kill(daemon, 0) != 0 && errno == ESRCH;
-    if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  }
+  ASSERT_TRUE(heard) << "the runner never said the daemon's pid";
+  ASSERT_GE(handle, 0) << "the daemon " << daemon << " cannot be watched: " << std::strerror(errno);
+  // Gone within ten seconds of its runner, or it was left behind.
+  pollfd ended{handle, POLLIN, 0};
+  const bool gone = ::poll(&ended, 1, 10000) == 1;
+  ::close(handle);
   EXPECT_TRUE(gone) << "the daemon " << daemon << " outlived the test that started it";
   if (!gone) ::kill(daemon, SIGKILL);
+#endif
 }
 
 TEST(Daemon, ReportsItsVersion) {

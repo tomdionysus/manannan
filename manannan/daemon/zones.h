@@ -542,6 +542,11 @@ class Zones {
   // How often a change is decided before it is given up, unless the
   // constructor is told otherwise (dns.change_tries).
   static constexpr int default_tries = 8;
+  // What follows an agreed change here (settling to it, what it writes
+  // outside the zone, the read-back of an outcome not known) has this share
+  // of the change's span to itself, from the end of the change's deadline:
+  // its tries and its agreement end before it.
+  static constexpr int landing_share = 4;
   // What every store and agreement call a change makes goes by, handed down
   // to each, and to `decide`, by value: never found from the calling thread,
   // so a call made on any thread keeps it. `deadline`: the change's (none
