@@ -143,6 +143,8 @@ const Zone::Node* Zone::find(const Name& name) const {
   return found == _nodes.end() ? nullptr : &found->second;
 }
 
+std::vector<const RRset*> Zone::rrsets() const { return {}; }
+
 void Catalog::add(std::shared_ptr<const Zone> zone) {
   for (const auto& held : _zones) {
     if (held->origin() == zone->origin()) throw std::invalid_argument(zone->origin().to_text() + ": the zone is already served");

@@ -94,6 +94,14 @@ TsigCheck check_tsig(std::span<const std::uint8_t> message, const std::function<
 std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, const TsigKey& key, const dannan::crypto::Mac& mac, std::uint64_t time_signed,
                                       std::uint16_t fudge, std::span<const std::uint8_t> request_mac, std::uint16_t error = 0,
                                       std::span<const std::uint8_t> other = {});
+// `message` with a TSIG appended as a later message of a multi-message
+// answer is (RFC 8945 5.3.1): its MAC over `prior_mac`, the message and the
+// timers (time signed and fudge) alone.
+std::vector<std::uint8_t> append_tsig_continued(std::span<const std::uint8_t> message, const TsigKey& key, const dannan::crypto::Mac& mac,
+                                                std::uint64_t time_signed, std::uint16_t fudge, std::span<const std::uint8_t> prior_mac);
+// The octets the TSIG append_tsig or append_tsig_continued adds under `key`
+// and `mac`, with no other data.
+std::size_t tsig_octets(const TsigKey& key, const dannan::crypto::Mac& mac);
 // `message` with an unsigned TSIG carrying `error` (RFC 8945 5.3.2): for a
 // key not known or a MAC that does not verify.
 std::vector<std::uint8_t> append_error_tsig(std::span<const std::uint8_t> message, const TsigRecord& request, std::uint16_t error);

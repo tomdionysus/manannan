@@ -55,6 +55,7 @@ add_library(manannan_dns STATIC
   dns/name.cpp
   dns/rate_limit.cpp
   dns/recursor.cpp
+  dns/transfer.cpp
   dns/tsig.cpp
   dns/update.cpp
   dns/validator.cpp

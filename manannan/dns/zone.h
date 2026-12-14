@@ -63,6 +63,8 @@ class Zone {
   std::uint32_t negative_ttl() const;
   // The node at `name`, in any case, or nullptr when no such name exists.
   const Node* find(const Name& name) const;
+  // Every RRset of the zone, in no set order (an AXFR's body, RFC 5936 2.2).
+  std::vector<const RRset*> rrsets() const;
 
   // DNSSEC. A zone is signed when its apex holds a DNSKEY RRset; its
   // denial is by NSEC3 when the apex holds an NSEC3PARAM, else by NSEC.

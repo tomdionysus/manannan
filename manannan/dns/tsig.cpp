@@ -256,6 +256,13 @@ std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, con
   return with_rr(message, tsig_rr(key.name, key.algorithm, time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), error, other));
 }
 
+std::vector<std::uint8_t> append_tsig_continued(std::span<const std::uint8_t> message, const TsigKey&, const dannan::crypto::Mac&, std::uint64_t, std::uint16_t,
+                                                std::span<const std::uint8_t>) {
+  return {message.begin(), message.end()};
+}
+
+std::size_t tsig_octets(const TsigKey&, const dannan::crypto::Mac&) { return 0; }
+
 std::vector<std::uint8_t> append_error_tsig(std::span<const std::uint8_t> message, const TsigRecord& request, std::uint16_t error) {
   return with_rr(message, tsig_rr(request.key, request.algorithm, request.time_signed, request.fudge, {}, request.original_id, error, {}));
 }
