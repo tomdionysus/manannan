@@ -116,8 +116,16 @@ NEXT, in order:
    - (c) done uncommitted: run_daemon forks with PR_SET_PDEATHSIG on Linux
      (posix_spawn kept under #else); work_directory under run-<pid>, dead
      runs swept.
-   - NEXT: red run of 2697e9d on neptune (/root/mn-115, build-d), then the
-     fix commit, green run, report cef0b2f..tip to the coordinator.
+   - Red run at 2697e9d on neptune (/root/mn-115, build-d, Release, Werror):
+     611 tests, 608 passed, 3 failed (exactly the three new: DiesWith...,
+     AChangesReadsOnAnotherThread..., AnOutcomeNotKnown...), 1 disabled.
+   - Fix committed locally as 36f71e1 (NOT pushed until green); bundle
+     /root/mn-s1b.bundle on neptune; green build running there (2 cores
+     claimed on neptune, release after the suite).
+   - NEXT: green suite once; push feature/materialise (origin, forge);
+     report cef0b2f..36f71e1 to the coordinator with red 608/3 and the
+     green count, the _decider evidence and the line on public reads
+     (above). No merge until it says.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
