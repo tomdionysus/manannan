@@ -22,22 +22,27 @@ keycheck on the live nodes; he approved it on copies.
 
 IN PROGRESS (2026-12-14): feature/tir-laws. Pushed through 496078b
 (Decision 118 part 2, 572/572); history in TODO/COMPLETED.md. LOCAL, not
-pushed, on feature/tir-laws above 496078b:
-  d509555 Test / 3929878 mend: a node without DNS neither logs nor counts a
-    key-set signature (Decision 119); whole-daemon WARN/ERROR/status tests.
-    Those three pass at both commits (wiring already there), so their red is
-    scratch/redd cbcc111: the tests on 1d1a119, the tree before 496078b
-    (scratch, never pushed; worktree scratchpad/redd).
-  4cdbd44 Test / 6bc1f3e mend: every registered type mnemonic (92, Knot's
+pushed, on feature/tir-laws above 496078b (ids after a fixup rebase):
+  726d77a Test / 56a3b86 mend: a node without DNS neither logs nor counts a
+    key-set signature (Decision 119). Whole-daemon tests assert the WARN and
+    ERROR lines once a load and the served DNSKEY answer, writes refused the
+    whole run. The admin status is NOT read whole-daemon: signing in is a
+    store write, and in that window the coordinator re-signs the set (seen
+    once); its fields are covered by admin_test and the Zones forcing test.
+    The no-DNS daemon test cannot fail today (no zone-signing key without
+    DNS); the Zones test is its forcing test. Red tree: scratch/redd
+    d38a06c (worktree scratchpad/redd), never pushed.
+  475cc42 Test / 58b12df mend: every registered type mnemonic (92, Knot's
     list) both ways, meta types refused by name; store keys keep their
-    spelling (Decision 120).
-  c7ee7b9 repin: DANNAN_PIN eb2441cc (b5ea978a's new id, register
+    spelling (Decision 120). Red seen: 8/8 failed.
+  4076fd0 repin: DANNAN_PIN eb2441cc (b5ea978a's new id, register
     forwarding), DAGDA_PIN c600382; ANodeThatJoinsAfterTheFoundingChangesAZone
     enabled.
-Running on jupiter (task bo554ppc1, claim 2 cores to 17:00Z, tree /root/mn-118
-build-d, prefix /root/mn-d-prefix): cbcc111 red (3 Daemon tests; the no-DNS
-one passes, it cannot occur), d509555 red (Zones.ALoadNotServed...), 3929878
-whole suite, 4cdbd44 red (8 tests), 6bc1f3e whole suite.
+Running on jupiter (task b6w8t5yke, claim 4 cores to 16:30Z, tree /root/mn-118
+build-d, prefix /root/mn-d-prefix): d38a06c red (due/expired must fail),
+58b12df whole suite (expect 583). Repin bundles ready in scratchpad
+(dannan-pin.bundle, dagda-pin.bundle: their develop branches); new prefix
+and build dir go beside build-d, never into it.
 NEXT, in order:
 1. If green: push feature/tir-laws (origin, forge), release jupiter, report.
 2. Repin c7ee7b9: rebuild the sibling prefix once at the new pins
