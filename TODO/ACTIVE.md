@@ -34,16 +34,15 @@ after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
 build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. Decision 117 S1 (Decision 121 holds the rulings): branch
-   feature/materialise, pushed (origin, forge), 773ca79..331e752. d23baad
-   red tests (seen red: 581 passed, 11 failed, the new and changed ones);
-   e34b801 the mend; 331e752 Zones::change returns whether this call made
-   the change (an identical entry another node made first is not counted)
-   and the two-node tests wait for each node to serve the other's writes.
-   Gate: Release build, whole suite 592/592, 1 disabled (jupiter). Diff
-   sent to the coordinator; WAITING on its review before squashing onto
-   develop. Reported: a materialise write makes the set "later" in
-   CNAME-conflict ordering.
+1. Decision 117 S1 (Decisions 121, 122): branch feature/materialise,
+   pushed, 773ca79..331e752, gated 592/592 1 disabled (jupiter). The
+   coordinator's review found the CNAME-order fault (Decision 122): NOW
+   writing, red first, the stamp-keeping entry op ("keep" lines in
+   entry_body/parse_entry, Entry and ZoneChange carry the keys,
+   apply_in_memory keeps the old stamp), the present-register check with
+   a counter, the two forcing tests, the unknown-op refusal and its test,
+   running.md's upgrade note. More review findings from the coordinator
+   are coming; do not merge until it says.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
    (coordinator accepted); repin only on the coordinator's final id.
    Then S2 key state in the serial (B1), S3
@@ -665,6 +664,22 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+122. The materialiser keeps the conflict order (coordinator, 2026-12-14).
+   A CNAME and other data at one name resolve by register stamp (the
+   entry serial that wrote it), so a materialise put restamping a set
+   could flip a live answer with no operator write. A materialise put
+   keeps the register's stamp (a journal entry op of its own); the zone
+   stamp and serial still move. The decide writes only a register that
+   is present: absent, that set's write is refused and counted, never a
+   stamp minted. Forcing tests both ways (CNAME later than a bound A; a
+   bound A later than a CNAME, also after a sibling set's write). An
+   unknown entry op word is refused by name ("unknown journal op N").
+   Wire: 0.5.5 (a15d8fc) has no journal code at all (no journal,
+   entry_magic or parse_entry under manannan/; its build_snapshot,
+   zones.cpp:351, reads the store's registers), and journalling starts
+   only once every member advertises manannan/journal, so no gate;
+   running.md's upgrade notes say the journal needs every member on 0.6.
+   Reason: a background pass must never change what a query answers.
 121. Decision 117 S1, the materialiser (coordinator, 2026-12-14). Bound
    and service sets gain "resolved", service SRV sets "hosts" (wire
    version 2), journalled zones only; a journal-off zone's stored form
