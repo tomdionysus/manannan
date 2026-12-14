@@ -134,9 +134,9 @@ TEST(AgreedRegisters, AgreesWithAMajorityAndNotWithout) {
 // Finding (the coordinator, 2026-12-14): under the Tir laws a node may join
 // at any time and is no less a member, yet a node that joins after the
 // agreement was founded is no acceptor of any slot, so its change is refused.
-// The mend is Dannan's (forwarding a change to a member, registers.h's
-// "item 3"); until it lands this test fails and is left disabled, its run
-// recorded in the plan's waits.
+// The mend is Dannan 0.16.0's register forwarding (a change forwarded to a
+// member), and a Dagda built on Dannan 0.16, the cut after Dagda 0.9.0. Until
+// Manannan pins both, this test fails and is left disabled.
 TEST(AgreedRegisters, DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone) {
   Founded f;
   ASSERT_TRUE(f.cluster.converged());
