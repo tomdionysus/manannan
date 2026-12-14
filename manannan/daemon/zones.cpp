@@ -1402,6 +1402,12 @@ std::optional<StoredRegister> Zones::zone_register(const std::string& zone) {
   return StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
 }
 
+std::optional<ZoneSettings> Zones::settings(const std::string& origin) {
+  const auto settings = zone_register(key_name(origin));
+  if (!settings) return std::nullopt;
+  return decode_zone(settings->value);
+}
+
 std::optional<ZoneState> Zones::zone(const std::string& origin) {
   const std::string zone = key_name(origin);
   const auto settings = zone_register(zone);

@@ -162,7 +162,7 @@ it, and the journal stays off whatever `cluster.genesis` says.
 | `rate_limit` | `20` | Responses a second over UDP to one client prefix (a /24, or a /56 for IPv6); `0` for no limit |
 | `internal_networks` | none | Networks, `ADDRESS/PREFIX`, whose queries are also answered the internal record sets |
 | `update_records` | `13104` | The most records a dynamic update may carry, every section's together, from 1; the default is the most a 64 KiB message holds, and more is FORMERR |
-| `update_queue` | `64` | Updates waiting for the node's update thread, from 1 to 1048576; past it more go unanswered, and the client retries |
+| `update_queue` | `64` | Updates waiting for the node's update thread, and zone transfers for its transfer thread, each up to this many, from 1 to 1048576; past it more go unanswered, and the client retries |
 | `tcp_connections` | `256` | DNS connections over TCP held at once, from 1 to 1048576; past it a new one is closed |
 | `tcp_per_client` | `16` | DNS connections over TCP one address may hold, from 1 to 1048576. One past it (or past `tcp_connections`) is closed at once, counted in the admin API's status (`dns.tcp_refused`) and logged once a cycle for each client |
 | `tcp_timeout` | `10s` | How long a connection over TCP waits for its next query, or to read or write one (Knot's tcp-idle-timeout): a number with `ms`, `s`, `m` or `h` |

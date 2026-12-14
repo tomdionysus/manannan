@@ -15,7 +15,10 @@ the configuration keeps its own value.
   IXFR is offered, through the admin API. A zone key made with
   `"update": false` serves transfers only: an UPDATE signed with it is
   NOTAUTH. A key a rule names that is removed matches nothing, is listed in
-  the status (`dangling`) and is logged once. No transfer is served yet.
+  the status (`dangling`) and is logged once. Zone transfers (AXFR, and
+  IXFR answered with the whole zone over TCP and the SOA over UDP) are
+  served as the list allows, from the client's view, after the request's
+  TSIG is checked (RFC 8945 5.2), every message signed under its key.
 - What is sealed to a node (update keys' secrets, shares of the key-signing
   key) is sealed with X25519 and ML-KEM-768 together, and a node's own key is
   ML-DSA-65. What 0.5 sealed is still read, and sealed again in the new form.

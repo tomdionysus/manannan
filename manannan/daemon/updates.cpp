@@ -342,6 +342,66 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
   return writes.size() + dropped_count;
 }
 
+CheckedRequest check_request(std::span<const std::uint8_t> message, Zones& zones, const std::string& node, const Sealer& sealer, std::uint64_t now,
+                             const dns::TsigMacs& macs) {
+  // The keys this node can open: each one's secret, sealed to this node.
+  std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
+  // And while a roll is staged (key_roll.h), its next secret, when sealed to this node.
+  std::map<std::string, dns::TsigKey> nexts;
+  for (auto& [register_name, key] : read_update_keys(zones)) {
+    const auto sealed = key.sealed.find(node);
+    const auto name = dns::Name::from_text(key.name);
+    if (sealed == key.sealed.end() || !name) continue;
+    const auto secret = open_secret(sealer, sealed->second, update_key_context(key.name, node));
+    if (!secret) continue;
+    const auto algorithm = update_key_algorithm(key);
+    if (key.next) {
+      const auto next_sealed = key.next->sealed.find(node);
+      const auto next = next_sealed == key.next->sealed.end() ? std::nullopt : open_secret(sealer, next_sealed->second, update_key_context(key.name, node));
+      if (next)
+        nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end()), algorithm});
+    }
+    keys[name->lowered().to_text()] = {std::move(key),
+                                       dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end()), algorithm}};
+  }
+  auto check = dns::check_tsig(
+      message,
+      [&](const dns::Name& name) -> const dns::TsigKey* {
+        const auto found = keys.find(name.lowered().to_text());
+        return found == keys.end() ? nullptr : &found->second.second;
+      },
+      now, macs);
+  if (check.outcome == dns::TsigCheck::Outcome::refused && check.error == dns::tsig_error::badsig && !nexts.empty()) {
+    auto again = dns::check_tsig(
+        message,
+        [&](const dns::Name& name) -> const dns::TsigKey* {
+          const auto found = nexts.find(name.lowered().to_text());
+          return found == nexts.end() ? nullptr : &found->second;
+        },
+        now, macs);
+    if (again.outcome == dns::TsigCheck::Outcome::verified) check = std::move(again);
+  }
+  CheckedRequest checked;
+  if (check.key) checked.key = *check.key;
+  if (check.outcome == dns::TsigCheck::Outcome::verified) checked.stored = keys.at(check.key->name.lowered().to_text()).first;
+  check.key = nullptr;  // it points into `keys`
+  checked.check = std::move(check);
+  return checked;
+}
+
+std::vector<std::uint8_t> tsig_failure_answer(const CheckedRequest& checked, const std::function<std::vector<std::uint8_t>(std::uint16_t)>& response,
+                                              std::uint64_t now, const dns::TsigMacs& macs) {
+  if (checked.check.outcome == dns::TsigCheck::Outcome::malformed) return response(dns::rcode::formerr);
+  if (checked.check.error == dns::tsig_error::badtime) {
+    // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
+    std::vector<std::uint8_t> server_time;
+    for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
+    return dns::append_tsig(response(dns::rcode::notauth), *checked.key, *macs.find(checked.key->algorithm), checked.check.record->time_signed,
+                            checked.check.record->fudge, checked.check.record->mac, dns::tsig_error::badtime, server_time);
+  }
+  return dns::append_error_tsig(response(dns::rcode::notauth), *checked.check.record, checked.check.error);
+}
+
 Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::size_t max_records)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _max_records(max_records) {}
 
@@ -376,67 +436,17 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   // sets `answer`, and gives what is to be written, if anything is.
   const auto decide = [&](const std::optional<StoredRegister>& zone_now) -> std::optional<ZoneChange> {
     signing.reset();
-    // The keys this node can open: each one's secret, sealed to this node.
-    std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
-    // And while a roll is staged (key_roll.h), its next secret, when sealed to this node.
-    std::map<std::string, dns::TsigKey> nexts;
-    for (auto& [register_name, key] : read_update_keys(_zones)) {
-      const auto sealed = key.sealed.find(_node);
-      const auto name = dns::Name::from_text(key.name);
-      if (sealed == key.sealed.end() || !name) continue;
-      const auto secret = open_secret(_sealer, sealed->second, update_key_context(key.name, _node));
-      if (!secret) continue;
-      const auto algorithm = update_key_algorithm(key);
-      if (key.next) {
-        const auto next_sealed = key.next->sealed.find(_node);
-        const auto next = next_sealed == key.next->sealed.end() ? std::nullopt : open_secret(_sealer, next_sealed->second, update_key_context(key.name, _node));
-        if (next)
-          nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end()), algorithm});
-      }
-      keys[name->lowered().to_text()] = {std::move(key),
-                                         dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end()), algorithm}};
+    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs);
+    if (checked.check.outcome == dns::TsigCheck::Outcome::unsigned_message) {
+      answer = response(request, dns::rcode::refused);  // an update must be signed
+      return std::nullopt;
     }
-    const auto check = [&] {
-      auto first = dns::check_tsig(
-          message,
-          [&](const dns::Name& name) -> const dns::TsigKey* {
-            const auto found = keys.find(name.lowered().to_text());
-            return found == keys.end() ? nullptr : &found->second.second;
-          },
-          now, _macs);
-      if (first.outcome != dns::TsigCheck::Outcome::refused || first.error != dns::tsig_error::badsig || nexts.empty()) return first;
-      auto again = dns::check_tsig(
-          message,
-          [&](const dns::Name& name) -> const dns::TsigKey* {
-            const auto found = nexts.find(name.lowered().to_text());
-            return found == nexts.end() ? nullptr : &found->second;
-          },
-          now, _macs);
-      return again.outcome == dns::TsigCheck::Outcome::verified ? again : first;
-    }();
-    switch (check.outcome) {
-      case dns::TsigCheck::Outcome::unsigned_message:
-        answer = response(request, dns::rcode::refused);  // an update must be signed
-        return std::nullopt;
-      case dns::TsigCheck::Outcome::malformed:
-        answer = response(request, dns::rcode::formerr);
-        return std::nullopt;
-      case dns::TsigCheck::Outcome::refused:
-        if (check.error == dns::tsig_error::badtime) {
-          // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
-          std::vector<std::uint8_t> server_time;
-          for (int shift = 40; shift >= 0; shift -= 8) server_time.push_back(static_cast<std::uint8_t>(now >> shift));
-          answer = dns::append_tsig(response(request, dns::rcode::notauth), *check.key, *_macs.find(check.key->algorithm), check.record->time_signed,
-                                    check.record->fudge, check.record->mac, dns::tsig_error::badtime, server_time);
-        } else {
-          answer = dns::append_error_tsig(response(request, dns::rcode::notauth), *check.record, check.error);
-        }
-        return std::nullopt;
-      case dns::TsigCheck::Outcome::verified:
-        break;
+    if (checked.check.outcome != dns::TsigCheck::Outcome::verified) {
+      answer = tsig_failure_answer(checked, [&](std::uint16_t rcode) { return response(request, rcode); }, now, _macs);
+      return std::nullopt;
     }
-    const auto& key = keys.at(check.key->name.lowered().to_text()).first;
-    signing = Signing{*check.key, check.record->fudge, check.record->mac};
+    const auto& key = *checked.stored;
+    signing = Signing{*checked.key, checked.check.record->fudge, checked.check.record->mac};
     const auto answered = [&](std::uint16_t rcode) {
       answer = sign(rcode);
       return std::nullopt;

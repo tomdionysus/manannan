@@ -76,6 +76,7 @@
 #include "manannan/daemon/secret_files.h"
 #include "manannan/daemon/service.h"
 #include "manannan/daemon/threshold.h"
+#include "manannan/daemon/transfers.h"
 #include "manannan/daemon/updates.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
@@ -661,6 +662,15 @@ class Serving {
             // The reply is copied: a refused push drops its job, and the reply is still needed.
             if (!queue->push({std::move(message), reply})) reply({});
           });
+      // Transfers likewise, on a thread of their own, wherever zones are
+      // served (the store and key custody): the zone's access list decides
+      // (Decision 108), and without the handler the engine refuses them.
+      if (_store && _program.context().identity().has_custody())
+        _dns->on_transfer([queue = _transfer_queue](std::vector<std::uint8_t> query, std::vector<std::uint8_t> client, bool tcp,
+                                                    std::shared_ptr<const dns::Catalog> catalog,
+                                                    std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) {
+          if (!queue->push({std::move(query), std::move(client), tcp, std::move(catalog), reply})) reply({});
+        });
       _dns->start();
       for (const auto& bound : _dns->bound())
         log.info(std::string("answering DNS over ") + (bound.tcp ? "TCP" : "UDP") + " on " + bound.address + " port " + std::to_string(bound.port));
@@ -745,6 +755,20 @@ class Serving {
           job->second(std::move(response));
         }
       });
+    if (_dns)
+      _transfer_thread = std::thread([this] {
+        while (auto job = _transfer_queue->pop()) {
+          std::vector<std::vector<std::uint8_t>> messages;
+          if (_transfers) {
+            try {
+              messages = _transfers->handle(job->query, job->client, job->tcp, *job->catalog, static_cast<std::uint64_t>(wall_seconds()));
+            } catch (const std::exception& error) {                                                              // LCOV_EXCL_LINE
+              _program.logger("manannan").warn(std::string("a transfer could not be served: ") + error.what());  // LCOV_EXCL_LINE
+            }
+          }
+          job->reply(std::move(messages));
+        }
+      });
     log.info("Manannan " + std::string(version) + " started");
     _thread = std::thread([this] {
       try {
@@ -781,6 +805,8 @@ class Serving {
     _recursion_threads.clear();
     _update_queue->stop();
     if (_update_thread.joinable()) _update_thread.join();
+    _transfer_queue->stop();
+    if (_transfer_thread.joinable()) _transfer_thread.join();
     if (_roster_watch) _program.context().nodes().unwatch(*_roster_watch);
     if (_upstream) _upstream->unwatch_nodes();
     if (_zones) _zones->unwatch();
@@ -799,11 +825,11 @@ class Serving {
   }
 
  private:
-  // Work waiting for a thread of its own (updates, recursion), bounded.
-  class UpdateQueue {
+  // Work waiting for a thread of its own (updates, recursion, transfers), bounded.
+  template <typename Job>
+  class JobQueue {
    public:
-    using Job = std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>;
-    explicit UpdateQueue(std::size_t bound) : _bound(bound) {}
+    explicit JobQueue(std::size_t bound) : _bound(bound) {}
     bool push(Job job) {
       const std::lock_guard lock(_mutex);
       if (_stopping || _jobs.size() >= _bound) return false;
@@ -832,6 +858,16 @@ class Serving {
     std::deque<Job> _jobs;
     bool _stopping = false;
   };
+  using UpdateQueue = JobQueue<std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>>;
+  // A transfer as the DNS server hands it on.
+  struct TransferJob {
+    std::vector<std::uint8_t> query;
+    std::vector<std::uint8_t> client;
+    bool tcp = false;
+    std::shared_ptr<const dns::Catalog> catalog;
+    std::function<void(std::vector<std::vector<std::uint8_t>>)> reply;
+  };
+  using TransferQueue = JobQueue<TransferJob>;
 
   // Where the zones' watch asks for a reload, and the loader thread waits for
   // one. Shared with the watch, which may run after a stop.
@@ -963,6 +999,8 @@ class Serving {
       _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
+      // Transfers out, whose TSIG keys are the zones' keys sealed alike.
+      if (_dns) _transfers = std::make_unique<Transfers>(*_zones, _node_id, *_sealing, _tsig);
       _threshold->open();
       if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
@@ -1756,6 +1794,7 @@ class Serving {
   std::optional<Sealing> _sealing;
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
+  std::unique_ptr<Transfers> _transfers;
   // The certbot inis kept through an update key's roll (update_keys), read and replaced only when the
   // service's own user owns them and their directory, and no one else can write them.
   std::map<std::string, std::filesystem::path> _update_inis;
@@ -1763,6 +1802,9 @@ class Serving {
   RollSettings _roll_settings;
   std::shared_ptr<UpdateQueue> _update_queue;
   std::thread _update_thread;
+  // Transfers wait as updates do, under the same bound.
+  std::shared_ptr<TransferQueue> _transfer_queue = std::make_shared<TransferQueue>(_dns_settings.update_queue);
+  std::thread _transfer_thread;
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;

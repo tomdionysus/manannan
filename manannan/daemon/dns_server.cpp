@@ -203,13 +203,13 @@ struct DnsServer::Shared {
   std::unique_ptr<dns::RateLimiter> limiter;
 
   // The catalog for a client at `address`.
-  const dns::Catalog& catalog_for(const Views& views, std::span<const std::uint8_t> address) const {
+  const std::shared_ptr<const dns::Catalog>& catalog_for(const Views& views, std::span<const std::uint8_t> address) const {
     bool internal = false;
     for (const auto& network : internal_networks) internal = internal || network.contains(address);
     for (const auto& view : views.views)
       for (const auto& network : view.networks)
-        if (network.contains(address)) return internal ? *view.inside : *view.outside;
-    return internal ? *views.inside : *views.outside;
+        if (network.contains(address)) return internal ? view.inside : view.outside;
+    return internal ? views.inside : views.outside;
   }
 
   std::mutex mutex;
@@ -385,14 +385,14 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
     if (_shared->transfer && query_type(std::span(_buffer.data(), size)) == dns::rr_type_ixfr) {
       if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
       _shared->transfer(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
-                        std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false, nullptr,
+                        std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false, _shared->catalog_for(*_catalog, client.span()),
                         [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
                           reply(messages.empty() ? std::vector<std::uint8_t>{} : std::move(messages.front()));
                         });
       return;
     }
     const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
-    auto reply = dns::answer(_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
+    auto reply = dns::answer(*_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
                              dns::Client{client.span(), &cookies}, _shared->settings.engine);
     if (reply.octets.empty()) return;
     if (!reply.cookie_valid) {
@@ -518,7 +518,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
     const std::uint16_t type = query_type(_query);
     if (_shared->transfer && (type == dns::rr_type_axfr || type == dns::rr_type_ixfr)) {
       arm();
-      _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true, nullptr,
+      _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true, _shared->catalog_for(*_catalog, client.span()),
                         [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
                           asio::post(self->_socket.get_executor(), [self, messages = std::move(messages)]() mutable {
                             if (messages.empty()) return self->shut();
@@ -529,7 +529,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
       return;
     }
     const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
-    auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
+    auto answer = dns::answer(*_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
                               _shared->settings.engine);
     if (answer.octets.empty()) return shut();
     if (answer.outside_catalog && _shared->resolve) {

@@ -485,8 +485,18 @@ UPDATE signed with it is answered NOTAUTH, so a secondary's key cannot
 change the zone. Removing a key that a rule names leaves the rule matching
 nothing: the status lists it under `dangling` and the node warns once.
 
-This version keeps these settings but serves no transfer: every AXFR and
-IXFR is refused.
+A signed request is checked before the rules (RFC 8945 5.2): a key the
+zone does not hold, a signature that does not verify, or a time outside
+the fudge is answered NOTAUTH, and an unreadable TSIG FORMERR. A request
+the rules let in gets the zone as the client's view serves it, SOA first
+and last, over as many messages as it needs, each signed when the request
+was. A name that is not the apex of a zone the node serves is answered
+NOTAUTH; one the rules do not let in, REFUSED.
+
+This version answers IXFR with the whole zone over TCP, which RFC 1995
+allows, and over UDP with the SOA alone, so the secondary asks again over
+TCP. Transfers wait for a thread of their own under the bound
+`dns.update_queue`, as updates do; past it they go unanswered.
 
 ## DNSSEC
 

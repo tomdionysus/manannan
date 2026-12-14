@@ -128,8 +128,9 @@ public:
   // call once, from any thread, with the messages of the answer, written in
   // order each within the transfer timeout (empty: the connection ends; over
   // UDP only the first is sent). Without one, every transfer is refused
-  // (the engine refuses AXFR and IXFR): the node sets none until a zone's
-  // transfer rules exist.
+  // (the engine refuses AXFR and IXFR): the node sets one wherever it serves
+  // zones (the store open, under key custody), and it refuses what no rule
+  // of the zone lets in.
   using TransferHandler = std::function<void(
       std::vector<std::uint8_t> query, std::vector<std::uint8_t> client,
       bool tcp, std::shared_ptr<const dns::Catalog> catalog,

@@ -358,7 +358,7 @@ standards:
     identifier: RFC 1035
     url: https://www.rfc-editor.org/rfc/rfc1035
     relationship: implements
-    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers are refused; each zone keeps its transfer rules and NOTIFY targets for when they are served.
+    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers out (AXFR; IXFR answered as AXFR over TCP and with the SOA over UDP) follow each zone's ordered access list after the request's TSIG is checked (RFC 8945 5.2), served from the client's view and signed under its key; no rule that matches is REFUSED, a name off a served apex NOTAUTH.
   - name: EDNS(0)
     title: Extension Mechanisms for DNS (EDNS(0))
     publisher: IETF

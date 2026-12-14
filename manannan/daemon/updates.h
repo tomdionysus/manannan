@@ -34,9 +34,11 @@
 // node's challenge must not be answered from a cache holding another's.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -125,6 +127,23 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
 // holds: twelve octets of header, and five for each root-named question. An
 // update is read up to this unless dns.update_records sets fewer.
 inline constexpr std::size_t default_update_records = (65535 - 12) / 5;
+
+// A request's TSIG checked (RFC 8945 5.2) against every key sealed to `node`
+// that `sealer` opens and, when its MAC does not verify, against each staged
+// roll's next secret sealed to it (key_roll.h).
+struct CheckedRequest {
+  dns::TsigCheck check;             // its key unset: `key` holds it
+  std::optional<dns::TsigKey> key;  // the key it names, when known
+  std::optional<UpdateKey> stored;  // that key as stored, when verified
+};
+CheckedRequest check_request(std::span<const std::uint8_t> message, Zones& zones, const std::string& node, const Sealer& sealer, std::uint64_t now,
+                             const dns::TsigMacs& macs);
+// The answer to a request whose TSIG is malformed (FORMERR) or refused
+// (NOTAUTH: for BADTIME signed, with the server's time, RFC 8945 5.2.3;
+// otherwise under an unsigned TSIG with the error, 5.3.2). `response` gives
+// the unsigned answer with an RCODE.
+std::vector<std::uint8_t> tsig_failure_answer(const CheckedRequest& checked, const std::function<std::vector<std::uint8_t>(std::uint16_t)>& response,
+                                              std::uint64_t now, const dns::TsigMacs& macs);
 
 class Updates {
  public:

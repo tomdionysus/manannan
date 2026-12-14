@@ -512,6 +512,8 @@ class Zones {
   std::vector<std::string> origins();
   // A zone as this node's replica holds it; none when there is no such zone.
   std::optional<ZoneState> zone(const std::string& origin);
+  // A zone's settings alone, without its record sets; none when there is no such zone.
+  std::optional<ZoneSettings> settings(const std::string& origin);
   // A change batch written whole, in one commit with the zone's register and
   // the batch's record when there is one (expiring `batch_retention` after
   // `now_ns`), or refused whole: std::invalid_argument when a set cannot be
