@@ -197,6 +197,14 @@ interfaces:
         value: 8
         unit: tries
         description: How often a change to a zone overtaken by another node's is decided again before it is given up; dns.change_tries sets it (BIND and Knot have one writer and no such bound).
+      - name: Snapshot interval
+        value: 1000
+        unit: serials
+        description: A journalled zone is snapshotted every this many serials, or once dns.snapshot_octets (16 MiB) of changes are applied since the last; dns.snapshot_entries sets it. It bounds start-up replay only and limits no use (Knot and BIND keep no snapshot).
+      - name: Journal floor
+        value: 104857600
+        unit: octets
+        description: Changes kept below a zone's newest snapshot, for IXFR; dns.journal_octets sets it (Knot's journal-max-usage, 100 MiB). Below the oldest snapshot within it, changes, snapshots and damage marks are removed.
       - name: CHAOS identity answers
         value: 255
         unit: octets

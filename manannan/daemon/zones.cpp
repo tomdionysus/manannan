@@ -1943,6 +1943,7 @@ void Zones::trim(const std::string& zone, const std::string& after) {
       octets += body->size();
       if (octets > _journal.journal_octets) break;
       at = parse_entry(*body).prev;
+      if (!at) floor_serial = name->serial;  // the chain's first entry, within the floor: all of it kept
     }
   } catch (const Damaged&) {
     // Damage below: the journal starts no lower than the snapshot found above it.
