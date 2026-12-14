@@ -251,9 +251,12 @@ first journalled change snapshots the zone as it was served and chains to
 that snapshot; its serial is one more than the one served. Later snapshots
 are written every `dns.snapshot_entries` serials, or once
 `dns.snapshot_octets` of changes have been applied since the last, by
-whichever nodes reach it (they write the same one). Changes are kept for
-`dns.journal_octets` below the newest snapshot; below the oldest snapshot
-within that, changes, snapshots and damage marks are removed. A change whose serial
+whichever nodes reach it (they write the same one). Below the newest
+snapshot, the newest changes are kept for IXFR, within `dns.journal_octets`
+and `dns.journal_depth`. A change holds what it writes, not what it
+replaced, so the oldest version answered from is built from a snapshot at or
+below it: when the next snapshot is written, changes, snapshots and damage
+marks below the newest such snapshot are removed. A change whose serial
 cannot be agreed (a node cut off from the majority) is refused, and
 nothing it wrote is served; entries no serial
 names are swept once a later serial passes them. Should the agreement lose

@@ -204,7 +204,11 @@ interfaces:
       - name: Journal floor
         value: 104857600
         unit: octets
-        description: Changes kept below a zone's newest snapshot, for IXFR; dns.journal_octets sets it (Knot's journal-max-usage, 100 MiB). Below the oldest snapshot within it, changes, snapshots and damage marks are removed.
+        description: Changes kept below a zone's newest snapshot, for IXFR; dns.journal_octets sets it (Knot's journal-max-usage, 100 MiB).
+      - name: Journal depth
+        value: 20
+        unit: changes
+        description: Changes kept below a zone's newest snapshot, for IXFR, from 2; dns.journal_depth sets it (Knot's journal-max-depth). The journal keeps back to the newest snapshot at or below the oldest version answered from, and removes changes, snapshots and damage marks below it.
       - name: CHAOS identity answers
         value: 255
         unit: octets

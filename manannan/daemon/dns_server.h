@@ -59,10 +59,12 @@ struct DnsServerSettings {
   // A zone's snapshot every this many entries (dns.snapshot_entries), or once
   // this many octets of entries are applied since the last (dns.snapshot_octets,
   // 0 for none); the entries' octets kept below the newest snapshot, for IXFR
-  // (dns.journal_octets). The node reads them; the server does not.
+  // (dns.journal_octets), and the entries kept there (dns.journal_depth). The
+  // node reads them; the server does not.
   std::uint64_t snapshot_entries = 1000;
   std::uint64_t snapshot_octets = 16u << 20;
   std::uint64_t journal_octets = 100u << 20;
+  std::uint64_t journal_depth = 20;
 };
 
 // A network as dns.internal_networks names it.

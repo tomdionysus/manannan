@@ -1917,38 +1917,46 @@ std::optional<std::string> Zones::snapshot_after(const std::string& zone, const 
 }
 
 void Zones::trim(const std::string& zone, const std::string& after) {
-  const auto newest = parse_entry_name(after);
-  if (!newest) return;
-  // Down the chain from the newest snapshot, counting the entries' octets:
-  // the oldest snapshot after an entry on it (or the seed it starts from)
-  // with no more than the floor above it is where the journal starts.
-  std::uint64_t floor_serial = newest->serial;
+  if (!parse_entry_name(after)) return;
+  // Down the chain from the newest snapshot's entry, the entries within the
+  // floor's octets and depth are those IXFR answers from: the oldest version
+  // it answers from is the serial of the first entry past them (or of a
+  // damaged one, whose prev cannot be read). An entry holds what it writes,
+  // not what it replaced, so that version is built from a snapshot at or
+  // below it: the newest such is the floor. A chain that starts within the
+  // floor is kept whole.
+  std::uint64_t oldest = 0;
   std::uint64_t octets = 0;
+  std::uint64_t depth = 0;
   std::optional<std::string> at = after;
-  std::set<std::uint64_t> indexed;
+  while (at) {
+    const auto name = parse_entry_name(*at);
+    if (!name) return;  // the seed, within the floor
+    try {
+      const auto body = entry_text(zone, *at);
+      if (!body) return;  // an entry gone below: nothing more to trim
+      octets += body->size();
+      if (octets > _journal.journal_octets || ++depth > _journal.journal_depth) {
+        oldest = name->serial;
+        break;
+      }
+      at = parse_entry(*body).prev;
+    } catch (const Damaged&) {
+      oldest = name->serial;
+      break;
+    }
+  }
+  if (!at) return;  // the chain's first entry, within the floor
   const std::string index_of = snapshot_index_prefix + zone + "/";
+  std::uint64_t floor_serial = 0;
   for (const auto& [key, held] : store_list(index_of)) {
     std::uint64_t serial = 0;
     const auto digits = key.substr(index_of.size());
-    if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc()) indexed.insert(serial);
+    if (std::from_chars(digits.data(), digits.data() + digits.size(), serial).ec == std::errc() && serial <= oldest && serial > floor_serial &&
+        !store_list(snapshot_of(zone) + padded(serial) + "/").empty())
+      floor_serial = serial;
   }
-  try {
-    while (at) {
-      const auto name = parse_entry_name(*at);
-      if (!name) break;
-      bool passed_over = false;
-      if (indexed.count(name->serial) && (snapshot_after(zone, *at, &passed_over) || snapshot_text(zone, *at))) floor_serial = name->serial;
-      const auto body = entry_text(zone, *at);
-      if (!body) break;  // the seed, or an entry gone
-      octets += body->size();
-      if (octets > _journal.journal_octets) break;
-      at = parse_entry(*body).prev;
-      if (!at) floor_serial = name->serial;  // the chain's first entry, within the floor: all of it kept
-    }
-  } catch (const Damaged&) {
-    // Damage below: the journal starts no lower than the snapshot found above it.
-  }
-  if (floor_serial == 0) return;
+  if (floor_serial == 0) return;  // no snapshot to build the oldest version from
   std::vector<dagda::heads::RegisterOp> removed;
   const auto below = [&](const std::string& prefix) {
     for (const auto& [key, held] : store_list(prefix)) {

@@ -126,6 +126,7 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.snapshot_octets", Kind::value,
       "or once this many octets of changes are applied since the last snapshot, 0 for none, to 1099511627776 (default 16777216)");
   add(reader, "dns.journal_octets", Kind::value, "the octets of changes kept below a zone's newest snapshot, for IXFR, 0 to 1099511627776 (default 104857600)");
+  add(reader, "dns.journal_depth", Kind::value, "the changes kept below a zone's newest snapshot, for IXFR, 2 to 4294967296 (default 20)");
   add(reader, "dns.version", Kind::value, "the TXT answered in class CH at version.bind and version.server, at most 255 octets (default: refused)");
   add(reader, "dns.hostname", Kind::value, "the TXT answered in class CH at hostname.bind, at most 255 octets (default: refused)");
   add(reader, "dns.server_id", Kind::value, "the TXT answered in class CH at id.server, at most 255 octets (default: refused)");
@@ -315,6 +316,7 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
   if (const auto every = settings.number("dns.snapshot_entries", 1, std::int64_t{1} << 32)) dns.snapshot_entries = static_cast<std::uint64_t>(*every);
   if (const auto octets = settings.number("dns.snapshot_octets", 0, std::int64_t{1} << 40)) dns.snapshot_octets = static_cast<std::uint64_t>(*octets);
   if (const auto octets = settings.number("dns.journal_octets", 0, std::int64_t{1} << 40)) dns.journal_octets = static_cast<std::uint64_t>(*octets);
+  if (const auto depth = settings.number("dns.journal_depth", 2, std::int64_t{1} << 32)) dns.journal_depth = static_cast<std::uint64_t>(*depth);
   if (const auto text = settings.text("dns.tcp_timeout")) {
     try {
       dns.tcp_timeout = parse_duration(*text);
@@ -914,7 +916,8 @@ class Serving {
                         &_wall,
                         _dns_settings.snapshot_entries,
                         _dns_settings.snapshot_octets,
-                        _dns_settings.journal_octets};
+                        _dns_settings.journal_octets,
+                        _dns_settings.journal_depth};
     }
     if (_journal_off.empty())
       _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
