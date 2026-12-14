@@ -628,6 +628,10 @@ fewer than t of the key's holders are answering: bring enough of them back
 (or let the majority retire the ones gone, under `dnssec.retire_after`), and
 the next signing round clears it.
 
+A node without `dns.listen` serves no zone, so it logs neither line and
+counts nothing: its status shows both counters at 0 and no zones under
+`dnssec.zones`.
+
 Upgrading from 0.5 to 0.6, upgrade every node together. The key and every
 node's share carry over, but a 0.5 node and a 0.6 node take no part in each
 other's signing rounds or re-sharing: the signed DNSKEY sets already made

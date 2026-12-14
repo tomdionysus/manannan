@@ -552,8 +552,8 @@ class Zones {
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
   // How many changes were refused for waiting past their deadline on a reseed.
   std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
-  // How many times a load found a zone's key-set signature due, and how many
-  // found one run out: once per zone per load (Decision 118).
+  // How many times a snapshot served held a zone's key-set signature due, and
+  // how many held one run out: once per zone per load served (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
   std::uint64_t key_set_signatures_expired() const { return _key_set_signatures_expired.load(); }
   // Counts the key-set signatures due and run out in `served`, a snapshot the

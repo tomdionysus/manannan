@@ -1582,13 +1582,14 @@ class Serving {
                  " loads in a row; no more loads are asked for them until they settle: " + named);
       }
       _key_sets = snapshot.key_sets;
-      // The threshold key's signatures over the DNSKEY sets (Decision 118), counted by the zones and shown in the status.
+      // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged, counted or said of it.
+      if (!_dns) return;
+      // The threshold key's signatures over the DNSKEY sets of the zones served (Decision 118), counted and shown in the status.
+      _zones->count_key_set_signatures(snapshot);
       {
         std::lock_guard lock(_repairs_mutex);
         _key_set_signatures = snapshot.key_set_signatures;
       }
-      // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
-      if (!_dns) return;
       // One line a load for each signature due, at WARN, and for each run out, at ERROR: the zone is served with it still.
       for (const auto& line : snapshot.key_set_warnings) log.warn(line);
       for (const auto& line : snapshot.key_set_errors) log.error(line);
@@ -1913,7 +1914,7 @@ class Serving {
   std::set<std::string> _damage_logged;                                  // damaged journal keys logged at ERROR, on the zone thread
   std::map<std::string, std::vector<std::string>> _dangling;             // keys zones' rules name that are no key of theirs, as the last load found them
   std::set<std::string> _dangling_logged;                                // "zone key" pairs logged at WARN, on the zone thread
-  std::map<std::string, Snapshot::KeySetSignature> _key_set_signatures;  // each zone's key-set signature, as the last load served it
+  std::map<std::string, Snapshot::KeySetSignature> _key_set_signatures;  // each zone's key-set signature, as the last load served it; none without DNS
   std::mutex _repairs_mutex;                              // _zone_repairs, _older_forms, _dangling and _key_set_signatures, read by the admin API's workers
   std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
   AdminSettings _admin_settings;

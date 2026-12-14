@@ -138,7 +138,8 @@ the configuration keeps its own value.
   past its expiration at ERROR, saying how long ago; the zone is still served
   with it. The admin status counts both (`dnssec.key_set_signatures_due`,
   `dnssec.key_set_signatures_expired`) and shows each zone's expiration and
-  flags under `dnssec.zones`.
+  flags under `dnssec.zones`. A node without DNS serves no zone, and so
+  logs and counts none.
 
 ## 0.5.3
 

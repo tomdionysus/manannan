@@ -1372,15 +1372,15 @@ void Zones::converge() {
 
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   converge();
-  auto snapshot = build_snapshot(list("", false), bindings, keys);
-  for (const auto& [zone, signature] : snapshot.key_set_signatures) {
+  return build_snapshot(list("", false), bindings, keys);
+}
+
+void Zones::count_key_set_signatures(const Snapshot& served) {
+  for (const auto& [zone, signature] : served.key_set_signatures) {
     if (signature.due) ++_key_set_signatures_due;
     if (signature.expired) ++_key_set_signatures_expired;
   }
-  return snapshot;
 }
-
-void Zones::count_key_set_signatures(const Snapshot& served) { (void)served; }
 
 dns::RecordSets Zones::record_sets(const std::string& origin) {
   const std::string zone = key_name(origin);
