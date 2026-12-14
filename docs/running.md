@@ -280,6 +280,16 @@ log says so at WARN ("the zone Z is not served here: its agreed serial does
 not build: ..."), and the status's `unbuilt` names it with why. Another node
 that has built it goes on serving it.
 
+A node that finds a damaged entry marks it in the store. Every node that has
+built through that entry then writes a snapshot of its state after the entry
+it applied, outside the usual snapshot schedule. Each such node writes the
+same snapshot, so no node is special. A node building afresh starts from that
+snapshot and never reads the damaged entry, which stays listed in
+`damaged`. If no node built through the entry, the zone stays unbuilt and
+reported. Damage at rest in one node's copy (bit rot, a torn write) is found
+by the store itself and mended from another holder; a whole register written
+with wrong bytes replicates as written, and only the digest check catches it.
+
 A change to a zone is written only on the zone it was decided from. Where
 the zone, or the key that signed an update, changed in between, the change is
 decided again from what the store holds then, so a change of settings and a
