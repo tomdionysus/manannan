@@ -66,9 +66,18 @@ each built and run once on a claimed Pi; gates are whole-suite numbers
      agreement_genesis and Cluster::found_agreement() (dagda-ee, building).
      cb9e3ff (local): a reseed reads applied at a caught-up view, test
      AReseedElsewhereSeedsPastWhatIsApplied; suite running on venus.
-     Uncommitted: cluster.genesis + found-at-start (Decision 98), docs.
-     NEXT: build and suite once; push; then the mixed-state design
-     (Decision 99) to the coordinator before D; then D's red tests. A declined try does NOT
+     Then (local, not pushed): 2d test fix (the reseed elsewhere passes its
+     own declined entry: 4, not 3; the run before had 518 OK + that one) and
+     "cluster.genesis" (Decision 98, docs/configuration.md, running.md).
+     Build + suite once RUNNING on venus (3 cores claimed, log
+     /root/mn-c4-suite.log, task br5s99tca). Then push and release venus.
+     NOW: Decision 100, the immutable model. Write TODO/design-f-immutable.md
+     (note) with the coordinator's four conditions, then red tests. Shared
+     store keys today (zones.cpp 27-36): zone/, rrset/, dnskey/, view/,
+     batch/, serial/, .../ack/, journal/, applied/, zone-serial/ (agreed).
+     Condition 1 needs: which non-counted registers feed answers (dnskey/,
+     the stored RRSIGs of B(iii), key rolls, CDS/CDNSKEY) and proof or a
+     test that no reader sees a mixed signed state. A declined try does NOT
      delete its own entry (an identical change commits the same name); the
      sweep alone removes it.
      Then: an adapter test against a real Agreement (ClusterNode
@@ -1089,6 +1098,28 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     with Dannan 0.16.0's two-certificate listener (it folds into Dannan's
     there). Nothing counted before then. Reason: with one certificate the
     count is the total; no log-line counting.
+100. Immutable zone state (the coordinator, 2026-12-14, accepting my
+    proposal): the shared store holds only immutable, digest-named journal
+    entries and snapshots (snapshot/<zone>/<serial>/<digest>) and the agreed
+    register; each node builds the zone it serves in memory from the newest
+    snapshot at or below the agreed head plus the chain's entries; applied/
+    becomes the node's own. Replaces C's apply (settle_to's in-place writes);
+    D follows (IXFR = entries between serials; trimming below the oldest
+    snapshot kept). Conditions: (1) signing state: show the non-counted
+    registers that feed answers and that no reader sees a mixed signed state
+    (an RRSIG whose DNSKEY is not served): fold signing into the serial's
+    content, or show B(iii)'s stored RRSIGs stay consistent, with a test;
+    (2) every read checks the digest: a mismatch is damage, refused, ERROR
+    logged, counted, rebuilt from the chain, never served; (3) majority
+    writes for snapshots and entries once Dagda 0.9.0 lands; the reseed
+    rewritten (its predecessor is no longer applied/), test (e)'s IXFR and
+    AXFR cases kept; (4) the snapshot interval (N entries, M octets) and the
+    journal floor (default Knot's 100 MiB) are settings; every other limit
+    listed with Knot's or BIND's equivalent; no in-memory zone cap beyond
+    Knot's. Release gating unchanged: Dagda 0.9.0, Dannan 0.16.0.
+    Reason: gating applied/ in Agreement leaves a zombie writer's late
+    in-place write winning by stamp; only removing in-place mutation closes
+    it.
 99. No cluster-wide RegisterExpect (dagda-ee, 2026-12-14): Dagda's
     expectation is checked on the committing node's view only, in 0.9.0 and
     after (a ballot would copy Dannan's Agreement into Dagda, stack rule 3).
