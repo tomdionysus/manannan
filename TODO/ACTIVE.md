@@ -62,32 +62,22 @@ listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
 IXFR/AXFR).
 - Test 6 DONE (f0585d0, red on c44d449). Test 8 DONE: 5dbf9a8, 01cd7e9,
   fix a3bc784 (the chain start), whole suite 527/527 once on venus.
-- Journal depth (Decision 105): test c57ec2e, code 11eccdf (local,
-  unpushed); venus task bjjh7h1vm builds red at c57ec2e
-  (TheSnapshotIntervalAndJournalFloorAreSettings depth block expects
-  journal and snapshots {2,3,4}) then the whole suite at 11eccdf. Then push
-  feature/tir-laws (origin and forge), send the red line and the count to
-  the coordinator, release venus.
-- E1 committed locally on feature/tir-laws: b1d85db (tests + stubs: red
-  build pending), 49c86e8 (code: dns/transfer.{h,cpp}, append_tsig_continued,
-  tsig_octets, Zone::rrsets). Not yet built: build b1d85db (expect red in
-  DnsTransfer.*), then 49c86e8 whole suite, once each.
-- E2 IN PROGRESS, uncommitted in the working tree: daemon_dns_server_test.cpp
-  (TcpBoundsFollowTheReference 16/10 s/500 ms; refused count and names in
-  BoundsTcpPerClient...; HandsTransfersToTheirHandlerAndWritesEveryMessage;
-  ClosesATransferAMessageOfWhichIsNotTakenInTime) and dns_server.{h,cpp}
-  (on_transfer, query_type, send_messages under transfer_timeout,
-  refused_connections(), take_refused_clients()). Left: node.cpp
-  dns.transfer_timeout setting (add() text + parse like tcp_timeout, node
-  test accept/refuse rows near daemon_node_test.cpp:672), defaults text for
-  tcp_per_client 16 and tcp_timeout 10s; status.refused_connections
-  (admin/model.h ClusterStatus near journal_off, model.cpp:282 JSON,
-  openapi, admin_test.cpp:374); log take_refused_clients() once per client
-  in _service->on_cycle (node.cpp:1576); docs configuration.md:167,
-  running.md:528, CHANGELOG upgrade note (tcp_timeout 30 s -> 10 s,
-  tcp_per_client 8 -> 16), LLMS.yaml:191. Then split into a test commit
-  with stubs (old defaults, no handler call, zero counts) and the code
-  commit; build red then whole suite.
+- Journal depth (Decision 105) DONE: red at c57ec2e
+  (daemon_zones_test.cpp:1457/1458 {1,2,3,4} vs {2,3,4}), code 11eccdf,
+  whole suite 527/527 once; pushed; coordinator accepted.
+- E1 (local): b1d85db test + stubs, 49c86e8 code (dns/transfer.{h,cpp},
+  append_tsig_continued, tsig_octets, Zone::rrsets).
+- E2 (local): 148af67 test + stubs, 4b4a1d8 code. on_transfer in the
+  server (AXFR/IXFR TCP, IXFR UDP), each message written within
+  dns.transfer_timeout 500 ms; tcp_per_client 16, tcp_timeout 10 s (upgrade
+  note); status dns.tcp_refused and a WARN per client per cycle. The node
+  sets NO handler (Decision 107): every transfer REFUSED until E3;
+  DnsServer.RefusesEveryTransferWithoutAHandler, its red by a throwaway
+  forcing build without engine.cpp:383's AXFR/IXFR refusal.
+- RUNNING on venus (claimed, task btxo1bu4x): E1 red (DnsTransfer.*), E2
+  red, the forcing red, then the whole suite once at 4b4a1d8. Then push
+  feature/tir-laws, release venus, send the red lines and the count to the
+  coordinator, then E3.
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
@@ -1210,6 +1200,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+107. No transfer before E3's rules (2026-12-14, the coordinator): until
+     zone transfer ACLs exist the node hands the server no transfer handler,
+     so every AXFR and IXFR is REFUSED (rule 1: refused when no rule
+     matches); E2's tests reach on_transfer through their own handler, and
+     a test asserts the default refuses. Reason: no commit in between may
+     serve a zone to anyone.
 106. E's limits against Knot 3.6 (2026-12-14, the coordinator's ruling on
     my table in TODO/design-f-transfers.md): default refused, ACL by key and
     network per zone, transfer_from_notify off (Knot automatic-acl off); no
