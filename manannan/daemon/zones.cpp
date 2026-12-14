@@ -302,7 +302,13 @@ std::string key_name(const std::string& text) {
   return out;
 }
 
-std::vector<std::string> named_keys(const ZoneSettings&) { return {}; }
+std::vector<std::string> named_keys(const ZoneSettings& zone) {
+  std::set<std::string> keys;
+  for (const auto& rule : zone.acl) keys.insert(rule.keys.begin(), rule.keys.end());
+  for (const auto& target : zone.notify)
+    if (!target.key.empty()) keys.insert(target.key);
+  return {keys.begin(), keys.end()};
+}
 
 std::string encode_zone(const ZoneSettings& zone) {
   YAML::Emitter out;
@@ -312,6 +318,29 @@ std::string encode_zone(const ZoneSettings& zone) {
       << YAML::Flow << zone.ns;
   if (zone.dnssec) out << YAML::Key << "dnssec" << YAML::Value << true;
   if (zone.nsec) out << YAML::Key << "nsec" << YAML::Value << true;
+  if (!zone.acl.empty()) {
+    out << YAML::Key << "acl" << YAML::Value << YAML::BeginSeq;
+    for (const auto& rule : zone.acl) {
+      out << YAML::Flow << YAML::BeginMap << YAML::Key << "action" << YAML::Value << rule.action;
+      if (!rule.networks.empty()) out << YAML::Key << "networks" << YAML::Value << YAML::Flow << rule.networks;
+      if (!rule.keys.empty()) out << YAML::Key << "keys" << YAML::Value << YAML::Flow << rule.keys;
+      if (rule.deny) out << YAML::Key << "deny" << YAML::Value << true;
+      out << YAML::EndMap;
+    }
+    out << YAML::EndSeq;
+  }
+  if (zone.transfer_from_notify) out << YAML::Key << "transfer_from_notify" << YAML::Value << true;
+  if (!zone.notify.empty()) {
+    out << YAML::Key << "notify" << YAML::Value << YAML::BeginSeq;
+    for (const auto& target : zone.notify) {
+      out << YAML::Flow << YAML::BeginMap << YAML::Key << "address" << YAML::Value << target.address;
+      if (!target.key.empty()) out << YAML::Key << "key" << YAML::Value << target.key;
+      out << YAML::EndMap;
+    }
+    out << YAML::EndSeq;
+  }
+  if (zone.notify_ns) out << YAML::Key << "notify_ns" << YAML::Value << true;
+  if (!zone.provide_ixfr) out << YAML::Key << "provide_ixfr" << YAML::Value << false;
   out << YAML::EndMap;
   return out.c_str();
 }
@@ -330,6 +359,30 @@ ZoneSettings decode_zone(const std::string& value) {
   zone.ns = field<std::vector<std::string>>(node, "ns", what);
   if (node["dnssec"]) zone.dnssec = field<bool>(node, "dnssec", what);
   if (node["nsec"]) zone.nsec = field<bool>(node, "nsec", what);
+  if (node["acl"]) {
+    if (!node["acl"].IsSequence()) throw std::runtime_error(what + ": acl is not a list");
+    for (const auto& entry : node["acl"]) {
+      if (!entry.IsMap()) throw std::runtime_error(what + ": an acl rule is not a map");
+      AclRule rule;
+      rule.action = field<std::string>(entry, "action", what);
+      if (entry["networks"]) rule.networks = field<std::vector<std::string>>(entry, "networks", what);
+      if (entry["keys"]) rule.keys = field<std::vector<std::string>>(entry, "keys", what);
+      if (entry["deny"]) rule.deny = field<bool>(entry, "deny", what);
+      zone.acl.push_back(std::move(rule));
+    }
+  }
+  if (node["transfer_from_notify"]) zone.transfer_from_notify = field<bool>(node, "transfer_from_notify", what);
+  if (node["notify"]) {
+    if (!node["notify"].IsSequence()) throw std::runtime_error(what + ": notify is not a list");
+    for (const auto& entry : node["notify"]) {
+      if (!entry.IsMap()) throw std::runtime_error(what + ": a notify target is not a map");
+      NotifyTarget target{field<std::string>(entry, "address", what), {}};
+      if (entry["key"]) target.key = field<std::string>(entry, "key", what);
+      zone.notify.push_back(std::move(target));
+    }
+  }
+  if (node["notify_ns"]) zone.notify_ns = field<bool>(node, "notify_ns", what);
+  if (node["provide_ixfr"]) zone.provide_ixfr = field<bool>(node, "provide_ixfr", what);
   return zone;
 }
 

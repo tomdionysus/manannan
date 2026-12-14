@@ -309,14 +309,15 @@
           "name": {"type": "string", "description": "The TSIG key's name"},
           "subtree": {"type": "string", "description": "The names at or below this the key may change; the zone by default"},
           "lifetime": {"type": "integer", "minimum": 60, "maximum": 604800, "default": 3600, "description": "Seconds what it writes lives unless written again"},
-          "algorithm": {"type": "string", "default": "hmac-sha256", "description": "The TSIG algorithm, in any case: hmac-sha256, hmac-sha384 or hmac-sha512 (400 invalid_algorithm for any other); the secret is as long as its hash"}
+          "algorithm": {"type": "string", "default": "hmac-sha256", "description": "The TSIG algorithm, in any case: hmac-sha256, hmac-sha384 or hmac-sha512 (400 invalid_algorithm for any other); the secret is as long as its hash"},
+          "update": {"type": "boolean", "default": true, "description": "false: a key for zone transfers only, named in a zone's acl rules or notify targets; an UPDATE it signs is NOTAUTH"}
         }
       },
       "UpdateKey": {
         "type": "object",
         "properties": {
           "name": {"type": "string"}, "zone": {"type": "string"}, "subtree": {"type": "string"}, "lifetime": {"type": "integer"},
-          "algorithm": {"enum": ["hmac-sha256", "hmac-sha384", "hmac-sha512"]},
+          "algorithm": {"enum": ["hmac-sha256", "hmac-sha384", "hmac-sha512"]}, "update": {"type": "boolean"},
           "nodes": {"type": "array", "items": {"type": "string"}, "description": "The nodes its secret is sealed to"}
         }
       },
@@ -346,6 +347,11 @@
           "name": {"type": "string"}, "primary": {"type": "string"}, "contact": {"type": "string"},
           "refresh": {"type": "integer"}, "retry": {"type": "integer"}, "expire": {"type": "integer"}, "minimum": {"type": "integer"}, "ttl": {"type": "integer"},
           "ns": {"type": "array", "items": {"type": "string"}}, "dnssec": {"type": "boolean"}, "nsec": {"type": "boolean"},
+          "acl": {"type": "array", "description": "Who may transfer the zone: the first rule that matches decides, and no match, or a deny rule, is REFUSED. A rule matches when the client's address is in one of its networks, if it sets them, and the transfer is signed with one of its keys, if it sets them. Keys are the zone's own (400 unknown_key otherwise)", "items": {"type": "object", "required": ["action"], "additionalProperties": false, "properties": {"action": {"enum": ["transfer"]}, "networks": {"type": "array", "items": {"type": "string"}, "description": "ADDRESS/PREFIX (400 invalid_network)"}, "keys": {"type": "array", "items": {"type": "string"}}, "deny": {"type": "boolean", "default": false}}}},
+          "transfer_from_notify": {"type": "boolean", "default": false, "description": "A notify target may transfer, with its key if it has one, as a rule after the acl's"},
+          "notify": {"type": "array", "description": "Where the zone's NOTIFY goes", "items": {"type": "object", "required": ["address"], "additionalProperties": false, "properties": {"address": {"type": "string", "description": "ADDRESS or ADDRESS:PORT, [ADDRESS]:PORT for IPv6; given its port, 53 by default (400 invalid_address)"}, "key": {"type": "string", "description": "The zone key NOTIFY is signed with"}}}},
+          "notify_ns": {"type": "boolean", "default": false, "description": "NOTIFY to the apex NS hosts too"},
+          "provide_ixfr": {"type": "boolean", "default": true, "description": "false: every IXFR answered as AXFR"},
           "record_sets": {"type": "integer", "readOnly": true}
         }
       },
@@ -404,7 +410,8 @@
           "journal": {"type": "object", "description": "whether this node journals zone changes under agreed serials (design (f)), and if not, why", "properties": {"journalled": {"type": "boolean"}, "why": {"type": "string"}}},
           "unbuilt": {"type": "object", "description": "journalled zones this node does not serve because their agreed serial does not build here, each with why", "additionalProperties": {"type": "string"}},
           "damaged": {"type": "object", "description": "per journalled zone, the keys of its journal entries and snapshots found damaged (not matching their digest); never served", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
-          "dns": {"type": "object", "description": "this node's DNS server: tcp_refused, the connections over TCP closed past dns.tcp_connections or dns.tcp_per_client since it started", "properties": {"tcp_refused": {"type": "integer"}}}
+          "dns": {"type": "object", "description": "this node's DNS server: tcp_refused, the connections over TCP closed past dns.tcp_connections or dns.tcp_per_client since it started", "properties": {"tcp_refused": {"type": "integer"}}},
+          "dangling": {"type": "object", "description": "per zone, the keys its acl rules and notify targets name that are no key of the zone (removed since): such a key matches nothing", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
         }
       },
       "AuditEntry": {

@@ -69,6 +69,7 @@ std::string encode_update_key(const UpdateKey& key) {
   n["lifetime"] = key.lifetime;
   if (!key.id.empty()) n["id"] = key.id;
   if (!key.algorithm.empty()) n["algorithm"] = key.algorithm;
+  if (!key.update) n["update"] = false;
   for (const auto& [node, sealed] : key.sealed) n["sealed"][node] = sealed;
   if (key.next) {
     YAML::Node next;
@@ -94,6 +95,7 @@ UpdateKey decode_update_key(const std::string& text) {
     key.subtree = n["subtree"].as<std::string>();
     key.lifetime = n["lifetime"].as<std::uint32_t>();
     key.id = n["id"].as<std::string>("");
+    key.update = n["update"].as<bool>(true);
     if (const auto algorithm = n["algorithm"]; algorithm) {
       const auto named = dns::tsig_algorithm(algorithm.as<std::string>());
       if (!named) throw std::runtime_error("an update key's algorithm is not taken");
@@ -239,7 +241,19 @@ Zones::Decide update_key_creation(Zones& zones, UpdateKey key) {
   };
 }
 
-std::map<std::string, std::vector<std::string>> dangling_keys(Zones&) { return {}; }
+std::map<std::string, std::vector<std::string>> dangling_keys(Zones& zones) {
+  const auto keys = read_update_keys(zones);
+  std::map<std::string, std::vector<std::string>> dangling;
+  for (const auto& origin : zones.origins()) {
+    const auto zone = zones.zone(origin);
+    if (!zone) continue;  // LCOV_EXCL_LINE: removed between the two reads
+    for (const auto& name : named_keys(zone->settings)) {
+      const auto key = keys.find(name);
+      if (key == keys.end() || key->second.zone != origin) dangling[origin].push_back(name);
+    }
+  }
+  return dangling;
+}
 
 void create_update_key(Zones& zones, const UpdateKey& key) { zones.change(key.zone, "the update key " + key.name, update_key_creation(zones, key)); }
 
@@ -428,7 +442,8 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
       return std::nullopt;
     };
     if (request.header.opcode != dns::opcode_update) return answered(dns::rcode::notimp);
-    // The key's zone, and only it, while there is one.
+    // The key's zone, and only it, while there is one; and a key for transfers only changes nothing.
+    if (!key.update) return answered(dns::rcode::notauth);
     const auto zone = dns::Name::from_text(key.zone);
     const auto subtree = dns::Name::from_text(key.subtree);
     if (!zone_now || !zone || !subtree || request.questions.size() != 1 || !(request.questions.front().name.lowered() == zone->lowered()))

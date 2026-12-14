@@ -6,11 +6,13 @@
 //
 #include "manannan/admin/model.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <optional>
 #include <tuple>
 
+#include "manannan/daemon/dns_server.h"
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/zone_file.h"
 
@@ -55,10 +57,90 @@ std::string describe(const daemon::RecordSet& set) { return set.owner + " " + se
 
 }  // namespace
 
+namespace {
+
+// A NOTIFY target's address as stored: ADDRESS:PORT, [ADDRESS]:PORT for
+// IPv6, port 53 when none is given; or a 400.
+std::string notify_address(std::string text) {
+  const std::string given = text;
+  const auto colons = std::count(text.begin(), text.end(), ':');
+  if (text.starts_with('[') ? text.find("]:") == std::string::npos : colons == 0)
+    text += ":53";
+  else if (!text.starts_with('[') && colons > 1)
+    text = "[" + text + "]:53";
+  try {
+    const auto [host, port] = daemon::parse_listen(text);
+    if (port != 0) return (host.find(':') != std::string::npos ? "[" + host + "]" : host) + ":" + std::to_string(port);
+  } catch (const std::invalid_argument&) {
+  }
+  throw ApiError(400, "invalid_address", "a notify target's address is not ADDRESS or ADDRESS:PORT: " + given);
+}
+
+json::array acl_json(const std::vector<daemon::AclRule>& acl) {
+  json::array out;
+  for (const auto& rule : acl)
+    out.emplace_back(json::object{{"action", rule.action}, {"networks", strings_json(rule.networks)}, {"keys", strings_json(rule.keys)}, {"deny", rule.deny}});
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+json::array notify_json(const std::vector<daemon::NotifyTarget>& notify) {
+  json::array out;
+  for (const auto& target : notify) {
+    json::object entry{{"address", target.address}};
+    if (!target.key.empty()) entry["key"] = target.key;
+    out.emplace_back(std::move(entry));
+  }
+  return out;
+}  // LCOV_EXCL_LINE: unwound only by bad_alloc
+
+std::vector<daemon::AclRule> read_acl(const json::value& value) {
+  if (!value.is_array()) throw ApiError(400, "wrong_type", "the zone's acl is not an array");
+  std::vector<daemon::AclRule> acl;
+  for (const auto& entry : value.as_array()) {
+    Reader reader(entry, "an acl rule");
+    daemon::AclRule rule;
+    rule.action = reader.string("action");
+    if (rule.action != "transfer") throw ApiError(400, "invalid_action", "an acl rule's action is not transfer: " + rule.action);
+    rule.networks = reader.optional_strings("networks").value_or(std::vector<std::string>{});
+    for (const auto& network : rule.networks) {
+      try {
+        daemon::parse_network(network);
+      } catch (const std::invalid_argument&) {
+        throw ApiError(400, "invalid_network", "an acl rule's network is not ADDRESS/PREFIX: " + network);
+      }
+    }
+    for (const auto& key : reader.optional_strings("keys").value_or(std::vector<std::string>{})) rule.keys.push_back(stored_name(key, "an acl rule's key"));
+    rule.deny = reader.optional_boolean("deny").value_or(false);
+    reader.done();
+    acl.push_back(std::move(rule));
+  }
+  return acl;
+}
+
+std::vector<daemon::NotifyTarget> read_notify(const json::value& value) {
+  if (!value.is_array()) throw ApiError(400, "wrong_type", "the zone's notify is not an array");
+  std::vector<daemon::NotifyTarget> notify;
+  for (const auto& entry : value.as_array()) {
+    Reader reader(entry, "a notify target");
+    daemon::NotifyTarget target{notify_address(reader.string("address")), {}};
+    if (auto key = reader.optional_string("key")) target.key = stored_name(*key, "a notify target's key");
+    reader.done();
+    notify.push_back(std::move(target));
+  }
+  return notify;
+}
+
+}  // namespace
+
 json::object zone_json(const std::string& origin, const daemon::ZoneSettings& zone) {
   json::object out{{"name", origin},        {"primary", zone.primary}, {"contact", zone.contact}, {"refresh", zone.refresh},     {"retry", zone.retry},
                    {"expire", zone.expire}, {"minimum", zone.minimum}, {"ttl", zone.ttl},         {"ns", strings_json(zone.ns)}, {"dnssec", zone.dnssec},
                    {"nsec", zone.nsec}};
+  out["acl"] = acl_json(zone.acl);
+  out["transfer_from_notify"] = zone.transfer_from_notify;
+  out["notify"] = notify_json(zone.notify);
+  out["notify_ns"] = zone.notify_ns;
+  out["provide_ixfr"] = zone.provide_ixfr;
   return out;
 }
 
@@ -84,6 +166,11 @@ void read_zone_fields(Reader& reader, daemon::ZoneSettings& zone, bool required)
     if (auto read = reader.optional_uint32(name)) *into = *read;
   if (auto read = reader.optional_boolean("dnssec")) zone.dnssec = *read;
   if (auto read = reader.optional_boolean("nsec")) zone.nsec = *read;
+  if (const auto* acl = reader.optional_value("acl")) zone.acl = read_acl(*acl);
+  if (auto read = reader.optional_boolean("transfer_from_notify")) zone.transfer_from_notify = *read;
+  if (const auto* notify = reader.optional_value("notify")) zone.notify = read_notify(*notify);
+  if (auto read = reader.optional_boolean("notify_ns")) zone.notify_ns = *read;
+  if (auto read = reader.optional_boolean("provide_ixfr")) zone.provide_ixfr = *read;
 }
 
 }  // namespace
@@ -267,6 +354,8 @@ json::object status_json(const ClusterStatus& status) {
   for (const auto& [zone, why] : status.unbuilt) unbuilt[zone] = why;
   json::object damaged;
   for (const auto& [zone, keys] : status.damaged) damaged[zone] = strings_json(keys);
+  json::object dangling;
+  for (const auto& [zone, keys] : status.dangling) dangling[zone] = strings_json(keys);
   std::size_t active = 0;
   std::size_t serving = 0;
   for (const auto& node : status.nodes) {
@@ -282,7 +371,8 @@ json::object status_json(const ClusterStatus& status) {
           {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}},
           {"unbuilt", std::move(unbuilt)},
           {"damaged", std::move(damaged)},
-          {"dns", json::object{{"tcp_refused", status.tcp_refused}}}};
+          {"dns", json::object{{"tcp_refused", status.tcp_refused}}},
+          {"dangling", std::move(dangling)}};
 }
 
 json::object dnssec_json(const DnssecState& state) {
@@ -322,6 +412,7 @@ UpdateKeyRequest read_update_key_request(const json::value& value, const std::st
     if (!named) throw ApiError(400, "invalid_algorithm", "the key's algorithm is not hmac-sha256, hmac-sha384 or hmac-sha512");
     request.algorithm = daemon::stored_algorithm(*named);
   }
+  if (auto update = reader.optional_boolean("update")) request.update = *update;
   reader.done();
   if (request.subtree != origin && origin != "." && !request.subtree.ends_with("." + origin))
     throw ApiError(400, "invalid_subtree", "the key's subtree " + request.subtree + " is not in the zone " + origin);
@@ -340,6 +431,7 @@ json::object update_key_json(const daemon::UpdateKey& key) {
           {"subtree", key.subtree},
           {"lifetime", key.lifetime},
           {"algorithm", algorithm.substr(0, algorithm.size() - 1)},
+          {"update", key.update},
           {"nodes", std::move(nodes)}};
 }
 

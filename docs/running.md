@@ -229,8 +229,8 @@ wraps, as RFC 1982 orders serials. Three limits:
 
 - Answers that change with no write to the zone do not raise it: the
   addresses of record sets bound to nodes, a service's members, renewed
-  signatures, and a self-registered record that expires. There are no zone
-  transfers, so nothing compares serials to fetch a zone.
+  signatures, and a self-registered record that expires. No zone transfer
+  is served, so nothing compares serials to fetch a zone.
 - Two nodes changing one zone at the same moment, before either has the
   other's change, may give both changes the same serial.
 - After more changes than seconds, two such changes may leave the serial a
@@ -451,6 +451,42 @@ either alone opens nothing. 0.5 sealed them with X25519 alone: a 0.6 node
 opens such a sealing under the relaxation `sealing.x25519` (see
 docs/configuration.md), logging a warning, and the keys are sealed again
 in the new form to every 0.6 node at its next zone load.
+
+### Zone transfers out
+
+Who may transfer a zone is the zone's own setting, through the admin API
+(`PATCH /api/v1/zones/<zone>`), never a node's: every node holds the same
+rules and answers alike.
+
+```json
+{
+  "acl": [
+    {"action": "transfer", "networks": ["192.0.2.0/24"], "keys": ["xfr-a.example.com."]},
+    {"action": "transfer", "networks": ["198.51.100.7/32"], "deny": true}
+  ],
+  "notify": [{"address": "192.0.2.10", "key": "xfr-a.example.com."}],
+  "transfer_from_notify": false,
+  "notify_ns": false,
+  "provide_ixfr": true
+}
+```
+
+The `acl` rules are read in order and the first that matches decides. A
+rule matches when the client's address is in one of its `networks`, if it
+sets any, and the request is signed with one of its `keys`, if it sets any.
+A rule with `deny` refuses, and so does no rule matching. With
+`transfer_from_notify`, each `notify` target may transfer after the rules
+(Knot's automatic ACL). `notify_ns` sends NOTIFY to the apex NS hosts too.
+With `provide_ixfr` off, every IXFR is answered with the whole zone.
+
+The keys are the zone's own. A key made with `"update": false`
+(`POST /api/v1/zones/<zone>/keys`) serves only transfers and NOTIFY: an
+UPDATE signed with it is answered NOTAUTH, so a secondary's key cannot
+change the zone. Removing a key that a rule names leaves the rule matching
+nothing: the status lists it under `dangling` and the node warns once.
+
+This version keeps these settings but serves no transfer: every AXFR and
+IXFR is refused.
 
 ## DNSSEC
 

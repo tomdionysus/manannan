@@ -1007,6 +1007,7 @@ class Serving {
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
+      status.dangling = _dangling;
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1450,6 +1451,19 @@ class Serving {
     for (const auto& [zone, keys] : _zones->damaged())
       for (const auto& key : keys)
         if (_damage_logged.insert(key).second) log.error("the zone " + zone + "'s journal holds damage, not served: " + key);
+    // A key a zone's acl rule or notify target names, removed since, matches
+    // nothing (Decision 108): shown in the status, and logged once at WARN.
+    try {
+      auto dangling = dangling_keys(*_zones);
+      for (const auto& [zone, keys] : dangling)
+        for (const auto& key : keys)
+          if (_dangling_logged.insert(zone + " " + key).second)
+            log.warn("the zone " + zone + "'s transfer rules or notify targets name " + key + ", no key of the zone: it matches nothing");
+      std::lock_guard lock(_repairs_mutex);
+      _dangling = std::move(dangling);
+    } catch (const std::exception& error) {                                                 // LCOV_EXCL_LINE: the store failing mid-read
+      log.warn(std::string("the zones' rule keys could not be checked: ") + error.what());  // LCOV_EXCL_LINE
+    }
     try {
       const auto snapshot = _zones->load(bindings(), signing_keys());
       // The step above went by the key sets as they were: changed, it is taken again with these.
@@ -1752,12 +1766,14 @@ class Serving {
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::vector<std::string> _zone_repairs;
-  std::vector<std::string> _nsec3_zones;                  // as the last load signed them, on the zone thread
-  std::vector<std::string> _signed_zones;                 // likewise
-  OlderForms _older_forms;                                // as the last load counted them
-  std::set<std::string> _damage_logged;                   // damaged journal keys logged at ERROR, on the zone thread
-  std::mutex _repairs_mutex;                              // _zone_repairs and _older_forms, read by the admin API's workers
-  std::optional<std::vector<std::string>> _zone_origins;  // none before the first load
+  std::vector<std::string> _nsec3_zones;                      // as the last load signed them, on the zone thread
+  std::vector<std::string> _signed_zones;                     // likewise
+  OlderForms _older_forms;                                    // as the last load counted them
+  std::set<std::string> _damage_logged;                       // damaged journal keys logged at ERROR, on the zone thread
+  std::map<std::string, std::vector<std::string>> _dangling;  // keys zones' rules name that are no key of theirs, as the last load found them
+  std::set<std::string> _dangling_logged;                     // "zone key" pairs logged at WARN, on the zone thread
+  std::mutex _repairs_mutex;                                  // _zone_repairs, _older_forms and _dangling, read by the admin API's workers
+  std::optional<std::vector<std::string>> _zone_origins;      // none before the first load
   AdminSettings _admin_settings;
   KeySettings _key_settings;
   std::unique_ptr<AdminLog> _admin_log;

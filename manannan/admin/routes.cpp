@@ -134,11 +134,22 @@ Reply list_zones(const Call& call, Backend& backend) {
   return {200, std::move(out)};
 }
 
+// Every key a zone's acl rules and notify targets name is a key of the zone,
+// or a 400: a key is made for a zone after the zone, so a new zone names none.
+void check_zone_keys(Backend& backend, const std::string& origin, const daemon::ZoneSettings& settings) {
+  const auto keys = backend.update_keys();
+  for (const auto& name : daemon::named_keys(settings)) {
+    const auto key = keys.find(name);
+    if (key == keys.end() || key->second.zone != origin) throw ApiError(400, "unknown_key", "the zone has no key " + name);
+  }
+}
+
 Reply create_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   std::string origin;
   const auto settings = read_zone(body_of(call), true, &origin);
   if (backend.zone(origin)) throw ApiError(409, "exists", "the zone " + origin + " exists");
+  check_zone_keys(backend, origin, settings);
   backend.create_zone(origin, settings);
   note(call, backend, "zone.create", origin);
   const auto zone = zone_or_404(backend, origin);
@@ -157,7 +168,9 @@ Reply patch_zone_route(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   const auto zone = zone_or_404(backend, origin);
   check_match(call, zone);
-  backend.put_zone(origin, patch_zone(body_of(call), zone.settings), zone.stamp);
+  const auto settings = patch_zone(body_of(call), zone.settings);
+  check_zone_keys(backend, origin, settings);
+  backend.put_zone(origin, settings, zone.stamp);
   note(call, backend, "zone.update", origin);
   const auto changed = zone_or_404(backend, origin);
   return {200, zone_summary(origin, changed), etag(changed.stamp)};
@@ -327,6 +340,7 @@ Reply create_update_key(const Call& call, Backend& backend) {
   if (sealers.empty()) throw ApiError(503, "no_sealing_key", "no node has published a sealing key yet: one with key custody serving the zones does");
   daemon::UpdateKey key{request.name, origin, request.subtree, request.lifetime, {}};
   key.algorithm = request.algorithm;
+  key.update = request.update;
   auto secret = backend.random_octets(daemon::update_key_secret_size(key));
   key.id = dannan::encoding::base64(backend.random_octets(16));
   for (const auto& [node, public_key] : sealers)

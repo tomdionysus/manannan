@@ -267,9 +267,11 @@ interfaces:
     direction: provides
     role: server
     description: >-
-      Zones, record sets, atomic change batches, update keys and their rolls,
-      DNSSEC state, nodes, status (with what each node still holds sealed in
-      an older form) and the change log, under /api/v1/. Every node serves it,
+      Zones (with their transfer rules and NOTIFY targets), record sets,
+      atomic change batches, update keys (or keys for transfers only) and
+      their rolls, DNSSEC state, nodes, status (with what each node still
+      holds sealed in an older form, and rule keys left dangling) and the
+      change log, under /api/v1/. Every node serves it,
       and a session works on any node. Changes to a zone are refused unless
       they name its current ETag, which moves with its records, settings and
       update keys.
@@ -356,7 +358,7 @@ standards:
     identifier: RFC 1035
     url: https://www.rfc-editor.org/rfc/rfc1035
     relationship: implements
-    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers are refused.
+    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers are refused; each zone keeps its transfer rules and NOTIFY targets for when they are served.
   - name: EDNS(0)
     title: Extension Mechanisms for DNS (EDNS(0))
     publisher: IETF

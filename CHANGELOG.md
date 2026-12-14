@@ -10,6 +10,12 @@ Upgrading). Two defaults change to Knot's: `dns.tcp_timeout` from 30 s to
 10 s (tcp-idle-timeout), and `dns.tcp_per_client` from 8 to 16; a setting in
 the configuration keeps its own value.
 
+- Each zone keeps who may transfer it, as an ordered access list of
+  networks and keys (first match decides), its NOTIFY targets, and whether
+  IXFR is offered, through the admin API. A zone key made with
+  `"update": false` serves transfers only: an UPDATE signed with it is
+  NOTAUTH. A key a rule names that is removed matches nothing, is listed in
+  the status (`dangling`) and is logged once. No transfer is served yet.
 - What is sealed to a node (update keys' secrets, shares of the key-signing
   key) is sealed with X25519 and ML-KEM-768 together, and a node's own key is
   ML-DSA-65. What 0.5 sealed is still read, and sealed again in the new form.
