@@ -83,9 +83,13 @@ at a serial.
 - An AXFR from node A and an IXFR from node B fit, because both carry the
   same stored RRSIGs at each serial.
 
-The cost: an entry carries its RRSIGs and denial changes, and a refresh
-writes entries proportional to the sets it refreshes. A refresh is spread
-by jitter over the window (as Knot's) so it is not one large entry.
+The cost: an entry carries its RRSIGs and denial changes. A refresh is a
+series of counted changes, each over at most `dnssec.refresh_batch` sets
+(default 1000) that fall due, spread by jitter across the window as Knot
+spreads re-signing across the validity. So no refresh is one entry the size
+of the signed zone, the IXFR a secondary sees is proportional to what was
+re-signed, and a large zone's refresh never meets the journal floor in one
+entry.
 
 Limits added: `dnssec.refresh`, default a quarter of the signature validity
 (BIND re-signs a quarter before expiry; Knot's rrsig-refresh defaults to
@@ -96,6 +100,9 @@ Red tests:
 - Immutable.ASecondarySeesARefreshAsANewSerial: a signed zone at serial s;
   the clock reaches the refresh window; a refresh is agreed at s+1; an IXFR
   from s carries the new RRSIGs, and validates at the old signatures' expiry.
+- Immutable.ARefreshLargerThanABatchMovesTheSerialOncePerBatch: a zone of
+  more than one batch of due sets; the refresh moves the serial once per
+  batch, and the zone validates at every step.
 - Immutable.AnAxfrFromOneNodeAndAnIxfrFromAnotherFit: AXFR at s from node A,
   a change, then IXFR s to s+1 from node B; the result validates.
 - Immutable.EveryServedRrsigIsByAKeyInTheServedDnskeySet: across a
@@ -153,6 +160,7 @@ New red tests:
 | Journal entries kept | unlimited | none | Knot `journal-max-depth` (2^64) |
 | Entry or snapshot part | 60000 octets | none | the store's value bound; an entry has any number of parts, so no zone or change is limited |
 | In-memory zone | none | none | Knot `zone-max-size` (2^64) |
+| Re-sign batch, sets per refresh change | 1000 | `dnssec.refresh_batch` | Knot spreads re-signing over the validity; none bounds a zone |
 | Change tries | 8 | `dns.change_tries` (exists) | none: a protective bound on retries under contention |
 
 Journal trimming removes entries below the oldest snapshot that is still
@@ -174,6 +182,7 @@ release once every node has resealed (the descope rule).
 3. Immutable.ADamagedSnapshotIsPassedOverAndRebuilt
 4. Immutable.ADamagedEntryIsNeverServed
 5. Immutable.ASecondarySeesARefreshAsANewSerial,
+   Immutable.ARefreshLargerThanABatchMovesTheSerialOncePerBatch,
    Immutable.AnAxfrFromOneNodeAndAnIxfrFromAnotherFit,
    Immutable.EveryServedRrsigIsByAKeyInTheServedDnskeySet
 6. Immutable.TheFirstChangeSnapshotsTheOldKeys
