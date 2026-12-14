@@ -1310,6 +1310,26 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   EXPECT_FALSE(Journalled::ixfr_sets(on_b, 1));
 }
 
+// (e) A reseed that is not agreed leaves the node serving nothing it has not
+// proven (Decision 112): the newest chain it built is decided and seeded
+// from, and served only once its reseed commits.
+TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  ASSERT_TRUE(ask(on_b.load(), "example.com.", rr_type::soa).answers.empty());
+  j.agreed.fail_next = true;
+  EXPECT_THROW(on_b.put_record_set("example.com", mail), std::runtime_error);
+  EXPECT_EQ(j.agreed_serial(), 0u);
+  EXPECT_TRUE(ask(on_b.load(), "example.com.", rr_type::soa).answers.empty());
+  EXPECT_TRUE(ask(on_b.load(), "www.example.com.", rr_type::a).answers.empty());
+}
+
 // (e) A restart that keeps the agreed serial (a minority restarted, or a
 // durable store) does not reseed: the next serial is the agreed one's next,
 // though the journal holds an entry past it that no serial names.
