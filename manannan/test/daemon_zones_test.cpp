@@ -1366,6 +1366,81 @@ TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
   }
 }
 
+// Design (f), condition 4: the snapshot interval, in entries or in octets
+// applied, and the journal floor are settings. Below the oldest snapshot
+// within the floor, entries, snapshots, their index and damage marks go, and a
+// node building afresh builds from what is left.
+TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
+  const auto four_changes = [](Zones& zones) {
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", www);
+    zones.put_record_set("example.com", mail);
+    zones.put_record_set("example.com", ftp);
+  };
+  const auto serials = [](Zones& plain, const std::string& prefix) {
+    std::set<std::uint64_t> found;
+    for (const auto& [key, value] : plain.values(prefix)) found.insert(std::stoull(key.substr(prefix.size(), 20)));
+    return found;
+  };
+  {
+    // Every second entry; a floor that holds the whole journal.
+    Journalled j;
+    auto journal = j.journal();
+    journal.snapshot_entries = 2;
+    journal.snapshot_octets = 0;
+    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    on_a.open();
+    four_changes(on_a);
+    Zones plain(j.a.api());
+    plain.open();
+    EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{2, 4}));
+    EXPECT_EQ(serials(plain, "snapshot-index/example.com./"), (std::set<std::uint64_t>{2, 4}));
+    EXPECT_EQ(serials(plain, "journal/example.com./"), (std::set<std::uint64_t>{1, 2, 3, 4}));
+  }
+  {
+    // Once an entry's octets are applied: after every entry.
+    Journalled j;
+    auto journal = j.journal();
+    journal.snapshot_octets = 1;
+    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    on_a.open();
+    four_changes(on_a);
+    Zones plain(j.a.api());
+    plain.open();
+    EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{1, 2, 3, 4}));
+  }
+  {
+    // No floor: nothing is kept below the newest snapshot.
+    Journalled j;
+    auto journal = j.journal();
+    journal.snapshot_entries = 2;
+    journal.snapshot_octets = 0;
+    journal.journal_octets = 0;
+    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    on_a.open();
+    on_a.put_zone("example.com", example);
+    on_a.put_record_set("example.com", www);
+    on_a.put_record_set("example.com", mail);
+    Zones plain(j.a.api());
+    plain.open();
+    plain.write_values({{"damage/example.com./00000000000000000001", std::string("1")}, {"damage/example.com./00000000000000000004", std::string("1")}});
+    on_a.put_record_set("example.com", ftp);
+    EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{4}));
+    EXPECT_EQ(serials(plain, "snapshot-index/example.com./"), (std::set<std::uint64_t>{4}));
+    EXPECT_EQ(serials(plain, "journal/example.com./"), (std::set<std::uint64_t>{4}));
+    EXPECT_EQ(serials(plain, "damage/example.com./"), (std::set<std::uint64_t>{4}));
+    Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    fresh.open();
+    EXPECT_TRUE(dagda::test::wait_until([&] {
+      fresh.converge();
+      return fresh.settle_pending().empty() && j.served(fresh) == 4u;
+    }));
+    const auto served = fresh.load();
+    EXPECT_EQ(ask(served, "www.example.com.", rr_type::a).answers.size(), 1u);
+    EXPECT_EQ(ask(served, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  }
+}
+
 // Decision 100: a node whose chain is not whole (an entry not here, or gone)
 // goes on serving the state it built, whole; it never serves part of the
 // chain, nor the store's older keys.

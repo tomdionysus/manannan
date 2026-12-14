@@ -677,7 +677,11 @@ TEST(Daemon, AnswersDnsOnlyWhereItIsToldTo) {
                                                                       {"--dns-hostname", "dns.hostname", std::string(256, 'h')},
                                                                       {"--dns-server-id", "dns.server_id", std::string(256, 'i')},
                                                                       {"--dns-change-tries", "dns.change_tries", "0"},
-                                                                      {"--dns-change-tries", "dns.change_tries", "1048577"}}) {
+                                                                      {"--dns-change-tries", "dns.change_tries", "1048577"},
+                                                                      {"--dns-snapshot-entries", "dns.snapshot_entries", "0"},
+                                                                      {"--dns-snapshot-entries", "dns.snapshot_entries", "4294967297"},
+                                                                      {"--dns-snapshot-octets", "dns.snapshot_octets", "1099511627777"},
+                                                                      {"--dns-journal-octets", "dns.journal_octets", "-1"}}) {
     std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--resolver-listen",
                                            "127.0.0.1:" + std::to_string(free_port()), flag, value});
     EXPECT_EQ(status, 2) << flag << " " << value << ": " << output;
