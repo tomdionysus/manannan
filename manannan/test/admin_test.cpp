@@ -157,7 +157,7 @@ TEST(AdminModel, ZonesAndRecordSetsAsJson) {
   wanted.notify_ns = true;
   wanted.provide_ixfr = false;
   EXPECT_EQ(rules, wanted);
-  EXPECT_EQ(read_zone(zone_json("example.com.", rules), false), rules);
+  EXPECT_EQ(read_zone(zone_json("example.com.", rules), true), rules);
   EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":{}})"), zone); }), "wrong_type");
   EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"update"}]})"), zone); }), "invalid_action");
   EXPECT_EQ(code_of([&] { patch_zone(parse(R"({"acl":[{"action":"transfer","networks":["192.0.2.1"]}]})"), zone); }), "invalid_network");
