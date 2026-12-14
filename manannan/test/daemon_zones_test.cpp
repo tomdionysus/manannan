@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <boost/asio/io_context.hpp>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <set>
@@ -1328,6 +1329,38 @@ TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
   EXPECT_EQ(j.agreed_serial(), 0u);
   EXPECT_TRUE(ask(on_b.load(), "example.com.", rr_type::soa).answers.empty());
   EXPECT_TRUE(ask(on_b.load(), "www.example.com.", rr_type::a).answers.empty());
+}
+
+// (e) Nor does the admin API show it (Decision 112): a read from another
+// caller while the reseed is decided finds no zone, as before the change,
+// though the decision itself reads the newest chain.
+TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  ASSERT_FALSE(on_b.zone("example.com"));
+  std::optional<manannan::daemon::ZoneState> seen;
+  std::vector<std::string> origins;
+  bool answered = false;
+  j.agreed.before_change = [&] {
+    // The admin API's caller is not the change's: it reads from its own thread.
+    auto read = std::async(std::launch::async, [&] {
+      seen = on_b.zone("example.com");
+      origins = on_b.origins();
+    });
+    answered = read.wait_for(std::chrono::seconds(20)) == std::future_status::ready;
+  };
+  j.agreed.fail_next = true;
+  EXPECT_THROW(on_b.put_record_set("example.com", mail), std::runtime_error);
+  ASSERT_TRUE(answered);
+  EXPECT_FALSE(seen);
+  EXPECT_TRUE(origins.empty());
+  EXPECT_FALSE(on_b.zone("example.com"));
 }
 
 // (e) A restart that keeps the agreed serial (a minority restarted, or a
