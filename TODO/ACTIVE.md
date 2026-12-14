@@ -19,30 +19,19 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5.
-Pushed 3aeaa63: cb9e3ff (the reseed reads applied at a caught-up view),
-7dea521 (test (e) fix), 3aeaa63 (Updates tests read the time when used; it
-expired keys late in a long suite; unbuilt). Suite at c3624a3: 514/519, the
-four Updates failures that defect, the fifth the GAP below. Local, held:
-d2a7b4b (cluster.genesis, Decision 98).
-GAP, ruled by the coordinator (Decision 102): the daemon never served the
-"manannan.serials" acceptors, so found() waited 30 s and was refused. Doing
-now, in one run with d2a7b4b: (1) the AcceptorStore is a port the root
-hands Serving (run_node(argc, argv, ports)); production passes none until
-Dagda 0.9.0's dagda::agree::DurableStore (dagda-ee: Parts{files, directory,
-key, domain, space, disk, completions, logger} + v2 suite fields;
-options.fresh only from our own record), so it neither serves nor founds,
-stays journal-off, with a Status line saying why; never MemoryStore in the
-daemon. With a store: serve(space, capability = space, store),
-advertise(space, {}), then found. (2) A whole-daemon test that founds and
-agrees through the real serve() path: a test-only daemon binary whose main
-passes a MemoryStore behind the port. (3) The Updates tests on a stepped
-wall (ClusterNodeOptions::wall = SteppedWall), the expiry case by stepping
-past 600 s (written, uncommitted, in the working tree).
+Pushed to 3aeaa63. Local, building once on venus: d2a7b4b (cluster.genesis,
+Decision 98) and c9c2f93 (Decision 102: NodePorts{serials_store} through
+run_node into Serving; with a store, serve(space, space, store),
+advertise(space, {}), found; without, journal off, said in the log and in
+status `journal` {journalled, why}; test binary manannan_serials_daemon
+hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
+the Updates tests on a SteppedWall, expiry by stepping past 600 s). On a
+green suite: push both, report to the coordinator. When Dagda 0.9.0 lands,
+main.cpp hands DurableStore (options.fresh only from our own record).
 Then the immutable model,
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
 zone in the serial, re-sign a counted change): its red tests in the note's
-order, replacing C's apply; D follows. Waiting: the coordinator on the
-direction (a) answer; the adapter test on a real Agreement (dagda-ee's
+order, replacing C's apply; D follows. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
 production. draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
