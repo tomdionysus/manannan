@@ -61,6 +61,11 @@ struct DnsServerSettings {
   // How often a zone change is decided before it is given up
   // (dns.change_tries). The node reads it; the server does not.
   int change_tries = 8;
+  // How long a change to a zone may take (dns.change_deadline): an update from
+  // its arrival, its time in the queue included; each agreement and store
+  // call a change makes; and a wait for a zone's reseed. The node reads it;
+  // the server does not.
+  std::chrono::milliseconds change_deadline{30000};
   // A zone's snapshot every this many entries (dns.snapshot_entries), or once
   // this many octets of entries are applied since the last
   // (dns.snapshot_octets, 0 for none); the entries' octets kept below the

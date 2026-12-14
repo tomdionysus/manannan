@@ -1446,8 +1446,7 @@ void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& 
   }
 }
 
-// Stub: the node's fixed 30 s, until the setting reaches it.
-dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + std::chrono::seconds(30); }
+dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + _deadline; }
 
 void Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);

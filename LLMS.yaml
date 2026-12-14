@@ -201,6 +201,10 @@ interfaces:
         value: 8
         unit: tries
         description: How often a change to a zone overtaken by another node's is decided again before it is given up; dns.change_tries sets it (BIND and Knot have one writer and no such bound).
+      - name: Zone change deadline
+        value: 30000
+        unit: milliseconds
+        description: How long a change to a zone may take, an UPDATE's from its arrival (its time in the queue included), with each agreement and store call it makes, and how long an UPDATE, a roll step or a sealing drop waits for a zone with a reseed pending; dns.change_deadline sets it.
       - name: Snapshot interval
         value: 1000
         unit: serials

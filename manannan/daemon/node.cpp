@@ -136,6 +136,8 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.transfer_timeout", Kind::value, "how long each message of a zone transfer may take to write, a number with ms, s, m or h (default 500ms)");
   add(reader, "dns.change_tries", Kind::value,
       "how often a change to a zone, overtaken by another, is decided again before it is given up, 1 to 1048576 (default 8)");
+  add(reader, "dns.change_deadline", Kind::value,
+      "how long a change to a zone may take, an update's from its arrival, its wait for a reseed included, a number with ms, s, m or h (default 30s)");
   add(reader, "dns.snapshot_entries", Kind::value,
       "a journalled zone's snapshot every this many serials, which a node builds from, 1 to 4294967296 (default 1000)");
   add(reader, "dns.snapshot_octets", Kind::value,
@@ -362,6 +364,14 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
       throw settings.refuse("dns.transfer_timeout", "a number with ms, s, m or h");
     }
     if (dns.transfer_timeout <= std::chrono::milliseconds(0)) throw settings.refuse("dns.transfer_timeout", "more than nothing");
+  }
+  if (const auto text = settings.text("dns.change_deadline")) {
+    try {
+      dns.change_deadline = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.change_deadline", "a number with ms, s, m or h");
+    }
+    if (dns.change_deadline <= std::chrono::milliseconds(0)) throw settings.refuse("dns.change_deadline", "more than nothing");
   }
   // RFC 4892: what the server says of itself in class CH, one TXT string each.
   for (const auto& [name, into] : {std::pair{"dns.version", &dns.engine.chaos.version}, std::pair{"dns.hostname", &dns.engine.chaos.hostname},
@@ -689,11 +699,11 @@ class Serving {
     if (!_dns_settings.listen.empty()) {
       _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings, _entropy, _time, _wall);
       // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
-      // Each has a deadline from its arrival, by which a wait for its zone's reseed ends (Zones::change).
+      // Each is timed from its arrival: its deadline (dns.change_deadline), by which a wait for its zone's reseed ends (Zones::change).
       _dns->on_update([queue = _update_queue, time = &_time](std::vector<std::uint8_t> message, std::vector<std::uint8_t>,
                                                              std::function<void(std::vector<std::uint8_t>)> reply) {
         // The reply is copied: a refused push drops its job, and the reply is still needed.
-        if (!queue->push({std::move(message), reply, time->now() + zone_deadline})) reply({});
+        if (!queue->push({std::move(message), reply, time->now()})) reply({});
       });
       // Transfers likewise, on a thread of their own, wherever zones are
       // served (the store and key custody): the zone's access list decides
@@ -780,7 +790,7 @@ class Serving {
           if (_updates) {
             const auto now = wall_seconds();
             try {
-              response = _updates->handle(job->message, static_cast<std::uint64_t>(now), job->deadline);
+              response = _updates->handle(job->message, static_cast<std::uint64_t>(now), _zones->deadline_from(job->arrived));
             } catch (const std::exception& error) {                                                            // LCOV_EXCL_LINE
               _program.logger("manannan").warn(std::string("an update could not be taken: ") + error.what());  // LCOV_EXCL_LINE
             }
@@ -892,12 +902,12 @@ class Serving {
     bool _stopping = false;
   };
   using RecursionQueue = JobQueue<std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>>;
-  // An update as the DNS server hands it on, with its deadline: its arrival
-  // and zone_deadline, waited in the queue included.
+  // An update as the DNS server hands it on, with its arrival: its deadline
+  // is that and dns.change_deadline, waited in the queue included.
   struct UpdateJob {
     std::vector<std::uint8_t> message;
     std::function<void(std::vector<std::uint8_t>)> reply;
-    dannan::contract::TimePoint deadline;
+    dannan::contract::TimePoint arrived;
   };
   using UpdateQueue = JobQueue<UpdateJob>;
   // A transfer as the DNS server hands it on.
@@ -941,8 +951,8 @@ class Serving {
     bool _stopping = false;
   };
 
-  // How long one of the zones' store operations may take, and where the zones say what a caller is only told.
-  static constexpr std::chrono::milliseconds zone_deadline = std::chrono::seconds(30);
+  // Where the zones say what a caller is only told. How long one of their
+  // store operations may take is dns.change_deadline.
   // The agreement space the zones' serials are agreed in.
   static constexpr const char* serials_space = "manannan.serials";
   std::function<void(const std::string&)> zone_warnings() {
@@ -956,12 +966,12 @@ class Serving {
   // when it is chosen (Decision 73), and nothing else: no zone-signing key,
   // no update key, no acknowledgement of a batch.
   // Founds the serials' space when this node is of the genesis set, by the
-  // zone deadline; true when it is founded or another member founds it.
+  // change deadline; true when it is founded or another member founds it.
   bool founded(const dannan::agree::ReplicaSet& genesis) {
     if (!genesis.contains(_program.context().identity().id())) return true;
     auto done = std::make_shared<std::promise<dannan::agree::Outcome>>();
     auto answer = done->get_future();
-    _program.context().agreement().found(serials_space, zone_deadline, _program.io().get_executor(),
+    _program.context().agreement().found(serials_space, _dns_settings.change_deadline, _program.io().get_executor(),
                                          [done](dannan::agree::Outcome outcome) { done->set_value(std::move(outcome)); });
     const auto outcome = answer.get();
     if (!outcome.committed) _journal_off = "the zone serials' agreement is not founded yet: " + outcome.why;
@@ -1014,8 +1024,8 @@ class Serving {
     else
       _program.logger("manannan").warn("zone changes are not journalled: " + _journal_off);
     _zones = std::make_unique<Zones>(
-        _store->context(), zone_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
-        _dns_settings.change_tries, std::move(journal));
+        _store->context(), _dns_settings.change_deadline, zone_warnings(),
+        [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); }, _dns_settings.change_tries, std::move(journal));
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
@@ -1497,7 +1507,7 @@ class Serving {
     // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
     if (_updates && _threshold) {
       try {
-        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _time.now() + zone_deadline))
+        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _zones->deadline_from(_time.now())))
           log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
                    " sealings");
       } catch (const std::exception& error) {
@@ -1510,7 +1520,7 @@ class Serving {
         for (const auto& [name, path] : _update_inis) kept.insert(name);
         keep_claims(*_zones, kept, _node_id);
         for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
-                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _time.now() + zone_deadline))
+                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _zones->deadline_from(_time.now())))
           log.info(line);
       } catch (const std::exception& error) {
         log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());

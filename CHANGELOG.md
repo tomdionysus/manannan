@@ -117,6 +117,9 @@ the configuration keeps its own value.
   `dns.tcp_per_client` (8) and `dns.tcp_timeout`.
 - How often a change to a zone that another change overtakes is tried
   again before it is given up is a setting, `dns.change_tries` (8).
+- How long a change to a zone may take, an UPDATE's from its arrival and
+  its wait for a zone with a reseed pending included, is a setting,
+  `dns.change_deadline` (30 s).
 - The server says what it is in class CH (RFC 4892) where it is set:
   `dns.version` (version.bind, version.server), `dns.hostname`
   (hostname.bind) and `dns.server_id` (id.server). Each is refused when

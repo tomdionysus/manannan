@@ -475,6 +475,8 @@ class Zones {
   // in wire form; none: it never is. `tries` is how often a change is
   // decided before it is given up, at least 1.
   // `journal`: what the changes are journalled with (none: they never are).
+  // `deadline` (dns.change_deadline) bounds each store call, and a change's
+  // wait from when it is asked (deadline_from).
   explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
                  std::function<bool()> every_member_reads_wire = {}, int tries = default_tries, Journal journal = {});
   ~Zones();

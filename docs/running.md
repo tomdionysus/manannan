@@ -275,9 +275,9 @@ read of its record sets, DNSSEC or keys, with 409 `reseed_pending` until
 the reseed is decided. A change that does not come through the admin API
 (an RFC 2136 UPDATE, a key roll's step, the dropping of a sealing to a node
 that stopped serving) waits for the decision instead, and is then made on
-the agreed content. Each waits no longer than its own deadline: an UPDATE
-30 seconds from its arrival, a roll step or a sealing drop 30 seconds from
-the cycle that makes it. A change still waiting at its deadline writes
+the agreed content. Each waits no longer than its own deadline,
+`dns.change_deadline` (30 seconds unless set): an UPDATE's from its arrival,
+a roll step's or a sealing drop's from the cycle that makes it. A change still waiting at its deadline writes
 nothing: it is logged as a warning naming the zone and the serial the
 reseed proposes, and counted in the admin API's status
 (`journal.reseed_waits_refused`). The UPDATE is answered SERVFAIL (signed
