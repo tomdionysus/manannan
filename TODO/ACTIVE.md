@@ -77,15 +77,16 @@ IXFR/AXFR).
 - E1 and E2 reds seen at their test commits (E1: 4 DnsTransfer failures;
   E2: 5 failures, 49 passed); the coordinator accepted (tcp_refused needs no
   separate red: the field did not exist before E2).
-- E3a (local, not built yet): d93d66d test + stubs, 46e2d5a code. Key
-  "update" flag (NOTAUTH), zone acl/transfer_from_notify/notify/notify_ns/
+- E2 whole suite at 4b4a1d8: 535/535 (sent to the coordinator).
+- E3a (local): 33e26a5 test + stubs, 8a3e2c8 code (rebuilt from d93d66d/
+  46e2d5a: the test file lacked using-declarations for AclRule,
+  NotifyTarget, named_keys; the red build failed to compile). Key "update"
+  flag (NOTAUTH), zone acl/transfer_from_notify/notify/notify_ns/
   provide_ixfr, admin validation and unknown_key, status dangling + WARN
   once, docs/openapi/CHANGELOG/LLMS.yaml (they say no transfer is served yet).
-- RUNNING on venus (task btxo1bu4x): the forcing red, then the whole suite
-  once at 4b4a1d8. NEXT on venus: E3a red at d93d66d (Zones.KeepsAZones*,
-  Updates.AKeyFor*, AdminModel.ZonesAndRecordSetsAsJson, AdminRoutes.*),
-  then the whole suite at 46e2d5a. Push feature/tir-laws, release venus,
-  send the counts to the coordinator.
+- RUNNING on venus (task b36ijxxvb): E3a red at 33e26a5, then the whole
+  suite once at 8a3e2c8. Then push feature/tir-laws, release venus, send
+  the red lines and the count to the coordinator.
 - E3b NEXT: the node's transfer handler (RFC 8945 5.2 before the ACL, first
   match, signed AXFR via transfer_messages), set only for zones with rules;
   two-secondaries cross test (A's key from B's network REFUSED); the docs'
