@@ -74,27 +74,22 @@ IXFR/AXFR).
   sets NO handler (Decision 107): every transfer REFUSED until E3;
   DnsServer.RefusesEveryTransferWithoutAHandler, its red by a throwaway
   forcing build without engine.cpp:383's AXFR/IXFR refusal.
-- E3 NEXT (Decision 108): E3a settings + key update flag + dangling
-  status, E3b the node's handler. Red first each. E3a touch points:
-  UpdateKey (daemon/updates.h:65) gains bool update=true, encoded only when
-  false (updates.cpp:65/88); Updates::handle NOTAUTH when !key.update
-  (updates.cpp:432); admin read_update_key_request/update_key_json
-  (model.cpp:313/334), routes.cpp:322-345 pass it; ZoneSettings
-  (zones.h:77) gains acl [{action, networks, keys, deny}], transfer_from_notify,
-  notify [{address, key}], notify_ns, provide_ixfr; encode_zone/decode_zone
-  (zones.cpp:305/317, absent = default), zone_json/read_zone_fields
-  (model.cpp:58/67; networks by parse_network, addresses ADDRESS[:PORT]
-  default 53, rule keys must be keys of the zone when written: route
-  patch_zone_route routes.cpp:155 and zone creation), openapi Zone and
-  UpdateKey schemas, docs; ClusterStatus dangling {zone: [key]} + node WARN
-  once. Tests: admin_test ZonesAndRecordSetsAsJson (118), daemon_zones_test
-  EncodesAZone... (98), updates NOTAUTH, two-secondaries cross case in E3b.
-  Tell the coordinator the list is named "acl" (action inside), not
-  "transfer_acl", so notify/update rules join without a format change.
-- RUNNING on venus (claimed, task btxo1bu4x): E1 red (DnsTransfer.*), E2
-  red, the forcing red, then the whole suite once at 4b4a1d8. Then push
-  feature/tir-laws, release venus, send the red lines and the count to the
-  coordinator, then E3.
+- E1 and E2 reds seen at their test commits (E1: 4 DnsTransfer failures;
+  E2: 5 failures, 49 passed); the coordinator accepted (tcp_refused needs no
+  separate red: the field did not exist before E2).
+- E3a (local, not built yet): d93d66d test + stubs, 46e2d5a code. Key
+  "update" flag (NOTAUTH), zone acl/transfer_from_notify/notify/notify_ns/
+  provide_ixfr, admin validation and unknown_key, status dangling + WARN
+  once, docs/openapi/CHANGELOG/LLMS.yaml (they say no transfer is served yet).
+- RUNNING on venus (task btxo1bu4x): the forcing red, then the whole suite
+  once at 4b4a1d8. NEXT on venus: E3a red at d93d66d (Zones.KeepsAZones*,
+  Updates.AKeyFor*, AdminModel.ZonesAndRecordSetsAsJson, AdminRoutes.*),
+  then the whole suite at 46e2d5a. Push feature/tir-laws, release venus,
+  send the counts to the coordinator.
+- E3b NEXT: the node's transfer handler (RFC 8945 5.2 before the ACL, first
+  match, signed AXFR via transfer_messages), set only for zones with rules;
+  two-secondaries cross test (A's key from B's network REFUSED); the docs'
+  "no transfer is served" lines change.
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
@@ -1228,8 +1223,10 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
      off, provide_ixfr on. TSIG failures answered per RFC 8945 5.2 before
      the ACL. A rule key no longer in the zone matches nothing, shows in
      status as dangling, WARN once. Test: two secondaries, A's key from B's
-     network REFUSED. Reason: Knot's acl list (capability principle); one
-     rule could not keep two secondaries apart.
+     network REFUSED. The setting is named "acl" with the action inside each
+     rule, not "transfer_acl" (the coordinator agreed), so notify and update
+     rules join without a format change. Reason: Knot's acl list
+     (capability principle); one rule could not keep two secondaries apart.
 107. No transfer before E3's rules (2026-12-14, the coordinator): until
      zone transfer ACLs exist the node hands the server no transfer handler,
      so every AXFR and IXFR is REFUSED (rule 1: refused when no rule
