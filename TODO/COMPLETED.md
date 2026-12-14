@@ -5,6 +5,15 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mail@tomcully.com>; trees are identical. Commit ids in this file before that date are the old ones: build/before-author-fix.bundle (in the main checkout) keeps them, and build/author-rewrite-commit-map.txt maps old to new.
 
+## Decision 118 part 2, 2026-12-14 (feature/tir-laws 2cab2ba..496078b)
+
+The threshold key-set signature's expiration is kept. From the coordinator's
+refresh point a load logs a WARN naming the zone and expiration; past expiry
+an ERROR naming how long ago, a per-zone flag, and the zone still served.
+Admin status: dnssec.key_set_signatures_due, dnssec.key_set_signatures_expired,
+dnssec.zones.<zone>.key_set_signature_{expiration,due,expired}. Red at 2cab2ba
+(4 tests); 572/572 at 496078b on jupiter, one run, 1 disabled, no warnings.
+
 ## Decision 118 part 1 and dns.change_deadline, 2026-12-14 (feature/tir-laws 963c4e8..5a79e6a)
 
 In a zone with dnssec on, the admin API refuses DNSKEY, RRSIG, NSEC, NSEC3,

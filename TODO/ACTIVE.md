@@ -28,7 +28,8 @@ Jupiter tree /root/mn-118 (build-d, prefix /root/mn-d-prefix) is warm.
 g++ 14.2 there warns falsely (-Wstringop-overread) on ordering byte
 vectors: compare hex strings in tests.
 NOW, then in order, each red first with one whole-suite run:
-1. Decision 118 part 2 (test commit 2cab2ba pushed, mend uncommitted in the main checkout; next: red on the cluster, then the mend and the whole suite): the threshold signature keeps its expiration;
+0. Decision 118 part 2 done: red at 2cab2ba (4), 572/572 at 496078b on jupiter, pushed. Open: node.cpp's WARN/ERROR loops and status wiring have no whole-daemon test (coverage); on a node without DNS the lines are not logged but counted.
+1. (done above): the threshold signature keeps its expiration;
    WARN and a counter from the refresh point, ERROR each load past expiry,
    a status flag; still served past it (Knot).
 2. Mnemonics: every registered type mnemonic Knot accepts, in and out of
