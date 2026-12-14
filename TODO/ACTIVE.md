@@ -29,11 +29,17 @@ LCOV_EXCL_LINE on the two unreachable lines in transfers.cpp (no settings
 for a catalog zone; transfer_messages empty).
 Open with the coordinator: its ruling on the Decision 107 amendment (the
 node sets on_transfer wherever it serves zones; REFUSED with no rule).
-NOW: E4, designed (Decision 109). Red in progress (uncommitted on
-feature/tir-laws): stubs compile-shaped (version() none, handle ignores
-view, ViewCatalogs.name, TransferHandler view, node plumbing), node and
-dns_server tests changed, Zones.BuildsAVersionOfAZoneFromItsJournalForIxfr
-written; the Transfers IXFR test still to write. Then green:
+NOW: E4 (Decision 109). Red committed locally as cfc9344 (tests + stubs),
+building on corvus-venus (claimed, 4 cores). Green written, uncommitted in
+the working tree: Zones::version/served_serial, fixed_content,
+Transfers::incremental (served_serial -> version -> build_snapshot of the
+view's outside catalog -> diff), FORMERR without the client's SOA,
+DnsServer transfer_view (outside catalog + view name), docs (running.md,
+CHANGELOG, LLMS.yaml), the E3b coverage tests and two LCOV_EXCL_LINEs.
+Next: see each new test fail once in the red; commit the green; build it,
+run the new tests, then the whole suite once (542 + new); push; send the
+coordinator Decision 109 and the internal-view leak (pushed in E3b, fixed
+here). The design as written:
 - Zones::version(origin, serial) -> optional<ZoneVersion{registers (zone/,
   rrset/<z>/, serial/, applied/), bool fixed}>: walk prev from the served
   applied entry to `serial` within journal_depth/journal_octets counted
