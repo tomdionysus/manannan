@@ -33,7 +33,14 @@ COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
 with test 5.
 D, the 112 fault and the 0.15.0 port: 554/554 at 61ba068, pushed,
 COMPLETED.md, coordinator told.
-NOW: red first each: A+B (with test 5; closes 109's gap: signed zones
+NOW: the admin read gap (Decision 114), red first: test
+Zones.AReseedBeingDecidedShowsTheAdminNothingUnproven at 5ad04c8 (local),
+red run pending on venus; the mend is written, uncommitted (zones.h/.cpp
+_decider, ioc_check_test's thread pattern). Then the whole suite once,
+push, tell the coordinator. The two AgreedRegisters guards were forced red
+(101/103 and 128/131), coordinator told. Answered Dannan: our journal's
+agreed change fits a forwarded compare-and-set data form.
+Then, red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
@@ -643,6 +650,15 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+114. The admin API never shows an unproven chain (coordinator, 2026-12-14):
+   the newest chain held for a reseed's decision is read only by the caller
+   deciding it (Zones::_decider, the thread in journal_change); to every
+   other caller, the admin API included, the zone is absent until the
+   reseed commits, as an unbuilt one. Reason: an operator acting on
+   unproven content is the same harm as serving it. A "pending reseed,
+   serial N" status may follow; the content is never shown. The IoC check's
+   thread pattern lets std::thread::id through: it names a caller and
+   starts nothing.
 113. Development pins move to Dannan 0.15.0 and Dagda develop 300a148b
      (2026-12-14, the coordinator's OK, nothing packaged from them).
      Reason: D's adapter test needs the cluster fixture's agreement
