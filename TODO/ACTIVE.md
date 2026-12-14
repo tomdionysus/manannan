@@ -28,19 +28,29 @@ hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
 the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
 NOW: the immutable model (coordinator: "go on with the immutable red
-tests"). Written, uncommitted, NOT YET BUILT on
-feature/tir-laws (working tree): zones.cpp serves journalled zones from
-memory (_served: applied, serial, registers stamped by serial; list/held
-merge memory over the store; synthetic serial/ and applied/; expiry by
-Journal.wall); apply_in_memory writes nothing shared; outside-zone ops
-written by the committing node after agreement (finish()); seeded changes
-snapshot their predecessor (own state, else build_newest, else the store's
-0.5 keys stamped at serial_now) and chain to it; marker journalled/<z>
-written with the entry; build() walks to base or a snapshot; zones with an
-agreed head that fail to build go in _unbuilt and are hidden; no agreed
-head: build_newest, install, reseed. Tests: test (b) now settles a itself;
-AReseedElsewhere expects 3 (no entry at 3 exists); red test 1 seeds from a
-pre-journal zone. Next: build once on venus, suite once; then tests 2-8. Implementation plan, read from zones.cpp (journal_change 1297,
+tests"). Pushed feature/tir-laws 914e548: 33629f9 serves
+journalled zones from memory (suite 521/521 once on venus): _served
+(applied, serial, registers stamped by serial), list/held merge memory over
+the store, synthetic serial/ and applied/, expiry by Journal.wall,
+apply_in_memory writes nothing shared, outside-zone ops written by the
+committer after agreement, seeded changes snapshot their predecessor (own
+state, else build_newest, else the store's 0.5 keys at serial_now) and chain
+to it, marker journalled/<z> with the entry, _unbuilt hides a zone with an
+agreed head that does not build, no agreed head: build_newest + reseed.
+Test (b) settles a itself; AReseedElsewhere is 3 now. 914e548: red test 2
+AStalledApplyCannotMixStates (Immutable.* 2/2; green at once: whole states).
+NEXT, tests 3 and 4 (design note Condition 2), planned:
+- Snapshot body's first line "manannan-snapshot 1 after <entry name>|seed";
+  name digest = sha256 of the body. A periodic snapshot (every
+  dns.snapshot_entries) records the entry it follows. build(): at each entry
+  E walking back, list snapshot/<z>/<serial of E>/, verify, start from one
+  "after E"; a damaged one is passed over (keep walking the entries) and,
+  once the forward apply reaches E, written again under its name if the
+  rebuilt body's digest equals the name.
+- A damaged entry on the head's chain: build the newest chain below it
+  (build_newest limited to serials under the damaged one), serve that, ask
+  again next settle. Damage: ERROR log with the key, status `damaged` per
+  zone (count in ClusterStatus). Implementation plan, read from zones.cpp (journal_change 1297,
 settle_to 1419, apply_entry 1474, list 1018, held 1093, load 1036,
 commit_zone 1276; tests daemon_zones_test.cpp 985-1274, fixture Journalled):
 - Zones keeps per journalled zone, in memory: applied EntryName and the
