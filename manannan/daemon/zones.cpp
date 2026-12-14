@@ -1167,9 +1167,15 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix, bool deciding
   {
     std::lock_guard lock(_served_mutex);
     for (const auto& [zone, state] : _served) built.push_back(zone);
-    if (deciding)
-      for (const auto& [zone, state] : _deciding) built.push_back(zone);
     hidden = _unbuilt;
+    // A zone being decided: its chain to the caller deciding, nothing to any other.
+    const bool here = deciding_here();
+    for (const auto& [zone, state] : _deciding) {
+      if (deciding && here)
+        built.push_back(zone);
+      else
+        hidden.emplace(zone, "a reseed is being decided");
+    }
   }
   for (const auto& zone : built)
     if (auto view = served_view(zone, deciding)) views[zone] = std::move(*view);
@@ -1288,7 +1294,7 @@ std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(
   auto state = served(zone);
   if (!state && deciding) {
     std::lock_guard lock(_served_mutex);
-    if (const auto found = _deciding.find(zone); found != _deciding.end()) state = found->second;
+    if (const auto found = _deciding.find(zone); found != _deciding.end() && deciding_here()) state = found->second;
   }
   if (!state) return std::nullopt;
   const std::int64_t now_ns = _journal.wall ? static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000 : 0;
@@ -1378,7 +1384,7 @@ std::optional<dagda::heads::Register> Zones::held(const std::string& key) {
       return found->second;
     }
     std::lock_guard lock(_served_mutex);
-    if (_unbuilt.count(*zone)) return std::nullopt;
+    if (_unbuilt.count(*zone) || _deciding.count(*zone)) return std::nullopt;
   }
   auto read = _store.registers().get(_space, key, _deadline);
   if (!read.finished) throw std::runtime_error("cannot read " + key + ": " + read.why);
@@ -1605,6 +1611,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       if (!held) return;
       std::lock_guard lock(zones._served_mutex);
       zones._deciding.erase(zone);
+      zones._decider.reset();
     }
   } deciding{*this, zone};
   if (!base) {
@@ -1621,6 +1628,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       reseed = true;
       std::lock_guard lock(_served_mutex);
       _deciding.insert_or_assign(zone, *base);
+      _decider = std::this_thread::get_id();
       deciding.held = true;
     }
   }
