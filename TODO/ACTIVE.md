@@ -46,8 +46,16 @@ NEXT, in order:
    zones only), Made {no, yes, unknown} and MayYetBeAgreed, the narrowed
    catch (materialise_failures), node.cpp's own failure line, the status
    counters (materialise: unknown, absent, failures,
-   stored_build_failures), running.md. WAITING on the coordinator's word
-   to merge; LLMS.yaml is rationalised before any release.
+   stored_build_failures), running.md. Second review of cef0b2f: 2, 4, 6
+   and SERVFAIL accepted; merge held for (1) a landed write read as "no"
+   when a peer agrees the serial before the retry (unknown, and admin
+   callers read back, never re-apply; say whether 0.5.5 has it), (2) count
+   absent and a landed write as unknown when change throws, (3) a keep
+   skipped at apply for an absent register counted, (4) the pass's bound
+   on every store and agreement call of the change, (5) fn's shared state
+   by value (shared_ptr), plus the whole-zone seed copying keep_stamp, and
+   running.md: a pre-"keep" 0.6 dev node refuses these entries. IN
+   PROGRESS, red first; LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
