@@ -47,6 +47,7 @@
 
 namespace {
 using manannan::daemon::AclRule;
+using manannan::daemon::Bindings;
 using manannan::daemon::build_snapshot;
 using manannan::daemon::decode_record_set;
 using manannan::daemon::decode_zone;
@@ -58,6 +59,7 @@ using manannan::daemon::Journal;
 using manannan::daemon::journal_advert;
 using manannan::daemon::key_name;
 using manannan::daemon::named_keys;
+using manannan::daemon::NodeView;
 using manannan::daemon::NotifyTarget;
 using manannan::daemon::reads_wire_advert;
 using manannan::daemon::RecordSet;
@@ -2488,7 +2490,8 @@ TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
 // IXFR's versions (Decision 109): the zone as it stood at each serial on the
 // chain from the applied entry, within the journal's depth, built from the
 // journal; none above the applied entry or past the depth. A set bound to
-// nodes makes a version not the serial's alone.
+// nodes keeps a version the serial's alone: a transfer serves what the
+// materialiser stored, not live state (Decision 121); only signing does not.
 TEST(Zones, BuildsAVersionOfAZoneFromItsJournalForIxfr) {
   Journalled j;
   Journal journal = j.journal();
@@ -2521,10 +2524,203 @@ TEST(Zones, BuildsAVersionOfAZoneFromItsJournalForIxfr) {
   EXPECT_FALSE(zones.version("example.com", 0));
   EXPECT_FALSE(zones.version("example.com", 1));
   EXPECT_FALSE(zones.version("example.net", 1));
-  // A set bound to a node: its answers follow the node, not the serial.
+  // A set bound to a node: a transfer serves what was stored for it, so the serial names it.
   zones.put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});
   const auto five = zones.version("example.com", 5);
   ASSERT_TRUE(five);
-  EXPECT_FALSE(five->fixed);
+  EXPECT_TRUE(five->fixed);
   EXPECT_TRUE(zones.version("example.com", 4)->fixed);
+}
+
+// Decision 121 (Decision 117 S1): the materialiser. Each DNS node's pass
+// stores what a journalled zone's bound and service sets resolve to, so a
+// transfer serves the stored value at the served serial, not live state.
+namespace {
+
+const std::string bound_node(32, 'b');
+const RecordSet bound{"node.example.com.", "A", 60, {}, {bound_node}};
+
+// What node b answers with, seen from `wall`: active, on a public path, observed now, at 192.0.2.<last>.
+Bindings bound_to(int last, const dannan::test::SteppedWall& wall) {
+  Bindings bindings;
+  bindings.now_ns = static_cast<std::int64_t>(wall.unix_ms()) * 1000000;
+  bindings.nodes[bound_node] = NodeView{"192.0.2." + std::to_string(last), "", bindings.now_ns, true, true};
+  return bindings;
+}
+
+// The zone as a transfer serves it: built from the stored registers at the served serial.
+Snapshot stored_build(Zones& zones) {
+  const auto version = zones.version("example.com", zones.served_serial("example.com").value_or(0));
+  EXPECT_TRUE(version);
+  Bindings from_store;
+  from_store.from_store = true;
+  return build_snapshot(version ? version->registers : std::vector<StoredRegister>{}, from_store);
+}
+
+// The addresses `snapshot` answers at node.example.com.
+std::set<std::string> addresses(const Snapshot& snapshot) {
+  std::set<std::string> found;
+  for (const auto& record : ask(snapshot, "node.example.com.", rr_type::a).answers)
+    found.insert(std::to_string(record.rdata[0]) + "." + std::to_string(record.rdata[1]) + "." + std::to_string(record.rdata[2]) + "." +
+                 std::to_string(record.rdata[3]));
+  return found;
+}
+
+constexpr std::chrono::seconds interval{60};
+
+}  // namespace
+
+TEST(Materialise, AJournalOffZoneKeepsItsStoredFormByteForByte) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  dannan::test::SteppedWall wall{1700000000000};
+  dannan::test::SteppedTime time;
+  Zones zones(a.api());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  const std::string key = "rrset/example.com./node.example.com./A";
+  const std::string today = zones.values("rrset/").at(key);
+  for (int pass = 0; pass < 3; ++pass) zones.materialise(bound_to(7, wall), time.now(), interval);
+  EXPECT_EQ(zones.values("rrset/").at(key), today);
+  EXPECT_EQ(zones.materialised_writes(), 0u);
+  // The wire form of a set that never resolved is version 1, as before.
+  EXPECT_EQ(manannan::daemon::encode_record_set_wire("example.com.", bound).substr(0, 3), std::string("\0W\1", 3));
+}
+
+TEST(Materialise, EncodesWhatASetResolvedToAndItsServiceHosts) {
+  RecordSet set = bound;
+  set.resolved = std::vector<std::string>{"192.0.2.7"};
+  EXPECT_EQ(decode_record_set(set.owner, set.type, encode_record_set(set)), set);
+  const std::string wire = manannan::daemon::encode_record_set_wire("example.com.", set);
+  EXPECT_EQ(wire.substr(0, 3), std::string("\0W\2", 3));
+  EXPECT_EQ(decode_record_set(set.owner, set.type, wire), set);
+  RecordSet srv{"_sip._udp.example.com.", "SRV", 60, {}};
+  srv.service = ServiceBinding{"sip", true, 5060, 10, 5};
+  srv.resolved = std::vector<std::string>{"10 5 5060 bbbbbbbbbbbb._sip._udp.example.com."};
+  srv.hosts = {"bbbbbbbbbbbb._sip._udp.example.com. A 192.0.2.7"};
+  EXPECT_EQ(decode_record_set(srv.owner, srv.type, encode_record_set(srv)), srv);
+  EXPECT_EQ(decode_record_set(srv.owner, srv.type, manannan::daemon::encode_record_set_wire("example.com.", srv)), srv);
+  // Resolved to nothing is not the same as never resolved.
+  set.resolved = std::vector<std::string>{};
+  EXPECT_EQ(decode_record_set(set.owner, set.type, encode_record_set(set)), set);
+}
+
+TEST(Materialise, WritesASetOnlyAfterTwoPassesAgreeAndTransfersServeIt) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  // An internal set is not transferred, so never materialised.
+  RecordSet inside{"inside.example.com.", "A", 60, {}, {bound_node}};
+  inside.internal = true;
+  zones.put_record_set("example.com", inside);
+  const auto before = *zones.served_serial("example.com");
+  // Never resolved: queries answer live, a transfer leaves it out and names it.
+  EXPECT_EQ(addresses(zones.load(bound_to(7, j.wall))), std::set<std::string>{"192.0.2.7"});
+  EXPECT_TRUE(addresses(stored_build(zones)).empty());
+  EXPECT_EQ(stored_build(zones).unresolved.size(), 1u);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(*zones.served_serial("example.com"), before);
+  EXPECT_EQ(zones.materialised_writes(), 0u);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
+  EXPECT_EQ(zones.materialised_writes(), 1u);
+  EXPECT_EQ(addresses(stored_build(zones)), std::set<std::string>{"192.0.2.7"});
+  EXPECT_TRUE(stored_build(zones).unresolved.empty());
+  EXPECT_FALSE(decode_record_set(inside.owner, inside.type, zones.values("rrset/").at("rrset/example.com./inside.example.com./A")).resolved);
+  // Live state moves; the stored value does not until a pass writes it.
+  EXPECT_EQ(addresses(zones.load(bound_to(8, j.wall))), std::set<std::string>{"192.0.2.8"});
+  EXPECT_EQ(addresses(stored_build(zones)), std::set<std::string>{"192.0.2.7"});
+  // Nothing to do when the stored value is the resolution.
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
+}
+
+TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCounted) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", bound);
+  const auto pass = [&](Zones& zones, int last) {
+    zones.load(bound_to(last, j.wall));
+    zones.materialise(bound_to(last, j.wall), time.now(), interval);
+  };
+  pass(on_a, 7);
+  pass(on_a, 7);
+  ASSERT_EQ(on_a.materialised_writes(), 1u);
+  const auto first = *on_a.served_serial("example.com");
+  // b sees .8: within the interval of the write it saw, nothing, however many passes.
+  for (int i = 0; i < 4; ++i) pass(on_b, 8);
+  EXPECT_EQ(on_b.materialised_writes(), 0u);
+  EXPECT_EQ(*on_b.served_serial("example.com"), first);
+  time.advance(interval);
+  pass(on_b, 8);
+  EXPECT_EQ(on_b.materialised_writes(), 1u);
+  EXPECT_EQ(on_b.materialised_restores(), 0u);
+  EXPECT_EQ(*on_b.served_serial("example.com"), first + 1);
+  // a sees .7 again: held for an interval from the write it saw, then written back, and counted as a restore.
+  for (int i = 0; i < 4; ++i) pass(on_a, 7);
+  EXPECT_EQ(on_a.materialised_writes(), 1u);
+  time.advance(interval);
+  pass(on_a, 7);
+  EXPECT_EQ(on_a.materialised_writes(), 2u);
+  EXPECT_EQ(on_a.materialised_restores(), 1u);
+  EXPECT_EQ(*on_a.served_serial("example.com"), first + 2);
+}
+
+TEST(Materialise, TwoNodesPassingAtOnceWriteOnce) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", bound);
+  on_a.load(bound_to(7, j.wall));
+  on_b.load(bound_to(7, j.wall));
+  const auto before = *on_a.served_serial("example.com");
+  on_a.materialise(bound_to(7, j.wall), time.now(), interval);
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  // Both agree twice; a commits first, and b, decided again, finds the value there.
+  on_a.materialise(bound_to(7, j.wall), time.now(), interval);
+  on_b.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(on_a.materialised_writes() + on_b.materialised_writes(), 1u);
+  on_b.load(bound_to(7, j.wall));
+  EXPECT_EQ(*on_b.served_serial("example.com"), before + 1);
+  EXPECT_EQ(addresses(stored_build(on_b)), std::set<std::string>{"192.0.2.7"});
+}
+
+TEST(Materialise, AnExpiredSetStaysInTransfersUntilAPassRemovesItWhichMovesTheSerial) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  const std::int64_t expires = (static_cast<std::int64_t>(j.wall.unix_ms()) + 1000) * 1000000;
+  const std::string value = encode_record_set(www);
+  zones.change("example.com", "a lease", [&](const std::optional<StoredRegister>&) {
+    return std::optional(
+        manannan::daemon::ZoneChange{.ops = {dagda::heads::RegisterOp::put(www_key, std::vector<std::uint8_t>(value.begin(), value.end()), {}, expires)}});
+  });
+  const auto before = *zones.served_serial("example.com");
+  j.wall.advance(std::chrono::seconds(2));
+  // Queries stop answering at the expiry; the stored content, and the serial, keep it.
+  EXPECT_TRUE(ask(zones.load(), "www.example.com.", rr_type::a).answers.empty());
+  EXPECT_EQ(ask(stored_build(zones), "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(*zones.served_serial("example.com"), before);
+  // The pass removes it, nothing else in the zone changing, and the serial moves.
+  zones.materialise(Bindings{}, time.now(), interval);
+  EXPECT_EQ(zones.expired_removed(), 1u);
+  EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
+  EXPECT_TRUE(ask(stored_build(zones), "www.example.com.", rr_type::a).answers.empty());
 }

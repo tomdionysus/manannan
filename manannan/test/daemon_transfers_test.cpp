@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -167,6 +169,7 @@ struct Served {
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode& a = cluster.add("a", clock.node());
   std::optional<Zones> zones;
+  std::optional<Transfers> transfers;
   const std::string node = std::string(32, 'a');
   const manannan::test::SealingAdapters adapters;
   const HybridSealer sealer = adapters.hybrid(9);
@@ -181,6 +184,7 @@ struct Served {
     if (journalled) journal = Journal{&agreed, &ports.sha256, [] { return true; }, &clock.wall};
     zones.emplace(a.api(), std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
     zones->open();
+    transfers.emplace(*zones, node, sealer, ports.tsig, 1232);
     zones->put_zone("example.com", settings);
     zones->put_record_set("example.com", RecordSet{"www.example.com.", "A", 60, {"192.0.2.80", "192.0.2.81"}});
     for (const auto* k : {&key_a, &key_b}) {
@@ -197,10 +201,18 @@ struct Served {
     settings.transfer_from_notify = from_notify;
     zones->put_zone("example.com", settings);
   }
-  std::vector<std::vector<std::uint8_t>> ask(const std::vector<std::uint8_t>& message, const std::vector<std::uint8_t>& client, bool tcp = true) {
-    Transfers transfers(*zones, node, sealer, ports.tsig, 1232);
-    const auto snapshot = zones->load();
-    return transfers.handle(message, client, tcp, *snapshot.catalog, "", clock.now());
+  // Asked of the catalog a load with `bindings` serves: live state, as queries see it.
+  std::vector<std::vector<std::uint8_t>> ask(const std::vector<std::uint8_t>& message, const std::vector<std::uint8_t>& client, bool tcp = true,
+                                             const Bindings& bindings = {}) {
+    const auto snapshot = zones->load(bindings);
+    return transfers->handle(message, client, tcp, *snapshot.catalog, "", clock.now());
+  }
+  // Node b answering at 192.0.2.<last>, active, public, observed now.
+  Bindings bound_to(int last) const {
+    Bindings bindings;
+    bindings.now_ns = static_cast<std::int64_t>(clock.wall.unix_ms()) * 1000000;
+    bindings.nodes[std::string(32, 'b')] = NodeView{"192.0.2." + std::to_string(last), "", bindings.now_ns, true, true};
+    return bindings;
   }
   std::vector<std::uint8_t> signed_by(const dns::TsigKey& key, std::vector<std::uint8_t> message, std::uint64_t at = 0) {
     return dns::append_tsig(message, key, ports.hmac_sha256, at ? at : clock.now(), 300, {});
@@ -357,9 +369,70 @@ TEST(Transfers, AnswerIxfrWithTheChangesSinceTheClientsSerialRfc1995) {
   s.settings.provide_ixfr = true;
   s.zones->put_zone("example.com", s.settings);  // 7
   EXPECT_FALSE(axfr_form(s.ask(ixfr_from(6), a_net)));
-  // A set bound to a node: its answers follow the node, so AXFR.
+  // A set bound to a node: never resolved, so left out of transfers, and the
+  // serial still names the content (Decision 121): one step, nothing in it.
   s.zones->put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});  // 8
-  EXPECT_TRUE(axfr_form(s.ask(ixfr_from(7), a_net)));
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(7), a_net)), (std::vector<std::string>{"example.com. 8", "example.com. 7", "example.com. 8", "example.com. 8"}));
+}
+
+// Decision 121: a transfer serves what the materialiser stored at the served
+// serial, not live state; across a materialised change, IXFR is one exact
+// step; a dynamic set never resolved is left out and counted.
+TEST(Transfers, ServeTheMaterialisedValueAtTheServedSerialDecision121) {
+  Served s(true);
+  s.rules({AclRule{"transfer", {}, {}, false}});                                                                // 3
+  s.zones->put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});  // 4
+  const auto axfr = query("example.com", dns::rr_type_axfr);
+  const auto has = [](const std::vector<std::string>& texts, const std::string& text) { return std::find(texts.begin(), texts.end(), text) != texts.end(); };
+  // Never resolved: queries answer it live; the transfer leaves it out, and counts it.
+  auto texts = texts_of(s.ask(axfr, a_net, true, s.bound_to(7)));
+  EXPECT_FALSE(has(texts, "node.example.com. 192.0.2.7"));
+  EXPECT_EQ(s.transfers->unresolved_left_out(), 1u);
+  dannan::test::SteppedTime time;
+  constexpr std::chrono::seconds interval{60};
+  s.zones->materialise(s.bound_to(7), time.now(), interval);
+  s.zones->materialise(s.bound_to(7), time.now(), interval);  // 5
+  // Live state at .8; the transfer serves the .7 stored at serial 5.
+  texts = texts_of(s.ask(axfr, a_net, true, s.bound_to(8)));
+  EXPECT_TRUE(has(texts, "node.example.com. 192.0.2.7"));
+  EXPECT_FALSE(has(texts, "node.example.com. 192.0.2.8"));
+  EXPECT_EQ(texts.front(), "example.com. 5");
+  EXPECT_EQ(s.transfers->unresolved_left_out(), 1u);
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(4), a_net, true, s.bound_to(8))),
+            (std::vector<std::string>{"example.com. 5", "example.com. 4", "example.com. 5", "node.example.com. 192.0.2.7", "example.com. 5"}));
+  time.advance(interval);
+  s.zones->materialise(s.bound_to(8), time.now(), interval);
+  s.zones->materialise(s.bound_to(8), time.now(), interval);  // 6
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(5), a_net, true, s.bound_to(8))),
+            (std::vector<std::string>{"example.com. 6", "example.com. 5", "node.example.com. 192.0.2.7", "example.com. 6", "node.example.com. 192.0.2.8",
+                                      "example.com. 6"}));
+}
+
+// Decision 121: a lease that has run out stops answering at its expiry (RFC
+// 2136), but stays in what a transfer serves until a pass removes it, in a
+// counted change that moves the serial though nothing else changed.
+TEST(Transfers, ServeAnExpiredSetUntilAPassRemovesItDecision121) {
+  Served s(true);
+  s.rules({AclRule{"transfer", {}, {}, false}});  // 3
+  const RecordSet lease{"lease.example.com.", "A", 60, {"192.0.2.44"}};
+  const std::string value = encode_record_set(lease);
+  const std::int64_t expires = (static_cast<std::int64_t>(s.clock.wall.unix_ms()) + 1000) * 1000000;
+  s.zones->change("example.com", "a lease", [&](const std::optional<StoredRegister>&) {
+    return std::optional(ZoneChange{
+        .ops = {dagda::heads::RegisterOp::put("rrset/example.com./lease.example.com./A", std::vector<std::uint8_t>(value.begin(), value.end()), {}, expires)}});
+  });  // 4
+  s.clock.wall.advance(std::chrono::seconds(2));
+  const auto axfr = query("example.com", dns::rr_type_axfr);
+  auto texts = texts_of(s.ask(axfr, a_net));
+  EXPECT_EQ(texts.front(), "example.com. 4");
+  EXPECT_NE(std::find(texts.begin(), texts.end(), "lease.example.com. 192.0.2.44"), texts.end());
+  dannan::test::SteppedTime time;
+  s.zones->materialise(Bindings{}, time.now(), std::chrono::seconds(60));  // 5
+  texts = texts_of(s.ask(axfr, a_net));
+  EXPECT_EQ(texts.front(), "example.com. 5");
+  EXPECT_EQ(std::find(texts.begin(), texts.end(), "lease.example.com. 192.0.2.44"), texts.end());
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(4), a_net)),
+            (std::vector<std::string>{"example.com. 5", "example.com. 4", "lease.example.com. 192.0.2.44", "example.com. 5", "example.com. 5"}));
 }
 
 // A signed zone's serial does not name its signatures: AXFR (Decision 109).
@@ -371,6 +444,12 @@ TEST(Transfers, AnswerIxfrOfASignedZoneWithTheWholeZoneDecision109) {
   EXPECT_FALSE(axfr_form(s.ask(ixfr_from(4), a_net)));
   const auto answer = s.ask(ixfr_from(3), a_net);
   EXPECT_TRUE(axfr_form(answer));
+  // A set the materialiser stored does not make a signed zone's serial name its signatures (Decision 121).
+  s.zones->put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});  // 5
+  dannan::test::SteppedTime time;
+  s.zones->materialise(s.bound_to(7), time.now(), std::chrono::seconds(60));
+  s.zones->materialise(s.bound_to(7), time.now(), std::chrono::seconds(60));  // 6
+  EXPECT_TRUE(axfr_form(s.ask(ixfr_from(5), a_net, true, s.bound_to(7))));
 }
 
 // RFC 6891 7: an answer carries an OPT record when its request does, and a

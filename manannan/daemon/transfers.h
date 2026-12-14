@@ -18,6 +18,7 @@
 // in an authoritative answer (RFC 7314 3.1), and over UDP within the payload
 // both ends allow.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -50,6 +51,9 @@ class Transfers {
   // io thread.
   std::vector<std::vector<std::uint8_t>> handle(std::span<const std::uint8_t> query, std::span<const std::uint8_t> client, bool tcp,
                                                 const dns::Catalog& catalog, const std::string& view, std::uint64_t now);
+  // How many dynamic sets transfers left out for never having been resolved
+  // (Decision 121), one per set per transfer.
+  std::uint64_t unresolved_left_out() const { return _unresolved_left_out.load(); }
 
  private:
   // An IXFR's records (RFC 1995 4) from the serial `behind` changes before the
@@ -64,6 +68,7 @@ class Transfers {
   const Sealer& _sealer;
   const dns::TsigMacs& _macs;
   std::uint16_t _udp_payload;
+  std::atomic<std::uint64_t> _unresolved_left_out{0};
 };
 
 }  // namespace manannan::daemon

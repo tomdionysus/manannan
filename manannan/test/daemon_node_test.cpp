@@ -775,6 +775,26 @@ TEST(Daemon, TakesAChangeDeadlineAndRefusesNone) {
   EXPECT_TRUE(contains(output, "dns.change_deadline")) << output;
 }
 
+// dns.materialise_interval (Decision 121): how long a set's stored value
+// stands before a pass may write it again; from 1 s to 1 h, refused outside.
+TEST(Daemon, TakesAMaterialiseIntervalWithinItsRange) {
+  Quiet quiet;
+  const Services services;
+  const auto config = configuration("daemon-materialise-interval", services.config());
+  const auto state = (config.parent_path() / "state").string();
+  for (const std::string value : {"1s", "1h"}) {
+    const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-listen",
+                                              "127.0.0.1:" + std::to_string(free_port()), "--dns-materialise-interval", value});
+    EXPECT_EQ(status, 0) << value << ": " << output;
+  }
+  for (const std::string value : {"0s", "999ms", "3601s", "soon"}) {
+    const auto [status, output] =
+        run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "1", "--dns-materialise-interval", value});
+    EXPECT_EQ(status, 2) << value << ": " << output;
+    EXPECT_TRUE(contains(output, "dns.materialise_interval")) << output;
+  }
+}
+
 TEST(Daemon, ServesTheZonesInItsStore) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

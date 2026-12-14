@@ -2390,6 +2390,8 @@ std::vector<StoredRegister> Zones::journal_from(const std::string& zone, const s
   }
 }
 
+void Zones::materialise(const Bindings&, dannan::contract::TimePoint, std::chrono::milliseconds) {}
+
 void Zones::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch();
   const auto watching = _store.heads().watch(_space, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });

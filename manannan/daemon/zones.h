@@ -203,6 +203,12 @@ struct RecordSet {
   // The view it answers in (spec 8.4), "view/<name>" in the space; none: the
   // default, which a view's own set at the same owner and type replaces.
   std::string view{};
+  // What a set bound to nodes or a service resolved to when the materialiser
+  // last stored it (Decision 121), as record text: none, never resolved; empty,
+  // resolved to nothing. A service SRV set's member hosts beside it, each
+  // "<name> <A|AAAA> <rdata>".
+  std::optional<std::vector<std::string>> resolved{};
+  std::vector<std::string> hosts{};
 
   bool operator==(const RecordSet&) const = default;
 };
@@ -226,6 +232,10 @@ struct Bindings {
   std::int64_t now_ns = 0;
   // An address observed longer ago than this is stale.
   std::chrono::nanoseconds stale_after = std::chrono::minutes(30);
+  // Build for a transfer (Decision 121): a set bound to nodes or a service
+  // answers with what the materialiser stored for it, not live state; one
+  // never resolved is left out, and named in Snapshot::unresolved.
+  bool from_store = false;
 };
 
 // The register values, and back; decode throws std::runtime_error for a
@@ -302,6 +312,9 @@ struct Snapshot {
   // for each whose signature has run out, said at ERROR, every load.
   std::vector<std::string> key_set_warnings{};
   std::vector<std::string> key_set_errors{};
+  // Built from_store: each dynamic set left out for never having been
+  // resolved, as "<owner> <type>".
+  std::vector<std::string> unresolved{};
 };
 
 // Builds the catalogs from the space's registers, in any order: the same
@@ -555,6 +568,17 @@ class Zones {
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
   // How many changes were refused for waiting past their deadline on a reseed.
   std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
+  // The materialiser's pass (Decision 121), for each journalled zone this
+  // node serves: stores what its dynamic sets resolve to under `bindings`,
+  // each once two passes agree and its stored value is at least `interval`
+  // old by `now`, and removes the sets whose lease has run out, in one
+  // counted change per zone.
+  void materialise(const Bindings& bindings, dannan::contract::TimePoint now, std::chrono::milliseconds interval);
+  // The sets the pass wrote; of them, those written back to the value they
+  // held before; and the expired sets it removed.
+  std::uint64_t materialised_writes() const { return _materialised_writes.load(); }
+  std::uint64_t materialised_restores() const { return _materialised_restores.load(); }
+  std::uint64_t expired_removed() const { return _expired_removed.load(); }
   // How many times a snapshot served held a zone's key-set signature due, and
   // how many held one run out: once per zone per load served (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
@@ -801,6 +825,9 @@ class Zones {
   bool deciding_here() const { return _decider == std::this_thread::get_id(); }
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
+  std::atomic<std::uint64_t> _materialised_writes{0};
+  std::atomic<std::uint64_t> _materialised_restores{0};
+  std::atomic<std::uint64_t> _expired_removed{0};
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
   std::atomic<std::uint64_t> _key_set_signatures_due{0};
   std::atomic<std::uint64_t> _key_set_signatures_expired{0};
