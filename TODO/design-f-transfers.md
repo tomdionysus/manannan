@@ -238,12 +238,12 @@ name. "Not stated" means the manual says nothing.
 
 | Limit | Ours | Setting | Knot |
 | --- | --- | --- | --- |
-| Transfer access with no rule | refused | `transfer_keys`, `transfer_networks` per zone | refused: XFR "require authorization" (configuration, Access control); `acl` `action: transfer`, first match, `deny` |
+| Transfer access with no rule | refused; until E3's rules exist the node sets no transfer handler, so every transfer is refused (Decision 107) | `transfer_keys`, `transfer_networks` per zone | refused: XFR "require authorization" (configuration, Access control); `acl` `action: transfer`, first match, `deny` |
 | Transfer to NOTIFY targets | allowed only with `transfer_from_notify: true` | per zone, default off | `automatic-acl`, default `off` |
 | Concurrent outbound transfers | none of its own; under `dns.tcp_connections` (256) and `dns.tcp_per_client` | existing | none stated; `tcp-max-clients` "one half of the file descriptor limit" |
 | Transfers one secondary pulls at once | `dns.tcp_per_client` raised from 8 to 16; past it a new connection is closed and the secondary retries at its next refresh | `dns.tcp_per_client` | Knot as a secondary: concurrency not stated; refresh runs as a background operation, `background-workers` "at most 10" by default. BIND: `transfers-per-ns` 2. 16 is above both |
 | Write or read of one transfer message | 500 ms | new `dns.transfer_timeout`; `dns.tcp_timeout` stays for queries | `tcp-io-timeout` `500` ms, which covers "outgoing zone transfers" |
-| Idle TCP connection | `dns.tcp_timeout` 30 s | existing | `tcp-idle-timeout` `10` s; BIND `tcp-idle-timeout` 30 s, the existing basis |
+| Idle TCP connection | `dns.tcp_timeout` 10 s (was 30 s, BIND's; upgrade note) | existing | `tcp-idle-timeout` `10` s |
 | Journal size | 100 MiB | `dns.journal_octets` | `journal-max-usage` `100M` |
 | Journal depth | 20 changes below the newest snapshot, from 2 | new `dns.journal_depth` | `journal-max-depth` `20`, minimum `2`; "Zone-in-journal changeset isn't counted" |
 | IXFR below the journal | answered as AXFR (RFC 1995 4) | none | not stated; `provide-ixfr: off` forces AXFR |
