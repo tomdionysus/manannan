@@ -84,31 +84,20 @@ NEXT, in order:
    bool, and by reseed_pending (:1532). A reader off the deciding thread
    fails safe (sees the zone unbuilt/pending, never unproven data), but
    it is the same ambient identity: make it explicit too - the Bound
-   value (call it Pass) carries "this call decides zone Z", handed to
+   value carries "this call decides zone Z", handed to
    the decide path; reseed_pending/list/served_view take it instead of
    asking the thread. Red test: a read made on another thread on behalf
    of the decision (e.g. the decide callback reading through a
    std::thread) sees the decided chain / the bound.
-   Committed red so far: 9f6ad9b (the unknown-outcome pair; the
-   daemon-orphan test DiesWithTheTestThatStartedIt incl. run-<pid> dir
-   check). Still to write before the red run: the Pass forcing tests,
-   then the mend (journal_change after the read; run_daemon fork +
-   PDEATHSIG; work_directory under run-<pid> with dead runs swept; Pass
-   threaded with no default argument; remove _bounds/wait()/_decider).
-   Pass design: struct Pass { optional<TimePoint> deadline; const
-   Time* time; milliseconds most; optional<string> deciding; wait()
-   computes min(most, left) >= 1ms at each call }. Every private
-   store/agreement/reader helper takes const Pass& (no default); Decide
-   becomes function<optional<ZoneChange>(const optional<StoredRegister>&,
-   const Pass&)> so the internal decide lambdas hand it to list /
-   served_view; open/load/settle/converge use an unbounded Pass from
-   _deadline; reseed_pending(origin) public callers are not deciding.
-   Evidence for the coordinator: today every store/agreement call of
-   change() and every Decide runs synchronously on the caller's thread
-   (no executor post in the change path; TimeWait only wakes the serial
-   mutex), so neither the map nor _decider can be shown red through a
-   public path; the explicit Pass makes it structural (a call without
-   it does not compile). Say so with the tip.
+   Red: 9f6ad9b (the unknown-outcome pair; DiesWithTheTestThatStartedIt
+   with its run-<pid> check) and 2697e9d (a decide reading on a
+   std::async thread sees what its own thread sees). For the coordinator:
+   every change() call and Decide runs on the caller's thread today, so
+   the deadline map was not wrong in practice; Bound makes it structural
+   (a call without one does not compile). held/values/record_sets and
+   converge(bound) take a Bound; other public reads (zone, origins,
+   settings, version, batch, rollover, served_serial) are entry points
+   with their own unbounded Bound, not for use inside a decide.
    PROGRESS (uncommitted, ~/devroot/manannan working tree, on 9f6ad9b):
    - (a) mended in journal_change's unknown branch (lost -> MayYetBeAgreed,
      later-head settle_to failure -> MayYetBeAgreed).
@@ -121,18 +110,14 @@ NEXT, in order:
      converge(Bound{}); entry points declare `const Bound bound;  // outside
      any change`; remove_zone's `also` takes the Bound; reseed_pending no
      longer asks the thread.
-   - NEXT: callers outside zones.cpp: updates.cpp (read_update_keys,
-     added_sealing_removals, key_removal, update_key_removals,
-     check_request, update_key_creation, remove_update_key, the sealing
-     change ~326, the update decide ~450 -> bound to record_sets and
-     check_request), updates.h, key_roll.cpp change_key (~164) and its
-     values/held calls, admin/store_backend.cpp:233 (also), model.cpp:272,
-     tests (values/held/record_sets/Decide lambdas/check_request/
-     read_update_keys: add `Zones::Bound{}` or the lambda's bound). Then
-     the forcing test (a decide reading on another std::thread with the
-     Bound keeps the deadline: the fake agreed registers record the
-     longest wait), red against 9f6ad9b. Then (c) mend. Then build on
-     jupiter (compile errors guide the rest), red/green runs, report.
+   - Callers converted (updates.cpp/h, key_roll.cpp: KeyEdit takes the
+     Bound, transfers.cpp, admin/store_backend.cpp, the tests). Forcing test
+     AChangesReadsOnAnotherThreadAreTheChanges committed red (2697e9d).
+   - (c) done uncommitted: run_daemon forks with PR_SET_PDEATHSIG on Linux
+     (posix_spawn kept under #else); work_directory under run-<pid>, dead
+     runs swept.
+   - NEXT: red run of 2697e9d on neptune (/root/mn-115, build-d), then the
+     fix commit, green run, report cef0b2f..tip to the coordinator.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
