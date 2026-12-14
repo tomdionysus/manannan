@@ -77,7 +77,24 @@ NEXT, in order:
    wait). Also report on _decider (zones.cpp ~1948, keyed by
    this_thread::get_id): what it carries, whether any reader can run
    on another thread; if one can, make it explicit too, else say why
-   with code evidence.
+   with code evidence. Found: _decider (zones.h:875) is the identity of
+   the caller deciding a reseed (Decision 112); deciding_here() is read
+   by list(prefix, deciding) (zones.cpp:1347), served_view(zone,
+   deciding) (:1466), both of which already take an explicit `deciding`
+   bool, and by reseed_pending (:1532). A reader off the deciding thread
+   fails safe (sees the zone unbuilt/pending, never unproven data), but
+   it is the same ambient identity: make it explicit too - the Bound
+   value (call it Pass) carries "this call decides zone Z", handed to
+   the decide path; reseed_pending/list/served_view take it instead of
+   asking the thread. Red test: a read made on another thread on behalf
+   of the decision (e.g. the decide callback reading through a
+   std::thread) sees the decided chain / the bound.
+   Committed red so far: 9f6ad9b (the unknown-outcome pair; the
+   daemon-orphan test DiesWithTheTestThatStartedIt incl. run-<pid> dir
+   check). Still to write before the red run: the Pass forcing tests,
+   then the mend (journal_change after the read; run_daemon fork +
+   PDEATHSIG; work_directory under run-<pid> with dead runs swept; Pass
+   threaded with no default argument; remove _bounds/wait()/_decider).
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
