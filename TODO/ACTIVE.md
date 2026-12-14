@@ -28,13 +28,19 @@ hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
 the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
 NOW: the immutable model (coordinator: "go on with the immutable red
-tests"). Started, uncommitted on feature/tir-laws: red test 1
-(Immutable.TheServedZoneIsBuiltFromTheSnapshotAndTheChain) written; Journal
-gains `wall` (node.cpp hands _wall, the fixture a SteppedWall); zones.cpp has
-the snapshot text (magic "manannan-snapshot 1", "put <hexkey> <expires|->
-<stamp> <hexvalue>") and its parser; zones.h declares Served, build,
-build_newest, served, zone_of_key, snapshot_text, write_snapshot,
-store_list. Next: those bodies, list/held over memory, apply in memory. Implementation plan, read from zones.cpp (journal_change 1297,
+tests"). Written, uncommitted, NOT YET BUILT on
+feature/tir-laws (working tree): zones.cpp serves journalled zones from
+memory (_served: applied, serial, registers stamped by serial; list/held
+merge memory over the store; synthetic serial/ and applied/; expiry by
+Journal.wall); apply_in_memory writes nothing shared; outside-zone ops
+written by the committing node after agreement (finish()); seeded changes
+snapshot their predecessor (own state, else build_newest, else the store's
+0.5 keys stamped at serial_now) and chain to it; marker journalled/<z>
+written with the entry; build() walks to base or a snapshot; zones with an
+agreed head that fail to build go in _unbuilt and are hidden; no agreed
+head: build_newest, install, reseed. Tests: test (b) now settles a itself;
+AReseedElsewhere expects 3 (no entry at 3 exists); red test 1 seeds from a
+pre-journal zone. Next: build once on venus, suite once; then tests 2-8. Implementation plan, read from zones.cpp (journal_change 1297,
 settle_to 1419, apply_entry 1474, list 1018, held 1093, load 1036,
 commit_zone 1276; tests daemon_zones_test.cpp 985-1274, fixture Journalled):
 - Zones keeps per journalled zone, in memory: applied EntryName and the
