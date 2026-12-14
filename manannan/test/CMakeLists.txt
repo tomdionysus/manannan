@@ -13,6 +13,7 @@ add_executable(manannan_tests
   admin_sessions_test.cpp
   admin_test.cpp
   daemon_admin_certificate_test.cpp
+  daemon_agreed_registers_test.cpp
   daemon_config_test.cpp
   daemon_dns_server_test.cpp
   daemon_duration_test.cpp
