@@ -60,6 +60,14 @@ the served sets (exists, not exists, value-dependent). Listed in
 docs/running.md. After F2 and before S1: every registered mnemonic Knot
 accepts, in and out of the admin API (today type_from_text knows 10), red
 first.
+After the mnemonics and before S1: repin the development build to Dannan
+develop b5ea978a (register forwarding: Registers::apply forwards set,
+clear, CAS, forget from outside a slot's set; a set, clear or forget that
+meets silence answers unknown, so retries use CAS; agree::Unanswered gains
+`refused`, an ABI change; transact from outside a part's set is refused,
+naming 0.17.0). Enable DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone.
+Nothing is packaged from it; the production journal waits for the 0.16.0
+tag.
 THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
 (A), S2 key state in the serial (B1), S3 stored signatures and denial,
 refresh, signed IXFR (B2a, test 5's three), S4 refresh batches and jitter
