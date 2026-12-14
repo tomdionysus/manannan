@@ -2084,6 +2084,54 @@ TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   EXPECT_FALSE(manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name).sealed.count(w.gone));
 }
 
+// A change that waited for a reseed and takes the zone inside its landing
+// window (Zones::landing_share) has no time left to try: it ends there as a
+// timeout, nothing written, rather than agree on the floor and read back a
+// write that landed as not known.
+TEST(Zones, AZoneTakenInsideTheLandingWindowWritesNothing) {
+  Waiting w;
+  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  const std::string key = "rrset/example.com./www.example.com./A";
+  const std::string value = on_a.values("rrset/", Zones::Bound{}).at(key);
+  w.agreed.lose();
+  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  on_b.open();
+  const auto span = std::chrono::seconds(30);
+  bool waited = false;
+  int decided = 0;
+  std::future<manannan::daemon::Made> changed;
+  w.agreed.before_change = [&] {
+    // The reseed is being decided; the change arrives, waits for it, and is
+    // let have the zone a quarter of its span after its tries end.
+    const auto deadline = w.time.now() + span;
+    changed = std::async(std::launch::async, [&, deadline] {
+      return on_b.change(
+          "example.com", "a set written again",
+          [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+            ++decided;
+            manannan::daemon::ZoneChange change;
+            change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+            return std::optional(change);
+          },
+          deadline);
+    });
+    waited = w.waiting();
+    w.time.advance(span - span / (2 * Zones::landing_share));
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_TRUE(waited);
+  ASSERT_TRUE(changed.valid());
+  ASSERT_EQ(changed.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+  EXPECT_THROW(changed.get(), std::runtime_error);
+  EXPECT_EQ(decided, 0);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 0u);
+  // The reseed agreed 3; the change wrote nothing.
+  EXPECT_EQ(w.agreed_serial(), 3u);
+}
+
 // (e) A roll's step has its own deadline: past it, while the reseed is
 // pending, the key's step is left with a line naming the reseed; the next
 // load takes it.
@@ -3171,6 +3219,42 @@ TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
   EXPECT_EQ(made, manannan::daemon::Made::unknown);
   EXPECT_EQ(decided, 1);
   EXPECT_EQ(j.agreed_serial(), ours + 2);
+}
+
+// A change that landed, its outcome not known, the agreed serial then lost and
+// the zone reseeded elsewhere before the read-back: the seed is built from the
+// newest chain, which holds it, so whether it took effect is not known. The
+// walk reaches the seed, not an entry below it: never decided again.
+TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", ftp);
+  const std::string key = "rrset/example.com./ftp.example.com./A";
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
+  const auto ours = j.agreed_serial() + 1;
+  j.agreed.unknown_next = true;
+  // Before it is read back, the agreed serial is lost and a node that never
+  // served the zone reseeds it, past the newest chain, ours its head.
+  std::unique_ptr<Zones> peer;
+  j.agreed.before_read = [&] {
+    j.agreed.lose();
+    peer = std::make_unique<Zones>(j.b.api(), std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{},
+                                   Zones::default_tries, j.journal());
+    peer->open();
+    peer->put_record_set("example.com", mail);
+  };
+  int decided = 0;
+  const auto made = zones.change("example.com", "a set written again", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+    ++decided;
+    manannan::daemon::ZoneChange change;
+    change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+    return std::optional(change);
+  });
+  ASSERT_GT(j.agreed_serial(), ours) << "the zone was not reseeded past the change";
+  EXPECT_EQ(made, manannan::daemon::Made::unknown);
+  EXPECT_EQ(decided, 1);
 }
 
 // The read-back of a change whose outcome was not known, refused: whether it
