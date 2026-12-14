@@ -91,43 +91,22 @@ IXFR/AXFR).
   zone_json, which carries "name", with read_zone(..., false); fixed in
   f2df106). Whole suite at f2df106: 537/537. Pushed; sent to the coordinator
   with the proposed Decision 107 amendment (below).
-- E3b red: d7ec83f (local), tests with stubs: daemon/transfers.{h,cpp}
-  (Transfers + acl_rule_matches), test/daemon_transfers_test.cpp (4 tests),
-  TransferHandler gains shared_ptr<const Catalog> (call sites pass nullptr
-  in the red; DnsServer.HandsTransfers... expects the view's catalog),
-  Daemon.TransfersAZoneItsAccessListAllows (a zone with acl 127.0.0.0/8;
-  IXFR over UDP answered NOERROR, its SOA). RUNNING on venus (bb6wx3jr3):
-  the build and those tests once.
-- E3b code IN PROGRESS (uncommitted): updates.{h,cpp} now has
-  check_request (key opening, check_tsig, a roll's next secrets) and
-  tsig_failure_answer (5.2 answers), shared by Updates and Transfers.
-  Next: Transfers::handle and acl_rule_matches; catalog_for returns the
-  shared_ptr, both call sites pass it; node.cpp sets on_transfer always on
-  a queue and thread of its own, Transfers beside Updates; docs/running.md
-  "Zone transfers out", CHANGELOG, LLMS.yaml; whole suite once.
-  Decision 107 amendment (proposed to the coordinator): on_transfer is set
-  always, since it is set before start() and before any zone's rules are
-  read; without a matching rule the handler answers REFUSED as the engine did.
-  E3b design notes (read so far):
-  - Updates::handle (updates.cpp:350-440) opens each key sealed to this node
-    (read_update_keys, open_secret, a staged roll's next secret), checks with
-    dns::check_tsig, then retries with the next secrets on BADSIG, and answers
-    RFC 8945 5.2: unsigned, malformed (FORMERR), refused (NOTAUTH plus an
-    error TSIG; BADTIME signed with the server time). Factor that into a
-    shared function rather than copying it.
-  - A Transfers class beside Updates (Zones&, node, Sealer, TsigMacs), with
-    handle(query, client, tcp, catalog, now) returning messages: parse, an
-    unsigned query passes on to the ACL with no key, first acl match (networks
-    by parse_network/contains, keys by name), then transfer_from_notify;
-    REFUSED otherwise; AXFR via dns::axfr_records plus transfer_messages
-    (65535 over TCP), signed with TransferSigning when verified. IXFR for E4
-    (until then answered as AXFR, which RFC 1995 allows).
-  - It reads the store (keys), so it must not run on the io thread: queue it
-    like updates (node.cpp:659, UpdateQueue), on a thread of its own.
-  - Views: the zone served is the client's view's catalog. The TransferHandler
-    (dns_server.h:132) has to be given the catalog the engine would answer
-    this client from (a signature change; E2's tests' lambdas follow).
-  - Set on_transfer in node.cpp start() (node.cpp:656-664).
+- E3b red: bccc816 (pushed), tests with stubs. The first red run (d7ec83f)
+  crashed in AnswerABadTsig (.front() on the stub's empty answer), a test
+  defect; amended with a first_of() helper. Seen red: DnsServer.Hands
+  Transfers... (698), Daemon.TransfersAZoneItsAccessListAllows, and all four
+  Transfers tests (AClients..., FollowTheZonesAccessList..., AnswerABadTsig
+  ..., ServeAZoneAtItsApex...).
+- E3b code: 934113c (local, not built yet): updates.{h,cpp} check_request +
+  tsig_failure_answer shared by Updates and Transfers; Transfers::handle
+  and acl_rule_matches; Zones::settings(origin) (settings without the
+  sets, so a refused client never lists a zone); catalog_for returns the
+  shared_ptr, both transfer call sites pass it; node.cpp JobQueue<Job>
+  (UpdateQueue, TransferQueue), on_transfer when _store and custody, a
+  transfer thread, Transfers beside Updates; docs/running.md, configuration
+  .md (update_queue bounds transfers too), CHANGELOG, LLMS.yaml.
+  NEXT: build and the whole suite once on a claimed Pi; if green, push,
+  send the coordinator the red lines and the count; then E4.
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
@@ -1271,6 +1250,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
      matches); E2's tests reach on_transfer through their own handler, and
      a test asserts the default refuses. Reason: no commit in between may
      serve a zone to anyone.
+     Amended with E3b (2026-12-14, my proposal, sent to the coordinator,
+     its ruling pending): the node sets the handler wherever it serves
+     zones (the store open, under key custody), not "once some zone has
+     rules", because on_transfer is set before start(), before any zone's
+     rules are read; with no rule that matches, the handler answers
+     REFUSED exactly as the engine did. Without the store or custody no
+     handler is set and the engine refuses.
 106. E's limits against Knot 3.6 (2026-12-14, the coordinator's ruling on
     my table in TODO/design-f-transfers.md): default refused, ACL by key and
     network per zone, transfer_from_notify off (Knot automatic-acl off); no
