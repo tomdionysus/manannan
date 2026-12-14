@@ -34,9 +34,21 @@ after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
 build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. Decision 117 S1 (Decision 121 holds the rulings): red tests next, then
-   the mend, Release build and suite on a Pi, then the diff to the
-   coordinator before merging. Code map: build_snapshot zones.cpp ~827,
+1. Decision 117 S1 (Decision 121 holds the rulings), on branch
+   feature/materialise (from feature/tir-laws 773ca79, local, not pushed):
+   red tests committed d23baad against stubs (zones.h RecordSet::resolved,
+   hosts; Bindings::from_store; Snapshot::unresolved; Zones::materialise
+   and counters; Transfers::unresolved_left_out; empty materialise in
+   zones.cpp). Tests: Materialise.* in daemon_zones_test.cpp, two new
+   Transfers.*Decision121 plus the bound-set IXFR and signed-zone
+   additions, Daemon.TakesAMaterialiseIntervalWithinItsRange; the fixed
+   assertion in BuildsAVersionOfAZoneFromItsJournalForIxfr inverted.
+   Queued on jupiter (claim-board wait, --only, 4 cores) to see them red
+   once; the mend is under way in the working tree meanwhile. Then the
+   Release build and suite, docs (running.md, configuration.md, LLMS.yaml
+   if it lists config), push, the diff to the coordinator before merging.
+   Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
+   (coordinator accepted); repin only on the coordinator's final id. Code map: build_snapshot zones.cpp ~827,
    bound_addresses ~274, service_records ~240, record-set YAML ~640 and
    wire ~656 (version 1), Transfers::incremental transfers.cpp ~130,
    fixed_content ~1314, Zones::version ~1335, served_view ~1372 (filters
