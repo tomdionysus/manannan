@@ -41,7 +41,11 @@ Decision 116 (each waiter's own deadline): red at 5d5125b (3 tests),
 562/562 at d9f574f on neptune, pushed.
 NOW: Decision 118, DNSSEC types refused in a signed zone (red first), then
 the threshold signature's expiry kept and reported (red first), each with
-one whole-suite run; neptune tree /root/mn-115 is warm at d9f574f.
+one whole-suite run, with Decision 116's follow-up between them:
+dns.change_deadline (node.cpp's fixed zone_deadline made a setting, default
+30s, above zero, documented and in LLMS.yaml; it bounds an UPDATE, its
+agreement and store calls, roll and sealing waits; one test that a
+non-default value is honoured). Accepted by the coordinator. Neptune tree /root/mn-115 is warm at d9f574f.
 Checks before S1: answered to the coordinator (2026-12-14). Two DNSSEC
 faults, F1 and F2, reported under Tom's disclosure ruling; details stay
 with the coordinator, not in this file. Ruled: Decision 118.
