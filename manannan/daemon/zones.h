@@ -616,6 +616,9 @@ class Zones {
     std::uint64_t serial = 0;
     std::map<std::string, dagda::heads::Register> registers;
     std::uint64_t octets = 0;  // of the entries applied since the snapshot it was built from
+    // Whether this is a state the zone was agreed at; not so for the newest
+    // chain the journal builds, which may hold an entry never agreed.
+    bool proven = true;
   };
   // Removes what lies below the oldest snapshot on the chain under `after`
   // (the entry the newest snapshot follows) within the journal floor.
@@ -633,7 +636,7 @@ class Zones {
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
   std::optional<std::map<std::string, dagda::heads::Register>> served_view(const std::string& zone) const;
-  // The newest state any chain in the journal builds; none when none does.
+  // The newest state any chain in the journal builds, not proven; none when none does.
   std::optional<Served> build_newest(const std::string& zone);
   // This node's served state of `zone`, if it has built one.
   std::optional<Served> served(const std::string& zone) const;

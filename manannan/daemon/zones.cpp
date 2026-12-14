@@ -1631,15 +1631,19 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   EntryName ours;
   std::optional<std::string> prev;
   std::optional<std::string> expected;
+  std::optional<ZoneChange> whole;  // seeded on a state never proven: the change on the whole zone
   if (base && !reseed) {
     ours.serial = base->serial + 1;
     prev = expected = base->applied;
   } else {
     // Seeded: on the zone as this node serves it, or the newest chain it can
     // build, or else the zone as the store held it before it was journalled;
-    // that state is snapshotted first, so the chain bottoms out at it. Seeded
-    // past every serial the journal, its snapshots or this zone have held, so
-    // no serial is ever used again for other content.
+    // a state the zone was agreed at is snapshotted first, so the chain
+    // bottoms out at it. The newest chain may hold an entry never agreed, at
+    // a serial another was agreed at: the entry then names no predecessor
+    // and carries the whole zone, so IXFR across it answers AXFR (Decision
+    // 111). Seeded past every serial the journal, its snapshots or this zone
+    // have held, so no serial is ever used again for other content.
     std::optional<Served> from = base;
     if (!from) from = build_newest(zone);
     std::uint64_t at = 0;
@@ -1666,9 +1670,17 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     for (const auto& [key, held] : store_list(snapshot_of(zone)))
       if (const auto name = snapshot_of_key(zone, key)) highest = std::max(highest, name->serial);
     ours.serial = highest + 1;
-    if (!registers.empty()) prev = write_snapshot(zone, at, registers, std::nullopt);
+    if (from && !from->proven) {
+      std::vector<dagda::heads::RegisterOp> ops;
+      for (const auto& [key, held] : registers) ops.push_back(dagda::heads::RegisterOp::put(key, held.value, {}, held.expires_ns));
+      ops.insert(ops.end(), decided->ops.begin(), decided->ops.end());
+      whole = *decided;
+      whole->ops = std::move(ops);
+    } else if (!registers.empty()) {
+      prev = write_snapshot(zone, at, registers, std::nullopt);
+    }
   }
-  const std::string body = entry_body(prev, *decided);
+  const std::string body = entry_body(prev, whole ? *whole : *decided);
   ours.digest = to_hex(_journal.sha256->digest(bytes(body)));
   std::vector<dagda::heads::RegisterOp> parts;
   for (std::size_t at = 0, part = 0; at < body.size(); at += entry_part_octets, ++part)
@@ -1944,7 +1956,9 @@ std::optional<Zones::Served> Zones::build_newest(const std::string& zone) {
     if (const auto name = entry_of_key(zone, part.key)) names.emplace(name->serial, name->text());
   for (const auto& [serial, name] : names) {
     try {
-      return build(zone, name, std::nullopt, nullptr);
+      Served built = build(zone, name, std::nullopt, nullptr);
+      built.proven = false;
+      return built;
     } catch (const std::exception&) {
       // Not whole here, or damaged: the next newest.
     }

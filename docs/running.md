@@ -261,8 +261,11 @@ cannot be agreed (a node cut off from the majority) is refused, and
 nothing it wrote is served; entries no serial
 names are swept once a later serial passes them. Should the agreement lose
 every serial (the whole cluster restarted at once), the next change takes a
-serial past every entry the journal holds, on a snapshot of the newest
-chain the node can build. A node that starts builds every journalled zone
+serial past every entry the journal holds, on a snapshot of the zone as
+the node served it. A node that had not served it seeds on the newest
+chain it can build, which may hold a change never agreed, so that change
+carries the whole zone and names nothing before it: a secondary asking
+for an IXFR from a serial below it gets the whole zone. A node that starts builds every journalled zone
 before it serves it. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.
