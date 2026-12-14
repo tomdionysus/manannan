@@ -90,6 +90,26 @@ IXFR/AXFR).
   match, signed AXFR via transfer_messages), set only for zones with rules;
   two-secondaries cross test (A's key from B's network REFUSED); the docs'
   "no transfer is served" lines change.
+  E3b design notes (read so far):
+  - Updates::handle (updates.cpp:350-440) opens each key sealed to this node
+    (read_update_keys, open_secret, a staged roll's next secret), checks with
+    dns::check_tsig, then retries with the next secrets on BADSIG, and answers
+    RFC 8945 5.2: unsigned, malformed (FORMERR), refused (NOTAUTH plus an
+    error TSIG; BADTIME signed with the server time). Factor that into a
+    shared function rather than copying it.
+  - A Transfers class beside Updates (Zones&, node, Sealer, TsigMacs), with
+    handle(query, client, tcp, catalog, now) returning messages: parse, an
+    unsigned query passes on to the ACL with no key, first acl match (networks
+    by parse_network/contains, keys by name), then transfer_from_notify;
+    REFUSED otherwise; AXFR via dns::axfr_records plus transfer_messages
+    (65535 over TCP), signed with TransferSigning when verified. IXFR for E4
+    (until then answered as AXFR, which RFC 1995 allows).
+  - It reads the store (keys), so it must not run on the io thread: queue it
+    like updates (node.cpp:659, UpdateQueue), on a thread of its own.
+  - Views: the zone served is the client's view's catalog. The TransferHandler
+    (dns_server.h:132) has to be given the catalog the engine would answer
+    this client from (a signature change; E2's tests' lambdas follow).
+  - Set on_transfer in node.cpp start() (node.cpp:656-664).
 - E NEXT (Decision 106 rules the limits), in pieces, red first each:
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
      Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
