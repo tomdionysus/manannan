@@ -615,6 +615,36 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
 }
 
+// In a zone with dnssec on, the server makes the DNSSEC types itself: a
+// change writing a DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS or CDNSKEY set
+// is refused with 400, naming the type, and nothing is written. In a zone with
+// dnssec off they are written as given (a zone signed elsewhere).
+TEST_F(AdminRoutes, AChangeToASignedZoneWritesNoDnssecTypes) {
+  ASSERT_EQ(call("POST", "", {}, R"({"name":"signed.example","primary":"p.","contact":"c.","ns":["n."],"dnssec":true})").status, 201);
+  const std::map<std::string, std::string> zone{{"zone", "signed.example"}};
+  const std::string rrsig = R"({"changes":[{"action":"UPSERT","record_set":{"name":"www.signed.example.","type":"TYPE46","ttl":60,"records":["\\# 1 00"]}}]})";
+  const auto refused = call("POST", "/{zone}/changes", zone, rrsig, call("GET", "/{zone}", zone).etag);
+  ASSERT_EQ(refused.status, 400);
+  EXPECT_EQ(code(refused), "signed_type");
+  const std::string message(refused.body.at("error").at("message").as_string());
+  EXPECT_NE(message.find("RRSIG"), std::string::npos) << message;
+  EXPECT_NE(message.find("signs the zone"), std::string::npos) << message;
+  const std::string dnskey = R"({"changes":[{"action":"CREATE","record_set":{"name":"signed.example.","type":"TYPE48","records":["\\# 1 00"]}}]})";
+  const auto dnskey_refused = call("POST", "/{zone}/changes", zone, dnskey, call("GET", "/{zone}", zone).etag);
+  ASSERT_EQ(dnskey_refused.status, 400);
+  EXPECT_EQ(code(dnskey_refused), "signed_type");
+  EXPECT_TRUE(backend.zones.at("signed.example.").sets.empty());
+  EXPECT_TRUE(backend.batches.empty());
+
+  // The same sets in a zone with dnssec off: written.
+  const std::map<std::string, std::string> unsigned_zone{{"zone", "example.com"}};
+  const std::string presigned = R"({"changes":[
+      {"action":"CREATE","record_set":{"name":"www.example.com.","type":"TYPE46","ttl":60,"records":["\\# 1 00"]}},
+      {"action":"CREATE","record_set":{"name":"example.com.","type":"TYPE48","records":["\\# 1 00"]}}]})";
+  EXPECT_EQ(call("POST", "/{zone}/changes", unsigned_zone, presigned, tag).status, 201);
+  EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
+}
+
 // An update key's roll: staged and reported with an ETag of its own, the
 // next secret given only to an external roll and only once; a commit or an
 // abort only with that ETag; a refusal a 409; every key staged at once, never

@@ -617,6 +617,67 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   EXPECT_EQ(sets.at({"small.hosts.example.com.", dns::rr_type::a}).rdatas, std::vector<std::vector<std::uint8_t>>{a_rdata(1)});
 }
 
+// In a zone with dnssec on, the server makes the DNSSEC types itself, as BIND
+// does in a secure zone: an update that adds or deletes a DNSKEY, RRSIG, NSEC,
+// NSEC3, NSEC3PARAM, CDS or CDNSKEY set, or names one as a prerequisite, is
+// REFUSED, signed, and nothing is written. With dnssec off it is taken.
+TEST(Updates, AnUpdateToASignedZoneChangesNoDnssecTypes) {
+  const manannan::test::Sha256Ports ports;
+  const auto& hmac = ports.hmac_sha256;
+  Clock clock;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a", clock.node());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
+  settings.dnssec = true;
+  zones.put_zone("example.com", settings);
+  const std::string node(32, 'a');
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string name = key.name.to_text();
+  create_update_key(zones,
+                    {name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+  Updates updates(zones, node, sealer, ports.tsig);
+  const auto answer = [&](const std::vector<std::uint8_t>& request) {
+    return read(updates.handle(dns::append_tsig(request, key, hmac, clock.now(), 300, {}), clock.now()));
+  };
+
+  // An RRSIG naming www's A set: type covered, algorithm, labels, original
+  // TTL, expiration, inception, key tag, the signer, and a signature.
+  std::vector<std::uint8_t> rrsig{0, 1, 15, 3, 0, 0, 0, 60, 0x7f, 0, 0, 0, 0x60, 0, 0, 0, 0x12, 0x34};
+  const auto signer = dns_name("example.com").wire();
+  rrsig.insert(rrsig.end(), signer.begin(), signer.end());
+  rrsig.insert(rrsig.end(), 64, 0x5a);
+  std::vector<std::uint8_t> dnskey{0x01, 0x01, 3, 15};
+  dnskey.insert(dnskey.end(), 32, 0x11);
+  const auto add_rrsig = update("example.com", {{dns_name("www.example.com"), dns::rr_type::rrsig, dns::rr_class::in, 60, rrsig}});
+  dns::Message m = answer(add_rrsig);
+  EXPECT_EQ(m.header.rcode, dns::rcode::refused);
+  EXPECT_EQ(tsig_error_of(m), 0);
+  EXPECT_EQ(answer(update("example.com", {{dns_name("example.com"), dns::rr_type::dnskey, dns::rr_class::in, 3600, dnskey}})).header.rcode,
+            dns::rcode::refused);
+  // Deleting such a set, or an update conditional on one.
+  EXPECT_EQ(answer(update("example.com", {{dns_name("www.example.com"), dns::rr_type::rrsig, dns::rr_class_any, 0, {}}})).header.rcode, dns::rcode::refused);
+  EXPECT_EQ(answer(update("example.com", {{dns_name("www.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)}},
+                          {{dns_name("www.example.com"), dns::rr_type::nsec, dns::rr_class_none, 0, {}}}))
+                .header.rcode,
+            dns::rcode::refused);
+  EXPECT_TRUE(zones.record_sets("example.com").empty());
+
+  // An update of other types is taken as ever.
+  EXPECT_EQ(answer(update("example.com", {{dns_name("www.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)}})).header.rcode,
+            dns::rcode::noerror);
+
+  // With dnssec off, the same RRSIG is written as given.
+  settings.dnssec = false;
+  zones.put_zone("example.com", settings);
+  EXPECT_EQ(answer(add_rrsig).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(zones.record_sets("example.com").count({"www.example.com.", dns::rr_type::rrsig}), 1u);
+}
+
 // RFC 2136 2: an update is a DNS message, and any number of its records that
 // fit in one is read. Past the operator's bound (dns.update_records), it is
 // FORMERR.

@@ -574,6 +574,109 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   EXPECT_TRUE(snapshot.origins.empty());
 }
 
+// RDATA in the generic form (RFC 3597 5), as a record set stores a type read no other way.
+std::string generic_rdata(const std::vector<std::uint8_t>& rdata) { return "\\# " + std::to_string(rdata.size()) + " " + hex_of(rdata); }
+
+// Each RDATA in hex, in no order (hex, as g++ 14 warns falsely on ordering
+// byte vectors).
+std::multiset<std::string> hex_set(const std::vector<std::vector<std::uint8_t>>& rdatas) {
+  std::multiset<std::string> out;
+  for (const auto& rdata : rdatas) out.insert(hex_of(rdata));
+  return out;
+}
+
+// The RDATA of each record of `type` in `section`, in hex, in no order.
+std::multiset<std::string> rdatas_of(const std::vector<manannan::dns::Record>& section, std::uint16_t type) {
+  std::multiset<std::string> out;
+  for (const auto& r : section)
+    if (r.type == type) out.insert(hex_of(r.rdata));
+  return out;
+}
+
+// What a zone signed elsewhere holds: a DNSKEY at the apex and an RRSIG over
+// www's A set, both made with `elsewhere`, stored as record sets beside
+// www's A set.
+std::vector<StoredRegister> presigned_registers(const ZoneSettings& settings, const manannan::dns::Ed25519Key& elsewhere) {
+  const auto origin = *manannan::dns::Name::from_text("example.com.");
+  const auto dnskey = manannan::daemon::key_signing_dnskey(elsewhere);
+  const manannan::dns::RRset a_set{*manannan::dns::Name::from_text("www.example.com."), rr_type::a, manannan::dns::rr_class::in, 60,
+                                   std::vector<std::vector<std::uint8_t>>{{192, 0, 2, 1}}};
+  const auto rrsig = manannan::dns::sign_rrset(a_set, elsewhere, manannan::dns::key_tag(dnskey), origin, {1, 0xffffffffu});
+  return {zone_register("example.com.", settings, stamp_at(1)), set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
+          set_register("example.com.", {"example.com.", "TYPE48", 3600, {generic_rdata(dnskey)}}, stamp_at(3)),
+          set_register("example.com.", {"www.example.com.", "TYPE46", 60, {generic_rdata(rrsig)}}, stamp_at(4))};
+}
+
+// In a zone with dnssec on, the server makes the DNSSEC types itself: a
+// DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS or CDNSKEY set the store holds
+// is left out of what is served and signed, with one repair line for the zone
+// naming the types. The DNSKEY set is the threshold key's alone, and www's A
+// set carries only the server's own signature.
+TEST(Zones, ASignedZoneServesOnlyTheDnssecRecordsTheServerMakes) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);      // stands in for the threshold key here
+  const Ed25519Key elsewhere = Ed25519Key::generate(dnssec.ed25519_signer);  // a key the zone was signed with before
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  const auto registers = presigned_registers(settings, elsewhere);
+  const auto ksk = manannan::daemon::key_signing_dnskey(group);
+  std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
+  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
+  const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
+  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  keys.signed_sets["example.com."] = {dnskeys, rrsig};
+
+  const Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_EQ(snapshot.repairs,
+            std::vector<std::string>{"example.com.: record sets of DNSKEY, RRSIG dropped: in a zone with dnssec on the server makes those types itself"});
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::dnskey), hex_set(dnskeys));
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk, dnssec.ed25519));
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).size(), 1u);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
+  EXPECT_FALSE(signed_by(m.answers, rr_type::a, manannan::daemon::key_signing_dnskey(elsewhere), dnssec.ed25519));
+}
+
+// A zone signed elsewhere is served as stored while dnssec is off; turned
+// on, the build that follows leaves out what the store holds of the DNSSEC
+// types and serves the server's own.
+TEST(Zones, TurningDnssecOnLeavesOutTheDnssecRecordsTheZoneHolds) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key elsewhere = Ed25519Key::generate(dnssec.ed25519_signer);
+  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  const auto foreign = manannan::daemon::key_signing_dnskey(elsewhere);
+  ZoneSettings settings = example;
+  auto registers = presigned_registers(settings, elsewhere);
+
+  // Off: served as stored, signatures and all.
+  Snapshot snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::dnskey), hex_set({foreign}));
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, foreign, dnssec.ed25519));
+
+  // On: the stored sets left out, the zone signed with this node's keys alone.
+  settings.dnssec = true;
+  registers[0] = zone_register("example.com.", settings, stamp_at(5));
+  snapshot = build_snapshot(registers, {}, keys);
+  EXPECT_EQ(snapshot.repairs,
+            std::vector<std::string>{"example.com.: record sets of DNSKEY, RRSIG dropped: in a zone with dnssec on the server makes those types itself"});
+  m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  const auto own = hex_set({manannan::daemon::zone_signing_dnskey(*zone_signing), manannan::daemon::key_signing_dnskey(*key_signing)});
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::dnskey), own);
+  m = ask_signed(snapshot, "www.example.com.", rr_type::a);
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).size(), 1u);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
+  EXPECT_FALSE(signed_by(m.answers, rr_type::a, foreign, dnssec.ed25519));
+}
+
 TEST(Zones, AnswersAServiceWithTheNodesOfferingItSpecSection8_4) {
   using manannan::daemon::ServiceBinding;
   const std::string one(32, '1');
