@@ -408,6 +408,14 @@ struct Journal {
   std::uint64_t journal_octets = 100u << 20;
   std::uint64_t journal_depth = 20;
 };
+// A version of a zone, for IXFR (Decision 109): its registers as they stood
+// at one serial (zone/, rrset/ of the zone, serial/ and applied/), and
+// whether that serial names its content alone: no set bound to nodes or a
+// service and none that expires, whose answers follow live state.
+struct ZoneVersion {
+  std::vector<StoredRegister> registers;
+  bool fixed = true;
+};
 constexpr std::chrono::hours batch_retention{24 * 30};
 std::string batch_key(const std::string& origin, const std::string& id);
 // What a batch commits beside its changes: its id (32 lowercase hex digits)
@@ -514,6 +522,11 @@ class Zones {
   std::optional<ZoneState> zone(const std::string& origin);
   // A zone's settings alone, without its record sets; none when there is no such zone.
   std::optional<ZoneSettings> settings(const std::string& origin);
+  // The zone as it stood at `serial`, built from the journal: none unless this
+  // node serves it from memory and `serial` is the applied entry's or on the
+  // chain below it within dns.journal_depth and dns.journal_octets, every part
+  // held and sound. The view/ registers are the caller's to add.
+  std::optional<ZoneVersion> version(const std::string& origin, std::uint64_t serial);
   // A change batch written whole, in one commit with the zone's register and
   // the batch's record when there is one (expiring `batch_retention` after
   // `now_ns`), or refused whole: std::invalid_argument when a set cannot be

@@ -22,6 +22,7 @@
 
 #include "dagda/test/fixtures/cluster.h"
 #include "dannan/test/fixtures/stepped_time.h"
+#include "fixtures/agreed_registers.h"
 #include "fixtures/clocks.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
@@ -62,6 +63,37 @@ std::vector<std::uint8_t> query(const std::string& name, std::uint16_t type) {
   return writer.finish();
 }
 
+// An IXFR for example.com from `serial`, the client's SOA in the authority
+// section (RFC 1995 3).
+std::vector<std::uint8_t> ixfr_from(std::uint32_t serial) {
+  dns::Writer writer;
+  writer.header().id = 0x4343;
+  EXPECT_TRUE(writer.add_question({dns_name("example.com"), dns::rr_type_ixfr, dns::rr_class::in}));
+  std::vector<std::uint8_t> rdata{0,
+                                  0,
+                                  static_cast<std::uint8_t>(serial >> 24),
+                                  static_cast<std::uint8_t>(serial >> 16),
+                                  static_cast<std::uint8_t>(serial >> 8),
+                                  static_cast<std::uint8_t>(serial)};
+  rdata.resize(rdata.size() + 16, 0);
+  EXPECT_TRUE(writer.add_record(dns::Writer::Section::authority, dns::Record{dns_name("example.com"), dns::rr_type::soa, dns::rr_class::in, 0, rdata}));
+  return writer.finish();
+}
+
+// A record as "<owner> <serial>" for an SOA, "<owner> <a.b.c.d>" for an A,
+// "<owner> <type>" otherwise.
+std::string text_of(const dns::Record& r) {
+  const std::string owner = r.name.to_text();
+  const auto& d = r.rdata;
+  if (r.type == dns::rr_type::soa && d.size() >= 20) {
+    const std::size_t at = d.size() - 20;
+    return owner + " " + std::to_string(std::uint32_t{d[at]} << 24 | std::uint32_t{d[at + 1]} << 16 | std::uint32_t{d[at + 2]} << 8 | d[at + 3]);
+  }
+  if (r.type == dns::rr_type::a && d.size() == 4)
+    return owner + " " + std::to_string(d[0]) + "." + std::to_string(d[1]) + "." + std::to_string(d[2]) + "." + std::to_string(d[3]);
+  return owner + " " + std::to_string(r.type);
+}
+
 dns::Message read(const std::vector<std::uint8_t>& octets) {
   dns::Message m;
   EXPECT_EQ(dns::parse_message(octets, m, dns::ParseLimits{.max_records = 64}), dns::ParseError::none);
@@ -99,6 +131,19 @@ std::vector<dns::Record> answers_of(const std::vector<std::vector<std::uint8_t>>
   return out;
 }
 
+std::vector<std::string> texts_of(const std::vector<std::vector<std::uint8_t>>& messages) {
+  std::vector<std::string> out;
+  for (const auto& r : answers_of(messages)) out.push_back(text_of(r));
+  return out;
+}
+
+// An AXFR's form: the SOA first, and a record that is not an SOA second (an
+// IXFR's second record is always an SOA).
+bool axfr_form(const std::vector<std::vector<std::uint8_t>>& messages) {
+  const auto records = answers_of(messages);
+  return records.size() > 2 && records[0].type == dns::rr_type::soa && records[1].type != dns::rr_type::soa;
+}
+
 // A whole AXFR: the SOA first and last, and the zone's other records between.
 bool whole_zone(const std::vector<std::vector<std::uint8_t>>& messages) {
   const auto records = answers_of(messages);
@@ -106,10 +151,12 @@ bool whole_zone(const std::vector<std::vector<std::uint8_t>>& messages) {
 }
 
 // One node's store with example.com (SOA, two NS, two A) served, and keys a
-// and b of the zone sealed to the node, b for transfers only.
+// and b of the zone sealed to the node, b for transfers only; journalled, its
+// changes are served from memory under serials 1 (the zone) and 2 (www).
 struct Served {
   const manannan::test::Sha256Ports ports;
   Clock clock;
+  manannan::test::FakeAgreedRegisters agreed;
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode& a = cluster.add("a", clock.node());
   std::optional<Zones> zones;
@@ -120,10 +167,12 @@ struct Served {
   const dns::TsigKey key_b{dns_name("b.xfr.example.com"), std::vector<std::uint8_t>(32, 0x42)};
   ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com.", "ns2.example.com."}};
 
-  Served() {
+  explicit Served(bool journalled = false) {
     cluster.start_all();
     EXPECT_TRUE(cluster.converged());
-    zones.emplace(a.api());
+    Journal journal;
+    if (journalled) journal = Journal{&agreed, &ports.sha256, [] { return true; }, &clock.wall};
+    zones.emplace(a.api(), std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
     zones->open();
     zones->put_zone("example.com", settings);
     zones->put_record_set("example.com", RecordSet{"www.example.com.", "A", 60, {"192.0.2.80", "192.0.2.81"}});
@@ -144,7 +193,7 @@ struct Served {
   std::vector<std::vector<std::uint8_t>> ask(const std::vector<std::uint8_t>& message, const std::vector<std::uint8_t>& client, bool tcp = true) {
     Transfers transfers(*zones, node, sealer, ports.tsig);
     const auto snapshot = zones->load();
-    return transfers.handle(message, client, tcp, *snapshot.catalog, clock.now());
+    return transfers.handle(message, client, tcp, *snapshot.catalog, "", clock.now());
   }
   std::vector<std::uint8_t> signed_by(const dns::TsigKey& key, std::vector<std::uint8_t> message, std::uint64_t at = 0) {
     return dns::append_tsig(message, key, ports.hmac_sha256, at ? at : clock.now(), 300, {});
@@ -236,13 +285,62 @@ TEST(Transfers, ServeAZoneAtItsApexAndIxfrAsTheTransportAllowsRfc1995) {
   // Not a zone this node serves, or not its apex: NOTAUTH (RFC 5936 2.2.1).
   EXPECT_EQ(rcode_of(s.ask(query("example.net", dns::rr_type_axfr), a_net)), dns::rcode::notauth);
   EXPECT_EQ(rcode_of(s.ask(query("www.example.com", dns::rr_type_axfr), a_net)), dns::rcode::notauth);
-  // IXFR over TCP: the whole zone; over UDP the SOA alone, for TCP to follow.
-  const auto ixfr = query("example.com", dns::rr_type_ixfr);
+  // IXFR of a zone not journalled, over TCP: the whole zone; over UDP the SOA
+  // alone, for TCP to follow.
+  const auto ixfr = ixfr_from(1);
   EXPECT_TRUE(whole_zone(s.ask(ixfr, a_net)));
   const auto udp = s.ask(ixfr, a_net, false);
   const auto records = answers_of(udp);
   ASSERT_EQ(records.size(), 1u);
   EXPECT_EQ(records.front().type, dns::rr_type::soa);
+  // An IXFR without the client's SOA: FORMERR (RFC 1995 3).
+  EXPECT_EQ(rcode_of(s.ask(query("example.com", dns::rr_type_ixfr), a_net)), dns::rcode::formerr);
+}
+
+// IXFR from the journal (Decision 109): one condensed step from the client's
+// serial to the zone's, the records it lost then those it gained, over TCP
+// and over UDP while one message holds it; the SOA alone to a client that is
+// current or ahead; and AXFR (the SOA alone over UDP) where the serial does
+// not name the content alone or the client's is not on the chain.
+TEST(Transfers, AnswerIxfrWithTheChangesSinceTheClientsSerialRfc1995) {
+  Served s(true);
+  s.rules({AclRule{"transfer", {}, {}, false}});                                                    // 3
+  s.zones->put_record_set("example.com", RecordSet{"mail.example.com.", "A", 60, {"192.0.2.25"}});  // 4
+  s.zones->put_record_set("example.com", RecordSet{"www.example.com.", "A", 60, {"192.0.2.80"}});   // 5
+  const std::vector<std::string> changes{"example.com. 5", "example.com. 3", "www.example.com. 192.0.2.81", "example.com. 5", "mail.example.com. 192.0.2.25",
+                                         "example.com. 5"};
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(3), a_net)), changes);
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(3), a_net, false)), changes);
+  // From 4: only www's loss.
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(4), a_net)),
+            (std::vector<std::string>{"example.com. 5", "example.com. 4", "www.example.com. 192.0.2.81", "example.com. 5", "example.com. 5"}));
+  // Current, or ahead: the SOA alone.
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(5), a_net)), std::vector<std::string>{"example.com. 5"});
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(6), a_net)), std::vector<std::string>{"example.com. 5"});
+  // Behind, off the chain: AXFR, over UDP the SOA alone.
+  EXPECT_TRUE(axfr_form(s.ask(ixfr_from(0xffffff00u), a_net)));
+  EXPECT_EQ(texts_of(s.ask(ixfr_from(0xffffff00u), a_net, false)), std::vector<std::string>{"example.com. 5"});
+  // provide_ixfr off: AXFR.
+  s.settings.provide_ixfr = false;
+  s.zones->put_zone("example.com", s.settings);  // 6
+  EXPECT_TRUE(axfr_form(s.ask(ixfr_from(5), a_net)));
+  s.settings.provide_ixfr = true;
+  s.zones->put_zone("example.com", s.settings);  // 7
+  EXPECT_FALSE(axfr_form(s.ask(ixfr_from(6), a_net)));
+  // A set bound to a node: its answers follow the node, so AXFR.
+  s.zones->put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});  // 8
+  EXPECT_TRUE(axfr_form(s.ask(ixfr_from(7), a_net)));
+}
+
+// A signed zone's serial does not name its signatures: AXFR (Decision 109).
+TEST(Transfers, AnswerIxfrOfASignedZoneWithTheWholeZoneDecision109) {
+  Served s(true);
+  s.settings.dnssec = true;
+  s.rules({AclRule{"transfer", {}, {}, false}});                                                    // 3
+  s.zones->put_record_set("example.com", RecordSet{"mail.example.com.", "A", 60, {"192.0.2.25"}});  // 4
+  EXPECT_FALSE(axfr_form(s.ask(ixfr_from(4), a_net)));
+  const auto answer = s.ask(ixfr_from(3), a_net);
+  EXPECT_TRUE(axfr_form(answer));
 }
 
 }  // namespace

@@ -1387,9 +1387,12 @@ TEST(Daemon, TransfersAZoneItsAccessListAllows) {
                          served = node.ask();
                          if (served != 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
                        }
-                       // ID 0x1234, one question: example.com IXFR IN.
-                       ixfr = node.ask(std::vector<std::uint8_t>{0x12, 0x34, 0,   0,   0,   1, 0,   0,   0,   0, 0, 0,   7, 'e', 'x',
-                                                                 'a',  'm',  'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 251, 0, 1});
+                       // ID 0x1234, one question: example.com IXFR IN, the
+                       // client's SOA (serial 0) in authority (RFC 1995 3).
+                       std::vector<std::uint8_t> asked{0x12, 0x34, 0, 0, 0,   1, 0, 0,    0,    1, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c',
+                                                       'o',  'm',  0, 0, 251, 0, 1, 0xc0, 0x0c, 0, 6, 0, 1, 0,   0,   0,   0,   0,   22,  0,   0};
+                       asked.resize(asked.size() + 20, 0);
+                       ixfr = node.ask(asked);
                        ::kill(child, SIGTERM);
                      }}});
   EXPECT_EQ(status, 0) << output;

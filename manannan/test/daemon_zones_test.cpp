@@ -1661,3 +1661,47 @@ TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
   EXPECT_EQ(ask(served, "ftp.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(fresh.damaged().at("example.com."), std::set<std::string>{damaged_key});
 }
+
+// IXFR's versions (Decision 109): the zone as it stood at each serial on the
+// chain from the applied entry, within the journal's depth, built from the
+// journal; none above the applied entry or past the depth. A set bound to
+// nodes makes a version not the serial's alone.
+TEST(Zones, BuildsAVersionOfAZoneFromItsJournalForIxfr) {
+  Journalled j;
+  Journal journal = j.journal();
+  journal.journal_depth = 2;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  zones.open();
+  zones.put_zone("example.com", example);                           // 1
+  zones.put_record_set("example.com", www);                         // 2
+  zones.put_record_set("example.com", mail);                        // 3
+  zones.remove_record_set("example.com", "www.example.com.", "A");  // 4
+  const auto keys = [](const std::optional<manannan::daemon::ZoneVersion>& version) {
+    std::set<std::string> found;
+    if (version)
+      for (const auto& stored : version->registers) found.insert(stored.key);
+    return found;
+  };
+  const auto two = zones.version("example.com", 2);
+  ASSERT_TRUE(two);
+  EXPECT_TRUE(two->fixed);
+  EXPECT_EQ(keys(two), (std::set<std::string>{"applied/example.com.", "rrset/example.com./www.example.com./A", "serial/example.com.", "zone/example.com."}));
+  const auto built = build_snapshot(two->registers);
+  EXPECT_EQ(serial_of(built, "example.com."), 2u);
+  EXPECT_EQ(ask(built, "www.example.com.", rr_type::a).answers.size(), 1u);
+  const auto four = zones.version("example.com", 4);
+  ASSERT_TRUE(four);
+  EXPECT_EQ(keys(four), (std::set<std::string>{"applied/example.com.", "rrset/example.com./mail.example.com./A", "serial/example.com.", "zone/example.com."}));
+  EXPECT_EQ(serial_of(build_snapshot(four->registers), "example.com."), 4u);
+  // Above the applied entry, not on the chain, or past two changes back: none.
+  EXPECT_FALSE(zones.version("example.com", 5));
+  EXPECT_FALSE(zones.version("example.com", 0));
+  EXPECT_FALSE(zones.version("example.com", 1));
+  EXPECT_FALSE(zones.version("example.net", 1));
+  // A set bound to a node: its answers follow the node, not the serial.
+  zones.put_record_set("example.com", RecordSet{"node.example.com.", "A", 60, {}, {std::string(32, 'b')}});
+  const auto five = zones.version("example.com", 5);
+  ASSERT_TRUE(five);
+  EXPECT_FALSE(five->fixed);
+  EXPECT_TRUE(zones.version("example.com", 4)->fixed);
+}

@@ -36,11 +36,12 @@ class Transfers {
   Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs);
 
   // The messages answering `query`, an AXFR or IXFR from `client` (4 or 16
-  // octets) over TCP (`tcp`) or UDP, served from `catalog` at `now` (unix
+  // octets) over TCP (`tcp`) or UDP, served from `catalog`, the outside
+  // catalog of the view named `view` ("" the default), at `now` (unix
   // seconds): empty when none should be sent. Reads the store; never on an
   // io thread.
   std::vector<std::vector<std::uint8_t>> handle(std::span<const std::uint8_t> query, std::span<const std::uint8_t> client, bool tcp,
-                                                const dns::Catalog& catalog, std::uint64_t now);
+                                                const dns::Catalog& catalog, const std::string& view, std::uint64_t now);
 
  private:
   Zones& _zones;

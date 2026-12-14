@@ -87,7 +87,8 @@ Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs) {}
 
 std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::uint8_t> query, std::span<const std::uint8_t> client, bool tcp,
-                                                         const dns::Catalog& catalog, std::uint64_t now) {
+                                                         const dns::Catalog& catalog, const std::string& view, std::uint64_t now) {
+  (void)view;
   dns::Message request;
   if (dns::parse_message(query, request, dns::ParseLimits{.max_records = max_request_records}) != dns::ParseError::none) {
     // FORMERR to what has a header to answer; nothing to what has not.

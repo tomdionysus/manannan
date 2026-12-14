@@ -1214,6 +1214,12 @@ std::optional<Zones::Served> Zones::served(const std::string& zone) const {
   return found->second;
 }
 
+std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64_t serial) {
+  (void)origin;
+  (void)serial;
+  return std::nullopt;
+}
+
 std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const std::string& zone) const {
   auto state = served(zone);
   if (!state) return std::nullopt;

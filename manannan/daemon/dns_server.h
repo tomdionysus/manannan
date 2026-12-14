@@ -123,8 +123,9 @@ public:
   void on_resolve(ResolveHandler handler);
 
   // What answers a zone transfer: AXFR or IXFR over TCP, IXFR over UDP. The
-  // query, the client's address, the transport (true: TCP), the catalog the
-  // client is answered from (its view's, internal or public), and a reply to
+  // query, the client's address, the transport (true: TCP), the outside
+  // catalog of the client's view, never the internal one (internal sets are
+  // never transferred), the view's name ("" for the default), and a reply to
   // call once, from any thread, with the messages of the answer, written in
   // order each within the transfer timeout (empty: the connection ends; over
   // UDP only the first is sent). Without one, every transfer is refused
@@ -133,7 +134,7 @@ public:
   // of the zone lets in.
   using TransferHandler = std::function<void(
       std::vector<std::uint8_t> query, std::vector<std::uint8_t> client,
-      bool tcp, std::shared_ptr<const dns::Catalog> catalog,
+      bool tcp, std::shared_ptr<const dns::Catalog> catalog, std::string view,
       std::function<void(std::vector<std::vector<std::uint8_t>>)> reply)>;
   // Before start().
   void on_transfer(TransferHandler handler);
@@ -142,12 +143,13 @@ public:
   // to every query). Throws std::runtime_error naming an address it cannot
   // read or bind; nothing is left listening then.
   void start();
-  // A view (spec 8.4): the networks it answers, ADDRESS/PREFIX, and its
-  // catalogs, public and internal.
+  // A view (spec 8.4): the networks it answers, ADDRESS/PREFIX, its
+  // catalogs, public and internal, and its name.
   struct ViewCatalogs {
     std::vector<std::string> networks;
     std::shared_ptr<const dns::Catalog> catalog;
     std::shared_ptr<const dns::Catalog> internal;
+    std::string name{};
   };
   // Answers from `catalog` from now on, and the internal networks from
   // `internal` (`catalog` when none); a client in a view's networks from

@@ -667,9 +667,9 @@ class Serving {
       // (Decision 108), and without the handler the engine refuses them.
       if (_store && _program.context().identity().has_custody())
         _dns->on_transfer([queue = _transfer_queue](std::vector<std::uint8_t> query, std::vector<std::uint8_t> client, bool tcp,
-                                                    std::shared_ptr<const dns::Catalog> catalog,
+                                                    std::shared_ptr<const dns::Catalog> catalog, std::string view,
                                                     std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) {
-          if (!queue->push({std::move(query), std::move(client), tcp, std::move(catalog), reply})) reply({});
+          if (!queue->push({std::move(query), std::move(client), tcp, std::move(catalog), std::move(view), reply})) reply({});
         });
       _dns->start();
       for (const auto& bound : _dns->bound())
@@ -761,7 +761,7 @@ class Serving {
           std::vector<std::vector<std::uint8_t>> messages;
           if (_transfers) {
             try {
-              messages = _transfers->handle(job->query, job->client, job->tcp, *job->catalog, static_cast<std::uint64_t>(wall_seconds()));
+              messages = _transfers->handle(job->query, job->client, job->tcp, *job->catalog, job->view, static_cast<std::uint64_t>(wall_seconds()));
             } catch (const std::exception& error) {                                                              // LCOV_EXCL_LINE
               _program.logger("manannan").warn(std::string("a transfer could not be served: ") + error.what());  // LCOV_EXCL_LINE
             }
@@ -865,6 +865,7 @@ class Serving {
     std::vector<std::uint8_t> client;
     bool tcp = false;
     std::shared_ptr<const dns::Catalog> catalog;
+    std::string view;
     std::function<void(std::vector<std::vector<std::uint8_t>>)> reply;
   };
   using TransferQueue = JobQueue<TransferJob>;
@@ -1516,7 +1517,7 @@ class Serving {
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged or said of it.
       if (!_dns) return;
       std::vector<DnsServer::ViewCatalogs> views;
-      for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal});
+      for (const auto& [name, view] : snapshot.views) views.push_back({view.networks, view.catalog, view.internal, name});
       if (_resolver) _resolver->serve(snapshot.catalog, snapshot.internal, views);
       _dns->serve(snapshot.catalog, snapshot.internal, std::move(views));
       // The change batches this snapshot holds, now served here; a failure is retried at the next load.

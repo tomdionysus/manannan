@@ -386,7 +386,7 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
       if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
       _shared->transfer(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
                         std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false, _shared->catalog_for(*_catalog, client.span()),
-                        [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
+                        std::string(), [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
                           reply(messages.empty() ? std::vector<std::uint8_t>{} : std::move(messages.front()));
                         });
       return;
@@ -519,7 +519,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
     if (_shared->transfer && (type == dns::rr_type_axfr || type == dns::rr_type_ixfr)) {
       arm();
       _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true, _shared->catalog_for(*_catalog, client.span()),
-                        [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
+                        std::string(), [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
                           asio::post(self->_socket.get_executor(), [self, messages = std::move(messages)]() mutable {
                             if (messages.empty()) return self->shut();
                             self->_messages = std::move(messages);
