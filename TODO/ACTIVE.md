@@ -26,22 +26,15 @@ mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
 The whole-daemon key-set tests do not read the admin status: signing in is
 a store write, and the scheduled re-sign (a set made 31 days back) lands on
 the first step writes are let through (coordinator accepted). Pushed above it: 263d6f9 (the no-DNS daemon test's comment: a guard that
-cannot fail today, its forcing test). LOCAL, not pushed: 6ea66b1 repin
-(DANNAN_PIN eb2441cc, DAGDA_PIN c600382,
-ANodeThatJoinsAfterTheFoundingChangesAZone enabled).
-BLOCKED: the repin does not configure. Dannan develop at eb2441cc is 0.16.0;
-every Dagda develop commit (c600382, tip 37e5d90 0.8.6) asks for dannan
-0.15 (DAGDA_DANNAN_MINIMUM), so siblings.sh stops at Dagda's find_package.
-Sent to the coordinator as a finding; not adapted round. The prefix
-/root/mn-r-prefix on jupiter is partial (Dannan only).
+cannot fail today, its forcing test). Then 773ca79: Dannan 0.15.0 at its published tag's
+commit 01acfe94 (same tree as the old pin), Dagda c600382 kept (0.8.6 would
+drop wrap/2 and the genesis); the later-member test stays disabled until
+Dannan 0.16.0's register forwarding and a Dagda on Dannan 0.16 (the cut
+after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
+build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
+writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. On the coordinator's ruling for the pins: rebuild the prefix
-   (MANANNAN_DANNAN_REPOSITORY / MANANNAN_DAGDA_REPOSITORY bundles,
-   tools/siblings.sh /root/mn-r-prefix), build-r beside build-d, adapt
-   Manannan in the repin commit; one whole suite; send the enabled test's
-   result and the count. A Dannan behaviour change not in its notes is a
-   finding, not adapted round. Push when green.
-2. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
+1. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
    (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
