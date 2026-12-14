@@ -18,8 +18,16 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: feature/tir-laws (pushed, origin and forge; (e) done at b1242f0; (f) design agreed, TODO/design-f-transfers.md there). draft/dannan-0.15.0 (local,
-unbuilt) waits for Dagda 0.9.0.
+IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5
+(pushed). Local, suite running once on venus: cb9e3ff (the reseed reads
+applied at a caught-up view), 7dea521 (test (e) fix), c3624a3
+(cluster.genesis, Decision 98); push on green. Then the immutable model,
+TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
+zone in the serial, re-sign a counted change): its red tests in the note's
+order, replacing C's apply; D follows. Waiting: the coordinator on the
+direction (a) answer; dagda-ee's agreement_genesis option (then the adapter
+test on a real Agreement); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
+production. draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
 (coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
