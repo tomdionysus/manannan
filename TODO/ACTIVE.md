@@ -20,30 +20,38 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws. Everything through Decision 116
-is done and pushed (562/562 at d9f574f); history in TODO/COMPLETED.md.
-Decision 118 part 1 and dns.change_deadline: red at 963c4e8 (4) and
-7fc70f3 (2); 566/566 at b763626, 568/568 at 5a79e6a on jupiter, pushed.
-Jupiter tree /root/mn-118 (build-d, prefix /root/mn-d-prefix) is warm.
-g++ 14.2 there warns falsely (-Wstringop-overread) on ordering byte
-vectors: compare hex strings in tests.
-NOW, then in order, each red first with one whole-suite run:
-0. Decision 118 part 2 done: red at 2cab2ba (4), 572/572 at 496078b on jupiter, pushed. Open: node.cpp's WARN/ERROR loops and status wiring have no whole-daemon test (coverage); on a node without DNS the lines are not logged but counted.
-1. (done above): the threshold signature keeps its expiration;
-   WARN and a counter from the refresh point, ERROR each load past expiry,
-   a status flag; still served past it (Knot).
-2. Mnemonics: every registered type mnemonic Knot accepts, in and out of
-   the admin API (type_from_text knows 10 today).
-3. Repin development to Dannan develop b5ea978a (register forwarding:
-   Registers::apply forwards set, clear, CAS, forget; silence answers
-   unknown, so retries use CAS; agree::Unanswered gains `refused`, ABI;
-   transact from outside a part's set refused, naming 0.17.0). Enable
-   DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone. Nothing packaged
-   from it; the production journal waits for the 0.16.0 tag.
-4. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
+IN PROGRESS (2026-12-14): feature/tir-laws. Pushed through 496078b
+(Decision 118 part 2, 572/572); history in TODO/COMPLETED.md. LOCAL, not
+pushed, on feature/tir-laws above 496078b:
+  d509555 Test / 3929878 mend: a node without DNS neither logs nor counts a
+    key-set signature (Decision 119); whole-daemon WARN/ERROR/status tests.
+    Those three pass at both commits (wiring already there), so their red is
+    scratch/redd cbcc111: the tests on 1d1a119, the tree before 496078b
+    (scratch, never pushed; worktree scratchpad/redd).
+  4cdbd44 Test / 6bc1f3e mend: every registered type mnemonic (92, Knot's
+    list) both ways, meta types refused by name; store keys keep their
+    spelling (Decision 120).
+  c7ee7b9 repin: DANNAN_PIN eb2441cc (b5ea978a's new id, register
+    forwarding), DAGDA_PIN c600382; ANodeThatJoinsAfterTheFoundingChangesAZone
+    enabled.
+Running on jupiter (task bo554ppc1, claim 2 cores to 17:00Z, tree /root/mn-118
+build-d, prefix /root/mn-d-prefix): cbcc111 red (3 Daemon tests; the no-DNS
+one passes, it cannot occur), d509555 red (Zones.ALoadNotServed...), 3929878
+whole suite, 4cdbd44 red (8 tests), 6bc1f3e whole suite.
+NEXT, in order:
+1. If green: push feature/tir-laws (origin, forge), release jupiter, report.
+2. Repin c7ee7b9: rebuild the sibling prefix once at the new pins
+   (tools/siblings.sh), adapt Manannan to Dannan's 131 commits in the same
+   commit (Unanswered::refused etc.); one whole suite; send the enabled
+   test's result and the count to the coordinator. A Dannan behaviour change
+   not in its notes goes to the coordinator as a finding, not adapted round.
+3. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
    (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
+g++ 14.2 warns falsely (-Wstringop-overread) on ordering byte vectors:
+compare hex strings in tests. Dannan's four scratch worktrees and Dagda's
+two are on their rewritten ids.
 Rulings in force: Decision 118 (an admin DELETE of these types and a class
 ANY type ANY delete stay allowed; a prerequisite naming one is REFUSED
 until S3, listed in docs/running.md). F1 and F2 were reported to the
@@ -656,6 +664,16 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+120. Type mnemonics and store keys (2026-12-14): every registered type
+   mnemonic Knot knows is read (any case) and written (upper case) in the
+   admin API, listings and zone text; TYPEnnn for the rest; meta types
+   refused by name as by number. Store keys keep today's spelling (the
+   mnemonic for the ten first types, TYPEnnn otherwise). Reason: renaming
+   keys would orphan stored sets and split keys across mixed versions.
+119. A node without DNS neither logs nor counts a key-set signature
+   (coordinator agreed, 2026-12-14): it serves no zone; counting moved from
+   Zones::load to count_key_set_signatures, called by the root beside the
+   lines. Reason: log and status agree with what the node serves.
 118. DNSSEC types and the threshold signature's expiry (Tom, by
    AskUserQuestion, and the coordinator, 2026-12-14): in a zone with dnssec
    on, the admin API (400) and UPDATE (REFUSED) refuse DNSKEY, RRSIG, NSEC,
