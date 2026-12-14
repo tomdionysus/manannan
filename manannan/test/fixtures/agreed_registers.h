@@ -56,6 +56,8 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
 
   daemon::Agreed read(const std::string& name, std::chrono::milliseconds wait) override {
     waited(wait);
+    // What happens before the read, outside the lock: it may change a name itself.
+    if (auto first = std::exchange(before_read, nullptr)) first();
     std::lock_guard lock(_mutex);
     if (fail_reads > 0) {
       --fail_reads;
@@ -88,6 +90,7 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   bool first_lands = false;             // with rerun_next: the first round's value is written, unseen
   std::function<void()> between;        // with rerun_next: run between the rounds, outside the lock
   int fail_reads = 0;                   // so many reads are refused
+  std::function<void()> before_read;    // run once, at the start of the next read
   int changes = 0;
   // The longest any change or read was let wait since it was last set to zero.
   std::chrono::milliseconds longest() {

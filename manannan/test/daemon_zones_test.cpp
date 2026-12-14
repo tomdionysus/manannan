@@ -3171,3 +3171,33 @@ TEST(Zones, AStampKeepingChangeSeededOnTheWholeZoneKeepsItsSets) {
   EXPECT_EQ(fresh.values("rrset/").count(key), 1u);
   EXPECT_EQ(fresh.keeps_absent(), 0u);
 }
+
+// A change whose agreement ends unknown is read back. Where the agreed serial
+// is then lost, or the chain to a later one cannot be read here, whether the
+// change took effect cannot be told: it is not decided again, and is counted
+// unknown.
+TEST(Materialise, AnOutcomeNotKnownWhoseReadingIsLostOrUnreadableIsNeverDecidedAgain) {
+  const auto after = [](const std::function<void(Journalled&, Zones&, std::uint64_t)>& before_read) {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    peer.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    const auto ours = j.agreed_serial() + 1;
+    j.agreed.unknown_next = true;
+    j.agreed.before_read = [&] { before_read(j, peer, ours); };
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    return std::pair(zones.materialised_writes(), zones.materialised_unknown());
+  };
+  const std::pair<std::uint64_t, std::uint64_t> unknown{0, 1};
+  EXPECT_EQ(after([](Journalled& j, Zones&, std::uint64_t) { j.agreed.lose(); }), unknown);
+  EXPECT_EQ(after([](Journalled& j, Zones& peer, std::uint64_t ours) {
+              peer.put_record_set("example.com", www);
+              drop_entry(j.a.api(), ours);
+            }),
+            unknown);
+}

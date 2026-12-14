@@ -28,6 +28,7 @@
 #include <boost/asio/write.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http.hpp>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -145,6 +146,47 @@ struct Services {
            "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records: " + records + "\n";
   }
 };
+
+// A daemon a test starts dies with the test process: a run killed part way
+// (a timeout, a signal) leaves none behind to write into the next run's
+// directories. And each run's directories are its own.
+TEST(Daemon, DiesWithTheTestThatStartedIt) {
+  Quiet quiet;
+  const auto config =
+      configuration("daemon-orphan",
+                    "manannan:\n  cadence: 1h\n  source: amazon_check_ip\n  registries: [aws_route53]\nsource:\n  amazon_check_ip:\n"
+                    "    endpoint: http://127.0.0.1:1/\nregistry:\n  aws_route53:\n    endpoint: http://127.0.0.1:1/\n"
+                    "    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records: [{name: a.example.com, hosted_zone_id: Z1}]\n");
+  EXPECT_EQ(config.parent_path().parent_path().filename().string(), "run-" + std::to_string(::getpid()));
+  const std::vector<std::string> arguments{"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string(), "--node-seconds", "600"};
+  int told[2];
+  ASSERT_EQ(::pipe(told), 0);
+  // A runner, as a test process is: it starts the daemon, says its pid, and is killed.
+  const pid_t runner = ::fork();
+  ASSERT_GE(runner, 0);
+  if (runner == 0) {
+    ::close(told[0]);
+    run_daemon(arguments, [&, sent = false](pid_t child, const std::string&) mutable {
+      if (!sent && ::write(told[1], &child, sizeof child) == sizeof child) sent = true;
+    });
+    ::_exit(0);
+  }
+  ::close(told[1]);
+  pid_t daemon = 0;
+  const auto got = ::read(told[0], &daemon, sizeof daemon);
+  ::close(told[0]);
+  ::kill(runner, SIGKILL);
+  ::waitpid(runner, nullptr, 0);
+  ASSERT_EQ(got, static_cast<ssize_t>(sizeof daemon));
+  // Bounded: gone within ten seconds of its runner, or it was left behind.
+  bool gone = false;
+  for (int waited = 0; waited < 100 && !gone; ++waited) {
+    gone = ::kill(daemon, 0) != 0 && errno == ESRCH;
+    if (!gone) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  EXPECT_TRUE(gone) << "the daemon " << daemon << " outlived the test that started it";
+  if (!gone) ::kill(daemon, SIGKILL);
+}
 
 TEST(Daemon, ReportsItsVersion) {
   Quiet quiet;
