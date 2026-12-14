@@ -38,7 +38,38 @@ NEXT, in order:
    the mend, Release build and suite on a Pi, then the diff to the
    coordinator before merging. Code map: build_snapshot zones.cpp ~827,
    bound_addresses ~274, service_records ~240, record-set YAML ~640 and
-   wire ~656 (version 1), Transfers::incremental transfers.cpp ~130.
+   wire ~656 (version 1), Transfers::incremental transfers.cpp ~130,
+   fixed_content ~1314, Zones::version ~1335, served_view ~1372 (filters
+   expired; version() and served()->registers do not), node.cpp
+   load_zones ~1500 (pass goes after _dns->serve, only with _dns),
+   ZoneReload::next waits 1 min at most (so a pass a minute), status
+   fields ~1091, dns_settings ~331 (durations: parse_duration, refuse),
+   config keys ~125, DnsServerSettings dns_server.h ~55.
+   Implementation worked out (no code yet):
+   - RecordSet: optional<vector<string>> resolved (none: never; empty:
+     resolves to nothing, left out uncounted); vector<string> hosts
+     ("<name> <A|AAAA> <rdata>"). YAML keys only when present; wire
+     version 2 only when present (resolved as RDATA, hosts as name text,
+     type16, RDATA), else version 1 byte-identical; decode reads 1 and 2.
+   - Bindings gains `from_store`: build_snapshot answers a dynamic set
+     with resolved (+ hosts), skips internal dynamic sets silently, names
+     never-resolved ones in Snapshot::unresolved. Split service_records
+     into an answer + hosts helper shared with the pass.
+   - fixed_content: only dnssec makes a version unfixed. Zones::version:
+     at serial == served serial use served()->registers, no rebuild.
+   - Transfers::handle: unsigned zone with a served serial: records from
+     build_snapshot(version(origin, catalog SOA serial, else head)
+     registers, from_store) for the view's outside catalog; incremental
+     uses from_store too; count unresolved sets per transfer (metric).
+   - Zones::materialise(bindings, now (steady TimePoint), interval):
+     per journalled zone, served()->registers unfiltered; tracker per set
+     key {stored resolved, since, before, candidate}; eligible when the
+     candidate agrees two passes and (never resolved or now - since >=
+     interval); expired (wall) sets removed; one counted change() whose
+     decide re-reads served() and writes only sets whose register value
+     is still what the pass read; counters: writes, restores (written ==
+     before), overtakes (decide calls beyond the first), expired removed.
+   - Status fields for the counters; dns.materialise_interval 1s..1h.
    Then S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
