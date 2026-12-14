@@ -51,6 +51,15 @@ faults, F1 and F2, reported under Tom's disclosure ruling; details stay
 with the coordinator, not in this file. Ruled: Decision 118.
 SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
 (default false); no host cause, so no new guard; S3 reports it at load.
+Decision 118 part 1 rulings: an admin DELETE of these types stays allowed
+(cleanup), as does a class ANY type ANY delete. An UPDATE prerequisite
+naming one of them is REFUSED until S3, a gap against BIND (which evaluates
+against the signed zone): only S2/S3 put the DNSKEY set, signatures and
+denial in the content. The gap test is inverted at S3 to evaluate against
+the served sets (exists, not exists, value-dependent). Listed in
+docs/running.md. After F2 and before S1: every registered mnemonic Knot
+accepts, in and out of the admin API (today type_from_text knows 10), red
+first.
 THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
 (A), S2 key state in the serial (B1), S3 stored signatures and denial,
 refresh, signed IXFR (B2a, test 5's three), S4 refresh batches and jitter
