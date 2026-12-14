@@ -55,13 +55,28 @@ Building now (venus claimed, task bdtt6ugqg): 983cc05, tests 3-4:
   damage, unbuilt) and openapi.json status "unbuilt"/"damaged".
 Done since: 983cc05 (tests 3-4, 524/524), recovery b47a5ab (red seen) +
 1607854 (525/525 once), Decision 103.
-NEXT: red tests 5-8 (coordinator: the journal floor's sweep also removes
-damage/ markers below it and each swept snapshot's snapshot-index/ entry;
-assert it in the first floor-sweep test, i.e. test 8's journal_octets) (the note's order): the four
-Condition-1 tests, TheFirstChangeSnapshotsTheOldKeys, test (e)'s four with
-IXFR/AXFR, TheSnapshotIntervalAndJournalFloorAreSettings (wire
-dns.snapshot_entries, dns.snapshot_octets 16 MiB, dns.journal_octets 100
-MiB, dnssec.refresh_batch 1000 into config; configuration.md then).
+Order now (coordinator agreed, Decision 104): test 6, test 8, E (outbound
+AXFR/IXFR, judged against Knot: IXFR falls back to AXFR below the floor,
+ACL/TSIG as Knot, NOTIFY to configured secondaries; every limit E sets is
+listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
+IXFR/AXFR).
+- Test 6 f0585d0 (TheFirstChangeSnapshotsTheOldKeys: after the seed, a stray
+  rrset/ key written by a journal-less node is served by no node): green at
+  HEAD and red on c44d449 building on venus (task b9l8ldtv0; venus claimed).
+- Test 8 in progress, uncommitted in zones.{h,cpp}: Journal.snapshot_octets
+  (16 MiB; Served.octets counts entries applied since its snapshot) and
+  Journal.journal_octets (100 MiB): trim(zone, after) runs after a periodic
+  snapshot, walks the chain down from it via prev, counting entry octets;
+  the oldest snapshot after a chain entry (or the seed) within the floor is
+  the floor serial; journal/, snapshot/, snapshot-index/, damage/ keys below
+  it are removed. Still to do: wire dns.snapshot_entries,
+  dns.snapshot_octets, dns.journal_octets in node.cpp (DnsSettings, add(),
+  settings.number, refusal cases in daemon_node_test ~670), the zones test
+  TheSnapshotIntervalAndJournalFloorAreSettings (entries=2 snapshots at 2,4;
+  octets=1 every entry; floor 0 removes below the newest incl. snapshot 2,
+  its index, a damage marker at 1; a big floor removes nothing), then
+  configuration.md, running.md, LLMS.yaml interfaces. dnssec.refresh_batch
+  goes with test 5 (no setting that does nothing).
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
@@ -1164,6 +1179,11 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+104. Immutable test order (2026-12-14, the coordinator): 6, 8, E, then 5
+    and 7. Reason: 5 and 7 assert on IXFR/AXFR, which E brings; the
+    transfers note's agreed order already puts E before B(iii). Trimming
+    walks the agreed chain (prev lines) from the newest snapshot, so a
+    declined reseed's seed snapshot never sets the floor.
     Tests take time from an injected stepped clock, never the wall.
 101. The signed zone is in the serial, direction (a) (2026-12-14, mine,
     asked for by the coordinator): every RRSIG and the denial chain are
