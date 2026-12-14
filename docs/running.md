@@ -685,6 +685,17 @@ change must send back as `X-CSRF-Token`. A session ends after 30 minutes
 idle or 12 hours in all, and works on any node. Ten failed sign-ins from
 one address are refused for 15 minutes, and each is logged.
 
+A record set's type is named by any mnemonic of the IANA RR type registry,
+in any case (`A`, `caa`, `SVCB`, `HTTPS`, `TLSA`, `RRSIG`, `NSAP-PTR`), or as
+RFC 3597's `TYPEnnn` for any number; both name the same set, and the API
+gives back the upper-case mnemonic, or `TYPEnnn` for a number with none.
+Records of A, AAAA, NS, CNAME, PTR, MX, SOA, TXT, SRV and CAA are taken in
+their own syntax, those of every other type in RFC 3597's (`\# length hex`).
+The meta and query types (OPT, TKEY, TSIG, IXFR, AXFR, MAILB, MAILA, ANY)
+cannot be held in a zone, by name or by number: a change writing one is
+answered 400. In the store, a type that had no mnemonic before 0.6 is keyed
+as `TYPEnnn` still, so sets written earlier are found under their name.
+
 Each change through the API is recorded, with who made it, in the change
 log (`GET /api/v1/audit`), kept 90 days.
 

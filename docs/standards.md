@@ -20,8 +20,10 @@ The code names the section it follows beside each rule.
 | RFC 8482 | ANY over the one name is answered with one record set | |
 | RFC 9471 | Glue that does not fit sets TC | |
 
-Zone files and the API take A, AAAA, NS, CNAME, PTR, MX, SOA, TXT, SRV and
-CAA in their own syntax, and other types in RFC 3597's.
+Zone files and the API name a type by any mnemonic of the IANA RR type
+registry, in any case, or as `TYPEnnn` (RFC 3597), and write the mnemonic
+back, or `TYPEnnn` for a number with none. They take A, AAAA, NS, CNAME, PTR,
+MX, SOA, TXT, SRV and CAA in their own syntax, and other types in RFC 3597's.
 
 ## Signing zones
 

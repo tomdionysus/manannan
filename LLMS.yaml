@@ -279,9 +279,10 @@ interfaces:
       change log, under /api/v1/. Every node serves it,
       and a session works on any node. Changes to a zone are refused unless
       they name its current ETag, which moves with its records, settings and
-      update keys. In a zone with DNSSEC on, a change writing a DNSKEY, RRSIG,
-      NSEC, NSEC3, NSEC3PARAM, CDS or CDNSKEY set is refused (400
-      signed_type): the server makes those records itself.
+      update keys. A record type is any IANA-registered mnemonic, in any
+      case, or TYPEnnn (RFC 3597). In a zone with DNSSEC on, a change
+      writing a DNSKEY, RRSIG, NSEC, NSEC3, NSEC3PARAM, CDS or CDNSKEY set
+      is refused (400 signed_type): the server makes those records itself.
     versions: ["v1"]
     transports: [https]
     authentication: >-

@@ -9,7 +9,9 @@
 // manannan/zones is a register space. "zone/<origin>" holds a zone's
 // settings: its SOA's fields but the serial, and its apex NS names; and
 // "rrset/<origin>/<owner>/<TYPE>" holds one record set: its TTL and its
-// records' RDATA in presentation form. Names are lowercase and absolute.
+// records' RDATA in presentation form. Names are lowercase and absolute;
+// <TYPE> is the mnemonic for A, NS, CNAME, SOA, PTR, MX, TXT, AAAA, SRV and
+// CAA, and TYPEnnn for every other type, named or not.
 // The record set is the unit of change: the later write of a key wins, by
 // HLC stamp, so two administrators editing different record sets never
 // conflict. Every write of a record set writes its zone's register again,
@@ -232,7 +234,8 @@ std::string encode_zone(const ZoneSettings& zone);
 ZoneSettings decode_zone(const std::string& text);
 std::string encode_record_set(const RecordSet& set);
 // `text` is either form a set is stored in: the YAML of encode_record_set or
-// the wire form of encode_record_set_wire.
+// the wire form of encode_record_set_wire. `type` as its key gives it
+// (TYPEnnn for a type named since), the set's own the type's mnemonic.
 RecordSet decode_record_set(const std::string& owner, const std::string& type, const std::string& text);
 // A record set's wire form, its RDATA as DNS carries it, read from its text
 // in the zone `origin`: "\0W" and version 1, then the TTL, the flags, the

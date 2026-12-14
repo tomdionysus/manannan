@@ -349,9 +349,8 @@ void refuse_signer_types(const std::vector<Change>& changes) {
     const auto name = dns::signer_type_name(*dns::type_from_text(set.type));
     if (!name) continue;
     const std::string type(*name);
-    throw ApiError(
-        400, "signed_type",
-        type + " (" + set.type + ") at " + set.owner + ": in a zone with dnssec on, the server signs the zone and makes its " + type + " records itself");
+    throw ApiError(400, "signed_type",
+                   type + " at " + set.owner + ": in a zone with dnssec on, the server signs the zone and makes its " + type + " records itself");
   }
 }
 

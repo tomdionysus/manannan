@@ -211,16 +211,23 @@ bool equals_ignoring_case(std::string_view a, std::string_view b) {
   return true;
 }
 
-constexpr std::array<std::pair<std::uint16_t, std::string_view>, 10> type_names{{{rr_type::a, "A"},
-                                                                                 {rr_type::ns, "NS"},
-                                                                                 {rr_type::cname, "CNAME"},
-                                                                                 {rr_type::soa, "SOA"},
-                                                                                 {rr_type::ptr, "PTR"},
-                                                                                 {rr_type::mx, "MX"},
-                                                                                 {rr_type::txt, "TXT"},
-                                                                                 {rr_type::aaaa, "AAAA"},
-                                                                                 {rr_type::srv, "SRV"},
-                                                                                 {rr_type::caa, "CAA"}}};
+// The RR type mnemonics of the IANA registry (Resource Record (RR) TYPEs), as
+// Knot reads them: the one table that names types, both ways. A type named
+// here is read in presentation form only where read_rdata says so, and in
+// the generic form always; the meta and query types among them are named,
+// not held (a zone refuses them).
+constexpr auto type_names = std::to_array<std::pair<std::uint16_t, std::string_view>>(
+    {{1, "A"},       {2, "NS"},     {3, "MD"},      {4, "MF"},      {5, "CNAME"},     {6, "SOA"},         {7, "MB"},         {8, "MG"},        {9, "MR"},
+     {10, "NULL"},   {11, "WKS"},   {12, "PTR"},    {13, "HINFO"},  {14, "MINFO"},    {15, "MX"},         {16, "TXT"},       {17, "RP"},       {18, "AFSDB"},
+     {19, "X25"},    {20, "ISDN"},  {21, "RT"},     {22, "NSAP"},   {23, "NSAP-PTR"}, {24, "SIG"},        {25, "KEY"},       {26, "PX"},       {27, "GPOS"},
+     {28, "AAAA"},   {29, "LOC"},   {30, "NXT"},    {31, "EID"},    {32, "NIMLOC"},   {33, "SRV"},        {34, "ATMA"},      {35, "NAPTR"},    {36, "KX"},
+     {37, "CERT"},   {38, "A6"},    {39, "DNAME"},  {40, "SINK"},   {41, "OPT"},      {42, "APL"},        {43, "DS"},        {44, "SSHFP"},    {45, "IPSECKEY"},
+     {46, "RRSIG"},  {47, "NSEC"},  {48, "DNSKEY"}, {49, "DHCID"},  {50, "NSEC3"},    {51, "NSEC3PARAM"}, {52, "TLSA"},      {53, "SMIMEA"},   {55, "HIP"},
+     {56, "NINFO"},  {57, "RKEY"},  {58, "TALINK"}, {59, "CDS"},    {60, "CDNSKEY"},  {61, "OPENPGPKEY"}, {62, "CSYNC"},     {63, "ZONEMD"},   {64, "SVCB"},
+     {65, "HTTPS"},  {66, "DSYNC"}, {99, "SPF"},    {100, "UINFO"}, {101, "UID"},     {102, "GID"},       {103, "UNSPEC"},   {104, "NID"},     {105, "L32"},
+     {106, "L64"},   {107, "LP"},   {108, "EUI48"}, {109, "EUI64"}, {249, "TKEY"},    {250, "TSIG"},      {251, "IXFR"},     {252, "AXFR"},    {253, "MAILB"},
+     {254, "MAILA"}, {255, "ANY"},  {256, "URI"},   {257, "CAA"},   {258, "AVC"},     {259, "DOA"},       {260, "AMTRELAY"}, {261, "RESINFO"}, {262, "WALLET"},
+     {32768, "TA"},  {32769, "DLV"}});
 
 void put16(std::vector<std::uint8_t>& out, std::uint64_t value) {
   out.push_back(static_cast<std::uint8_t>(value >> 8));
@@ -582,10 +589,15 @@ std::optional<std::uint16_t> type_from_text(std::string_view text) {
   return std::nullopt;
 }
 
-std::string type_to_text(std::uint16_t type) {
+std::optional<std::string_view> type_mnemonic(std::uint16_t type) {
   for (const auto& [known, name] : type_names) {
-    if (known == type) return std::string(name);
+    if (known == type) return name;
   }
+  return std::nullopt;
+}
+
+std::string type_to_text(std::uint16_t type) {
+  if (const auto name = type_mnemonic(type)) return std::string(*name);
   return "TYPE" + std::to_string(type);
 }
 

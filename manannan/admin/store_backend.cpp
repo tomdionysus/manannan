@@ -13,6 +13,7 @@
 
 #include "dannan/encoding/base.h"
 #include "manannan/dns/dnssec.h"
+#include "manannan/dns/zone_file.h"
 
 namespace manannan::admin {
 namespace {
@@ -41,8 +42,12 @@ json::object key_json(const daemon::SetKey& key) {
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
+// A set's key as a batch's record names it. A record written before its
+// type had a mnemonic names it TYPEnnn: read as the mnemonic, as the zone's
+// sets now carry it.
 daemon::SetKey read_key(Reader& reader) {
   daemon::SetKey key{reader.string("name"), reader.string("type")};
+  if (const auto type = dns::type_from_text(key.type)) key.type = dns::type_to_text(*type);
   key.view = reader.optional_string("view").value_or("");
   return key;
 }

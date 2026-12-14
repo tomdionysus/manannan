@@ -360,7 +360,7 @@
         "type": "object",
         "required": ["name", "type"],
         "properties": {
-          "name": {"type": "string"}, "type": {"type": "string"}, "ttl": {"type": "integer", "default": 300},
+          "name": {"type": "string"}, "type": {"type": "string", "description": "Any IANA-registered RR type mnemonic, in any case, or TYPEnnn (RFC 3597); given back as the upper-case mnemonic, or TYPEnnn for a number with none. OPT, TKEY, TSIG, IXFR, AXFR, MAILB, MAILA and ANY cannot be held (400)"}, "ttl": {"type": "integer", "default": 300},
           "records": {"type": "array", "items": {"type": "string"}}, "nodes": {"type": "array", "items": {"type": "string"}},
           "internal": {"type": "boolean"}, "view": {"type": "string"},
           "service": {"type": "object", "properties": {"advert": {"type": "string"}, "follow_health": {"type": "boolean"}, "port": {"type": "integer"}, "priority": {"type": "integer"}, "weight": {"type": "integer"}}}

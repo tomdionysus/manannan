@@ -140,6 +140,13 @@ the configuration keeps its own value.
   `dnssec.key_set_signatures_expired`) and shows each zone's expiration and
   flags under `dnssec.zones`. A node without DNS serves no zone, and so
   logs and counts none.
+- A record type is named by any mnemonic of the IANA RR type registry that
+  Knot knows (SVCB, HTTPS, TLSA, RRSIG and the rest), in any case, as well as
+  by `TYPEnnn`, in the admin API, its listing filter and zone files, and is
+  given back as the upper-case mnemonic. Types beyond the ten read in their
+  own syntax still take RFC 3597's generic form, and the meta types (OPT,
+  TSIG, AXFR and the rest) are refused by name as by number. Sets of a type
+  named since are still keyed `TYPEnnn` in the store.
 
 ## 0.5.3
 

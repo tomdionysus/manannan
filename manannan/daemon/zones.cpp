@@ -107,11 +107,39 @@ std::string set_key(const std::string& origin, const std::string& owner, const s
 // The type in a key's last part, without its view.
 std::string type_part(const std::string& last) { return last.substr(0, last.find('@')); }
 
-// A type as the space keys it: its canonical text.
+// A type as the space keys it: the mnemonic for the ten types named from the
+// start, TYPEnnn for every other, though it has a mnemonic now; so a set
+// stored before its type was named keeps its key, and nodes of either age
+// write the same key for it. Its text everywhere else is the mnemonic.
+std::string store_type(std::uint16_t type) {
+  switch (type) {
+    case dns::rr_type::a:
+    case dns::rr_type::ns:
+    case dns::rr_type::cname:
+    case dns::rr_type::soa:
+    case dns::rr_type::ptr:
+    case dns::rr_type::mx:
+    case dns::rr_type::txt:
+    case dns::rr_type::aaaa:
+    case dns::rr_type::srv:
+    case dns::rr_type::caa:
+      return dns::type_to_text(type);
+    default:
+      return "TYPE" + std::to_string(type);
+  }
+}
+
 std::string key_type(const std::string& text) {
   const auto type = dns::type_from_text(text);
   if (!type) throw std::invalid_argument("not a record type: " + text);
-  return dns::type_to_text(*type);
+  return store_type(*type);
+}
+
+// A type's text as a set carries it: its mnemonic, or TYPEnnn; text that
+// names no type is left as it is, for the set's reading to refuse.
+std::string canonical_type(const std::string& text) {
+  const auto type = dns::type_from_text(text);
+  return type ? dns::type_to_text(*type) : text;
 }
 
 // A register's place in the order: by stamp, then by writer.
@@ -682,7 +710,7 @@ RecordSet decode_wire(const std::string& owner, const std::string& type, const s
   WireReader in(value, what);
   in.take(2);  // "\0W"
   if (in.get8() != static_cast<std::size_t>(wire_version)) throw std::runtime_error(what + " is of a later wire form");
-  RecordSet set{owner, type, in.get32(), {}};
+  RecordSet set{owner, canonical_type(type), in.get32(), {}};
   set.internal = (in.get8() & 1) != 0;
   set.view = in.text();
   for (std::size_t n = in.get16(); n > 0; --n) {
@@ -765,7 +793,7 @@ RecordSet decode_record_set(const std::string& owner, const std::string& type, c
   if (!value.empty() && value.front() == '\0') return decode_wire(owner, type, value);
   const std::string what = "the record set " + owner + " " + type;
   const YAML::Node node = parse(what, value);
-  RecordSet set{owner, type, field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
+  RecordSet set{owner, canonical_type(type), field<std::uint32_t>(node, "ttl", what), field<std::vector<std::string>>(node, "records", what)};
   if (node["nodes"]) set.nodes = field<std::vector<std::string>>(node, "nodes", what);
   if (node["internal"]) set.internal = field<bool>(node, "internal", what);
   if (node["view"]) set.view = field<std::string>(node, "view", what);
@@ -1072,7 +1100,7 @@ bool every_member_reads_wire(const std::map<std::string, std::map<std::string, s
 namespace {
 
 // A record set checked as `origin` holds it: its key and the set with its
-// owner and type as keyed. Throws std::invalid_argument for one the zone
+// owner as keyed and its type's mnemonic. Throws std::invalid_argument for one the zone
 // cannot hold on its own.
 std::pair<std::string, RecordSet> checked_record_set(const std::string& origin, const RecordSet& set) {
   const std::string zone = key_name(origin);
@@ -1090,8 +1118,8 @@ std::pair<std::string, RecordSet> checked_record_set(const std::string& origin, 
   }
   const auto records = set_records(*name, checked);
   if (!records.front().name.is_subdomain_of(*name)) throw std::invalid_argument(set.owner + " is not in the zone " + zone);
-  RecordSet stored{owner, key_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
-  return {set_key(zone, owner, stored.type, set.view), std::move(stored)};
+  RecordSet stored{owner, canonical_type(set.type), set.ttl, set.records, set.nodes, set.internal, set.service, set.view};
+  return {set_key(zone, owner, key_type(set.type), set.view), std::move(stored)};
 }
 
 }  // namespace
@@ -1118,7 +1146,7 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& change : changes) {
     const std::string owner = key_name(change.owner.to_text());
-    const std::string type = dns::type_to_text(change.type);
+    const std::string type = store_type(change.type);
     if (!change.set) {
       ops.push_back(dagda::heads::RegisterOp::remove(set_key(zone, owner, type)));
       continue;

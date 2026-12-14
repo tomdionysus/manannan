@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "manannan/dns/validator.h"
+#include "manannan/dns/zone_file.h"
 
 namespace manannan::dns {
 namespace {
@@ -94,16 +95,18 @@ bool canonical_less(const Name& a, const Name& b) {
 bool is_rsa_algorithm(std::uint8_t algorithm) { return algorithm == 1 || algorithm == 5 || algorithm == 7 || algorithm == 8 || algorithm == 10; }
 
 std::optional<std::string_view> signer_type_name(std::uint16_t type) {
-  constexpr std::array<std::pair<std::uint16_t, std::string_view>, 7> names{{{rr_type::dnskey, "DNSKEY"},
-                                                                             {rr_type::rrsig, "RRSIG"},
-                                                                             {rr_type::nsec, "NSEC"},
-                                                                             {rr_type::nsec3, "NSEC3"},
-                                                                             {rr_type::nsec3param, "NSEC3PARAM"},
-                                                                             {rr_type::cds, "CDS"},
-                                                                             {rr_type::cdnskey, "CDNSKEY"}}};
-  for (const auto& [known, name] : names)
-    if (known == type) return name;
-  return std::nullopt;
+  switch (type) {
+    case rr_type::dnskey:
+    case rr_type::rrsig:
+    case rr_type::nsec:
+    case rr_type::nsec3:
+    case rr_type::nsec3param:
+    case rr_type::cds:
+    case rr_type::cdnskey:
+      return type_mnemonic(type);
+    default:
+      return std::nullopt;
+  }
 }
 
 std::uint16_t key_tag(std::span<const std::uint8_t> dnskey_rdata) {
