@@ -60,18 +60,34 @@ AXFR/IXFR, judged against Knot: IXFR falls back to AXFR below the floor,
 ACL/TSIG as Knot, NOTIFY to configured secondaries; every limit E sets is
 listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
 IXFR/AXFR).
-- Test 6 DONE: f0585d0 (TheFirstChangeSnapshotsTheOldKeys) green at HEAD,
-  red on c44d449 (lines 1293, 1319), each run once on venus.
-- Test 8: tests 5dbf9a8, code 01cd7e9 (dns.snapshot_entries 1000,
-  dns.snapshot_octets 16 MiB, dns.journal_octets 100 MiB; trim after each
-  periodic snapshot removes journal/, snapshot/, snapshot-index/, damage/
-  below the oldest snapshot within the floor; docs and LLMS.yaml). Its
-  first suite run went red once at 1398: a chain that starts within the
-  floor lost entry 1. Fixed in the next commit (the chain's first entry is
-  the floor). Whole suite running once on venus (task b93tze4bt).
-- E: the limits table against Knot 3.6 is drafted in
-  TODO/design-f-transfers.md, to send to the coordinator before code.
-  dnssec.refresh_batch goes with test 5.
+- Test 6 DONE (f0585d0, red on c44d449). Test 8 DONE: 5dbf9a8, 01cd7e9,
+  fix c38f..(the chain-start fix), whole suite 527/527 once on venus.
+- Journal depth (Decision 105): test c57ec2e, code 11eccdf (local,
+  unpushed); venus task bjjh7h1vm builds red at c57ec2e
+  (TheSnapshotIntervalAndJournalFloorAreSettings depth block expects
+  journal and snapshots {2,3,4}) then the whole suite at 11eccdf. Then push
+  feature/tir-laws (origin and forge), send the red line and the count to
+  the coordinator, release venus.
+- E NEXT (Decision 106 rules the limits), in pieces, red first each:
+  E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
+     Zone::rrsets() accessor), ixfr_records (steps old SOA, removed, new
+     SOA, added), transfer_messages packing into 65535-octet messages, TSIG
+     on each (first over the request MAC, later ones RFC 8945 5.3.1: prior
+     MAC + message + timers; a continuation signer in tsig.cpp).
+  E2 dns_server: a TransferHandler (AXFR/IXFR, opcode 0) before the
+     engine, replying a list of messages written each under
+     dns.transfer_timeout; dns.tcp_per_client 16; refused connections
+     counted (status) and logged once per client per interval;
+     dns.tcp_timeout 10 s + upgrade note.
+  E3 zone settings transfer_keys, transfer_networks, transfer_from_notify,
+     provide_ixfr (admin API, openapi, docs); node handler: TSIG keys, ACL,
+     AXFR from the served zone.
+  E4 Zones IXFR: from serial s, build state at s from the newest indexed
+     snapshot <= s plus the chain, then per entry diff the rrset registers
+     (old vs new) into removed/added; below the floor AXFR; over UDP whole
+     or SOA alone.
+  E5 EDNS EXPIRE (RFC 7314) on SOA, AXFR and IXFR answers.
+  Then tests 5 (with dnssec.refresh_batch) and 7.
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
@@ -1174,6 +1190,29 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+106. E's limits against Knot 3.6 (2026-12-14, the coordinator's ruling on
+    my table in TODO/design-f-transfers.md): default refused, ACL by key and
+    network per zone, transfer_from_notify off (Knot automatic-acl off); no
+    outbound transfer cap of our own; dns.tcp_per_client default 8 -> 16
+    (above Knot's at-most-10 background workers and BIND transfers-per-ns 2),
+    a connection closed past it counted in status and logged once per
+    client per interval; new dns.transfer_timeout 500 ms (Knot
+    tcp-io-timeout, covers outgoing transfers); dns.tcp_timeout default 30 s
+    -> 10 s (Knot tcp-idle-timeout; upgrade note); IXFR below the journal is
+    AXFR; IXFR over UDP whole or SOA alone; TSIG on every message;
+    EDNS EXPIRE answered; provide_ixfr on; NOTIFY to the configured list,
+    notify_ns off, no delay (Knot notify-delay 0). Reason: the capability
+    principle, Knot as the reference, every value cited by option name.
+105. The journal floor (2026-12-14, mine, coordinator accepted): IXFR's
+    oldest version is set by dns.journal_octets (100 MiB, Knot
+    journal-max-usage) and dns.journal_depth (20, from 2, Knot
+    journal-max-depth), counted down from the newest snapshot; the floor is
+    the newest snapshot at or below it; journal/, snapshot/,
+    snapshot-index/ and damage/ keys below are removed after each periodic
+    snapshot. Reason: an entry holds what it writes, not what it replaced,
+    so a version is built forward from a snapshot; flooring at the oldest
+    snapshot within the bounds would leave no IXFR history after each
+    snapshot, below Knot.
 104. Immutable test order (2026-12-14, the coordinator): 6, 8, E, then 5
     and 7. Reason: 5 and 7 assert on IXFR/AXFR, which E brings; the
     transfers note's agreed order already puts E before B(iii). Trimming
