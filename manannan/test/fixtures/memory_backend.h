@@ -77,6 +77,8 @@ class MemoryBackend : public admin::Backend {
   std::optional<admin::DnssecState> dnssec(const std::string& origin) override {
     const auto found = zones.find(origin);
     if (found == zones.end()) return std::nullopt;
+    // A zone with a reseed pending has no settings to tell.
+    if (found->second.reseed_pending) throw daemon::ReseedPending(origin, *found->second.reseed_pending);
     return admin::DnssecState{found->second.settings.dnssec, found->second.settings.nsec};
   }
   void record(const admin::AuditEntry& entry) noexcept override { log.push_back(entry); }

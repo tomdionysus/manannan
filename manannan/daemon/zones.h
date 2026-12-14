@@ -301,6 +301,10 @@ struct ZoneState {
   ZoneSettings settings;
   std::uint64_t stamp = 0;
   std::vector<Stored> sets;  // in key order; one that cannot be read is left out
+  // While a reseed of the zone is pending here (Decision 114), the serial it
+  // proposes, and nothing else: the settings are the defaults, the stamp 0 and
+  // the record sets none, since what the reseed is decided from is unproven.
+  std::optional<std::uint64_t> reseed_pending{};
 };
 
 // The register a record set is stored as in `origin`: its key and value,
@@ -340,6 +344,15 @@ class ZoneChanged : public std::runtime_error {
 class AlreadyExists : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
+};
+
+// The zone has a reseed pending at `serial` (Decision 114): another caller
+// is deciding the serial the zone goes on from, and no create, change or
+// removal of it is taken until that is decided. Nothing was written.
+class ReseedPending : public std::runtime_error {
+ public:
+  ReseedPending(const std::string& zone, std::uint64_t serial)
+      : std::runtime_error("the zone " + zone + " has a reseed pending at serial " + std::to_string(serial)) {}
 };
 
 // What one change writes, with its zone's register, in one commit.

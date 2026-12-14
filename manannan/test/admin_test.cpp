@@ -374,6 +374,98 @@ TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
   EXPECT_EQ(call("GET", "/{zone}", {{"zone", "b.example"}}).status, 503);
 }
 
+// A zone with a reseed pending (Decision 114) is listed and read as that,
+// with the serial pending and nothing of its content; every route that would
+// read its content or write it answers 409 reseed_pending, as does a write
+// the backend refuses for it.
+TEST_F(AdminRoutes, AZoneWithAReseedPendingShowsItsSerialAndNothingElse) {
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  backend.before_write = [] { throw manannan::daemon::ReseedPending("example.com.", 4); };
+  const auto overtaken = call("PATCH", "/{zone}", zone, R"({"ttl":60})", tag);
+  EXPECT_EQ(overtaken.status, 409);
+  EXPECT_EQ(code(overtaken), "reseed_pending");
+  EXPECT_EQ(overtaken.body.at("error").at("message"), "the zone example.com. has a reseed pending at serial 4");
+
+  ZoneState pending;
+  pending.reseed_pending = 3;
+  backend.zones.at("example.com.") = pending;
+  const auto listed = call("GET", "");
+  ASSERT_EQ(listed.status, 200);
+  ASSERT_EQ(listed.body.at("zones").as_array().size(), 1u);
+  const auto& one = listed.body.at("zones").as_array()[0].as_object();
+  EXPECT_EQ(one.at("name"), "example.com.");
+  ASSERT_TRUE(one.contains("reseed_pending"));
+  EXPECT_EQ(one.at("reseed_pending").to_number<int>(), 3);
+  EXPECT_EQ(one.size(), 2u);
+  const auto got = call("GET", "/{zone}", zone);
+  ASSERT_EQ(got.status, 200);
+  ASSERT_TRUE(got.body.as_object().contains("reseed_pending"));
+  EXPECT_EQ(got.body.at("reseed_pending").to_number<int>(), 3);
+  EXPECT_EQ(got.body.as_object().size(), 2u);
+  EXPECT_TRUE(got.etag.empty());
+
+  const auto* batch = R"({"changes":[{"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}}]})";
+  const std::vector<Reply> refused{
+      call("POST", "", {}, R"({"name":"example.com","primary":"p.","contact":"c.","ns":["n."]})"),
+      call("PATCH", "/{zone}", zone, R"({"ttl":60})", tag),
+      call("DELETE", "/{zone}", zone, std::nullopt, tag),
+      call("GET", "/{zone}/recordsets", zone),
+      call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "A"}}),
+      call("POST", "/{zone}/changes", zone, batch, tag),
+      call("GET", "/{zone}/dnssec", zone),
+      call("GET", "/{zone}/keys", zone),
+      call("POST", "/{zone}/keys", zone, R"({"name":"k.example.com"})"),
+  };
+  for (const auto& reply : refused) {
+    if (reply.status != 409 || !reply.body.as_object().contains("error")) {
+      ADD_FAILURE() << "answered " << reply.status << ", not 409";
+      continue;
+    }
+    EXPECT_EQ(code(reply), "reseed_pending");
+    EXPECT_EQ(reply.body.at("error").at("message"), "the zone example.com. has a reseed pending at serial 3");
+  }
+  // Nothing was written: still pending, and no key made.
+  EXPECT_EQ(backend.zones.at("example.com.").reseed_pending, std::optional<std::uint64_t>(3));
+  EXPECT_TRUE(backend.keys.empty());
+}
+
+// Every key's roll at once passes over a zone with a reseed pending and goes
+// on with the rest, never stopping halfway; the zone passed over is named,
+// with why and the serial pending, where a script can read it (Decision 114).
+TEST_F(AdminRoutes, RollingEveryKeySkipsAZoneWithAReseedPendingAndNamesIt) {
+  backend.store_zone("example.org.", backend.zones.at("example.com.").settings);
+  backend.keys["acme.example.com."] = {"acme.example.com.", "example.com.", "example.com.", 600, {}};
+  backend.keys["acme.example.org."] = {"acme.example.org.", "example.org.", "example.org.", 600, {}};
+  ZoneState pending;
+  pending.reseed_pending = 3;
+  backend.zones.at("example.com.") = pending;
+
+  const auto every = call("POST", "/api/v1/keys/roll");
+  ASSERT_EQ(every.status, 200);
+  // Only the other zone's key is staged.
+  EXPECT_EQ(backend.roll_calls, std::vector<std::string>{"stage example.org. acme.example.org."});
+  const auto& keys = every.body.at("keys").as_array();
+  ASSERT_EQ(keys.size(), 1u);
+  EXPECT_EQ(keys[0].at("key"), "acme.example.org.");
+  EXPECT_EQ(keys[0].at("outcome"), "staged");
+  ASSERT_TRUE(every.body.as_object().contains("skipped"));
+  const auto& skipped = every.body.at("skipped").as_array();
+  ASSERT_EQ(skipped.size(), 1u);
+  EXPECT_EQ(skipped[0].at("zone"), "example.com.");
+  EXPECT_EQ(skipped[0].at("reason"), "reseed pending");
+  EXPECT_EQ(skipped[0].at("reseed_pending").to_number<int>(), 3);
+  EXPECT_EQ(skipped[0].as_object().size(), 3u);
+
+  // With none pending, none is skipped, and the list is there, empty.
+  backend.zones.erase("example.com.");
+  backend.keys.erase("acme.example.com.");
+  backend.rolls.clear();
+  const auto again = call("POST", "/api/v1/keys/roll");
+  ASSERT_EQ(again.status, 200);
+  ASSERT_TRUE(again.body.as_object().contains("skipped"));
+  EXPECT_TRUE(again.body.at("skipped").as_array().empty());
+}
+
 TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   NodeInfo a{std::string(32, 'a'), "192.0.2.1"};
   a.active = a.serves = true;

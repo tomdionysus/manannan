@@ -27,12 +27,19 @@
 #include "dagda/heads/register_map.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dannan/test/fixtures/stepped_time.h"
+#include "manannan/admin/store_backend.h"
+#include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/sealing.h"
+#include "manannan/daemon/updates.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/engine.h"
+#include "manannan/dns/tsig.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/writer.h"
 #include "manannan/test/fixtures/agreed_registers.h"
+#include "manannan/test/fixtures/clocks.h"
 #include "manannan/test/fixtures/crypto.h"
+#include "manannan/test/fixtures/dns_zone.h"
 
 namespace {
 using manannan::daemon::AclRule;
@@ -1331,9 +1338,11 @@ TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
   EXPECT_TRUE(ask(on_b.load(), "www.example.com.", rr_type::a).answers.empty());
 }
 
-// (e) Nor does the admin API show it (Decision 112): a read from another
-// caller while the reseed is decided finds no zone, as before the change,
-// though the decision itself reads the newest chain.
+// (e) Nor does the admin API show it (Decision 112), though it names it
+// (Decision 114): a read from another caller while the reseed is decided
+// finds the zone as reseed pending at the serial the reseed proposes, with
+// nothing of its content, though the decision itself reads the newest chain.
+// Once the reseed fails, there is no zone again.
 TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
   Journalled j;
   Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -1358,9 +1367,125 @@ TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
   j.agreed.fail_next = true;
   EXPECT_THROW(on_b.put_record_set("example.com", mail), std::runtime_error);
   ASSERT_TRUE(answered);
-  EXPECT_FALSE(seen);
-  EXPECT_TRUE(origins.empty());
+  // Entries 1 and 2 are on the newest chain: the reseed proposes 3.
+  ASSERT_TRUE(seen);
+  EXPECT_EQ(seen->reseed_pending, std::optional<std::uint64_t>(3));
+  EXPECT_TRUE(seen->sets.empty());
+  EXPECT_EQ(seen->settings, ZoneSettings{});
+  EXPECT_EQ(seen->stamp, 0u);
+  EXPECT_EQ(origins, (std::vector<std::string>{"example.com."}));
   EXPECT_FALSE(on_b.zone("example.com"));
+  EXPECT_TRUE(on_b.origins().empty());
+}
+
+// (e) While a reseed is pending, the admin API's create, change or removal of
+// the zone is refused at once, naming the serial pending (Decision 114):
+// never a second zone, and never held until the reseed is decided.
+TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  manannan::daemon::AdminLog log(j.b.api());
+  log.open();
+  manannan::test::CountingEntropy entropy;
+  manannan::admin::StoreBackend backend(on_b, log, j.hashes.sha256, entropy, manannan::admin::NodeSources{});
+  std::vector<std::string> refused;
+  bool answered = false;
+  // Kept past the hook, so a write held until the decision ends is waited
+  // for once it has ended, never by the decision itself.
+  std::future<void> writes;
+  j.agreed.before_change = [&] {
+    writes = std::async(std::launch::async, [&] {
+      const auto refuses = [&](const std::function<void()>& write) {
+        try {
+          write();
+        } catch (const manannan::daemon::ReseedPending& pending) {
+          refused.push_back(pending.what());
+        } catch (const std::exception&) {
+        }
+      };
+      refuses([&] { backend.create_zone("example.com", example); });
+      refuses([&] { backend.put_zone("example.com", example, 1); });
+      refuses([&] { backend.remove_zone("example.com", 1); });
+      const manannan::admin::Batch batch{backend.new_id(), "example.com.", "", {{manannan::admin::Action::create, ftp}}, "lugh:e", 1};
+      refuses([&] { backend.submit(batch, manannan::admin::Resolved{{ftp}, {}}, 1); });
+    });
+    answered = writes.wait_for(std::chrono::seconds(20)) == std::future_status::ready;
+  };
+  j.agreed.fail_next = true;
+  EXPECT_THROW(on_b.put_record_set("example.com", mail), std::runtime_error);
+  ASSERT_TRUE(answered);
+  const std::string pending = "the zone example.com. has a reseed pending at serial 3";
+  EXPECT_EQ(refused, (std::vector<std::string>{pending, pending, pending, pending}));
+  // Nothing they asked was written.
+  EXPECT_EQ(j.agreed_serial(), 0u);
+  EXPECT_FALSE(on_b.zone("example.com"));
+}
+
+// (e) An UPDATE arriving while a reseed is decided waits for the decision, as
+// any change of the zone does, and is then taken on the agreed content: never
+// refused for the reseed (Decision 114).
+TEST(Zones, AnUpdateDuringAReseedWaitsForItAndIsTakenAfter) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  // A key sealed to b, and an UPDATE signed with it adding host.example.com.
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  const std::string node(32, 'b');
+  const std::vector<std::uint8_t> secret(32, 0x77);
+  const manannan::dns::TsigKey key{manannan::test::dns_name("host-key.example.com"), secret};
+  const std::string name = key.name.to_text();
+  const auto sealed = manannan::daemon::seal_secret(sealer, secret, sealer.public_key(), manannan::daemon::update_key_context(name, node));
+  ASSERT_TRUE(sealed);
+  on_b.put_value(std::string(manannan::daemon::update_key_prefix) + name,
+                 manannan::daemon::encode_update_key({name, "example.com.", "example.com.", 600, {{node, *sealed}}}));
+  manannan::daemon::Updates updates(on_b, node, sealer, j.hashes.tsig);
+  const auto now = static_cast<std::uint64_t>(manannan::test::RealClocks{}.wall.unix_ms() / 1000);
+  manannan::dns::Writer writer;
+  writer.header().id = 0x1234;
+  writer.header().opcode = manannan::dns::opcode_update;
+  ASSERT_TRUE(writer.add_question({manannan::test::dns_name("example.com"), rr_type::soa, manannan::dns::rr_class::in}));
+  ASSERT_TRUE(writer.add_record(manannan::dns::Writer::Section::authority,
+                                {manannan::test::dns_name("host.example.com"), rr_type::a, manannan::dns::rr_class::in, 60, manannan::test::a_rdata(7)}));
+  const auto request = manannan::dns::append_tsig(writer.finish(), key, j.hashes.hmac_sha256, now, 300, {});
+
+  bool early = true;
+  // Kept past the hook: the UPDATE waits for the decision, so it is waited
+  // for once the decision has ended, never by the decision itself.
+  std::future<std::vector<std::uint8_t>> answer;
+  j.agreed.before_change = [&] {
+    // The UPDATE comes on a thread of its own, as the update thread takes it.
+    answer = std::async(std::launch::async, [&] { return updates.handle(request, now); });
+    // Time enough to reach the zone's change: it is still waiting when the reseed is agreed.
+    early = answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+  };
+  on_b.put_record_set("example.com", mail);
+  EXPECT_FALSE(early);
+  ASSERT_TRUE(answer.valid());
+  ASSERT_EQ(answer.wait_for(std::chrono::seconds(20)), std::future_status::ready);
+  std::vector<std::uint8_t> response;
+  EXPECT_NO_THROW(response = answer.get());
+  Message m;
+  ASSERT_EQ(manannan::dns::parse_message(response, m), manannan::dns::ParseError::none);
+  EXPECT_EQ(m.header.rcode, rcode::noerror);
+  // The reseed agreed 3, the UPDATE 4 after it, on the agreed content.
+  EXPECT_EQ(j.agreed_serial(), 4u);
+  EXPECT_EQ(j.served(on_b), 4u);
+  const auto snapshot = on_b.load();
+  EXPECT_EQ(ask(snapshot, "host.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
 }
 
 // (e) A restart that keeps the agreed serial (a minority restarted, or a

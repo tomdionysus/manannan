@@ -1492,7 +1492,7 @@ std::optional<ZoneState> Zones::zone(const std::string& origin) {
   const std::string zone = key_name(origin);
   const auto settings = zone_register(zone);
   if (!settings) return std::nullopt;
-  ZoneState state{decode_zone(settings->value), settings->stamp, {}};
+  ZoneState state{decode_zone(settings->value), settings->stamp, {}, std::nullopt};
   for (const auto& stored : list(set_prefix + zone + "/")) {
     const std::string rest = stored.key.substr(std::char_traits<char>::length(set_prefix) + zone.size() + 1);
     const auto slash = rest.rfind('/');
