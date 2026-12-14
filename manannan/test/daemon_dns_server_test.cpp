@@ -690,18 +690,21 @@ TEST(DnsServer, HandsTransfersToTheirHandlerAndWritesEveryMessage) {
   manannan::test::RealClocks clocks;
   DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}}, entropy, clocks.time, clocks.wall);
   std::atomic<int> handled{0};
-  server.on_transfer(
-      [&](std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, bool tcp, std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) {
-        EXPECT_EQ(client, (std::vector<std::uint8_t>{127, 0, 0, 1}));
-        ++handled;
-        std::thread([message = std::move(message), tcp, reply = std::move(reply)] {
-          // Id 99: no answer, and the connection ends.
-          if (message[1] == 99) return reply({});
-          reply(numbered(message, tcp ? 3 : 1));
-        }).detach();
-      });
+  // The catalog the client is answered from goes with it: here its view's.
+  const auto view = catalog_with(3);
+  server.on_transfer([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t> client, bool tcp, std::shared_ptr<const Catalog> catalog,
+                         std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) {
+    EXPECT_EQ(client, (std::vector<std::uint8_t>{127, 0, 0, 1}));
+    EXPECT_EQ(catalog, view);
+    ++handled;
+    std::thread([message = std::move(message), tcp, reply = std::move(reply)] {
+      // Id 99: no answer, and the connection ends.
+      if (message[1] == 99) return reply({});
+      reply(numbered(message, tcp ? 3 : 1));
+    }).detach();
+  });
   server.start();
-  server.serve(catalog_with(1));
+  server.serve(catalog_with(1), nullptr, {{{"127.0.0.0/8"}, view, view}});
   const std::uint16_t port = port_of(server, true);
   for (const std::uint16_t type : {manannan::dns::rr_type_axfr, manannan::dns::rr_type_ixfr}) {
     Client tcp(SOCK_STREAM, AF_INET);
@@ -749,7 +752,7 @@ TEST(DnsServer, ClosesATransferAMessageOfWhichIsNotTakenInTime) {
   DnsServer server(io.io(), DnsServerSettings{.listen = {"127.0.0.1:0"}, .transfer_timeout = std::chrono::milliseconds(200)}, entropy, clocks.time,
                    clocks.wall);
   constexpr std::size_t count = 600;  // 39 MB: past what the kernel's buffers hold
-  server.on_transfer([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, bool,
+  server.on_transfer([&](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, bool, std::shared_ptr<const Catalog>,
                          std::function<void(std::vector<std::vector<std::uint8_t>>)> reply) { reply(numbered(message, count, 65000)); });
   server.start();
   server.serve(catalog_with(1));

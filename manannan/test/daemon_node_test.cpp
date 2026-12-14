@@ -26,6 +26,7 @@
 #include <boost/asio/write.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/http.hpp>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -37,6 +38,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1136,6 +1138,8 @@ class FaultyNode {
 
   // The RCODE of the answer for example.com's SOA.
   int ask() const { return ask_udp(_dns, {0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1}); }
+  // The RCODE of the answer to `query`, ID 0x1234, over UDP.
+  int ask(const std::vector<std::uint8_t>& query) const { return ask_udp(_dns, query); }
 
   // Makes a zone through the admin API, signed in as the administrator: the last answer.
   std::string make_zone(const std::string& zone, bool dnssec) const {
@@ -1362,5 +1366,35 @@ TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
   EXPECT_TRUE(contains(external, R"("secret":")")) << external << "\n" << output;
   // The answer that carries a secret is never cached.
   EXPECT_TRUE(contains(external, "\nCache-Control: no-store")) << external;
+}
+
+// A zone's access list reaches the node's transfers (Decision 108): once the
+// zone is served, an IXFR over UDP from the network a rule allows is
+// answered, its SOA for TCP to follow, where without the rules it was
+// refused.
+TEST(Daemon, TransfersAZoneItsAccessListAllows) {
+  FaultyNode node("daemon-transfers");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string zone;
+  int served = -1, ixfr = -1;
+  std::tie(status, output) =
+      node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+                     [&](pid_t child) {
+                       zone = node.admin_post("/api/v1/zones", R"({"name":"example.com.","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,)"
+                                                               R"("ns":["ns1.example.com."],"acl":[{"action":"transfer","networks":["127.0.0.0/8"]}]})");
+                       for (int tries = 0; tries < 100 && served != 0; ++tries) {
+                         served = node.ask();
+                         if (served != 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                       }
+                       // ID 0x1234, one question: example.com IXFR IN.
+                       ixfr = node.ask(std::vector<std::uint8_t>{0x12, 0x34, 0,   0,   0,   1, 0,   0,   0,   0, 0, 0,   7, 'e', 'x',
+                                                                 'a',  'm',  'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 251, 0, 1});
+                       ::kill(child, SIGTERM);
+                     }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
+  EXPECT_EQ(served, 0) << output;
+  EXPECT_EQ(ixfr, 0) << output;
 }
 }  // namespace

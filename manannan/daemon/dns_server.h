@@ -123,7 +123,8 @@ public:
   void on_resolve(ResolveHandler handler);
 
   // What answers a zone transfer: AXFR or IXFR over TCP, IXFR over UDP. The
-  // query, the client's address, the transport (true: TCP), and a reply to
+  // query, the client's address, the transport (true: TCP), the catalog the
+  // client is answered from (its view's, internal or public), and a reply to
   // call once, from any thread, with the messages of the answer, written in
   // order each within the transfer timeout (empty: the connection ends; over
   // UDP only the first is sent). Without one, every transfer is refused
@@ -131,7 +132,7 @@ public:
   // transfer rules exist.
   using TransferHandler = std::function<void(
       std::vector<std::uint8_t> query, std::vector<std::uint8_t> client,
-      bool tcp,
+      bool tcp, std::shared_ptr<const dns::Catalog> catalog,
       std::function<void(std::vector<std::vector<std::uint8_t>>)> reply)>;
   // Before start().
   void on_transfer(TransferHandler handler);

@@ -31,6 +31,7 @@ add_library(manannan_core STATIC
   daemon/secret_files.cpp
   daemon/service.cpp
   daemon/threshold.cpp
+  daemon/transfers.cpp
   daemon/updates.cpp
   daemon/upstream.cpp
   daemon/zones.cpp
