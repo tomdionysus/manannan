@@ -20,6 +20,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,8 +42,10 @@ class Transfers {
  public:
   // `sealer` opens this node's sealings of the zones' keys; `macs` check and
   // sign the TSIGs. Both outlive this. `udp_payload` is the UDP payload this
-  // server advertises (dns.udp_payload).
-  Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload);
+  // server advertises (dns.udp_payload). `warn` is given a line for each
+  // transfer refused for a fault here.
+  Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload,
+            std::function<void(const std::string&)> warn);
 
   // The messages answering `query`, an AXFR or IXFR from `client` (4 or 16
   // octets) over TCP (`tcp`) or UDP, served from `catalog`, the outside
@@ -78,6 +81,7 @@ class Transfers {
   const Sealer& _sealer;
   const dns::TsigMacs& _macs;
   std::uint16_t _udp_payload;
+  std::function<void(const std::string&)> _warn;
   std::atomic<std::uint64_t> _unresolved_left_out{0};
   std::atomic<std::uint64_t> _stored_build_failures{0};
 };

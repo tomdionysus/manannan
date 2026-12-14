@@ -549,11 +549,28 @@ unless set), and every expired set removed. Two nodes that see a set
 differently therefore write it at most once an interval each. Until a set
 is first stored, transfers leave it out; internal sets are never stored.
 So a transfer can trail what queries answer by up to
-`dns.materialise_interval` and one pass. The status (`GET /api/v1/status`)
-counts, under `materialise`, the sets this node stored (two nodes making
-the same change at once make it once, and the one that made it counts it),
-those stored back to their value before, the expired sets removed, and the sets transfers left out
-unstored. A signed zone is transferred as served, whole, as before.
+`dns.materialise_interval` and one pass. A stored resolution keeps its
+set's place in the zone's order of changes, so where a CNAME and other data
+meet at one name the later change still wins; but each write moves the
+zone's own register (its `stamp`), so a change read before it and sent with
+that stamp as its precondition is refused and must be read again. The
+materialiser writes nothing while any member does not keep the journal:
+every node must run 0.6 or later before bound and service sets are stored.
+Where a zone does not build as stored at its served serial, a transfer is
+answered SERVFAIL and logged ("cannot transfer Z at serial N: ..."), never
+with what queries answer now under that serial.
+
+The status (`GET /api/v1/status`) counts, under `materialise`: `writes`,
+the sets this node stored (two nodes making the same change at once make it
+once, and only the node whose own agreement made it counts it); `restores`,
+those stored back to their value before; `expired_removed`;
+`unresolved_left_out`, the sets transfers left out unstored; `unknown`, the
+materialiser's changes whose outcome this node could not tell (one that may
+land later, or that landed and may have been another node's); `absent`, the
+sets due whose record set was removed before the change was decided, not
+written; `failures`, the sets whose resolution failed and were left as
+stored; and `stored_build_failures`, the transfers answered SERVFAIL as
+above. A signed zone is transferred as served, whole, as before.
 
 ## DNSSEC
 
@@ -658,7 +675,10 @@ are served throughout, and new ones are signed once the holders the
 coordinator chooses all run 0.6. Each node seals its own share again in
 the new form at its first step, under the same relaxation; with
 `sealing.x25519` refused, a share 0.5 sealed is not read, and the key
-must be made again.
+must be made again. The zone journal, and with it the materialiser, starts
+only once every member runs 0.6: a 0.5 node reads neither a journal entry
+nor a stored resolution, so until the last node is upgraded changes are
+written as 0.5 writes them.
 
 A node answering the whole internet must not amplify an attack: responses
 over UDP are limited per client prefix (`dns.rate_limit`), with every

@@ -583,6 +583,7 @@ struct Entry {
   enum class Zone { keep, remove, put } zone = Zone::keep;
   std::string settings;  // for put: the zone's register
   std::vector<dagda::heads::RegisterOp> ops;
+  std::set<std::string> keep;  // the puts that keep the stamp their register holds (Decision 122)
 };
 
 std::string entry_body(const std::optional<std::string>& prev, const ZoneChange& change) {
@@ -599,7 +600,8 @@ std::string entry_body(const std::optional<std::string>& prev, const ZoneChange&
     if (!op.refs.empty() || op.expect.kind != dagda::heads::RegisterExpect::Kind::any)
       throw std::invalid_argument("a journalled change names no objects and no condition: " + op.key);
     if (op.kind == RegisterOp::Kind::put)
-      body += "put " + to_hex(bytes(op.key)) + " " + (op.expires_ns ? std::to_string(*op.expires_ns) : std::string("-")) + " " + to_hex(op.value) + "\n";
+      body += (change.keep_stamp.contains(op.key) ? "keep " : "put ") + to_hex(bytes(op.key)) + " " +
+              (op.expires_ns ? std::to_string(*op.expires_ns) : std::string("-")) + " " + to_hex(op.value) + "\n";
     else
       body += "remove " + to_hex(bytes(op.key)) + "\n";
   }
@@ -642,9 +644,10 @@ Entry parse_entry(const std::string& body) {
       if (space == std::string::npos) break;
       at = space + 1;
     }
+    if (fields[0] != "remove" && fields[0] != "put" && fields[0] != "keep") throw std::runtime_error("unknown journal op " + fields[0]);
     if (fields.size() == 2 && fields[0] == "remove") {
       entry.ops.push_back(RegisterOp::remove(hex_text(fields[1])));
-    } else if (fields.size() == 4 && fields[0] == "put") {
+    } else if (fields.size() == 4 && fields[0] != "remove") {
       std::optional<std::int64_t> expires;
       if (fields[2] != "-") {
         std::int64_t at = 0;
@@ -654,6 +657,7 @@ Entry parse_entry(const std::string& body) {
         expires = at;
       }
       entry.ops.push_back(RegisterOp::put(hex_text(fields[1]), bytes(hex_text(fields[3])), {}, expires));
+      if (fields[0] == "keep") entry.keep.insert(entry.ops.back().key);
     } else {
       throw bad("not a write");
     }
@@ -1606,7 +1610,7 @@ void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& 
 
 dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + _deadline; }
 
-bool Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
+Made Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
   bool reseed = false;
   for (int tries = 0; tries < _tries; ++tries) {
@@ -1617,17 +1621,17 @@ bool Zones::change(const std::string& origin, const std::string& what, const Dec
     }
     if (journalled() || (journal_ports() && served(zone))) {
       if (!lock) take_serial(lock, zone, what, deadline);
-      bool wrote = false;
-      if (journal_change(zone, decide, what, reseed, wrote)) return wrote;
+      Made made = Made::no;
+      if (journal_change(zone, decide, what, reseed, made)) return made;
       continue;
     }
     const auto read = held(zone_prefix + zone);
     std::optional<StoredRegister> stored;
     if (read) stored = StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
     auto decided = decide(stored);
-    if (!decided) return false;
+    if (!decided) return Made::no;
     if (!lock) take_serial(lock, zone, what, deadline);
-    if (commit_zone(zone, read, std::move(*decided), what)) return true;
+    if (commit_zone(zone, read, std::move(*decided), what)) return Made::yes;
   }
   const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(_tries) + " tries";
   if (_warn) _warn(gave_up);
@@ -1873,8 +1877,8 @@ std::uint64_t Zones::past_journal(const std::string& zone, std::uint64_t at) {
   return highest + 1;
 }
 
-bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, bool& wrote) {
-  wrote = false;
+bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made) {
+  made = Made::no;
   // Decided from the zone as this node serves it, at the entry it has
   // applied; a change decided from a stale one is declined, and decided again
   // once settled. A node yet to build the zone builds it from the agreed
@@ -1936,13 +1940,18 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     // the same, so its serial is too. Before the zone is built here, written
     // as before, on the zone's register; once built, its keys are outside
     // the zone and written alone, each on its own condition.
-    if (!base) return wrote = commit_zone(zone, read, std::move(*decided), what);
+    if (!base) {
+      if (!commit_zone(zone, read, std::move(*decided), what)) return false;
+      made = Made::yes;
+      return true;
+    }
     if (std::none_of(decided->ops.begin(), decided->ops.end(), inside)) {
       if (decided->ops.empty()) return true;
       const auto written = _store.registers().commit(_space, std::move(decided->ops), _deadline);
       if (written.conflict) return false;
       if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
-      return wrote = true;
+      made = Made::yes;
+      return true;
     }
   }
   if (!decided->remove && !decided->settings && !read) throw NoZone(zone);
@@ -2016,15 +2025,19 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   };
   // Agreed only while the agreed serial is still the entry it was decided at.
   const std::string mine = ours.text();
-  // Found already named at the first look: another node decided the same
-  // change from the same entry, so it is that node's, made once. At a retry's
-  // look it may be this try's own, landed, so it is this node's.
-  bool found = false;
-  bool looked = false;
+  // This call's own only when the round that committed turned the entry it
+  // was decided at into this one. Found already named at every look: another
+  // node decided the same change from the same entry, so it is that node's,
+  // made once. Named at the last look after an earlier round saw the entry
+  // it was decided at: that round may have landed, or another node's
+  // identical change in its place, so whose it is cannot be told.
+  bool saw_expected = false;
+  bool last_expected = false;
   const auto outcome = _journal.agreed->change(
       agreed_name(zone),
-      [mine, expected, &found, &looked](const std::optional<std::string>& current) -> std::optional<std::string> {
-        if (!std::exchange(looked, true)) found = current == mine;
+      [mine, expected, &saw_expected, &last_expected](const std::optional<std::string>& current) -> std::optional<std::string> {
+        last_expected = current == expected && current != mine;
+        saw_expected = saw_expected || last_expected;
         if (current == mine || current == expected) return mine;
         return std::nullopt;
       },
@@ -2033,7 +2046,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   if (outcome.committed) {
     settle_to(zone, mine);
     finish();
-    wrote = !found;
+    made = last_expected ? Made::yes : saw_expected ? Made::unknown : Made::no;
     return true;
   }
   if (outcome.declined) {
@@ -2048,12 +2061,14 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   // It may have taken effect: what the agreed serial is now says.
   const auto now = _journal.agreed->read(agreed_name(zone), _deadline);
   if (!now.committed) throw std::runtime_error("cannot write " + what + ": whether its serial was agreed is not known: " + now.why);
+  // Landed, by this call or another node's identical change: whose cannot be told.
   if (now.value == mine) {
     settle_to(zone, mine);
     finish();
-    return wrote = true;
+    made = Made::unknown;
+    return true;
   }
-  if (now.value == expected) throw std::runtime_error("cannot write " + what + ": its serial may be agreed yet: " + outcome.why);
+  if (now.value == expected) throw MayYetBeAgreed("cannot write " + what + ": its serial may be agreed yet: " + outcome.why);
   if (now.value)
     if (const auto head = parse_entry_name(*now.value); head && head->serial >= ours.serial) {
       std::set<std::string> kept;
@@ -2061,7 +2076,8 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       // On the agreed chain, it is kept; passed by, it is swept.
       if (!kept.count(mine)) return false;
       finish();
-      return wrote = true;
+      made = Made::unknown;
+      return true;
     }
   return false;
 }
@@ -2301,7 +2317,14 @@ void Zones::apply_in_memory(const std::string& zone, Served& state, const std::s
   };
   for (const auto& op : entry.ops) {
     if (zone_of_key(op.key) != zone) continue;  // outside the zone: written to the store by the change's node
-    if (op.kind == RegisterOp::Kind::put)
+    if (op.kind == RegisterOp::Kind::put && entry.keep.contains(op.key)) {
+      // Decision 122: the value and expiry change, the stamp stays. One gone
+      // is not made again: a stamp is never minted for it.
+      if (const auto held = state.registers.find(op.key); held != state.registers.end()) {
+        held->second.value = op.value;
+        held->second.expires_ns = op.expires_ns;
+      }
+    } else if (op.kind == RegisterOp::Kind::put)
       state.registers.insert_or_assign(op.key, stamped(op.value, op.expires_ns));
     else
       state.registers.erase(op.key);
@@ -2487,6 +2510,9 @@ std::vector<StoredRegister> Zones::journal_from(const std::string& zone, const s
 
 void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint now, std::chrono::milliseconds interval) {
   std::lock_guard pass(_materialise_mutex);
+  // A stored resolution is wire version 2 with the stamp-keeping op, read
+  // only by builds that advertise the journal: while any member does not, nothing is written.
+  if (!journalled()) return;
   std::vector<std::string> zones;
   {
     std::lock_guard lock(_served_mutex);
@@ -2529,8 +2555,13 @@ void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint no
           std::vector<std::string> dangling;
           wanted.records = bound_addresses(set, bindings, dangling);
         }
-      } catch (const std::exception&) {
+      } catch (const std::invalid_argument&) {
         // Resolves to nothing: stored empty, left out of transfers.
+      } catch (const std::exception& error) {  // LCOV_EXCL_LINE: resolution throws std::invalid_argument alone
+        // Not thrown by resolution: the set is left as stored, and counted.
+        ++_materialise_failures;                                                           // LCOV_EXCL_LINE
+        if (_warn) _warn("the materialiser cannot resolve " + key + ": " + error.what());  // LCOV_EXCL_LINE
+        continue;                                                                          // LCOV_EXCL_LINE
       }
       const Resolution stored{set.resolved, set.hosts};
       auto [tracked, fresh] = _tracked.try_emplace(key, Tracked{stored, now});
@@ -2556,49 +2587,71 @@ void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint no
     std::vector<std::string> written;
     std::uint64_t restored = 0;
     std::uint64_t removed = 0;
-    bool wrote = false;
+    std::uint64_t absent = 0;
+    Made made = Made::no;
     try {
-      wrote = change(zone, "the materialised record sets of " + zone, [&](const std::optional<StoredRegister>& zone_register) -> std::optional<ZoneChange> {
-        written.clear();
-        restored = 0;
-        removed = 0;
-        const auto current = served(zone);
-        if (!zone_register || !current) return std::nullopt;
-        ZoneChange decided;
-        for (const auto& key : expired) {
-          const auto found = current->registers.find(key);
-          if (found == current->registers.end() || !found->second.expires_ns || *found->second.expires_ns > now_ns) continue;
-          decided.ops.push_back(dagda::heads::RegisterOp::remove(key));
-          ++removed;
-        }
-        for (const auto& [key, wanted] : due) {
-          // Only a set still as the pass read it: another write is weighed at the next pass.
-          const auto found = current->registers.find(key);
-          if (found == current->registers.end() || found->second.value != read->registers.at(key).value) continue;
-          const std::string rest = key.substr(sets.size());
-          const auto slash = rest.rfind('/');
-          RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(found->second.value));
-          set.resolved = wanted.records;
-          set.hosts = wanted.hosts;
-          decided.ops.push_back(
-              dagda::heads::RegisterOp::put(key, bytes(stored_value(zone, set, writes_wire())), found->second.refs, found->second.expires_ns));
-          written.push_back(key);
-          if (_tracked.at(key).before == wanted) ++restored;
-        }
-        if (decided.ops.empty()) {
-          written.clear();
-          restored = 0;
-          removed = 0;
-          return std::nullopt;
-        }
-        return decided;
-      });
+      // Bounded by the interval as well, so a stuck decision never holds the pass past the next.
+      const auto deadline = std::min(deadline_from(now), now + interval);
+      made = change(
+          zone, "the materialised record sets of " + zone,
+          [&](const std::optional<StoredRegister>& zone_register) -> std::optional<ZoneChange> {
+            written.clear();
+            restored = 0;
+            removed = 0;
+            absent = 0;
+            const auto current = served(zone);
+            if (!zone_register || !current) return std::nullopt;
+            ZoneChange decided;
+            for (const auto& key : expired) {
+              const auto found = current->registers.find(key);
+              if (found == current->registers.end() || !found->second.expires_ns || *found->second.expires_ns > now_ns) continue;
+              decided.ops.push_back(dagda::heads::RegisterOp::remove(key));
+              ++removed;
+            }
+            for (const auto& [key, wanted] : due) {
+              // Only a set still as the pass read it: another write is weighed at the next pass.
+              const auto found = current->registers.find(key);
+              if (found == current->registers.end()) {
+                // Gone by the decision (Decision 122): a kept stamp needs a register to keep it from.
+                ++absent;
+                continue;
+              }
+              if (found->second.value != read->registers.at(key).value) continue;
+              const std::string rest = key.substr(sets.size());
+              const auto slash = rest.rfind('/');
+              RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(found->second.value));
+              set.resolved = wanted.records;
+              set.hosts = wanted.hosts;
+              // The register's stamp is kept (Decision 122): the conflict order between sets is what it was.
+              decided.ops.push_back(dagda::heads::RegisterOp::put(key, bytes(stored_value(zone, set, writes_wire())), {}, found->second.expires_ns));
+              decided.keep_stamp.insert(key);
+              written.push_back(key);
+              if (_tracked.at(key).before == wanted) ++restored;
+            }
+            if (decided.ops.empty()) {
+              written.clear();
+              restored = 0;
+              removed = 0;
+              return std::nullopt;
+            }
+            return decided;
+          },
+          deadline);
+    } catch (const MayYetBeAgreed& error) {
+      ++_materialised_unknown;
+      if (_warn) _warn("the materialiser's change to " + zone + " is not known: " + error.what());
+      continue;
     } catch (const std::exception& error) {
       if (_warn) _warn("the materialiser could not write " + zone + ": " + error.what());
       continue;
     }
+    _materialised_absent += absent;
     // Nothing written, or another node's identical change found agreed: theirs to count, and the next pass sees it stored.
-    if (!wrote) continue;
+    if (made == Made::no) continue;
+    if (made == Made::unknown) {
+      ++_materialised_unknown;
+      continue;
+    }
     _materialised_writes += written.size();
     _materialised_restores += restored;
     _expired_removed += removed;

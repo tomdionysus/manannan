@@ -124,8 +124,9 @@ bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client,
   return true;
 }
 
-Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload)
-    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _udp_payload(udp_payload) {}
+Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload,
+                     std::function<void(const std::string&)> warn)
+    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _udp_payload(udp_payload), _warn(std::move(warn)) {}
 
 std::optional<std::vector<dns::Record>> Transfers::stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, bool count) {
   Bindings from_store;
@@ -220,11 +221,28 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
   if (!allowed || !*allowed) return answer(dns::rcode::refused);
 
   auto records = dns::axfr_records(*zone);
-  // An unsigned journalled zone: at its served serial, as its registers hold it (Decision 121).
+  // An unsigned journalled zone: at its served serial, as its registers hold
+  // it (Decision 121). Where that does not build, SERVFAIL: the live catalog
+  // differs from what the serial names, so it is never sent under it.
   if (!settings->dnssec)
-    if (const auto head = _zones.served_serial(zone->origin().to_text()))
-      if (const auto version = _zones.version(zone->origin().to_text(), *head))
-        if (auto stored = stored_records(zone->origin(), *version, view, true)) records = std::move(*stored);
+    if (const auto head = _zones.served_serial(zone->origin().to_text())) {
+      std::optional<std::vector<dns::Record>> stored;
+      std::string why = "the zone at that serial does not build";
+      try {
+        if (const auto version = _zones.version(zone->origin().to_text(), *head))
+          stored = stored_records(zone->origin(), *version, view, true);
+        else
+          why = "that serial's version is not here";
+      } catch (const std::exception& error) {
+        why = error.what();
+      }
+      if (!stored) {
+        ++_stored_build_failures;
+        if (_warn) _warn("cannot transfer " + zone->origin().to_text() + " at serial " + std::to_string(*head) + ": " + why);
+        return answer(dns::rcode::servfail);
+      }
+      records = std::move(*stored);
+    }
   std::optional<dns::TransferSigning> signing;
   if (verified) signing.emplace(dns::TransferSigning{*checked.key, *mac, checked.check.record->mac, now, checked.check.record->fudge});
   // Authoritative: EXPIRE, asked for, is the zone's SOA EXPIRE (RFC 7314 3.1).

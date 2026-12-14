@@ -131,11 +131,17 @@ struct ClusterStatus {
   std::uint64_t tcp_refused = 0;                              // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
   std::uint64_t reseed_waits_refused = 0;                     // changes refused when their deadline passed while their zone's reseed was decided
   // The materialiser (Decision 121): the bound and service sets it stored, those of them stored back to the value before,
-  // the expired sets it removed, and the sets transfers left out for never having been stored resolved.
+  // the expired sets it removed, and the sets transfers left out for never having been stored resolved; its changes whose
+  // outcome is not known here, the sets due whose register was gone by the decision (Decision 122), the sets whose
+  // resolution failed otherwise; and the transfers answered SERVFAIL because the stored build at the served serial failed.
   std::uint64_t materialised_writes = 0;
   std::uint64_t materialised_restores = 0;
   std::uint64_t expired_removed = 0;
   std::uint64_t unresolved_left_out = 0;
+  std::uint64_t materialised_unknown = 0;
+  std::uint64_t materialised_absent = 0;
+  std::uint64_t materialise_failures = 0;
+  std::uint64_t stored_build_failures = 0;
   std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)
   // The threshold key's signatures over the zones' DNSKEY sets (Decision 118): how many loads found one due to be made
   // again and not made, how many found one run out, and each zone's as the last load served it.
@@ -146,7 +152,8 @@ struct ClusterStatus {
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
 //  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "reseed_waits_refused"},
 //  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
-//  "materialise": {"writes", "restores", "expired_removed", "unresolved_left_out"},
+//  "materialise": {"writes", "restores", "expired_removed", "unresolved_left_out", "unknown", "absent", "failures",
+//  "stored_build_failures"},
 //  "dangling": {zone: [key]}, "dnssec": {"key_set_signatures_due", "key_set_signatures_expired",
 //  "zones": {zone: {"key_set_signature_expiration", "key_set_signature_due", "key_set_signature_expired"}}}}.
 json::object status_json(const ClusterStatus& status);

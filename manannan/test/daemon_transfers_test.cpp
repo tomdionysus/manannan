@@ -170,6 +170,7 @@ struct Served {
   dagda::test::ClusterNode& a = cluster.add("a", clock.node());
   std::optional<Zones> zones;
   std::optional<Transfers> transfers;
+  std::vector<std::string> warnings;
   const std::string node = std::string(32, 'a');
   const manannan::test::SealingAdapters adapters;
   const HybridSealer sealer = adapters.hybrid(9);
@@ -184,7 +185,7 @@ struct Served {
     if (journalled) journal = Journal{&agreed, &ports.sha256, [] { return true; }, &clock.wall};
     zones.emplace(a.api(), std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
     zones->open();
-    transfers.emplace(*zones, node, sealer, ports.tsig, 1232);
+    transfers.emplace(*zones, node, sealer, ports.tsig, 1232, [this](const std::string& line) { warnings.push_back(line); });
     zones->put_zone("example.com", settings);
     zones->put_record_set("example.com", RecordSet{"www.example.com.", "A", 60, {"192.0.2.80", "192.0.2.81"}});
     for (const auto* k : {&key_a, &key_b}) {
@@ -446,6 +447,8 @@ TEST(Transfers, AnswerServfailWhenTheStoredBuildFailsNeverLiveStateDecision121) 
   const auto answer = s.transfers->handle(query("example.com", dns::rr_type_axfr), a_net, true, *snapshot.catalog, "no-such-view", s.clock.now());
   EXPECT_EQ(rcode_of(answer), dns::rcode::servfail);
   EXPECT_EQ(s.transfers->stored_build_failures(), 1u);
+  ASSERT_EQ(s.warnings.size(), 1u);
+  EXPECT_NE(s.warnings.front().find("cannot transfer example.com."), std::string::npos) << s.warnings.front();
 }
 
 // A signed zone's serial does not name its signatures: AXFR (Decision 109).

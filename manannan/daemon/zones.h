@@ -407,12 +407,29 @@ class ReseedPending : public std::runtime_error {
       : std::runtime_error("the zone " + zone + " has a reseed pending at serial " + std::to_string(serial)) {}
 };
 
+// A change's outcome may not be known yet: its serial was put to the
+// cluster, and is neither agreed nor passed by as far as this node can read.
+// Nothing is known written; it may land later. Thrown by Zones::change.
+class MayYetBeAgreed : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// Whether a change was this call's (Zones::change): not, it was, or it took
+// effect and whose it is cannot be told (another node's identical change may
+// have landed in its place, or this call's own landed unseen).
+enum class Made { no, yes, unknown };
+
 // What one change writes, with its zone's register, in one commit.
 struct ZoneChange {
   std::vector<dagda::heads::RegisterOp> ops{};
   std::optional<ZoneSettings> settings{};  // none: those the zone has, as they are
   bool remove = false;                     // the zone's register is removed
   bool counted = true;                     // what the zone answers changes, so its serial is raised
+  // The puts (by key) that keep the stamp and node their register holds,
+  // only its value and expiry changing (Decision 122): a materialise write,
+  // so the conflict order between sets is what it was. Journalled zones only.
+  std::set<std::string> keep_stamp{};
 };
 
 // The registers an update's changes write in the zone `origin`: each record
@@ -561,10 +578,15 @@ class Zones {
   // than its own `deadline`, in the journal's time: past it, while the reseed
   // is still pending, it throws ReseedPending, with nothing written, and is
   // warned of and counted (reseed_waits_refused). None: it waits as long as
-  // the reseed is decided. True when this call's change was written; false
-  // when `decide` wrote nothing, or when another node had already made the
-  // same change, entry for entry, so the agreed serial already named it.
-  bool change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+  // the reseed is decided. Made::yes when this call's change was written:
+  // the agreement it committed turned the entry it was decided at into its
+  // own. Made::no when `decide` wrote nothing, or when another node had
+  // already made the same change, entry for entry, so the agreed serial
+  // already named it. Made::unknown when it took effect and whose it was
+  // cannot be told: an earlier round of the agreement may have landed unseen,
+  // or its outcome was not known and was read after. Throws MayYetBeAgreed
+  // when the outcome is not known and nothing has landed yet.
+  Made change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
   // The deadline of a change asked at `asked`, for change's `deadline`: `asked`
   // and the constructor's `deadline` (dns.change_deadline).
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
@@ -711,10 +733,9 @@ class Zones {
   // when done (or nothing was to be written); false when overtaken. Called
   // with _serial_mutex held.
   // `reseed`: the agreed serial was found absent, so this try seeds it past
-  // the journal (in), and the next must (out). `wrote` (out): whether the
-  // change done was this call's own, not nothing to write nor another node's
-  // identical entry found already agreed.
-  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, bool& wrote);
+  // the journal (in), and the next must (out). `made` (out): whether the
+  // change done was this call's own, as change() answers it.
+  bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made);
   // The serial a change seeded on a state at `at` takes: past every serial
   // the zone's journal and its snapshots hold, and past `at`.
   std::uint64_t past_journal(const std::string& zone, std::uint64_t at);

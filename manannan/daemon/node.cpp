@@ -1067,7 +1067,9 @@ class Serving {
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       // Transfers out, whose TSIG keys are the zones' keys sealed alike.
-      if (_dns) _transfers = std::make_unique<Transfers>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.engine.udp_payload);
+      if (_dns)
+        _transfers = std::make_unique<Transfers>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.engine.udp_payload,
+                                                 [this](const std::string& line) { _program.logger("manannan").warn(line); });
       _threshold->open();
       if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
@@ -1116,7 +1118,11 @@ class Serving {
       status.materialised_writes = _zones->materialised_writes();
       status.materialised_restores = _zones->materialised_restores();
       status.expired_removed = _zones->expired_removed();
+      status.materialised_unknown = _zones->materialised_unknown();
+      status.materialised_absent = _zones->materialised_absent();
+      status.materialise_failures = _zones->materialise_failures();
       status.unresolved_left_out = _transfers ? _transfers->unresolved_left_out() : 0;
+      status.stored_build_failures = _transfers ? _transfers->stored_build_failures() : 0;
       status.dangling = _dangling;
       status.key_set_signatures_due = _zones->key_set_signatures_due();
       status.key_set_signatures_expired = _zones->key_set_signatures_expired();
@@ -1645,8 +1651,12 @@ class Serving {
       }
       // The materialiser's pass (Decision 121): what this node resolves the
       // journalled zones' bound and service sets to, stored for transfers,
-      // and the expired sets removed.
-      _zones->materialise(bound, _time.now(), _dns_settings.materialise_interval);
+      // and the expired sets removed. Its own failure is its own: the zones loaded are served.
+      try {
+        _zones->materialise(bound, _time.now(), _dns_settings.materialise_interval);
+      } catch (const std::exception& error) {
+        log.error(std::string("the materialiser's pass failed: ") + error.what());  // LCOV_EXCL_LINE
+      }
     } catch (const std::exception& error) {
       log.error(std::string("cannot load the zones: ") + error.what() + "; the last loaded are still served");  // LCOV_EXCL_LINE
     }
