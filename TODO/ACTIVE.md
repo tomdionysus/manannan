@@ -23,23 +23,13 @@ Decisions 106-108). Done and pushed, each red seen, whole suite once:
 C (518), the immutable model and tests 1-4, 6, 8 (527), journal depth
 (Decision 105), E1+E2 (535), E3a (537 at f2df106), E3b (542 at 934113c).
 History: TODO/COMPLETED.md, "feature/tir-laws through E3b".
-Owed with the next red: forcing tests for a transfer request with QR set,
-with two questions, and an unparsable stored network or notify target;
-LCOV_EXCL_LINE on the two unreachable lines in transfers.cpp (no settings
-for a catalog zone; transfer_messages empty).
-Open with the coordinator: its ruling on the Decision 107 amendment (the
-node sets on_transfer wherever it serves zones; REFUSED with no rule).
-NOW: E4 (Decision 109). Red committed locally as cfc9344 (tests + stubs),
-building on corvus-venus (claimed, 4 cores). Green written, uncommitted in
-the working tree: Zones::version/served_serial, fixed_content,
-Transfers::incremental (served_serial -> version -> build_snapshot of the
-view's outside catalog -> diff), FORMERR without the client's SOA,
-DnsServer transfer_view (outside catalog + view name), docs (running.md,
-CHANGELOG, LLMS.yaml), the E3b coverage tests and two LCOV_EXCL_LINEs.
-Next: see each new test fail once in the red; commit the green; build it,
-run the new tests, then the whole suite once (542 + new); push; send the
-coordinator Decision 109 and the internal-view leak (pushed in E3b, fixed
-here). The design as written:
+E4 (Decision 109, IXFR from the journal; transfers from the view's
+outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
+pushed; the E3b coverage owed went in with it. Coordinator told.
+Open with the coordinator: its rulings on the Decision 107 amendment and
+on Decision 109.
+NOW: E5 (EDNS EXPIRE), then tests 5 and 7, then D, A+B, F, G, H, (g).
+E4's design, done (history; move to COMPLETED at the next rationalisation):
 - Zones::version(origin, serial) -> optional<ZoneVersion{registers (zone/,
   rrset/<z>/, serial/, applied/), bool fixed}>: walk prev from the served
   applied entry to `serial` within journal_depth/journal_octets counted
