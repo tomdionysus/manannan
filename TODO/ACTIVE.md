@@ -28,7 +28,13 @@ hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
 the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
 NOW: the immutable model (coordinator: "go on with the immutable red
-tests"). Implementation plan, read from zones.cpp (journal_change 1297,
+tests"). Started, uncommitted on feature/tir-laws: red test 1
+(Immutable.TheServedZoneIsBuiltFromTheSnapshotAndTheChain) written; Journal
+gains `wall` (node.cpp hands _wall, the fixture a SteppedWall); zones.cpp has
+the snapshot text (magic "manannan-snapshot 1", "put <hexkey> <expires|->
+<stamp> <hexvalue>") and its parser; zones.h declares Served, build,
+build_newest, served, zone_of_key, snapshot_text, write_snapshot,
+store_list. Next: those bodies, list/held over memory, apply in memory. Implementation plan, read from zones.cpp (journal_change 1297,
 settle_to 1419, apply_entry 1474, list 1018, held 1093, load 1036,
 commit_zone 1276; tests daemon_zones_test.cpp 985-1274, fixture Journalled):
 - Zones keeps per journalled zone, in memory: applied EntryName and the
