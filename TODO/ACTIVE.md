@@ -135,10 +135,14 @@ NEXT, in order:
      Answered: red 06ac858 (614 tests, 610 passed, 4 failed: exactly the
      four new or extended, each for its fault; 1 disabled), fix 1381962,
      green 614/614 with 1 disabled (jupiter, one run each); pushed to
-     origin and forge, sent cef0b2f..1381962 with the counts. Open: the
-     store-wait check, (1) accept the structural argument (recommended) or
-     (2) a Manannan store port as its own item after S4. No merge until
-     the coordinator says; then S2.
+     origin and forge, sent cef0b2f..1381962 with the counts. Store-wait
+     check: the structural argument accepted for S1 (coordinator). Under
+     review; no merge until the coordinator sends the result.
+1a. The Manannan store port (coordinator: owed under the IoC rule, the
+   store being outside the process): its own branch straight after S1
+   lands, ahead of S2. get, list, commit; a real adapter over
+   dagda::Context wired in node.cpp; a fake recording each call's wait.
+   Then a per-call-site store-wait test against the fake, seen red first.
    LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
