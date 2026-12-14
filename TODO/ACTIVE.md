@@ -35,156 +35,19 @@ build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
 1. Decision 117 S1 (Decisions 121, 122): branch feature/materialise,
-   pushed, 773ca79..331e752, gated 592/592 1 disabled (jupiter). The
-   coordinator's review found the CNAME-order fault (Decision 122). The
-   red tests are committed (0357213, unpushed until green), queued for a
-   red run on jupiter; NOW implementing, the stamp-keeping entry op ("keep" lines in
-   entry_body/parse_entry, Entry and ZoneChange carry the keys,
-   apply_in_memory keeps the old stamp), the present-register check with
-   a counter, the two forcing tests, the unknown-op refusal and its test,
-   running.md's upgrade note. Then the review's findings, each red
-   first: (2) a transfer whose stored build fails answers SERVFAIL,
-   logged and counted, never live data; (3) materialise's change gets a
-   deadline bounded by the interval, tested with a stuck decide (reseed
-   pending); (4) the pass writes nothing unless every member advertises
-   the journal (only 0.6 builds do, and they read wire v2; 0.5.5 has no
-   journal code), tested mixed; (5) a write counts only when the
-   committing fn call turned expected into mine; an ambiguous retry, an
-   unknown outcome, or a "may be agreed yet" throw count as unknown; the
-   fake agreed registers learn to rerun fn; the race forced by it; (6) a
-   several-set one-change test and the transfer test. Nits: node.cpp
-   names a materialise failure; the resolution catch narrowed and the
-   rest counted; running.md says a write moves the zone register's stamp
-   (operators' read preconditions); serves() comment. Send the diff and
-   gates to the coordinator; do not merge until it says.
-   Test design (no code written yet; tests at the end of
-   daemon_zones_test.cpp, after serves()): CNAME-later forcing (bound A,
-   then CNAME at node.example.com.; two passes; CNAME still answers live
-   and in stored_build); A-later guard (CNAME, then bound A and AAAA);
-   absent register: two nodes, agreed.before_change makes a remove the set
-   so b's first try is declined and its re-decide finds it gone (counter
-   materialised_absent); unknown op: rewrite entry 4's body with a "frob"
-   line, its digest from j.hashes.sha256, the agreed register pointed at
-   it with j.agreed.change, a fresh node's settle line names "unknown
-   journal op frob"; counting: the fake gets rerun_next / first_lands /
-   between (rerun fn), race = between runs a's pass, b counts 0 and one
-   unknown; first_lands alone = unknown; unknown_next = unknown;
-   hold_next = the "may be agreed yet" throw (MayYetBeAgreed) = unknown;
-   mixed: every_member false, no write; several sets one change (guard);
-   transfers: handle with a view the stored build lacks gives SERVFAIL
-   and transfer_failures 1 (Transfers gains a warn). Change returns an
-   enum Made {no, yes, unknown}. Point 3 reading: a reseed is decided only
-   where the zone is not served (journal_change's !base) and _served is
-   never erased, so the materialiser (served zones only) never meets a
-   reseed pending: pass the deadline (min of deadline_from(now) and
-   now + interval) and tell the coordinator no forcing test can reach it.
-   Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
-   (coordinator accepted); repin only on the coordinator's final id.
-   Then S2 key state in the serial (B1), S3
-   stored signatures and denial, refresh, signed IXFR, test 5's three, and
-   the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
-   (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
-g++ 14.2 warns falsely (-Wstringop-overread) on ordering byte vectors:
-compare hex strings in tests. Dannan's four scratch worktrees and Dagda's
-two are on their rewritten ids.
-Rulings in force: Decision 118 (an admin DELETE of these types and a class
-ANY type ANY delete stay allowed; a prerequisite naming one is REFUSED
-until S3, listed in docs/running.md). F1 and F2 were reported to the
-coordinator under Tom's disclosure ruling; details stay there. SHA-1 is
-refused only by our own relaxations.dnssec.nsec3.refuse (default false);
-S3 reports it at load.
-Waiting: Dagda 0.9.0 (RegisterOptions::majority, DurableStore, the tag);
-Dannan 0.16.0 tag (founding without a founder, Tir Admin).
-NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
-each built and run once on a claimed Pi; gates are whole-suite numbers
-(coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
-  a. DONE (TSIG hmac-sha384/512), b. DONE (update and queue bounds): one
-     gate, 501/501 at d4f6896 on venus (TODO/COMPLETED.md).
-  c, d, e. DONE: see TODO/COMPLETED.md (503, 505, 508 of the full suite).
-     Neptune tree: /root/mn-tir2, prefix /root/mn-tir-prefix.
-  f. First commit with (f)'s first build (coordinator's suggestion): ask_udp
-     fails the test with a clear message when a query's ID is not 0x1234,
-     instead of returning -1.
-     Zone transfers: outbound AXFR and IXFR with TSIG, NOTIFY, a SOA serial
-     that moves with every answer change (bound/service/expiry/re-sign),
-     secondary zones. Design note in the repo, TODO/design-f-transfers.md
-     (feature/tir-laws). Coordinator: order C+D, E, A+B, F, G, H agreed;
-     catalog zones and XoT are (g) in 0.6 after (f). B(iii) accepted (one
-     stored RRSIG per set, answered by our nodes too; online signing only
-     for the internal view; signing behind a port). C: Dannan 0.15 has
-     agree::Registers::change/transact, so serials are exact, no stopgap.
-     Dagda answered: the root builds dannan::agree::Registers
-     "manannan.serials" over dannan::Context's agreement, time and HLC
-     (node.cpp near 339, 390), once, passed to Zones by reference behind a
-     port. C+D's RELEASE waits for Dagda 0.9.0 (coordinator: on 0.9 as
-     built a commit is fsynced on the committing node only; 0.9.0 adds a
-     majority field in RegisterOptions, and DurableStore). Journal entries
-     and the applying commit use majority once the headers have it.
-     C, its open questions and its design as built: TODO/COMPLETED.md,
-     "feature/tir-laws through E3b".
-  Waiting on lower layers (named, not ours): record sets above Dagda's
-  64 KiB value cap (sent to Dagda as a defect); batches beyond one
-  transaction's inline limit (Dannan 0.16.0 carries transactions of any
-  size: 0.6 is on 0.15.0, so a batch splits or waits; say which at design).
-Pins, settled by the coordinator (2026-12-13, correcting its earlier line):
-NO repin to Dagda 0.8.5, which has wrap/1 only; going back would weaken
-post-quantum (P0). 0.6 stays on Dagda 0.9.0 (wrap/2 and the storage_key_v1
-bridge, Dagda feature/wrap2) and Dannan 0.15.0; 0.6.0 waits for both tags.
-Held for Dannan 0.16, with the Tir Admin entry: 409 roll_refused
-becomes manannan.roll_refused. After the repin, the release gate once more: full suite, ASan/UBSan
-once, hybrid v3 wire in use, whether v3 needs node certificates; then the
-mend diff to the coordinator.
-Tom's go (2026-12-13, AskUserQuestion): run the live read-only check on
-COPIES of each node's state; the certbot ini move (Decision 78) is part of
-the 0.6 deploy, one node at a time with a certbot dry run each.
-The live check: DONE 2026-12-13 on copies, accepted by the coordinator.
-Built against Dagda 8f429dd39585 (feature/wrap2) and Dannan fef4d9a3c76d
-(venus /root/mn-red-prefix); tool tools/keycheck at beb36db, runner
-tools/keycheck/run-on-copy.sh (74640e6). macnessa and inverbeg: upgrade-custody
-to v2 with node ids unchanged; 5 records (box x2 left alone; held x2, ksk);
-ksk generation 2, 2 of 2; own share opens; 12 update keys, 12 open; 13
-values opened under sealing.x25519; exit 0. dunfaire: 0 records, 0 update
-keys: 0.5.5 opens the zones and keys spaces only with dns.listen; 0.6 opens
-them on every member (node.cpp:619), and Dagda's every_node policy then puts
-both spaces on it. Copies shredded; services untouched. At the Dagda 0.9.0
-tag: diff dagda/domain/wrap.*, storage_key.* and the store-open path from
-8f429dd; any format or bridge change means running it again on the shipped
-binary.
-
-Post-quantum (the maintainer's direction via the coordinator, 2026-12-13:
-everything both ends ours post-quantum in the next minor, fallbacks named,
-retired). Rulings for 0.6, all accepted:
-- No wire fallback: Dannan 0.15.0 refuses v2. The deploy stops all three
-  and starts all three on 0.6 (a named DNS outage, with rollback, on Tom's
-  go). At the repin: a test that v3 refuses v2; whether v3 needs node
-  certificates.
-- Write in 0.6: Relaxation "sealing.custody_v1" for the previous
-  HybridSealer (custody v1 derivation): WARN, relaxations.sealing.custody_v1
-  .refuse, and the box-sealed and custody-v1 counts in the admin status.
-  Test: with each refuse setting on, a box-sealed and a custody-v1 value
-  are each refused, the line naming the relaxation.
-- Deploy runbook order: stop all; start all on 0.6; reseal_held and
-  reseal_update_keys run; check dunfaire holds manannan/keys (5 records, 12
-  update keys); v19 to v20 by hand (dagda-migrate --to-v20), one node at a
-  time, rehearsed first on copies with the keycheck, each only once the one
-  before reads clean and serves, rollback named per node, never in a
-  postinst; once every count is zero, set both sealing refuse settings true
-  on each node. Then the time-sync wait service and the ini move (Decision
-  78) as below. Held until every node has resealed under 0.6: refusal by default and
-  removing the code (descoped, the maintainer).
-- External, kept classical, listed: DNSSEC signing (Ed25519, FROST KSK) and
-  validation; NSEC3 SHA-1 (RFC 5155, iterations 0, no salt, no retirement
-  step); the admin certificate ES256 for browsers (an ML-DSA second
-  certificate comes with Dannan 0.16.0's kit, taken at 0.7); outgoing HTTPS
-  (Route 53, check-ip, trace); systemd credentials. TSIG HMAC-SHA256 is
-  symmetric, both ends ours, unchanged.
-Next, in order:
-1. DONE (feature/tir-laws a273c3b, pushed; venus, one run, 497/497,
-   build clean): sealing.custody_v1 (b891c83: Admit names the fallback,
-   admit_under, OlderForms counts, sealed_older in status), the Decision 80
-   test (e142a0b, Daemon.AMemberWithoutDnsKeepsTheZonesAndTheKeys), and
-   a273c3b (ask_https passes Cache-Control on: 5201f88's assertion now
-   sees the server's no-store).
+   pushed, 773ca79..cef0b2f. The coordinator's review is answered: red
+   7fb7caf (7 forcing tests red for their reasons, 2 guards green: 594
+   passed, 7 failed, 1 disabled), mend cef0b2f, whole suite 601/601 with 1
+   disabled (jupiter, one run). Done: the keep op (stamp kept, absent
+   counted, never minted), unknown op refused by name, transfer SERVFAIL on
+   a failed stored build (warned, stored_build_failures), the every-member
+   gate, the deadline min(change deadline, interval) (no forcing test: a
+   reseed is pending only on a zone not served, and the pass visits served
+   zones only), Made {no, yes, unknown} and MayYetBeAgreed, the narrowed
+   catch (materialise_failures), node.cpp's own failure line, the status
+   counters (materialise: unknown, absent, failures,
+   stored_build_failures), running.md. WAITING on the coordinator's word
+   to merge; LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
