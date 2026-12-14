@@ -143,7 +143,12 @@ const Zone::Node* Zone::find(const Name& name) const {
   return found == _nodes.end() ? nullptr : &found->second;
 }
 
-std::vector<const RRset*> Zone::rrsets() const { return {}; }
+std::vector<const RRset*> Zone::rrsets() const {
+  std::vector<const RRset*> out;
+  for (const auto& [_, node] : _nodes)
+    for (const auto& rrset : node.rrsets) out.push_back(&rrset);
+  return out;
+}
 
 void Catalog::add(std::shared_ptr<const Zone> zone) {
   for (const auto& held : _zones) {

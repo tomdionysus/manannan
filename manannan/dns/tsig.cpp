@@ -256,12 +256,21 @@ std::vector<std::uint8_t> append_tsig(std::span<const std::uint8_t> message, con
   return with_rr(message, tsig_rr(key.name, key.algorithm, time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), error, other));
 }
 
-std::vector<std::uint8_t> append_tsig_continued(std::span<const std::uint8_t> message, const TsigKey&, const dannan::crypto::Mac&, std::uint64_t, std::uint16_t,
-                                                std::span<const std::uint8_t>) {
-  return {message.begin(), message.end()};
+std::vector<std::uint8_t> append_tsig_continued(std::span<const std::uint8_t> message, const TsigKey& key, const dannan::crypto::Mac& mac,
+                                                std::uint64_t time_signed, std::uint16_t fudge, std::span<const std::uint8_t> prior_mac) {
+  std::vector<std::uint8_t> data;
+  put16(data, static_cast<std::uint16_t>(prior_mac.size()));
+  data.insert(data.end(), prior_mac.begin(), prior_mac.end());
+  data.insert(data.end(), message.begin(), message.end());
+  put48(data, time_signed);
+  put16(data, fudge);
+  return with_rr(message, tsig_rr(key.name, key.algorithm, time_signed, fudge, mac.compute(key.secret, data), get16(message, 0), 0, {}));
 }
 
-std::size_t tsig_octets(const TsigKey&, const dannan::crypto::Mac&) { return 0; }
+std::size_t tsig_octets(const TsigKey& key, const dannan::crypto::Mac& mac) {
+  // Owner, type, class, TTL, RDLENGTH; then algorithm, time, fudge, MAC size, MAC, ID, error, other length.
+  return key.name.lowered().wire().size() + 10 + key.algorithm.lowered().wire().size() + 6 + 2 + 2 + mac.size() + 2 + 2 + 2;
+}
 
 std::vector<std::uint8_t> append_error_tsig(std::span<const std::uint8_t> message, const TsigRecord& request, std::uint16_t error) {
   return with_rr(message, tsig_rr(request.key, request.algorithm, request.time_signed, request.fudge, {}, request.original_id, error, {}));
