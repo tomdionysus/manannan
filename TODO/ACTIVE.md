@@ -54,20 +54,30 @@ NEXT, in order:
    skipped at apply for an absent register counted, (4) the pass's bound
    on every store and agreement call of the change, (5) fn's shared state
    by value (shared_ptr), plus the whole-zone seed copying keep_stamp, and
-   running.md: a pre-"keep" 0.6 dev node refuses these entries. Red
-   98b02d1 pushed (the forcing tests; zones.cpp stubs), red run on
-   jupiter in progress. The mend is written, uncommitted in
-   ~/devroot/manannan (shared_ptr rounds; declined after a round saw the
-   decided-at entry reads the chain: on it -> unknown, lost or unreadable
-   -> MayYetBeAgreed; settle/finish after landing throw Landed; absent
-   counted in every catch; the whole seed clears keep_stamp; wait() on
-   every store and agreement call, no try past the deadline; status
-   materialise.keeps_absent; running.md). Next: green run, then the
-   report to the coordinator. Found while mending, to do next red first:
-   in the unknown-outcome branch, a lost agreed serial and a settle_to
-   failure at a later head are still decided again; both should be
-   MayYetBeAgreed, as in the declined branch. 0.5.5 has no agreed
-   registers: not a shipped fault.
+   running.md: a pre-"keep" 0.6 dev node refuses these entries. Answered:
+   red 98b02d1 + 29c620d (stub fix; red 601 passed, 7 failed, the new
+   tests, each for its reason), mend 8069d68, whole suite 608/608 with 1
+   disabled (jupiter, one clean run; an earlier run deadlocked on a
+   wait() self-call, fixed, and the next was poisoned by the killed run's
+   live daemon child). 0.5.5 not affected (accepted). Coordinator's third
+   ruling, IN PROGRESS, uncommitted in ~/devroot/manannan:
+   (a) red-first pair: in the unknown-outcome branch a lost serial and a
+   settle_to failure at a later head become MayYetBeAgreed. Written: the
+   fake's before_read hook and Materialise.AnOutcomeNotKnownWhoseReading
+   IsLostOrUnreadableIsNeverDecidedAgain. Next: commit red, run, mend
+   (journal_change after the read: !now.value -> MayYetBeAgreed; settle_to
+   at a later head wrapped -> MayYetBeAgreed), green.
+   (b) the per-thread bound is a Zones member map keyed by
+   std::thread::id (no static, no thread_local; ioc check allows
+   thread::id; _decider uses the same) - told to the coordinator.
+   (c) test daemons: today run_daemon is a plain posix_spawn (no group,
+   no death signal) and work_directory(name) is a fixed test-work/<name>.
+   To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
+   check + execve; work dirs under test-work/run-<pid>/, dead runs swept;
+   a forcing test (a forked runner killed, its daemon must die; the
+   long-running daemon as at daemon_node_test.cpp:276).
+   Then send the coordinator cef0b2f..<tip> with red and green counts;
+   no merge until it says.
    LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
