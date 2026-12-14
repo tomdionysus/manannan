@@ -95,6 +95,20 @@ NEXT, in order:
    then the mend (journal_change after the read; run_daemon fork +
    PDEATHSIG; work_directory under run-<pid> with dead runs swept; Pass
    threaded with no default argument; remove _bounds/wait()/_decider).
+   Pass design: struct Pass { optional<TimePoint> deadline; const
+   Time* time; milliseconds most; optional<string> deciding; wait()
+   computes min(most, left) >= 1ms at each call }. Every private
+   store/agreement/reader helper takes const Pass& (no default); Decide
+   becomes function<optional<ZoneChange>(const optional<StoredRegister>&,
+   const Pass&)> so the internal decide lambdas hand it to list /
+   served_view; open/load/settle/converge use an unbounded Pass from
+   _deadline; reseed_pending(origin) public callers are not deciding.
+   Evidence for the coordinator: today every store/agreement call of
+   change() and every Decide runs synchronously on the caller's thread
+   (no executor post in the change path; TimeWait only wakes the serial
+   mutex), so neither the map nor _decider can be shown red through a
+   public path; the explicit Pass makes it structural (a call without
+   it does not compile). Say so with the tip.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
