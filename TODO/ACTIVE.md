@@ -34,7 +34,19 @@ after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
 build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
 writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
-1. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
+1. Decision 117 S1: design sent to the coordinator, ruling awaited (no
+   code yet). Proposed: bound/service sets gain "resolved" (and SRV
+   "hosts"), YAML key and wire version 2, journalled zones only; AXFR and
+   IXFR from stored registers at the served serial (ZoneVersion.fixed true
+   for unsigned journalled zones), queries live; expiring sets stay in
+   stored content until the pass removes them (asked: queries too?); every
+   DNS node passes after each load, writes a set computed alike two passes
+   running and whose register is >= dns.materialise_interval old (60 s
+   proposed), one counted change per zone; internal sets not materialised.
+   Code map: build_snapshot zones.cpp ~827, bound_addresses ~274,
+   service_records ~240, record-set YAML ~640 and wire ~656 (version 1),
+   Transfers::incremental transfers.cpp ~130 (uses version->fixed).
+   Then S1 (A), S2 key state in the serial (B1), S3
    stored signatures and denial, refresh, signed IXFR, test 5's three, and
    the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
    (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
