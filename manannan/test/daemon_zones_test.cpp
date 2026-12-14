@@ -1350,4 +1350,13 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   EXPECT_TRUE(ask(snapshot, "mail.example.com.", rr_type::a).answers.empty());
   EXPECT_TRUE(ask(snapshot, "ftp.example.com.", rr_type::a).answers.empty());
   EXPECT_EQ(j.served(on_a), 4u);
+  // A node that has built nothing of it serves none of it, and says which
+  // zone and why: in its settle lines (logged at WARN) and its status.
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  const auto lines = fresh.settle_pending();
+  ASSERT_EQ(lines.size(), 1u);
+  EXPECT_TRUE(lines[0].starts_with("the zone example.com. is not served here")) << lines[0];
+  EXPECT_EQ(fresh.unbuilt().count("example.com."), 1u);
+  EXPECT_TRUE(fresh.load().origins.empty());
 }

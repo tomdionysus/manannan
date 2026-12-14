@@ -9,6 +9,7 @@
 // is at its default.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -111,13 +112,15 @@ struct ClusterStatus {
   std::string version;  // Manannan's
   std::vector<NodeInfo> nodes;
   std::size_t zones = 0;
-  std::vector<std::string> repairs;   // what the last build of the zones dropped
-  std::size_t sealed_custody_v1 = 0;  // values sealed to the answering node's custody version 1 key
-  std::size_t sealed_box = 0;         // and in 0.5's X25519 box (Decision 79)
-  std::string journal_off{};          // why this node does not journal zone changes; empty while it does
+  std::vector<std::string> repairs;              // what the last build of the zones dropped
+  std::size_t sealed_custody_v1 = 0;             // values sealed to the answering node's custody version 1 key
+  std::size_t sealed_box = 0;                    // and in 0.5's X25519 box (Decision 79)
+  std::string journal_off{};                     // why this node does not journal zone changes; empty while it does
+  std::map<std::string, std::string> unbuilt{};  // journalled zones not served here, each with why (Decision 100)
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
-//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?}}.
+//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?},
+//  "unbuilt": {zone: why}}.
 json::object status_json(const ClusterStatus& status);
 
 // A zone's DNSSEC as Route 53's signing page shows it (spec 11.1): whether it

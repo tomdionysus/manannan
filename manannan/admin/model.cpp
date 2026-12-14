@@ -263,6 +263,8 @@ json::object node_json(const NodeInfo& node) {
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
 json::object status_json(const ClusterStatus& status) {
+  json::object unbuilt;
+  for (const auto& [zone, why] : status.unbuilt) unbuilt[zone] = why;
   std::size_t active = 0;
   std::size_t serving = 0;
   for (const auto& node : status.nodes) {
@@ -275,7 +277,8 @@ json::object status_json(const ClusterStatus& status) {
           {"zones", status.zones},
           {"repairs", strings_json(status.repairs)},
           {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}},
-          {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}}};
+          {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}},
+          {"unbuilt", std::move(unbuilt)}};
 }
 
 json::object dnssec_json(const DnssecState& state) {

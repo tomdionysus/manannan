@@ -979,6 +979,7 @@ class Serving {
       status.sealed_custody_v1 = _older_forms.custody_v1;
       status.sealed_box = _older_forms.box;
       status.journal_off = _journal_off;
+      status.unbuilt = _zones->unbuilt();
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };

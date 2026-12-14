@@ -374,6 +374,10 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   older.journal_off = "no acceptor store";
   EXPECT_EQ(status_json(older).at("journal").at("journalled"), false);
   EXPECT_EQ(status_json(older).at("journal").at("why"), "no acceptor store");
+  // A journalled zone not served here, and why (Decision 100).
+  EXPECT_TRUE(older_json.at("unbuilt").as_object().empty());
+  older.unbuilt["example.com."] = "an entry is missing";
+  EXPECT_EQ(status_json(older).at("unbuilt").at("example.com."), "an entry is missing");
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);

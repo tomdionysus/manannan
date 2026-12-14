@@ -390,19 +390,32 @@ std::optional<EntryName> snapshot_of_key(const std::string& zone, const std::str
 
 // A zone's whole content at a serial: its registers in key order, each with
 // its expiry and stamp. The same registers give the same text.
-std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& registers) {
-  std::string body = std::string(snapshot_magic) + "\n";
+// The first line names the entry it is the state after, or "seed" for one a
+// seeded change chains to (its prev names it).
+std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& registers, const std::optional<std::string>& after) {
+  std::string body = std::string(snapshot_magic) + (after ? " after " + *after : std::string(" seed")) + "\n";
   for (const auto& [key, held] : registers)
     body += "put " + to_hex(bytes(key)) + " " + (held.expires_ns ? std::to_string(*held.expires_ns) : std::string("-")) + " " + std::to_string(held.stamp) +
             " " + to_hex(held.value) + "\n";
   return body;
 }
 
-std::map<std::string, dagda::heads::Register> parse_snapshot(const std::string& body) {
-  const auto bad = [](const std::string& why) { return std::runtime_error("a snapshot cannot be read: " + why); };
+struct SnapshotBody {
+  std::optional<std::string> after;
   std::map<std::string, dagda::heads::Register> registers;
+};
+
+SnapshotBody parse_snapshot(const std::string& body) {
+  const auto bad = [](const std::string& why) { return std::runtime_error("a snapshot cannot be read: " + why); };
+  SnapshotBody parsed;
+  auto& registers = parsed.registers;
   std::size_t at = body.find('\n');
-  if (at == std::string::npos || body.substr(0, at) != snapshot_magic) throw bad("not one");
+  const std::string first = at == std::string::npos ? std::string() : body.substr(0, at);
+  const std::string after_tag = std::string(snapshot_magic) + " after ";
+  if (first.starts_with(after_tag))
+    parsed.after = first.substr(after_tag.size());
+  else if (first != std::string(snapshot_magic) + " seed")
+    throw bad("not one");
   for (++at; at < body.size();) {
     const auto end = body.find('\n', at);
     if (end == std::string::npos) throw bad("its last line is not ended");
@@ -432,7 +445,7 @@ std::map<std::string, dagda::heads::Register> parse_snapshot(const std::string& 
     number(fields[3], held.stamp);
     registers[std::string(key->begin(), key->end())] = std::move(held);
   }
-  return registers;
+  return parsed;
 }
 
 // One entry: what was applied before it, and what it writes.
@@ -1085,7 +1098,7 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix) {
   // it is read whole from the store, never half from each.
   std::map<std::string, std::map<std::string, dagda::heads::Register>> views;
   std::vector<std::string> built;
-  std::set<std::string> hidden;
+  std::map<std::string, std::string> hidden;
   {
     std::lock_guard lock(_served_mutex);
     for (const auto& [zone, state] : _served) built.push_back(zone);
@@ -1589,12 +1602,17 @@ void Zones::settle(const std::string& origin) {
   if (!head.value) return;
   try {
     settle_to(zone, *head.value);
-  } catch (const std::exception&) {
+  } catch (const std::exception& error) {
     // Journalled, and not whole here: not served from the store's older keys.
     std::lock_guard served_lock(_served_mutex);
-    if (!_served.count(zone)) _unbuilt.insert(zone);
+    if (!_served.count(zone)) _unbuilt.insert_or_assign(zone, error.what());
     throw;
   }
+}
+
+std::map<std::string, std::string> Zones::unbuilt() const {
+  std::lock_guard lock(_served_mutex);
+  return _unbuilt;
 }
 
 std::vector<std::string> Zones::settle_pending() {
@@ -1619,7 +1637,9 @@ std::vector<std::string> Zones::settle_pending() {
       if (journal_from(zone, above, [&first](const std::string&) { return std::exchange(first, false); }).empty()) continue;
       settle(zone);
     } catch (const std::exception& error) {
-      failed.push_back("cannot settle the zone " + zone + ": " + error.what());
+      std::lock_guard lock(_served_mutex);
+      failed.push_back(_unbuilt.count(zone) ? "the zone " + zone + " is not served here: its agreed serial does not build: " + error.what()
+                                            : "cannot settle the zone " + zone + ": " + error.what());
     }
   }
   return failed;
@@ -1695,7 +1715,7 @@ Zones::Served Zones::build(const std::string& zone, const std::string& head, con
       continue;
     }
     if (const auto body = snapshot_text(zone, *at)) {
-      start = Served{*at, name->serial, parse_snapshot(*body)};
+      start = Served{*at, name->serial, parse_snapshot(*body).registers};
       break;
     }
     // Written before its serial was agreed, so a peer holds it.
@@ -1763,7 +1783,7 @@ std::optional<std::string> Zones::snapshot_text(const std::string& zone, const s
 }
 
 std::string Zones::write_snapshot(const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& registers) {
-  const std::string body = snapshot_body(registers);
+  const std::string body = snapshot_body(registers, std::nullopt);
   const EntryName name{serial, to_hex(_journal.sha256->digest(bytes(body)))};
   if (snapshot_text(zone, name.text())) return name.text();
   std::vector<dagda::heads::RegisterOp> parts;

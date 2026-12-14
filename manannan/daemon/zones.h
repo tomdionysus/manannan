@@ -424,6 +424,9 @@ class Zones {
   void change(const std::string& origin, const std::string& what, const Decide& decide);
   // The register `key` as it is now: its value and its version.
   std::optional<dagda::heads::Register> held(const std::string& key);
+  // The journalled zones not served here because their agreed serial does not
+  // build, each with why (Decision 100); the status API names them.
+  std::map<std::string, std::string> unbuilt() const;
   // Every register under `prefix`, key to value; and one written. Not for a
   // zone's own, which change() writes.
   std::map<std::string, std::string> values(const std::string& prefix);
@@ -568,7 +571,7 @@ class Zones {
   std::map<std::string, Served> _served;
   // Zones with an agreed serial this node could not build: served from
   // neither memory nor the store until they build.
-  std::set<std::string> _unbuilt;
+  std::map<std::string, std::string> _unbuilt;  // zone to why
   mutable std::mutex _served_mutex;
 };
 
