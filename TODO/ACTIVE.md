@@ -29,8 +29,43 @@ LCOV_EXCL_LINE on the two unreachable lines in transfers.cpp (no settings
 for a catalog zone; transfer_messages empty).
 Open with the coordinator: its ruling on the Decision 107 amendment (the
 node sets on_transfer wherever it serves zones; REFUSED with no rule).
-NEXT, in order, red first each: E4, E5, tests 5 and 7, then D, A+B, F, G,
-H, (g); LLMS.yaml rationalised before any release.
+NOW: E4, designed (Decision 109), no code yet. Red first, then green:
+- Zones::version(origin, serial) -> optional<ZoneVersion{registers (zone/,
+  rrset/<z>/, serial/, applied/), bool fixed}>: walk prev from the served
+  applied entry to `serial` within journal_depth/journal_octets counted
+  from the head (a subset of what trim keeps), build(zone, name, nullopt,
+  nullptr); none when not served from memory, above applied, not reached,
+  missing or Damaged. fixed = no set with nodes or service, no register
+  with expires_ns.
+- Transfers::handle(..., catalog, view, now): IXFR needs the client's SOA
+  in authority (else FORMERR, as Knot/BIND). Client serial >= current by
+  RFC 1982 (catalog SOA): the SOA alone. Map 32 -> 64 bits from the served
+  serial: client64 = N64 - ((c - client32) mod 2^32). Diff only when
+  provide_ixfr, !settings.dnssec, version(client64) and version(N64) both
+  fixed, and the old build's SOA serial == client32: old zone =
+  build_snapshot(version registers + list("view/")) picked by view name
+  (outside catalog), one condensed IxfrStep vs the catalog zone (removed =
+  old - new, added = new - old, SOA excluded; RFC 1995 allows condensing).
+  Else AXFR over TCP, SOA alone over UDP. UDP: the IXFR if one 512-octet
+  message holds it, else the SOA alone.
+- DnsServer: ViewCatalogs and Views::View gain `name`; TransferHandler
+  gains `std::string view`; a transfer gets the view's OUTSIDE catalog,
+  never the internal one (design B: internal sets are never transferred;
+  E3b gave an internal client the inside catalog: a leak, fixed here).
+  node.cpp: TransferJob.view, ViewCatalogs name from snapshot.views.
+- Tests: DnsServer.HandsTransfers... (internal_networks 127.0.0.0/8, view
+  "lab" inside != outside: gets outside and "lab"); Zones.BuildsAVersion
+  OfAZoneFromItsJournalForIxfr (Journalled: 1 zone, 2 www, 3 mail, 4 www
+  removed; versions 2 and 4; 5 and 0 none; depth bound; a bound set ->
+  fixed false); Transfers.AnswerIxfrWithTheChangesSinceTheClientsSerial
+  Rfc1995 (Served(journalled) with FakeAgreedRegisters: from 3 after mail
+  added and www cut to .80: SOA5 SOA3 www.81 SOA5 mail SOA5; from 5 and 6
+  SOA alone; UDP the same six; provide_ixfr off, dnssec, a bound set, a
+  serial off the chain -> AXFR; no SOA -> FORMERR). Existing IXFR tests
+  (Transfers apex test, Daemon.TransfersAZoneItsAccessListAllows at
+  daemon_node_test.cpp:1375) gain an authority SOA.
+Then, red first each: E5, tests 5 and 7, then D, A+B, F, G, H, (g);
+LLMS.yaml rationalised before any release.
 - E (Decision 106 rules the limits), in pieces, red first each;
   E1, E2, E3 DONE (E3 as Decision 108 shaped it):
   E1 dns/transfer.{h,cpp}: axfr_records (SOA first and last; needs a
@@ -1022,6 +1057,15 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     by itself; a whole write with wrong bytes replicates as written, so the
     digest check is the only guard there. Reason: the law of no special
     node holds (any builder writes it), and nothing unagreed is served.
+109. IXFR from the journal (2026-12-14, mine, to send the coordinator
+     with E4's red): one condensed step from the client's serial, built
+     from the journal and diffed against what AXFR serves, only where a
+     serial names its content alone (unsigned, no bound/service/expiring
+     set: until A+B these follow live state); otherwise AXFR over TCP and
+     the SOA over UDP (RFC 1995 4). IXFR without the client's SOA is
+     FORMERR. Transfers carry the view's outside catalog, never the
+     internal one (design B). Reason: an IXFR that is not exact corrupts a
+     secondary silently; the AXFR fallback is always exact.
 108. Transfer access (2026-12-14, my proposal, the coordinator's ruling):
      a zone key gains "update" (default true); update:false keys get NOTAUTH
      on UPDATE and serve transfers only, same sealing and roll, no second
