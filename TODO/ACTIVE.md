@@ -53,19 +53,14 @@ reseed tests): fixed before anything was pushed. venus (prefix
 keycheck, warnings as errors). Local commits since: 7edb1f0 (112 mend),
 6978068 (resolvers take entropy and files). Whole suite at 6978068:
 553 ran, 531 passed; every Zones and AgreedRegisters test green (112's
-red now green). The 22 failures are the rest of the 0.15.0 port, not yet
-written:
-  1. dagda::NodeOptions needs wall, files and store_files (a
-     store::PosixLocalStoreFiles the root makes): node.cpp (~1903) and
-     tools/keycheck/keycheck.cpp (~198). 17 Daemon tests.
-  2. TLS: TlsTuning's groups and signature_algorithms are required (the
-     Suite's, suite.tls), classical parts under Relaxations (Decision
-     39). Written, never compiled, on feature/dannan-0.15-tip (read it in
-     $S/plan): exchange.h's ecdsa_external_tls and rsa_external_tls; each
-     plugin's relaxation_name, relaxation_allows and client_options(settings,
-     tuning, relaxation); the root reads tls.relaxations.<name>.refuse.
-     Port that onto feature/tir-laws, with the tests (trace, route53,
-     check_ip) and docs/configuration.md. 5 Trace tests.
+red now green). The 22 failures were the rest of the 0.15.0 port, now
+61ba068 (one commit): dagda::NodeOptions gets wall, files and store_files
+(PosixLocalStoreFiles, made in the root and in keycheck); every TLS client
+and the admin listener take the Suite's lists, the external chains under
+their own refusable relaxations (Decision 39, tls.relaxations.<name>.refuse,
+docs/configuration.md). Ported from feature/dannan-0.15-tip. Building and
+the whole suite once on venus at 61ba068. If admin_mount_test fails, its
+listener needs a tuning too.
 Then the whole suite once, push all, tell the coordinator (two
 AgreedRegisters guards never seen to fail; 112's red and green), COMPLETED.md.
 Then, red first each: A+B (with test 5; closes 109's gap: signed zones
