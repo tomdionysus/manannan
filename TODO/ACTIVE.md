@@ -44,7 +44,18 @@ NEXT, in order:
    additions, Daemon.TakesAMaterialiseIntervalWithinItsRange; the fixed
    assertion in BuildsAVersionOfAZoneFromItsJournalForIxfr inverted.
    Queued on jupiter (claim-board wait, --only, 4 cores) to see them red
-   once; the mend is under way in the working tree meanwhile. Then the
+   once (task running: build-r, logs /root/s1-red-build.log and
+   s1-red-tests.log on jupiter). The mend, uncommitted in the working tree
+   of ~/devroot/manannan: done are the encoding (YAML keys, wire v2),
+   service_answer/answered_records split, build_snapshot from_store,
+   fixed_content (dnssec only), Zones::version at the served serial (served
+   registers), Zones::materialise (Tracked per set key: stored, since,
+   before, candidate; one counted change per zone), Transfers::stored_records
+   used by AXFR and IXFR. Left: node.cpp (dns.materialise_interval key ~139
+   and parse ~375, DnsServerSettings field, the pass after the origins log in
+   load_zones with the load's bindings and _time.now(), status counters
+   beside reseed_waits_refused: node.cpp ~1103, admin model.h ~132,
+   model.cpp ~389, openapi.json ~411, admin_test ~512), then compile. Then the
    Release build and suite, docs (running.md, configuration.md, LLMS.yaml
    if it lists config), push, the diff to the coordinator before merging.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
