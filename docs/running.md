@@ -242,16 +242,22 @@ Once every member keeps the zone journal (each says so in its advert,
 limits go: each change to
 what a zone answers is written first to the zone's journal, then given the
 zone's next serial by the cluster's agreement (a majority of the nodes that
-vote), naming that entry, and then applied, by the node that made it or by
-any other that finds it agreed and not applied. So a serial names one
+vote), naming that entry. Each node then builds the zone it serves, in
+memory, from the newest snapshot below the agreed serial and the entries
+above it, and serves the new serial only once it is built whole; nothing is
+written back to the store's copy of the zone. So a serial names one
 content on every node, and no serial is used again for other content. The
-first agreed serial is one more than the one served. A change whose serial
+first journalled change snapshots the zone as it was served and chains to
+that snapshot; its serial is one more than the one served. Later snapshots
+are written after every thousandth serial, by whichever nodes reach it (they
+write the same one). A change whose serial
 cannot be agreed (a node cut off from the majority) is refused, and
 nothing it wrote is served; entries no serial
 names are swept once a later serial passes them. Should the agreement lose
 every serial (the whole cluster restarted at once), the next change takes a
-serial past every entry the journal holds. A node that starts applies first
-any change agreed and not yet applied. A change that does not alter what is
+serial past every entry the journal holds, on a snapshot of the newest
+chain the node can build. A node that starts builds every journalled zone
+before it serves it. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.
 
@@ -260,6 +266,19 @@ are not journalled: ..."), and in the admin API's status, `journal`
 (`journalled`, and `why` while it is off). The journal is off without a
 genesis set, until the agreement is founded, and while the node has no
 durable store for the agreement's acceptors (until Dagda 0.9.0).
+
+Every entry and snapshot is named by the SHA-256 of its text, and checked
+against it on every read. One that fails (damage) is never served: a damaged
+snapshot is passed over for the one before it and the entries above, and is
+written again under its name once the chain proves its content; a damaged
+entry leaves the node serving the state it built below it. Each damaged key
+is logged once at ERROR ("the zone Z's journal holds damage, not served:
+...") and listed in the status's `damaged` (zone to keys). A journalled zone
+a node cannot build at all (an entry damaged or missing, and nothing built
+before) is not served by that node, rather than served from older keys: its
+log says so at WARN ("the zone Z is not served here: its agreed serial does
+not build: ..."), and the status's `unbuilt` names it with why. Another node
+that has built it goes on serving it.
 
 A change to a zone is written only on the zone it was decided from. Where
 the zone, or the key that signed an update, changed in between, the change is
