@@ -87,33 +87,27 @@ IXFR/AXFR).
 - E3a red at 33e26a5: 5 tests failed as meant (AdminModel.ZonesAndRecordSets
   AsJson, AdminRoutes.TheClusterItsDnssecAndTheChangeLog, AdminRoutes.Update
   KeysAreMadeOnceListedAndRemoved, Updates.AKeyForTransfersOnly..., Zones.
-  KeepsAZones...). Suite at 8a3e2c8: 536 passed, 1 failed: the test read
-  zone_json (which carries "name") with read_zone(..., false); fixed in the
-  test, f2df106. RUNNING on venus (task ba0krccbn): whole suite once at
-  f2df106. Then: release venus, push feature/tir-laws, send the coordinator
-  the red lines and the count.
-- E3b IN PROGRESS (uncommitted in the repo working tree): red stage written:
-  daemon/transfers.{h,cpp} (Transfers class + acl_rule_matches, stubs return
-  {} / false), test/daemon_transfers_test.cpp (4 tests: acl_rule_matches;
-  access list incl. two-secondaries and transfer_from_notify; RFC 8945 5.2
-  BADKEY/BADSIG/BADTIME/FORMERR; NOTAUTH off-apex, IXFR TCP=AXFR, UDP=SOA
-  alone), CMake entries, TransferHandler gains shared_ptr<const Catalog>
-  (dns_server.cpp passes nullptr in the red; the E2 HandsTransfers test
-  expects its view's catalog). Still to add to the red: a Daemon test in
-  daemon_node_test.cpp (near AnswersDnsOnlyWhereItIsToldTo, line 557) that
-  the node transfers a zone with an acl rule for 127.0.0.0/8 over TCP.
-  Code stage: factor key opening + check_tsig + 5.2 answers out of
-  Updates::handle into updates.h functions shared by Transfers; settings
-  read by zones.values("zone/"+origin) exact key; catalog_for returns the
-  shared_ptr; node.cpp sets on_transfer always (amends Decision 107: the
-  handler refuses without a rule exactly as the engine did, and on_transfer
-  is before start(), before any zone's rules are read), on a queue and
-  thread of its own (UpdateQueue templated on the job), Transfers made
-  beside Updates (node.cpp:965).
-- E3b NEXT: the node's transfer handler (RFC 8945 5.2 before the ACL, first
-  match, signed AXFR via transfer_messages), set only for zones with rules;
-  two-secondaries cross test (A's key from B's network REFUSED); the docs'
-  "no transfer is served" lines change.
+  KeepsAZones...). Suite at 8a3e2c8: 536 passed, 1 failed (a test bug: it read
+  zone_json, which carries "name", with read_zone(..., false); fixed in
+  f2df106). Whole suite at f2df106: 537/537. Pushed; sent to the coordinator
+  with the proposed Decision 107 amendment (below).
+- E3b red: d7ec83f (local), tests with stubs: daemon/transfers.{h,cpp}
+  (Transfers + acl_rule_matches), test/daemon_transfers_test.cpp (4 tests),
+  TransferHandler gains shared_ptr<const Catalog> (call sites pass nullptr
+  in the red; DnsServer.HandsTransfers... expects the view's catalog),
+  Daemon.TransfersAZoneItsAccessListAllows (a zone with acl 127.0.0.0/8;
+  IXFR over UDP answered NOERROR, its SOA). RUNNING on venus (bb6wx3jr3):
+  the build and those tests once.
+- E3b code IN PROGRESS (uncommitted): updates.{h,cpp} now has
+  check_request (key opening, check_tsig, a roll's next secrets) and
+  tsig_failure_answer (5.2 answers), shared by Updates and Transfers.
+  Next: Transfers::handle and acl_rule_matches; catalog_for returns the
+  shared_ptr, both call sites pass it; node.cpp sets on_transfer always on
+  a queue and thread of its own, Transfers beside Updates; docs/running.md
+  "Zone transfers out", CHANGELOG, LLMS.yaml; whole suite once.
+  Decision 107 amendment (proposed to the coordinator): on_transfer is set
+  always, since it is set before start() and before any zone's rules are
+  read; without a matching rule the handler answers REFUSED as the engine did.
   E3b design notes (read so far):
   - Updates::handle (updates.cpp:350-440) opens each key sealed to this node
     (read_update_keys, open_secret, a staged roll's next secret), checks with
