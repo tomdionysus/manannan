@@ -35,7 +35,13 @@ D, the 112 fault and the 0.15.0 port: 554/554 at 61ba068, pushed,
 COMPLETED.md, coordinator told.
 Decision 114 (admin read gap): red at 5ad04c8 (1361, 1362), 555/555 at
 9f73e2c, pushed. Guards forced red; Dannan answered.
-NOW: red first each: A+B (with test 5; closes 109's gap: signed zones
+NOW: Decision 115 (reseed pending in the admin API): red tests at 40451e4
+(local; the mend uncommitted in the working tree). Queued for venus
+(Ilmarinen until 12:55Z): build 40451e4, run the three tests once (expect
+red), commit the mend, build, whole suite once, push, tell the coordinator.
+Asked the coordinator: UPDATE/roll/sealing refused in the window (fine?),
+and POST /keys/roll skipping a pending zone rather than stopping halfway.
+THEN: red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
@@ -645,6 +651,13 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 Numbers are kept; gaps are decisions finished or superseded (git history).
 
+115. A zone with a reseed pending (coordinator, 2026-12-14): the admin API
+   lists it as "reseed_pending": N (the serial the reseed proposes) with
+   no content, and refuses a create, change or removal of it with 409
+   (ReseedPending, thrown by Zones::change before it waits), never a
+   second zone. Reason: a zone shown absent invites an operator to create
+   it again mid-reseed. Supersedes 114's "absent" for the admin API; the
+   content is still never shown and DNS still serves nothing unproven.
 114. The admin API never shows an unproven chain (coordinator, 2026-12-14):
    the newest chain held for a reseed's decision is read only by the caller
    deciding it (Zones::_decider, the thread in journal_change); to every
