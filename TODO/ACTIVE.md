@@ -61,7 +61,7 @@ ACL/TSIG as Knot, NOTIFY to configured secondaries; every limit E sets is
 listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
 IXFR/AXFR).
 - Test 6 DONE (f0585d0, red on c44d449). Test 8 DONE: 5dbf9a8, 01cd7e9,
-  fix c38f..(the chain-start fix), whole suite 527/527 once on venus.
+  fix a3bc784 (the chain start), whole suite 527/527 once on venus.
 - Journal depth (Decision 105): test c57ec2e, code 11eccdf (local,
   unpushed); venus task bjjh7h1vm builds red at c57ec2e
   (TheSnapshotIntervalAndJournalFloorAreSettings depth block expects
