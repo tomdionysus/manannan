@@ -54,7 +54,7 @@ struct TransferSigning {
 // signed, the first over the request's MAC and each later one over the MAC
 // before it (RFC 8945 5.3.1). Empty when a record does not fit in a message
 // alone.
-std::vector<std::vector<std::uint8_t>> transfer_messages(const Message& query, const std::vector<Record>& records, std::size_t max_size,
+std::vector<std::vector<std::uint8_t>> transfer_messages(const Message& query, const std::vector<Record>& records, std::size_t max_size, const Edns* edns,
                                                          const TransferSigning* signing);
 
 }  // namespace manannan::dns

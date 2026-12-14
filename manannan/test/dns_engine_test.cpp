@@ -25,6 +25,8 @@
 // - RFC 7873 5.2.2 to 5.2.4: cookies refused by length, a client cookie
 //   answered with the server's, a valid server cookie recognised and kept,
 //   one this server did not make answered as a client cookie alone.
+// - RFC 7314 3.1 and 3.3: EXPIRE, asked for, is the zone's SOA EXPIRE in an
+//   authoritative answer and absent from any other.
 // - RFC 8482 4.2: ANY answered with one RRset.
 // - RFC 4892 2 and 3: the server's identity in class CH (id.server,
 //   hostname.bind, version.bind, version.server), only where configured.
@@ -399,6 +401,28 @@ TEST(DnsEngine, EdnsRfc6891Section6_1) {
   EXPECT_EQ(manannan::dns::full_rcode(m), rcode::badvers);
   EXPECT_TRUE(m.answers.empty());
   EXPECT_EQ(m.edns->version, 0);
+}
+
+// RFC 7314 3.1: EXPIRE asked for is answered, by an authoritative answer,
+// with the zone's SOA EXPIRE; 3.3: never by one that is not authoritative.
+TEST(DnsEngine, ExpireRfc7314Section3) {
+  const Edns asks{.udp_payload_size = 1232, .options = {manannan::dns::EdnsOption{manannan::dns::expire_option, {}}}};
+  const std::vector<manannan::dns::EdnsOption> expire{{manannan::dns::expire_option, {0x00, 0x12, 0x75, 0x00}}};  // 1209600
+  for (const auto& [name, type] :
+       {std::pair{"example.com", rr_type::soa}, std::pair{"www.example.com", rr_type::a}, std::pair{"none.example.com", rr_type::a}}) {
+    const Message m = ask({name, type, manannan::dns::rr_class::in, asks});
+    EXPECT_TRUE(m.header.aa) << name;
+    ASSERT_TRUE(m.edns) << name;
+    EXPECT_EQ(m.edns->options, expire) << name;
+  }
+  // A referral is not authoritative.
+  Message m = ask({"host.child.example.com", rr_type::a, manannan::dns::rr_class::in, asks});
+  EXPECT_FALSE(m.header.aa);
+  ASSERT_TRUE(m.edns);
+  EXPECT_TRUE(m.edns->options.empty());
+  // Not asked: not answered.
+  m = ask({"www.example.com", rr_type::a, manannan::dns::rr_class::in, Edns{.udp_payload_size = 1232}});
+  EXPECT_TRUE(m.edns->options.empty());
 }
 
 TEST(DnsEngine, CdCopiedRfc4035Section3_1_6) {

@@ -36,8 +36,9 @@ bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client,
 class Transfers {
  public:
   // `sealer` opens this node's sealings of the zones' keys; `macs` check and
-  // sign the TSIGs. Both outlive this.
-  Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs);
+  // sign the TSIGs. Both outlive this. `udp_payload` is the UDP payload this
+  // server advertises (dns.udp_payload).
+  Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload);
 
   // The messages answering `query`, an AXFR or IXFR from `client` (4 or 16
   // octets) over TCP (`tcp`) or UDP, served from `catalog`, the outside
@@ -59,6 +60,7 @@ class Transfers {
   std::string _node;
   const Sealer& _sealer;
   const dns::TsigMacs& _macs;
+  std::uint16_t _udp_payload;
 };
 
 }  // namespace manannan::daemon

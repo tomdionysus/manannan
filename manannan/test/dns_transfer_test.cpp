@@ -17,6 +17,8 @@
 //   request's MAC and the full TSIG variables, each later one over the MAC
 //   before it, the message and the timers alone; checked against HMACs
 //   computed here from octets laid out by hand.
+// - RFC 6891 7: every message answering a request with an OPT record carries
+//   one, before the TSIG.
 // - A record that fits in no message alone leaves no answer to send (the
 //   caller answers SERVFAIL), not a transfer missing it.
 
@@ -109,7 +111,7 @@ TEST(DnsTransfer, IxfrIsEachStepBetweenTheCurrentSoaRfc1995Section4) {
 
 TEST(DnsTransfer, RecordsGoOutInOrderOverMessagesWithinTheirSize) {
   const auto records = zone_records(200);
-  const auto messages = transfer_messages(axfr_query(), records, 512, nullptr);
+  const auto messages = transfer_messages(axfr_query(), records, 512, nullptr, nullptr);
   ASSERT_GT(messages.size(), 1u);
   for (std::size_t i = 0; i < messages.size(); ++i) {
     EXPECT_LE(messages[i].size(), 512u);
@@ -150,13 +152,9 @@ std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>> split(const std:
   return {before, mac};
 }
 
-TEST(DnsTransfer, EveryMessageIsSignedTheLaterOverTheMacBeforeRfc8945Section5_3_1) {
-  manannan::test::Sha256Ports ports;
-  const TsigKey key{dns_name("xfr.example.com"), std::vector<std::uint8_t>(32, 0x3c)};
-  const std::vector<std::uint8_t> request_mac(32, 0x11);
-  const TransferSigning signing{key, ports.hmac_sha256, request_mac, 1700000000, 300};
-  const auto messages = transfer_messages(axfr_query(), zone_records(200), 512, &signing);
-  ASSERT_GT(messages.size(), 2u);
+// Each message's MAC: the first over the request's MAC and the full TSIG
+// variables, each later one over the MAC before it and the timers alone.
+void expect_signed_chain(const std::vector<std::vector<std::uint8_t>>& messages, const TsigKey& key, const std::vector<std::uint8_t>& request_mac) {
   std::vector<std::uint8_t> prior = request_mac;
   for (std::size_t i = 0; i < messages.size(); ++i) {
     EXPECT_LE(messages[i].size(), 512u);
@@ -173,13 +171,52 @@ TEST(DnsTransfer, EveryMessageIsSignedTheLaterOverTheMacBeforeRfc8945Section5_3_
     EXPECT_EQ(mac, hmac(key.secret, data)) << "message " << i;
     prior = mac;
   }
+}
+
+TEST(DnsTransfer, EveryMessageIsSignedTheLaterOverTheMacBeforeRfc8945Section5_3_1) {
+  manannan::test::Sha256Ports ports;
+  const TsigKey key{dns_name("xfr.example.com"), std::vector<std::uint8_t>(32, 0x3c)};
+  const std::vector<std::uint8_t> request_mac(32, 0x11);
+  const TransferSigning signing{key, ports.hmac_sha256, request_mac, 1700000000, 300};
+  const auto messages = transfer_messages(axfr_query(), zone_records(200), 512, nullptr, &signing);
+  ASSERT_GT(messages.size(), 2u);
+  expect_signed_chain(messages, key, request_mac);
   EXPECT_EQ(answers_of(messages), zone_records(200));
+}
+
+// RFC 6891 7: every message of the answer to a request with an OPT record
+// carries one, before the TSIG, within the message's size.
+TEST(DnsTransfer, EveryMessageCarriesTheOptRecordBeforeItsTsigRfc6891Section7) {
+  manannan::test::Sha256Ports ports;
+  const TsigKey key{dns_name("xfr.example.com"), std::vector<std::uint8_t>(32, 0x3c)};
+  const std::vector<std::uint8_t> request_mac(32, 0x11);
+  const TransferSigning signing{key, ports.hmac_sha256, request_mac, 1700000000, 300};
+  const Edns edns{.udp_payload_size = 1232, .options = {EdnsOption{expire_option, {0x00, 0x12, 0x75, 0x00}}}};
+  const auto messages = transfer_messages(axfr_query(), zone_records(200), 512, &edns, &signing);
+  ASSERT_GT(messages.size(), 2u);
+  for (std::size_t i = 0; i < messages.size(); ++i) {
+    Message m;
+    ASSERT_EQ(parse_message(messages[i], m), ParseError::none);
+    ASSERT_TRUE(m.edns) << "message " << i;
+    EXPECT_EQ(*m.edns, edns);
+    ASSERT_EQ(m.additionals.size(), 1u);
+    EXPECT_EQ(m.additionals.back().type, rr_type_tsig);
+  }
+  expect_signed_chain(messages, key, request_mac);
+  EXPECT_EQ(answers_of(messages), zone_records(200));
+  // Unsigned, each message too.
+  for (const auto& octets : transfer_messages(axfr_query(), zone_records(200), 512, &edns, nullptr)) {
+    EXPECT_LE(octets.size(), 512u);
+    Message m;
+    ASSERT_EQ(parse_message(octets, m), ParseError::none);
+    EXPECT_TRUE(m.edns);
+  }
 }
 
 TEST(DnsTransfer, ARecordThatFitsNoMessageAloneIsNoAnswer) {
   std::vector<Record> records = zone_records(1);
   records.push_back({dns_name("big.example.com"), rr_type::txt, rr_class::in, 60, std::vector<std::uint8_t>(600, 3)});
-  EXPECT_TRUE(transfer_messages(axfr_query(), records, 512, nullptr).empty());
+  EXPECT_TRUE(transfer_messages(axfr_query(), records, 512, nullptr, nullptr).empty());
 }
 
 }  // namespace

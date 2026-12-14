@@ -38,8 +38,9 @@ std::vector<Record> ixfr_records(const Record& current_soa, const std::vector<Ix
   return out;
 }
 
-std::vector<std::vector<std::uint8_t>> transfer_messages(const Message& query, const std::vector<Record>& records, std::size_t max_size,
+std::vector<std::vector<std::uint8_t>> transfer_messages(const Message& query, const std::vector<Record>& records, std::size_t max_size, const Edns* edns,
                                                          const TransferSigning* signing) {
+  (void)edns;
   std::vector<std::vector<std::uint8_t>> out;
   std::vector<std::uint8_t> prior;
   if (signing != nullptr) prior.assign(signing->request_mac.begin(), signing->request_mac.end());

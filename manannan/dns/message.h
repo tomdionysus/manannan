@@ -116,6 +116,9 @@ struct EdnsOption {
   friend bool operator==(const EdnsOption&, const EdnsOption&) = default;
 };
 
+// RFC 7314: EXPIRE, asked for empty; a primary answers with its SOA's EXPIRE.
+inline constexpr std::uint16_t expire_option = 9;
+
 // The OPT pseudo-record (RFC 6891 6.1), lifted out of the additional section.
 struct Edns {
   std::uint16_t udp_payload_size = 0;

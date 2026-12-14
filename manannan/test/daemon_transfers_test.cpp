@@ -10,7 +10,8 @@
 // targets let in by transfer_from_notify, and what is served: the zone from
 // the catalog the client is answered from, every message signed under a
 // signed request's key, NOTAUTH for a zone not served at its apex, IXFR as
-// AXFR over TCP and as the SOA alone over UDP.
+// AXFR over TCP and as the SOA alone over UDP, the OPT record answered and
+// EXPIRE (RFC 7314) in authoritative answers.
 
 #include <gtest/gtest.h>
 
@@ -56,16 +57,19 @@ const std::vector<std::uint8_t> elsewhere{203, 0, 113, 1};
 const std::vector<std::uint8_t> notifier{203, 0, 113, 9};
 const std::vector<std::uint8_t> notifier_v6{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09};
 
-std::vector<std::uint8_t> query(const std::string& name, std::uint16_t type) {
+std::vector<std::uint8_t> query(const std::string& name, std::uint16_t type, std::optional<dns::Edns> edns = std::nullopt) {
   dns::Writer writer;
   writer.header().id = 0x4242;
   EXPECT_TRUE(writer.add_question({dns_name(name), type, dns::rr_class::in}));
+  if (edns) {
+    EXPECT_TRUE(writer.add_edns(*edns));
+  }
   return writer.finish();
 }
 
 // An IXFR for example.com from `serial`, the client's SOA in the authority
 // section (RFC 1995 3).
-std::vector<std::uint8_t> ixfr_from(std::uint32_t serial) {
+std::vector<std::uint8_t> ixfr_from(std::uint32_t serial, std::optional<dns::Edns> edns = std::nullopt) {
   dns::Writer writer;
   writer.header().id = 0x4343;
   EXPECT_TRUE(writer.add_question({dns_name("example.com"), dns::rr_type_ixfr, dns::rr_class::in}));
@@ -77,6 +81,9 @@ std::vector<std::uint8_t> ixfr_from(std::uint32_t serial) {
                                   static_cast<std::uint8_t>(serial)};
   rdata.resize(rdata.size() + 16, 0);
   EXPECT_TRUE(writer.add_record(dns::Writer::Section::authority, dns::Record{dns_name("example.com"), dns::rr_type::soa, dns::rr_class::in, 0, rdata}));
+  if (edns) {
+    EXPECT_TRUE(writer.add_edns(*edns));
+  }
   return writer.finish();
 }
 
@@ -191,7 +198,7 @@ struct Served {
     zones->put_zone("example.com", settings);
   }
   std::vector<std::vector<std::uint8_t>> ask(const std::vector<std::uint8_t>& message, const std::vector<std::uint8_t>& client, bool tcp = true) {
-    Transfers transfers(*zones, node, sealer, ports.tsig);
+    Transfers transfers(*zones, node, sealer, ports.tsig, 1232);
     const auto snapshot = zones->load();
     return transfers.handle(message, client, tcp, *snapshot.catalog, "", clock.now());
   }
@@ -364,6 +371,62 @@ TEST(Transfers, AnswerIxfrOfASignedZoneWithTheWholeZoneDecision109) {
   EXPECT_FALSE(axfr_form(s.ask(ixfr_from(4), a_net)));
   const auto answer = s.ask(ixfr_from(3), a_net);
   EXPECT_TRUE(axfr_form(answer));
+}
+
+// RFC 6891 7: an answer carries an OPT record when its request does, and a
+// version not spoken is BADVERS (6.1.3). RFC 7314 3.1: EXPIRE, asked for, is
+// the zone's SOA EXPIRE in every message of an authoritative answer; 3.3:
+// in no other. Over UDP an IXFR may fill the payload both ends allow.
+TEST(Transfers, AnswerEdnsAndTheZonesExpireRfc7314) {
+  Served s;
+  s.settings.expire = 0x00012345;
+  s.rules({AclRule{"transfer", {"192.0.2.0/24"}, {}, false}});
+  const dns::Edns asks{.udp_payload_size = 4096, .options = {dns::EdnsOption{dns::expire_option, {}}}};
+  const std::vector<dns::EdnsOption> expire{{dns::expire_option, {0x00, 0x01, 0x23, 0x45}}};
+  // An AXFR, signed: the OPT record with EXPIRE before the TSIG.
+  const auto served = s.ask(s.signed_by(s.key_a, query("example.com", dns::rr_type_axfr, asks)), a_net);
+  EXPECT_TRUE(whole_zone(served));
+  for (const auto& octets : served) {
+    const auto m = read(octets);
+    ASSERT_TRUE(m.edns);
+    EXPECT_EQ(m.edns->options, expire);
+    EXPECT_EQ(m.edns->udp_payload_size, 1232);
+    EXPECT_EQ(tsig_error_of(m), 0);
+  }
+  // Not asked: the OPT record alone; no OPT asked, none.
+  auto m = first_of(s.ask(query("example.com", dns::rr_type_axfr, dns::Edns{.udp_payload_size = 1232}), a_net));
+  ASSERT_TRUE(m.edns);
+  EXPECT_TRUE(m.edns->options.empty());
+  EXPECT_FALSE(first_of(s.ask(query("example.com", dns::rr_type_axfr), a_net)).edns);
+  // The SOA alone, to an IXFR over UDP, with EXPIRE.
+  const auto udp = s.ask(ixfr_from(1, asks), a_net, false);
+  EXPECT_EQ(answers_of(udp).size(), 1u);
+  m = first_of(udp);
+  ASSERT_TRUE(m.edns);
+  EXPECT_EQ(m.edns->options, expire);
+  // Refused, and NOTAUTH: the OPT record without EXPIRE.
+  for (const auto& [answer, rcode] : {std::pair{s.ask(query("example.com", dns::rr_type_axfr, asks), elsewhere), dns::rcode::refused},
+                                      std::pair{s.ask(query("www.example.com", dns::rr_type_axfr, asks), a_net), dns::rcode::notauth}}) {
+    m = first_of(answer);
+    EXPECT_EQ(m.header.rcode, rcode);
+    ASSERT_TRUE(m.edns);
+    EXPECT_TRUE(m.edns->options.empty());
+  }
+  // A version not spoken: BADVERS, in version 0.
+  m = first_of(s.ask(query("example.com", dns::rr_type_axfr, dns::Edns{.udp_payload_size = 1232, .version = 1}), a_net));
+  EXPECT_EQ(dns::full_rcode(m), dns::rcode::badvers);
+  ASSERT_TRUE(m.edns);
+  EXPECT_EQ(m.edns->version, 0);
+  EXPECT_TRUE(m.answers.empty());
+
+  // An IXFR step of forty addresses: over 512 octets, within 1232.
+  Served j(true);
+  j.rules({AclRule{"transfer", {}, {}, false}});  // 3
+  std::vector<std::string> many;
+  for (int i = 0; i < 40; ++i) many.push_back("192.0.2." + std::to_string(100 + i));
+  j.zones->put_record_set("example.com", RecordSet{"big.example.com.", "A", 60, many});  // 4
+  EXPECT_EQ(answers_of(j.ask(ixfr_from(3), a_net, false)).size(), 1u);
+  EXPECT_EQ(answers_of(j.ask(ixfr_from(3, dns::Edns{.udp_payload_size = 4096}), a_net, false)).size(), 44u);
 }
 
 }  // namespace

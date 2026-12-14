@@ -118,8 +118,8 @@ bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client,
   return true;
 }
 
-Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs)
-    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs) {}
+Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::uint16_t udp_payload)
+    : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _udp_payload(udp_payload) {}
 
 std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
                                                                std::uint32_t behind, const std::string& view) {
@@ -207,16 +207,16 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
     // A client at the zone's serial or past it: the SOA alone (RFC 1995 2).
     const std::uint32_t current = soa_serial(records.front());
     const std::uint32_t behind = current - soa_serial(request.authorities.front());
-    if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, signing ? &*signing : nullptr);
+    if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, nullptr, signing ? &*signing : nullptr);
     if (auto changes = incremental(*zone, *settings, records, behind, view)) {
-      auto messages = dns::transfer_messages(request, *changes, largest, signing ? &*signing : nullptr);
+      auto messages = dns::transfer_messages(request, *changes, largest, nullptr, signing ? &*signing : nullptr);
       if (tcp ? !messages.empty() : messages.size() == 1) return messages;
     }
     // Otherwise the whole zone, which RFC 1995 4 allows, over TCP; over UDP
     // the SOA alone, for the client to come again over TCP (RFC 1995 2).
     if (!tcp) records.resize(1);
   }
-  auto messages = dns::transfer_messages(request, records, largest, signing ? &*signing : nullptr);
+  auto messages = dns::transfer_messages(request, records, largest, nullptr, signing ? &*signing : nullptr);
   if (messages.empty()) return answer(dns::rcode::servfail);  // LCOV_EXCL_LINE: a record no message holds; the store bounds a set below it
   return messages;
 }

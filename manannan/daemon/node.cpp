@@ -1001,7 +1001,7 @@ class Serving {
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       // Transfers out, whose TSIG keys are the zones' keys sealed alike.
-      if (_dns) _transfers = std::make_unique<Transfers>(*_zones, _node_id, *_sealing, _tsig);
+      if (_dns) _transfers = std::make_unique<Transfers>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.engine.udp_payload);
       _threshold->open();
       if (_updates) check_inis();
       _zone_writes.make("this node's sealing key cannot be published", [this] { _threshold->publish_sealing_key(); });
