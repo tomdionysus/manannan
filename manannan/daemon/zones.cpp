@@ -2339,8 +2339,8 @@ std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const
   else if (const auto found = state.registers.find(key); found != state.registers.end())
     found->second.stamp = named->serial;  // written again, so a change read before it is stale
   state.applied = name;
-  return 0;
   state.serial = named->serial;
+  return 0;
 }
 
 std::optional<std::string> Zones::snapshot_text(const std::string& zone, const std::string& name) {
