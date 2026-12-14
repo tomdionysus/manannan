@@ -1753,6 +1753,29 @@ TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
   EXPECT_TRUE(on_b.origins().empty());
 }
 
+// What a change reads goes by the change, not by the thread it is read on: a
+// decision whose reads are made on another thread (a pool, a handler) sees
+// the chain the reseed is decided from, as the change's own thread does.
+TEST(Zones, AChangesReadsOnAnotherThreadAreTheChanges) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  std::map<std::string, std::string> here;
+  std::map<std::string, std::string> there;
+  on_b.change("example.com", "a read", [&](const std::optional<manannan::daemon::StoredRegister>&) -> std::optional<manannan::daemon::ZoneChange> {
+    here = on_b.values("");
+    there = std::async(std::launch::async, [&] { return on_b.values(""); }).get();
+    return std::nullopt;
+  });
+  EXPECT_TRUE(std::any_of(here.begin(), here.end(), [](const auto& entry) { return entry.first.find("example.com./www") != std::string::npos; }));
+  EXPECT_EQ(there, here);
+}
+
 // (e) While a reseed is pending, the admin API's create, change or removal of
 // the zone is refused at once, naming the serial pending (Decision 114):
 // never a second zone, and never held until the reseed is decided.
