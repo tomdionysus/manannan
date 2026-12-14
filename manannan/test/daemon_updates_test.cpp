@@ -41,9 +41,12 @@ namespace dns = manannan::dns;
 using manannan::test::a_rdata;
 using manannan::test::dns_name;
 
-// The store expires registers by the wall clock, so the update's time is now.
-const std::uint64_t now =
-    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+// The store expires registers by the wall clock, so the update's time is now:
+// read when it is used, not when the suite starts, or a key's lifetime ends
+// before a test that runs late in a long suite.
+std::uint64_t now() {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+}
 const std::vector<std::uint8_t> secret(32, 0x77);
 const dns::TsigKey key{dns_name("host-key.example.com"), secret};
 
@@ -97,7 +100,7 @@ TEST(Updates, TakesAKeyOfItsOwnAlgorithmAndSignsWithItRfc8945Section6) {
 
   // Signed with HMAC-SHA512: written, and answered under HMAC-SHA512, its whole MAC.
   const auto add = update("example.com", {{dns_name("wide.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(4)}});
-  const dns::Message m = read(updates.handle(dns::append_tsig(add, wide, ports.hmac_sha512, now, 300, {}), now));
+  const dns::Message m = read(updates.handle(dns::append_tsig(add, wide, ports.hmac_sha512, now(), 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
   EXPECT_EQ(zones.record_sets("example.com").count({"wide.example.com.", dns::rr_type::a}), 1u);
   ASSERT_FALSE(m.additionals.empty());
@@ -109,7 +112,7 @@ TEST(Updates, TakesAKeyOfItsOwnAlgorithmAndSignsWithItRfc8945Section6) {
   EXPECT_EQ(tsig_error_of(m), 0);
   // Its name and secret under HMAC-SHA256: not the key, BADKEY.
   const dns::TsigKey narrow{wide.name, wide_secret};
-  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, narrow, ports.hmac_sha256, now, 300, {}), now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, narrow, ports.hmac_sha256, now(), 300, {}), now()))), dns::tsig_error::badkey);
 }
 
 // The key taken away and made again as `k`.
@@ -140,7 +143,7 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
 
   // Signed, in the key's subtree: written, and the response signed.
   const auto add = update("example.com", {{dns_name("pc.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
-  dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now));
+  dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
   EXPECT_TRUE(m.header.qr);
   EXPECT_EQ(m.header.id, 0x1234);
@@ -155,30 +158,30 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   EXPECT_EQ(read(dns::respond(*snapshot.catalog, q.finish(), dns::Transport::tcp)).answers.size(), 1u);
 
   // Unsigned: REFUSED.
-  EXPECT_EQ(read(updates.handle(add, now)).header.rcode, dns::rcode::refused);
+  EXPECT_EQ(read(updates.handle(add, now())).header.rcode, dns::rcode::refused);
   // A key not known, or the wrong secret: NOTAUTH, BADKEY or BADSIG, unsigned.
   const dns::TsigKey unknown{dns_name("other.example.com"), secret};
-  m = read(updates.handle(dns::append_tsig(add, unknown, hmac, now, 300, {}), now));
+  m = read(updates.handle(dns::append_tsig(add, unknown, hmac, now(), 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::notauth);
   EXPECT_EQ(tsig_error_of(m), dns::tsig_error::badkey);
   const dns::TsigKey wrong{key.name, std::vector<std::uint8_t>(32, 1)};
-  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, wrong, hmac, now, 300, {}), now))), dns::tsig_error::badsig);
+  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, wrong, hmac, now(), 300, {}), now()))), dns::tsig_error::badsig);
   // Out of the fudge: NOTAUTH, BADTIME.
-  m = read(updates.handle(dns::append_tsig(add, key, hmac, now - 1000, 300, {}), now));
+  m = read(updates.handle(dns::append_tsig(add, key, hmac, now() - 1000, 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::notauth);
   EXPECT_EQ(tsig_error_of(m), dns::tsig_error::badtime);
   // Outside the key's subtree: REFUSED; another zone: NOTAUTH.
   const auto outside = update("example.com", {{dns_name("www.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(outside, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::refused);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(outside, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::refused);
   const auto other_zone = update("example.org", {{dns_name("a.example.org"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(other_zone, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::notauth);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(other_zone, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::notauth);
   // A prerequisite that fails: its code, nothing written.
   const auto conditional = update("example.com", {{dns_name("pc2.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(3)}},
                                   {{dns_name("pc2.hosts.example.com"), dns::rr_type::any, dns::rr_class_any, 0, {}}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(conditional, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::nxdomain);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(conditional, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::nxdomain);
   // What is not an update, or cannot be read.
-  EXPECT_TRUE(updates.handle(std::vector<std::uint8_t>(5, 0), now).empty());
-  EXPECT_EQ(read(updates.handle(std::vector<std::uint8_t>{0, 1, 0x28, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7}, now)).header.rcode, dns::rcode::formerr);
+  EXPECT_TRUE(updates.handle(std::vector<std::uint8_t>(5, 0), now()).empty());
+  EXPECT_EQ(read(updates.handle(std::vector<std::uint8_t>{0, 1, 0x28, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7}, now())).header.rcode, dns::rcode::formerr);
 
   // An ACME challenge's TXT is written with TTL 0, whatever the update said,
   // and a second value joins the first; each delete takes only its own.
@@ -190,18 +193,18 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   const auto challenge = dns_name("_ACME-Challenge.PC.hosts.example.com");
   for (const auto* value : {"one", "two"}) {
     const auto put = update("example.com", {{challenge, dns::rr_type::txt, dns::rr_class::in, 120, txt(value)}});
-    EXPECT_EQ(read(updates.handle(dns::append_tsig(put, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+    EXPECT_EQ(read(updates.handle(dns::append_tsig(put, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
   }
   auto held = zones.record_sets("example.com").at({"_acme-challenge.pc.hosts.example.com.", dns::rr_type::txt});
   EXPECT_EQ(held.ttl, acme_challenge_ttl);
   EXPECT_EQ(held.rdatas, (std::vector<std::vector<std::uint8_t>>{txt("one"), txt("two")}));
   const auto drop = update("example.com", {{challenge, dns::rr_type::txt, dns::rr_class_none, 0, txt("one")}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(drop, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(drop, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
   held = zones.record_sets("example.com").at({"_acme-challenge.pc.hosts.example.com.", dns::rr_type::txt});
   EXPECT_EQ(held.rdatas, std::vector<std::vector<std::uint8_t>>{txt("two")});
   // A name that only ends in it keeps the TTL it was given.
   const auto near = update("example.com", {{dns_name("x_acme-challenge.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 120, txt("t")}});
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(near, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(near, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(zones.record_sets("example.com").at({"x_acme-challenge.hosts.example.com.", dns::rr_type::txt}).ttl, 120u);
 
   // A record set an update wrote expires after the key's lifetime.
@@ -243,7 +246,7 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
 
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
   Updates joined(zones, second, sealer_second, ports.tsig);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now()))), dns::tsig_error::badkey);
 
   // The second node cannot seal what it cannot open; the first can, once.
   const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
@@ -252,7 +255,7 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   EXPECT_EQ(sealer.reseal(sealers), 1u);
   EXPECT_EQ(sealer.reseal(sealers), 0u);
   ASSERT_EQ(read_update_keys(zones).at(name).sealed.size(), 2u);
-  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
 
   // A node sealed to under a key it does not hold cannot help.
   const auto sealer_third = adapters.hybrid(3);
@@ -262,7 +265,7 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   // Made again: the sealings added go, so the second node no longer opens it.
   make_again(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}});
   EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now()))), dns::tsig_error::badkey);
   // Removed, with its sealings; a sealing left without its key is never read.
   EXPECT_EQ(sealer.reseal(sealers), 1u);
   remove_update_key(zones, "example.com.", name);
@@ -297,12 +300,12 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   Updates stopped(zones, second, sealer_second, ports.tsig);
   ASSERT_EQ(serving.reseal({{first, sealer_first.public_key()}, {second, sealer_second.public_key()}}), 1u);
   const auto add =
-      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
-  ASSERT_EQ(read(stopped.handle(add, now)).header.rcode, dns::rcode::noerror);
+      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now(), 300, {});
+  ASSERT_EQ(read(stopped.handle(add, now())).header.rcode, dns::rcode::noerror);
   serving.reseal({{first, sealer_first.public_key()}});
   EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
   EXPECT_TRUE(zones.values(std::string(update_seal_prefix) + name + "/" + second).empty());
-  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now()))), dns::tsig_error::badkey);
 }
 
 // A key made while the node served holds its sealing in the key's own
@@ -331,12 +334,12 @@ TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
   Updates serving(zones, first, sealer_first, ports.tsig);
   Updates stopped(zones, second, sealer_second, ports.tsig);
   const auto add =
-      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now, 300, {});
-  ASSERT_EQ(read(stopped.handle(add, now)).header.rcode, dns::rcode::noerror);
+      dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac, now(), 300, {});
+  ASSERT_EQ(read(stopped.handle(add, now())).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(serving.reseal({{first, sealer_first.public_key()}}), 1u);
   EXPECT_EQ(read_update_keys(zones).at(name).sealed.size(), 1u);
-  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now))), dns::tsig_error::badkey);
-  EXPECT_EQ(read(serving.handle(add, now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, now()))), dns::tsig_error::badkey);
+  EXPECT_EQ(read(serving.handle(add, now())).header.rcode, dns::rcode::noerror);
 }
 
 // A store older than a removal can bring a register back (docs/running.md). A
@@ -369,21 +372,21 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   Updates updates(zones, first, sealer_first, ports.tsig);
   Updates joined(zones, second, sealer_second, ports.tsig);
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
-  const auto signed_add = dns::append_tsig(add, key, hmac, now, 300, {});
+  const auto signed_add = dns::append_tsig(add, key, hmac, now(), 300, {});
 
   // The old key, sealed to the second node later.
   create_update_key(zones, made(old_secret, "01"));
   EXPECT_EQ(decode_update_key(encode_update_key(made(old_secret, "01"))).id, "01");
   ASSERT_EQ(updates.reseal(sealers), 1u);
   const std::string old_sealing = zones.values(seal_key).at(seal_key);
-  EXPECT_EQ(read(joined.handle(signed_add, now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(joined.handle(signed_add, now())).header.rcode, dns::rcode::noerror);
 
   // Deleted: the key's register is there and says so, and no key is read.
   remove_update_key(zones, "example.com.", name);
   const std::string register_key = update_key_prefix + name;
   ASSERT_EQ(zones.values(register_key).count(register_key), 1u);
   EXPECT_TRUE(read_update_keys(zones).empty());
-  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now()))), dns::tsig_error::badkey);
   // Removing one that was never made leaves nothing.
   remove_update_key(zones, "example.com.", "never.example.com.");
   EXPECT_TRUE(zones.values("tsig/never.example.com.").empty());
@@ -393,7 +396,7 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   create_update_key(zones, made(new_secret, "02"));
   zones.put_value(seal_key, old_sealing);
   EXPECT_EQ(read_update_keys(zones).at(name).sealed.count(second), 0u);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, now()))), dns::tsig_error::badkey);
   // The second node is sealed to again, over it, and opens the new secret.
   EXPECT_EQ(updates.reseal(sealers), 1u);
   const auto opened = open_secret(sealer_second, read_update_keys(zones).at(name).sealed.at(second), update_key_context(name, second));
@@ -450,7 +453,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   EXPECT_EQ(asked, 0);
   Updates updates(zones, first, sealing, ports.tsig);
   // Refused: the key signs nothing here, and nothing is sealed.
-  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now))), dns::tsig_error::badkey);
+  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now()))), dns::tsig_error::badkey);
   EXPECT_EQ(updates.reseal(sealers), 0u);
   EXPECT_GT(asked, 0);
 
@@ -463,10 +466,10 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   EXPECT_TRUE(open_secret(hybrid, sealed.at(first), update_key_context(name, first)));
   EXPECT_TRUE(open_secret(other, sealed.at(second), update_key_context(name, second)));
   asked = 0;
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(asked, 0);
   Updates joined(zones, second, other, ports.tsig);
-  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
 
   // This node's sealing made to its previous hybrid key (0.5's derivation):
   // in the current form, so no other node seals it again, but this one
@@ -532,14 +535,14 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   const auto large = txt_rdata(250 * 255, 0);
   const auto request = update("example.com", {{dns_name("small.hosts.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(1)},
                                               {dns_name("large.hosts.example.com"), dns::rr_type::txt, dns::rr_class::in, 60, large}});
-  const auto signed_request = dns::append_tsig(request, key, hmac, now, 300, {});
+  const auto signed_request = dns::append_tsig(request, key, hmac, now(), 300, {});
   EXPECT_LE(signed_request.size(), 65535u);  // within DNS's own bound on a message
-  const dns::Message refused = read(updates.handle(signed_request, now));
+  const dns::Message refused = read(updates.handle(signed_request, now()));
   EXPECT_EQ(refused.header.rcode, dns::rcode::refused);
   EXPECT_EQ(tsig_error_of(refused), 0);
   EXPECT_TRUE(zones.record_sets("example.com").empty());
   every_member = true;
-  const dns::Message m = read(updates.handle(dns::append_tsig(request, key, hmac, now, 300, {}), now));
+  const dns::Message m = read(updates.handle(dns::append_tsig(request, key, hmac, now(), 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
   EXPECT_EQ(tsig_error_of(m), 0);
   const auto sets = zones.record_sets("example.com");
@@ -578,14 +581,14 @@ TEST(Updates, ReadsAsManyRecordsAsAMessageHoldsAndNoMoreThanItIsToldRfc2136Secti
   const auto many = update("example.com", deletions);
   EXPECT_LT(many.size(), 65535u);
   Updates updates(zones, node, sealer, ports.tsig);
-  EXPECT_EQ(read(updates.handle(dns::append_tsig(many, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(many, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
 
   // Told four: the question, three deletions and the TSIG are five records, FORMERR.
   Updates bounded(zones, node, sealer, ports.tsig, 4);
   const auto five = update("example.com", {deletions[0], deletions[1], deletions[2]});
-  EXPECT_EQ(read(bounded.handle(dns::append_tsig(five, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::formerr);
+  EXPECT_EQ(read(bounded.handle(dns::append_tsig(five, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::formerr);
   const auto four = update("example.com", {deletions[0], deletions[1]});
-  EXPECT_EQ(read(bounded.handle(dns::append_tsig(four, key, hmac, now, 300, {}), now)).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(read(bounded.handle(dns::append_tsig(four, key, hmac, now(), 300, {}), now())).header.rcode, dns::rcode::noerror);
 }
 
 // A store that cannot be read; an update signed twice (FORMERR); and one for
@@ -616,13 +619,13 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   Updates updates(zones, node, sealer, ports.tsig);
 
   const auto add = update("example.net", {{dns_name("pc.example.net"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(9)}});
-  const dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now, 300, {}), now));
+  const dns::Message m = read(updates.handle(dns::append_tsig(add, key, hmac, now(), 300, {}), now()));
   EXPECT_EQ(m.header.rcode, dns::rcode::notauth);
   EXPECT_EQ(tsig_error_of(m), 0);
   EXPECT_TRUE(zones.record_sets("example.net").empty());
 
-  const auto twice = dns::append_tsig(dns::append_tsig(add, key, hmac, now, 300, {}), key, hmac, now, 300, {});
-  EXPECT_EQ(read(updates.handle(twice, now)).header.rcode, dns::rcode::formerr);
+  const auto twice = dns::append_tsig(dns::append_tsig(add, key, hmac, now(), 300, {}), key, hmac, now(), 300, {});
+  EXPECT_EQ(read(updates.handle(twice, now())).header.rcode, dns::rcode::formerr);
 }
 
 // An update is written on the zone and the key it was judged from. What
@@ -654,7 +657,7 @@ class OvertakenUpdate : public ::testing::Test {
     const manannan::test::InterruptedMac mac(meanwhile);
     const dns::TsigMacs macs{mac, ports.hmac_sha384, ports.hmac_sha512};
     Updates updates(*zones, node, sealer, macs);
-    return read(updates.handle(dns::append_tsig(add, key, ports.hmac_sha256, now, 300, {}), now));
+    return read(updates.handle(dns::append_tsig(add, key, ports.hmac_sha256, now(), 300, {}), now()));
   }
 
   const ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
