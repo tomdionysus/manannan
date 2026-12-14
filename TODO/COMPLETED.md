@@ -3,6 +3,17 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## Decision 115, reseed pending in the admin API, 2026-12-14 (feature/tir-laws 74b4d42, 5a9fbb5)
+
+- Red at 74b4d42 on neptune: AdminRoutes.AZoneWithAReseedPendingShowsItsSerialAndNothingElse
+  (385, 386, 397), AdminRoutes.RollingEveryKeySkipsAZoneWithAReseedPendingAndNamesIt
+  (446, 448), Zones.AReseedBeingDecidedShowsTheAdminNothingUnproven (1371),
+  Zones.TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce (1422, after 20 s).
+- Zones.AnUpdateDuringAReseedWaitsForItAndIsTakenAfter passed at 74b4d42 (an
+  UPDATE always waited); forced red once with a refusal in Zones::change
+  in a throwaway tree, never committed: 1474, 1478, 1480 (ReseedPending).
+- Gate: 559/559 at 5a9fbb5 (1 disabled), one whole-suite run on neptune.
+
 ## Decision 114 and the guards forced red, 2026-12-14 (feature/tir-laws 5ad04c8, 9f73e2c)
 
 - AgreedRegisters guards forced red once each in a throwaway tree, never

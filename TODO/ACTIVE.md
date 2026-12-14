@@ -35,13 +35,12 @@ D, the 112 fault and the 0.15.0 port: 554/554 at 61ba068, pushed,
 COMPLETED.md, coordinator told.
 Decision 114 (admin read gap): red at 5ad04c8 (1361, 1362), 555/555 at
 9f73e2c, pushed. Guards forced red; Dannan answered.
-NOW: Decision 115 (reseed pending in the admin API): red tests at 40451e4
-(local; the mend uncommitted in the working tree). Queued for venus
-(Ilmarinen until 12:55Z): build 40451e4, run the three tests once (expect
-red), commit the mend, build, whole suite once, push, tell the coordinator.
-Asked the coordinator: UPDATE/roll/sealing refused in the window (fine?),
-and POST /keys/roll skipping a pending zone rather than stopping halfway.
-THEN: red first each: A+B (with test 5; closes 109's gap: signed zones
+Decision 115 (reseed pending): red at 74b4d42 (4 tests; the UPDATE test
+forced red by the refusal put back), 559/559 at 5a9fbb5 on neptune, pushed.
+Open (coordinator to rule): the UPDATE, roll-step and sealing-drop waits
+have no deadline of their own; each is bounded only by the deciding
+caller's store deadlines, with no logged or counted refusal.
+NOW: red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
@@ -653,9 +652,13 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 
 115. A zone with a reseed pending (coordinator, 2026-12-14): the admin API
    lists it as "reseed_pending": N (the serial the reseed proposes) with
-   no content, and refuses a create, change or removal of it with 409
-   (ReseedPending, thrown by Zones::change before it waits), never a
-   second zone. Reason: a zone shown absent invites an operator to create
+   no content, and refuses the admin's create, change or removal of it
+   (and batch submit) with 409 ReseedPending, never a second zone. An
+   RFC 2136 UPDATE, a roll step and a sealing drop are not refused: they
+   wait for the decision and act on the agreed content, as Knot gives no
+   client-visible failure there. POST /keys/roll skips a pending zone and
+   names it in "skipped" ({zone, reason, reseed_pending}), so it never
+   stops halfway. Reason: a zone shown absent invites an operator to create
    it again mid-reseed. Supersedes 114's "absent" for the admin API; the
    content is still never shown and DNS still serves nothing unproven.
 114. The admin API never shows an unproven chain (coordinator, 2026-12-14):
