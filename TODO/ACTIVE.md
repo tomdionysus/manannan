@@ -25,10 +25,10 @@ suite 583/583 with 1 disabled (jupiter): Decision 119 (726d77a test, 56a3b86
 mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
 The whole-daemon key-set tests do not read the admin status: signing in is
 a store write, and the scheduled re-sign (a set made 31 days back) lands on
-the first step writes are let through (coordinator accepted). LOCAL, not
-pushed: 4076fd0 repin (DANNAN_PIN eb2441cc, DAGDA_PIN c600382,
-ANodeThatJoinsAfterTheFoundingChangesAZone enabled), aa947fe (the no-DNS
-daemon test's comment: a guard that cannot fail today, its forcing test).
+the first step writes are let through (coordinator accepted). Pushed above it: 263d6f9 (the no-DNS daemon test's comment: a guard that
+cannot fail today, its forcing test). LOCAL, not pushed: 6ea66b1 repin
+(DANNAN_PIN eb2441cc, DAGDA_PIN c600382,
+ANodeThatJoinsAfterTheFoundingChangesAZone enabled).
 BLOCKED: the repin does not configure. Dannan develop at eb2441cc is 0.16.0;
 every Dagda develop commit (c600382, tip 37e5d90 0.8.6) asks for dannan
 0.15 (DAGDA_DANNAN_MINIMUM), so siblings.sh stops at Dagda's find_package.
