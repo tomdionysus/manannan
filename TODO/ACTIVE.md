@@ -119,13 +119,9 @@ NEXT, in order:
    - Red run at 2697e9d on neptune (/root/mn-115, build-d, Release, Werror):
      611 tests, 608 passed, 3 failed (exactly the three new: DiesWith...,
      AChangesReadsOnAnotherThread..., AnOutcomeNotKnown...), 1 disabled.
-   - Fix committed locally as 36f71e1 (NOT pushed until green); bundle
-     /root/mn-s1b.bundle on neptune; green build running there (2 cores
-     claimed on neptune, release after the suite).
-   - NEXT: green suite once; push feature/materialise (origin, forge);
-     report cef0b2f..36f71e1 to the coordinator with red 608/3 and the
-     green count, the _decider evidence and the line on public reads
-     (above). No merge until it says.
+   - Fix 9eadaa2, pushed. Green at 9eadaa2 on neptune: 611/611, 1
+     disabled. Reported cef0b2f..9eadaa2 to the coordinator; WAITING for
+     its review. No merge until it says. Then S2.
    (c) test daemons: today run_daemon is a plain posix_spawn (no group,
    no death signal) and work_directory(name) is a fixed test-work/<name>.
    To do: on Linux fork + prctl(PR_SET_PDEATHSIG, SIGKILL) + getppid
