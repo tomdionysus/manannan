@@ -60,6 +60,11 @@ target_compile_options(manannan_node_faults PRIVATE -fno-sanitize=all)
 target_link_options(manannan_node_faults PRIVATE -fno-sanitize=all)
 target_link_libraries(manannan_node_faults PRIVATE manannan_warnings)
 
+# The daemon with its serials' agreement served from memory, for the
+# whole-daemon tests that found and agree (fixtures/daemon_serials_main.cpp).
+add_executable(manannan_serials_daemon fixtures/daemon_serials_main.cpp)
+target_link_libraries(manannan_serials_daemon PRIVATE manannan_node manannan_warnings)
+
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(manannan_tests PRIVATE manannan_admin manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace
                                              manannan_source_amazon_check_ip manannan_source_cloudflare_trace manannan_registry_aws_route53 OpenSSL::SSL manannan_warnings
@@ -67,11 +72,12 @@ target_link_libraries(manannan_tests PRIVATE manannan_admin manannan_core manann
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"
+  MANANNAN_TEST_SERIALS_DAEMON="$<TARGET_FILE:manannan_serials_daemon>"
   MANANNAN_TEST_NODE_FAULTS="$<TARGET_FILE:manannan_node_faults>"
   MANANNAN_TEST_OPENAPI="${PROJECT_SOURCE_DIR}/manannan/admin/openapi.json"
   # The tree the IoC check reads (ioc_check_test.cpp).
   MANANNAN_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
   # Where Dagda's in-process cluster keeps its nodes' state.
   DANNAN_TEST_TEMP_ROOT="${PROJECT_BINARY_DIR}/test-tmp")
-add_dependencies(manannan_tests manannan manannan_node_faults)
+add_dependencies(manannan_tests manannan manannan_serials_daemon manannan_node_faults)
 

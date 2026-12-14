@@ -400,7 +400,8 @@
           "node": {"type": "string"}, "version": {"type": "string"},
           "nodes": {"type": "object", "properties": {"known": {"type": "integer"}, "active": {"type": "integer"}, "serving": {"type": "integer"}}},
           "zones": {"type": "integer"}, "repairs": {"type": "array", "items": {"type": "string"}},
-          "sealed_older": {"type": "object", "description": "values sealed to the answering node in a retired form, each opened under its relaxation (sealing.custody_v1, sealing.x25519) until sealed again", "properties": {"custody_v1": {"type": "integer"}, "box": {"type": "integer"}}}
+          "sealed_older": {"type": "object", "description": "values sealed to the answering node in a retired form, each opened under its relaxation (sealing.custody_v1, sealing.x25519) until sealed again", "properties": {"custody_v1": {"type": "integer"}, "box": {"type": "integer"}}},
+          "journal": {"type": "object", "description": "whether this node journals zone changes under agreed serials (design (f)), and if not, why", "properties": {"journalled": {"type": "boolean"}, "why": {"type": "string"}}}
         }
       },
       "AuditEntry": {

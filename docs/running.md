@@ -255,6 +255,12 @@ any change agreed and not yet applied. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.
 
+A node whose journal is off says why: at start in its log ("zone changes
+are not journalled: ..."), and in the admin API's status, `journal`
+(`journalled`, and `why` while it is off). The journal is off without a
+genesis set, until the agreement is founded, and while the node has no
+durable store for the agreement's acceptors (until Dagda 0.9.0).
+
 A change to a zone is written only on the zone it was decided from. Where
 the zone, or the key that signed an update, changed in between, the change is
 decided again from what the store holds then, so a change of settings and a

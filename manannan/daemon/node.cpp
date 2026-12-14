@@ -609,7 +609,8 @@ class Serving {
   // `suite` and `derive_v1` outlive this; `derive_v1` is set whenever the
   // node has custody.
   Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
-          std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys)
+          std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys,
+          std::shared_ptr<dannan::agree::AcceptorStore> serials_store)
       : _program(program),
         _suite(suite),
         _derive_v1(std::move(derive_v1)),
@@ -617,6 +618,7 @@ class Serving {
         _dns_settings(std::move(dns)),
         _resolver_settings(std::move(resolver)),
         _recursion_queue(std::make_shared<UpdateQueue>(_resolver_settings ? _resolver_settings->queue : 256)),
+        _serials_store(std::move(serials_store)),
         _update_queue(std::make_shared<UpdateQueue>(_dns_settings.update_queue)),
         _admin_settings(std::move(admin)),
         _key_settings(keys) {
@@ -865,8 +867,7 @@ class Serving {
     _program.context().agreement().found(serials_space, zone_deadline, _program.io().get_executor(),
                                          [done](dannan::agree::Outcome outcome) { done->set_value(std::move(outcome)); });
     const auto outcome = answer.get();
-    if (!outcome.committed)
-      _program.logger("manannan").warn("the zone serials' agreement is not founded yet, so zone changes are not journalled: " + outcome.why);
+    if (!outcome.committed) _journal_off = "the zone serials' agreement is not founded yet: " + outcome.why;
     return outcome.committed;
   }
 
@@ -880,15 +881,31 @@ class Serving {
     // (design (f) C). Without one nothing can be agreed, and it says nothing.
     // A member of the genesis set founds the serials' space (repeatable, so
     // any of them may, and a founding left half done is finished by the next);
-    // until it is founded this node does not say it keeps the journal.
+    // until it is founded this node does not say it keeps the journal. Off,
+    // it says why, in its log and its status.
+    // The space is served only from a durable acceptor store the root hands
+    // in: an acceptor that forgets its promises across a restart could let
+    // two serials be agreed for one change.
     Journal journal;
     const auto& genesis = _program.context().agreement().table().genesis;
-    if (!genesis.nodes.empty() && founded(genesis)) {
+    if (genesis.nodes.empty()) {
+      _journal_off = "the agreement has no genesis set (cluster.genesis)";
+    } else if (!_serials_store) {
+      _journal_off = "no durable acceptor store for the zone serials' agreement (it comes with Dagda 0.9.0)";
+    } else {
+      _program.context().agreement().serve(serials_space, serials_space, _serials_store);
+      _program.context().nodes().advertise(serials_space, {});
+    }
+    if (_journal_off.empty() && founded(genesis)) {
       _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
       _serials.emplace(_program.context().agreement(), serials_space, &_time);
       _agreed.emplace(*_serials, _program.io().get_executor());
       journal = Journal{&*_agreed, &_sha256, [this] { return every_member_advertises(advert_map(_program.context().nodes().snapshot()), journal_advert); }};
     }
+    if (_journal_off.empty())
+      _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
+    else
+      _program.logger("manannan").warn("zone changes are not journalled: " + _journal_off);
     _zones = std::make_unique<Zones>(
         _store->context(), zone_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
         _dns_settings.change_tries, std::move(journal));
@@ -960,6 +977,7 @@ class Serving {
       status.repairs = _zone_repairs;
       status.sealed_custody_v1 = _older_forms.custody_v1;
       status.sealed_box = _older_forms.box;
+      status.journal_off = _journal_off;
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1655,7 +1673,10 @@ class Serving {
   std::unique_ptr<dns::Recursor> _recursor;
   std::shared_ptr<UpdateQueue> _recursion_queue;
   std::vector<std::thread> _recursion_threads;
-  // The zones' agreed serials, over the node's agreement; before the zones, which hold them.
+  // The zones' agreed serials, over the node's agreement and served from
+  // the store the root hands in (none: no journal); before the zones, which hold them.
+  std::shared_ptr<dannan::agree::AcceptorStore> _serials_store;
+  std::string _journal_off;  // why zone changes are not journalled; set once, before the admin API serves
   std::optional<dannan::agree::Registers> _serials;
   std::optional<DannanAgreedRegisters> _agreed;
   std::unique_ptr<Zones> _zones;
@@ -1726,7 +1747,7 @@ class Serving {
 
 }  // namespace
 
-int run_node(int argc, char** argv) {
+int run_node(int argc, char** argv, NodePorts ports) {
   dannan::supervise::ProgramSpec spec;
   spec.name = "manannan";
   spec.prefix = "MANANNAN";
@@ -1794,7 +1815,9 @@ int run_node(int argc, char** argv) {
 
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
-    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys);
+    std::shared_ptr<dannan::agree::AcceptorStore> serials_store;
+    if (ports.serials_store) serials_store = ports.serials_store(program.io().get_executor());
+    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store));
     program.on_reload([&] {
       if (serving) serving->reload();
     });

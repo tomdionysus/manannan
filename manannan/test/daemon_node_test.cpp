@@ -73,7 +73,9 @@ Watch signal_on(std::string marker, int signal) {
 
 // Runs the built daemon with the given arguments; returns its exit status and
 // everything it wrote to standard output and standard error.
-std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const Watch& watch = {}, const std::string& input = {}) {
+// `daemon`: the binary, the daemon itself unless a test names its stand-in.
+std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments, const Watch& watch = {}, const std::string& input = {},
+                                       const char* daemon = MANANNAN_TEST_DAEMON) {
   int pipe_ends[2];
   if (::pipe(pipe_ends) != 0) return {-1, {}};
   // Standard input: `input`, then its end.
@@ -87,13 +89,13 @@ std::pair<int, std::string> run_daemon(const std::vector<std::string>& arguments
   posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDOUT_FILENO);
   posix_spawn_file_actions_adddup2(&actions, pipe_ends[1], STDERR_FILENO);
   posix_spawn_file_actions_addclose(&actions, pipe_ends[0]);
-  std::vector<std::string> storage{MANANNAN_TEST_DAEMON};
+  std::vector<std::string> storage{daemon};
   storage.insert(storage.end(), arguments.begin(), arguments.end());
   std::vector<char*> argv;
   for (auto& argument : storage) argv.push_back(argument.data());
   argv.push_back(nullptr);
   pid_t child = 0;
-  const auto spawned = posix_spawn(&child, MANANNAN_TEST_DAEMON, &actions, nullptr, argv.data(), environ);
+  const auto spawned = posix_spawn(&child, daemon, &actions, nullptr, argv.data(), environ);
   posix_spawn_file_actions_destroy(&actions);
   ::close(pipe_ends[1]);
   ::close(input_ends[0]);
@@ -905,6 +907,27 @@ TEST(Daemon, LeavesACustodyItCannotOpen) {
   EXPECT_EQ(std::string(magic, sizeof(magic)), "DNNKEY01");
 }
 
+// Handed an acceptor store, a node of one founds the zone serials' agreement through its own
+// serve() path, the founding a round of that space's acceptors, and journals zone changes.
+TEST(Daemon, FoundsTheSerialsAgreementFromTheStoreItIsHanded) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto config = configuration("daemon-serials", services.config());
+  const auto state = (config.parent_path() / "state").string();
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state, "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, {}, {}, MANANNAN_TEST_SERIALS_DAEMON);
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "zone changes are journalled under the serials the cluster agrees on")) << output;
+  EXPECT_FALSE(contains(output, "zone changes are not journalled")) << output;
+}
+
 TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
@@ -962,6 +985,10 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
   EXPECT_TRUE(contains(status_read, std::string("\"version\":\"") + manannan::version)) << status_read;
   EXPECT_TRUE(contains(status_read, "\"sealed_older\":{")) << status_read;
+  // With no durable acceptor store handed in, the serials' agreement is neither served nor founded,
+  // and the node says why it journals nothing (Decision 102).
+  EXPECT_TRUE(contains(status_read, "\"journal\":{\"journalled\":false,\"why\":\"no durable acceptor store")) << status_read;
+  EXPECT_TRUE(contains(output, "zone changes are not journalled: no durable acceptor store")) << output;
   EXPECT_TRUE(contains(nodes_read, "200 ")) << nodes_read;
   EXPECT_TRUE(contains(nodes_read, "\"active\":true")) << nodes_read;
   // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS

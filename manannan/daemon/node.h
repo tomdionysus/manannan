@@ -12,10 +12,27 @@
 // single node. With key custody configured, Dagda's store opens beside it.
 #pragma once
 
+#include <boost/asio/any_io_executor.hpp>
+#include <functional>
+#include <memory>
+
+namespace dannan::agree {
+class AcceptorStore;
+}  // namespace dannan::agree
+
 namespace manannan::daemon {
+
+// What the process hands the node beyond its settings.
+struct NodePorts {
+  // The acceptor store the zones' serials' agreement space is served from,
+  // made on the running node's io executor: durable before it says kept
+  // (Dagda 0.9.0's DurableStore). None: the node neither serves nor founds
+  // that space, journals no zone change, and says why in its status.
+  std::function<std::shared_ptr<dannan::agree::AcceptorStore>(boost::asio::any_io_executor)> serials_store;
+};
 
 // The process's main: the node program's exit code (0, 1 to start, 2 for a
 // setting that cannot be used).
-int run_node(int argc, char** argv);
+int run_node(int argc, char** argv, NodePorts ports = {});
 
 }  // namespace manannan::daemon

@@ -369,6 +369,11 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   const auto older_json = status_json(older);
   EXPECT_EQ(older_json.at("sealed_older").at("custody_v1").to_number<int>(), 3);
   EXPECT_EQ(older_json.at("sealed_older").at("box").to_number<int>(), 2);
+  // Whether zone changes are journalled, and why not.
+  EXPECT_EQ(older_json.at("journal").at("journalled"), true);
+  older.journal_off = "no acceptor store";
+  EXPECT_EQ(status_json(older).at("journal").at("journalled"), false);
+  EXPECT_EQ(status_json(older).at("journal").at("why"), "no acceptor store");
 
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);

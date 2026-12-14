@@ -150,6 +150,9 @@ value on every node, and never changed: a node with another value is refused
 by its peers. The first node alone is enough; the agreement moves onto the
 nodes that join. A node of the set founds the agreement when it starts.
 Without it a node agrees nothing and keeps the serial without the journal.
+The agreement's acceptors must also keep their promises on disk; until this
+release's store does (it comes with Dagda 0.9.0), no node serves or founds
+it, and the journal stays off whatever `cluster.genesis` says.
 
 ### `dns`
 
