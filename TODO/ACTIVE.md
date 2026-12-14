@@ -36,8 +36,9 @@ writes are not a 0.6 must-have (refused cleanly).
 NEXT, in order:
 1. Decision 117 S1 (Decisions 121, 122): branch feature/materialise,
    pushed, 773ca79..331e752, gated 592/592 1 disabled (jupiter). The
-   coordinator's review found the CNAME-order fault (Decision 122): NOW
-   writing, red first, the stamp-keeping entry op ("keep" lines in
+   coordinator's review found the CNAME-order fault (Decision 122). The
+   red tests are committed (0357213, unpushed until green), queued for a
+   red run on jupiter; NOW implementing, the stamp-keeping entry op ("keep" lines in
    entry_body/parse_entry, Entry and ZoneChange carry the keys,
    apply_in_memory keeps the old stamp), the present-register check with
    a counter, the two forcing tests, the unknown-op refusal and its test,
