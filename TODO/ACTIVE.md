@@ -18,10 +18,17 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5
-(pushed). Local, suite running once on venus: cb9e3ff (the reseed reads
-applied at a caught-up view), 7dea521 (test (e) fix), c3624a3
-(cluster.genesis, Decision 98); push on green. Then the immutable model,
+IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5.
+Pushed 3aeaa63: cb9e3ff (the reseed reads applied at a caught-up view),
+7dea521 (test (e) fix), 3aeaa63 (Updates tests read the time when used; it
+expired keys late in a long suite; unbuilt). Suite at c3624a3: 514/519, the
+four Updates failures that defect, the fifth the GAP below. Local, held:
+d2a7b4b (cluster.genesis, Decision 98).
+GAP (reported to the coordinator): the daemon never serves the
+"manannan.serials" acceptors (agreement().serve(space, capability,
+AcceptorStore)), so found() waits 30 s and is refused; C's agreed serial has
+only run against the fake. Needs a durable AcceptorStore (Dannan has only
+MemoryStore); asked dagda-ee whether Dagda 0.9.0 provides one. Then the immutable model,
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
 zone in the serial, re-sign a counted change): its red tests in the note's
 order, replacing C's apply; D follows. Waiting: the coordinator on the
