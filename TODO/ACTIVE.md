@@ -19,14 +19,13 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 IN PROGRESS (2026-12-14): feature/tir-laws. C gate 518/518 at e7771f5.
-Pushed to 3aeaa63. Local, building once on venus: d2a7b4b (cluster.genesis,
-Decision 98) and c9c2f93 (Decision 102: NodePorts{serials_store} through
+Pushed c44d449, suite 520/520 once on venus: d2a7b4b (cluster.genesis,
+Decision 98) and c44d449 (Decision 102: NodePorts{serials_store} through
 run_node into Serving; with a store, serve(space, space, store),
 advertise(space, {}), found; without, journal off, said in the log and in
 status `journal` {journalled, why}; test binary manannan_serials_daemon
 hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
-the Updates tests on a SteppedWall, expiry by stepping past 600 s). On a
-green suite: push both, report to the coordinator. When Dagda 0.9.0 lands,
+the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
 Then the immutable model,
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
