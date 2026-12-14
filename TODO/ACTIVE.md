@@ -27,7 +27,38 @@ status `journal` {journalled, why}; test binary manannan_serials_daemon
 hands a MemoryStore; Daemon.FoundsTheSerialsAgreementFromTheStoreItIsHanded;
 the Updates tests on a SteppedWall, expiry by stepping past 600 s). When Dagda 0.9.0 lands,
 main.cpp hands DurableStore (options.fresh only from our own record).
-Then the immutable model,
+NOW: the immutable model (coordinator: "go on with the immutable red
+tests"). Implementation plan, read from zones.cpp (journal_change 1297,
+settle_to 1419, apply_entry 1474, list 1018, held 1093, load 1036,
+commit_zone 1276; tests daemon_zones_test.cpp 985-1274, fixture Journalled):
+- Zones keeps per journalled zone, in memory: applied EntryName and the
+  zone's registers (zone/<z>, rrset/<z>/*, plus synthetic serial/<z> and
+  applied/<z> so build_snapshot serves the serial exactly), each with
+  value, expires_ns and stamp = the serial that wrote it (ETags stay
+  consistent). list(prefix) and held(key) merge it over the store, so
+  load, zone, record_sets, values and decide all read it; expired sets are
+  dropped on read with a WallClock added to Journal (tests: SteppedWall).
+- apply_entry applies to memory only; no applied/ or serial/ written to
+  the store. Entry ops outside the zone's keys (batch records, remove_zone's
+  also()) are written to the store by the committing node right after
+  commit (bookkeeping, not counted state).
+- Every chain bottoms out at a snapshot: a seeded change (first ever, or a
+  reseed) first writes snapshot/<z>/<p>/<digest>/<part:6> of its
+  predecessor at served serial p (0.5 keys for a zone never journalled),
+  and its entry's prev names "<p> <digest>"; walking back, a prev not in
+  the journal is looked up as a snapshot. Snapshot text: magic line, then
+  "put <hexkey> <expires|-> <hexvalue>" per register in key order.
+  Snapshot points every dns.snapshot_entries (1000) also write one.
+- A store marker "journalled/<z>" (written with a zone's first entry)
+  lists journalled zones at start; journalling is sticky per zone once
+  begun (every_member gates only the start). settle_pending: a zone is
+  pending when the journal holds an entry past memory's applied, or it is
+  not built yet; building reads the head, walks back to a snapshot,
+  applies in order.
+- A reseed: the node's own served state when it has one, else the newest
+  buildable verified chain; serial max(served, highest journal or
+  snapshot)+1.
+Then, in the note's order: its red tests,
 TODO/design-f-immutable.md (Decisions 100, 101: snapshots plus chain, signed
 zone in the serial, re-sign a counted change): its red tests in the note's
 order, replacing C's apply; D follows. Waiting: the adapter test on a real Agreement (dagda-ee's
