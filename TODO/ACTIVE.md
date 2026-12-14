@@ -31,17 +31,18 @@ Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed,
 COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
 111 accepted; test 5 to B. Order: D, then the 111 serve fault, then A+B
 with test 5.
-NOW: D: the adapter test on a real Agreement,
-manannan/test/daemon_agreed_registers_test.cpp (uncommitted at the last
-plan push): ChangesAndReadsOnARealAgreement, AgreesWithAMajorityAndNotWithout
-(guards of existing code: report if never seen to fail), and the finding
-DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone (run once with
---gtest_also_run_disabled_tests to see it red; Dannan's item 3 mends it).
-Pins moved for development only (coordinator OK, nothing packaged):
-tools/siblings.sh f81716d, Dannan 0.15.0 (71bc650f) and Dagda develop
-300a148b (has eafd589e, e0b77757). venus: prefix /root/mn-d-prefix, build
-dir /root/mn-red/build-d, task bbf10gtr0 (siblings, cmake, build; venus
-claimed to 13:09Z). Then: whole suite once on the new pins, then D's red.
+NOW: D on feature/tir-laws, local commits f81716d (pins: Dannan 0.15.0
+71bc650f, Dagda develop 300a148b; development only, coordinator OK, nothing
+packaged), 6c2dca5 (manannan/test/daemon_agreed_registers_test.cpp:
+ChangesAndReadsOnARealAgreement, AgreesWithAMajorityAndNotWithout, guards
+of existing code, report if never seen to fail; and the finding
+DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone, red until Dannan
+0.16.0's register forwarding), 6f1d0ca (the port to 0.15.0's ports: the
+root makes PosixFileSystem and ProcessEnvironment and hands them on; the
+HTTP client's new argument order; keycheck likewise). On venus (prefix
+/root/mn-d-prefix, build dir /root/mn-red/build-d): build, D's red with
+--gtest_also_run_disabled_tests once, then the whole suite once (expect
+552). Then push the three, tell the coordinator, COMPLETED.md.
 NEXT: the 111 serve fault (Decision 112): a node serves the newest chain
 it built (build_newest, head-lost path in journal_change) before its
 reseed commits, and keeps it if the reseed fails, until the next settle.
@@ -52,10 +53,8 @@ Then, red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).
-Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
-ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
-on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
-production. draft/dannan-0.15.0 (local, unbuilt) waits for Dagda 0.9.0.
+Waiting: Dagda 0.9.0 (RegisterOptions::majority, DurableStore, the tag);
+Dannan 0.16.0 (register forwarding, founding without a founder, Tir Admin).
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
 (coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
