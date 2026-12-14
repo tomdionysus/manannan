@@ -1315,6 +1315,57 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   EXPECT_EQ(on_b.zone("example.com")->sets.size(), 2u);
 }
 
+// Design (f), migration: the first journalled change on a zone kept as 0.5
+// keeps it snapshots those keys, settings and every set, and the chain starts
+// there. From then on the old keys are never read: one written in the old form
+// afterwards is served by no node, built or fresh.
+TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
+  Journalled j;
+  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  j.every_member = false;
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  on_a.put_record_set("example.com", mail);
+  const std::uint32_t before = j.served(on_a);
+  j.every_member = true;
+  on_a.put_record_set("example.com", ftp);
+  Zones plain(j.a.api());
+  plain.open();
+  EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/").size(), 1u);
+  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_b.open();
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    return on_b.settle_pending().empty() && j.served(on_b) == before + 1;
+  }));
+  const auto built = on_b.load();
+  EXPECT_EQ(ask(built, "example.com.", rr_type::soa).answers.size(), 1u);
+  EXPECT_EQ(ask(built, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(built, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(built, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  // Written in the old form, by a node without the journal, after the seed.
+  const RecordSet stray{"old.example.com.", "A", 60, {"192.0.2.99"}};
+  plain.put_record_set("example.com", stray);
+  const RecordSet moved{"mail.example.com.", "A", 60, {"192.0.2.26"}};
+  on_a.put_record_set("example.com", moved);
+  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.converge();
+    fresh.converge();
+    return on_b.settle_pending().empty() && fresh.settle_pending().empty() && j.served(on_b) == before + 2 && j.served(fresh) == before + 2;
+  }));
+  for (Zones* node : {&on_a, &on_b, &fresh}) {
+    const auto served = node->load();
+    EXPECT_TRUE(ask(served, "old.example.com.", rr_type::a).answers.empty());
+    EXPECT_EQ(ask(served, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+    const auto answer = ask(served, "mail.example.com.", rr_type::a).answers;
+    ASSERT_EQ(answer.size(), 1u);
+    EXPECT_EQ(answer.front().rdata, (std::vector<std::uint8_t>{192, 0, 2, 26}));
+  }
+}
+
 // Decision 100: a node whose chain is not whole (an entry not here, or gone)
 // goes on serving the state it built, whole; it never serves part of the
 // chain, nor the store's older keys.
