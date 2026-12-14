@@ -640,6 +640,157 @@ TEST(Zones, ASignedZoneServesOnlyTheDnssecRecordsTheServerMakes) {
   EXPECT_FALSE(signed_by(m.answers, rr_type::a, manannan::daemon::key_signing_dnskey(elsewhere), dnssec.ed25519));
 }
 
+// The key-set signature's times (Decision 118): now, on the hour, as the
+// build's bindings give it, and the window the coordinator would ask a DNSKEY
+// set to be signed for now, from an hour before the hour to thirty days after
+// (node.cpp's window_of(30)). It asks again once a signature does not last
+// half that window: expiring before now + 1294200.
+constexpr std::uint32_t key_set_now = 1800000000;  // 2027-01-15T08:00:00Z
+constexpr std::uint32_t key_set_refresh = key_set_now - 3600 + (30 * 86400 + 3600) / 2;
+const manannan::dns::SignatureWindow key_set_window{key_set_now - 3600, key_set_now + 30 * 86400};
+
+manannan::daemon::Bindings at_key_set_now() {
+  manannan::daemon::Bindings bindings;
+  bindings.now_ns = std::int64_t{key_set_now} * 1000000000;
+  return bindings;
+}
+
+// What a node serving example.com. signs with when the threshold key (`group`
+// stands in for it) has signed its DNSKEY set until `expiration`; and that
+// set's RRSIG RDATA.
+struct ThresholdSigned {
+  manannan::daemon::SigningKeys keys;
+  std::vector<std::uint8_t> ksk;
+  std::vector<std::uint8_t> rrsig;
+};
+ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, const std::shared_ptr<const manannan::dns::Ed25519Key>& zone_signing,
+                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration) {
+  ThresholdSigned out{{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}};
+  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), out.ksk};
+  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
+  out.rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(out.ksk), set.owner, {expiration - 30 * 86400, expiration});
+  out.keys.signed_sets["example.com."] = manannan::daemon::ThresholdSignedSet{dnskeys, out.rrsig, expiration};
+  out.keys.key_set_window = key_set_window;
+  return out;
+}
+
+std::vector<StoredRegister> signed_zone_registers() {
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  return {zone_register("example.com.", settings, stamp_at(1)), set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
+}
+
+// From the moment the coordinator would sign a zone's DNSKEY set again (the
+// rule it goes by, half its thirty days left) until the signature runs out,
+// each load says so once at WARN, naming the zone and the expiration, and
+// marks it due. Before that moment nothing is said.
+TEST(Zones, AKeySetSignatureTheCoordinatorWouldRenewIsWarnedOfDecision118) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  const auto registers = signed_zone_registers();
+  using KeySetSignature = Snapshot::KeySetSignature;
+
+  // Twenty days left, and at the refresh point exactly: it lasts, nothing said.
+  for (const std::uint32_t expiration : {key_set_now + 20 * 86400, key_set_refresh}) {
+    const auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
+    const Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+    EXPECT_TRUE(snapshot.key_set_warnings.empty()) << snapshot.key_set_warnings.front();
+    EXPECT_TRUE(snapshot.key_set_errors.empty()) << snapshot.key_set_errors.front();
+    EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  }
+
+  // A second short of it: due, until it is signed again.
+  auto signed_set = threshold_signed(dnssec, zone_signing, group, key_set_refresh - 1);
+  Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+  ASSERT_EQ(snapshot.key_set_warnings.size(), 1u);
+  EXPECT_TRUE(mentions(snapshot.key_set_warnings, "example.com."));
+  EXPECT_TRUE(mentions(snapshot.key_set_warnings, "2027-01-30T07:29:59Z"));
+  EXPECT_TRUE(snapshot.key_set_errors.empty());
+  EXPECT_EQ(snapshot.key_set_signatures.at("example.com."), (KeySetSignature{key_set_refresh - 1, true, false}));
+
+  // Ten days left, and the very second it runs out: due still, not expired; served with it.
+  for (const std::uint32_t expiration : {key_set_now + 10 * 86400, key_set_now}) {
+    signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
+    snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+    ASSERT_EQ(snapshot.key_set_warnings.size(), 1u);
+    EXPECT_TRUE(snapshot.key_set_errors.empty()) << snapshot.key_set_errors.front();
+    EXPECT_EQ(snapshot.key_set_signatures.at("example.com."), (KeySetSignature{expiration, true, false}));
+    const Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+    EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).count(hex_of(signed_set.rrsig)), 1u);
+  }
+  EXPECT_TRUE(mentions(snapshot.key_set_warnings, "2027-01-15T08:00:00Z"));
+}
+
+// Past expiry the zone is still served with the signature it has, as Knot
+// does; each load says so once at ERROR, naming the zone and how long ago it
+// ran out, and marks it expired.
+TEST(Zones, AKeySetSignaturePastExpiryIsAnErrorAndStillServedDecision118) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  const auto registers = signed_zone_registers();
+  const std::uint32_t expiration = key_set_now - 7200;  // 2027-01-15T06:00:00Z
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
+
+  const Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+  ASSERT_EQ(snapshot.key_set_errors.size(), 1u);
+  EXPECT_TRUE(mentions(snapshot.key_set_errors, "example.com."));
+  EXPECT_TRUE(mentions(snapshot.key_set_errors, "7200 seconds"));
+  EXPECT_TRUE(mentions(snapshot.key_set_errors, "2027-01-15T06:00:00Z"));
+  EXPECT_TRUE(snapshot.key_set_warnings.empty()) << snapshot.key_set_warnings.front();
+  EXPECT_EQ(snapshot.key_set_signatures.at("example.com."), (Snapshot::KeySetSignature{expiration, false, true}));
+
+  // Served, signed, with that signature: nothing dropped.
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
+  EXPECT_EQ(snapshot.signed_zones, std::vector<std::string>{"example.com."});
+  const Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).count(hex_of(signed_set.rrsig)), 1u);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, signed_set.ksk, dnssec.ed25519));
+}
+
+// Each load counts each zone whose key-set signature is due, and each whose
+// signature has run out, for the admin status.
+TEST(Zones, LoadsCountTheKeySetSignaturesDueAndExpiredDecision118) {
+  using manannan::dns::Ed25519Key;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  Zones zones(a.api());
+  zones.open();
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  zones.create_zone("example.com", settings);
+
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+
+  // Twenty days left: nothing counted.
+  auto snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now + 20 * 86400).keys);
+  EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
+  EXPECT_EQ(zones.key_set_signatures_due(), 0u);
+  EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
+
+  // Ten days left, two loads: two counted due.
+  const auto due = threshold_signed(dnssec, zone_signing, group, key_set_now + 10 * 86400);
+  zones.load(at_key_set_now(), due.keys);
+  snapshot = zones.load(at_key_set_now(), due.keys);
+  EXPECT_EQ(snapshot.key_set_warnings.size(), 1u);  // one line a load, not more
+  EXPECT_EQ(zones.key_set_signatures_due(), 2u);
+  EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
+
+  // Run out: one counted expired, the due count where it was.
+  snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now - 1).keys);
+  EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
+  EXPECT_EQ(zones.key_set_signatures_due(), 2u);
+  EXPECT_EQ(zones.key_set_signatures_expired(), 1u);
+}
+
 // A zone signed elsewhere is served as stored while dnssec is off; turned
 // on, the build that follows leaves out what the store holds of the DNSSEC
 // types and serves the server's own.

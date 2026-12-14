@@ -563,6 +563,36 @@ TEST(AdminModel, NodesStatusDnssecAndTheChangeLogAsJson) {
   EXPECT_FALSE(audit_json(entry).contains("detail"));
 }
 
+// The status shows the threshold key's signatures over the DNSKEY sets
+// (Decision 118): the loads that found one due and not made again, those that
+// found one run out, and each zone's, its expiration and both flags.
+TEST(AdminModel, TheStatusShowsTheKeySetSignaturesDueAndExpiredDecision118) {
+  ClusterStatus status;
+  auto out = status_json(status);
+  ASSERT_TRUE(out.contains("dnssec"));
+  EXPECT_EQ(out.at("dnssec").at("key_set_signatures_due").to_number<int>(), 0);
+  EXPECT_EQ(out.at("dnssec").at("key_set_signatures_expired").to_number<int>(), 0);
+  EXPECT_TRUE(out.at("dnssec").at("zones").as_object().empty());
+
+  status.key_set_signatures_due = 4;
+  status.key_set_signatures_expired = 3;
+  status.key_set_signatures["example.com."] = {1800000000, false, true};
+  status.key_set_signatures["example.org."] = {1800864000, true, false};
+  out = status_json(status);
+  ASSERT_TRUE(out.contains("dnssec"));
+  const auto& dnssec = out.at("dnssec");
+  EXPECT_EQ(dnssec.at("key_set_signatures_due").to_number<int>(), 4);
+  EXPECT_EQ(dnssec.at("key_set_signatures_expired").to_number<int>(), 3);
+  const auto& expired = dnssec.at("zones").at("example.com.");
+  EXPECT_EQ(expired.at("key_set_signature_expiration").to_number<std::uint32_t>(), 1800000000u);
+  EXPECT_EQ(expired.at("key_set_signature_due"), false);
+  EXPECT_EQ(expired.at("key_set_signature_expired"), true);
+  const auto& due = dnssec.at("zones").at("example.org.");
+  EXPECT_EQ(due.at("key_set_signature_expiration").to_number<std::uint32_t>(), 1800864000u);
+  EXPECT_EQ(due.at("key_set_signature_due"), true);
+  EXPECT_EQ(due.at("key_set_signature_expired"), false);
+}
+
 TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   const Identity editor{"lugh:e", "E", {{Role::editor, {"example.com"}}}};
   const std::string batch = R"({"comment":"web","changes":[

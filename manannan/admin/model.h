@@ -131,11 +131,17 @@ struct ClusterStatus {
   std::uint64_t tcp_refused = 0;                               // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
   std::uint64_t reseed_waits_refused = 0;                      // changes refused when their deadline passed while their zone's reseed was decided
   std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)
+  // The threshold key's signatures over the zones' DNSKEY sets (Decision 118): how many loads found one due to be made
+  // again and not made, how many found one run out, and each zone's as the last load served it.
+  std::uint64_t key_set_signatures_due = 0;
+  std::uint64_t key_set_signatures_expired = 0;
+  std::map<std::string, daemon::Snapshot::KeySetSignature> key_set_signatures{};
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
 //  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "reseed_waits_refused"},
 //  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
-//  "dangling": {zone: [key]}}.
+//  "dangling": {zone: [key]}, "dnssec": {"key_set_signatures_due", "key_set_signatures_expired",
+//  "zones": {zone: {"key_set_signature_expiration", "key_set_signature_due", "key_set_signature_expired"}}}}.
 json::object status_json(const ClusterStatus& status);
 
 // A zone's DNSSEC as Route 53's signing page shows it (spec 11.1): whether it

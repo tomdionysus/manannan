@@ -918,8 +918,8 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
     const bool threshold_signed = settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end();
     // The DNSKEY set as the threshold key signed it. A node whose own key is
     // not in it yet would sign what validators refuse, so it does not serve the zone.
-    if (threshold_signed && std::find(threshold_set->second.first.begin(), threshold_set->second.first.end(), zone_signing_dnskey(*keys.zone_signing)) ==
-                                threshold_set->second.first.end()) {
+    if (threshold_signed && std::find(threshold_set->second.dnskeys.begin(), threshold_set->second.dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) ==
+                                threshold_set->second.dnskeys.end()) {
       snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
       continue;
     }
@@ -973,7 +973,8 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       if (signs) snapshot.signed_zones.push_back(origin_key);
       if (signs && !nsec) snapshot.nsec3_zones.push_back(origin_key);
       if (threshold_signed) {
-        const auto& [dnskeys, rrsig] = threshold_set->second;
+        const auto& dnskeys = threshold_set->second.dnskeys;
+        const auto& rrsig = threshold_set->second.rrsig;
         const auto add_set = [&](std::vector<dns::Record> records) {
           for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
           add_child_ds(*origin, dnskeys, settings.ttl, *keys.sha256, records);

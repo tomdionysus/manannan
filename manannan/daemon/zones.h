@@ -127,6 +127,14 @@ struct ZoneSettings {
   bool operator==(const ZoneSettings&) const = default;
 };
 
+// A DNSKEY set the threshold key has signed: the set, its RRSIG RDATA, and
+// when that signature runs out, in Unix seconds.
+struct ThresholdSignedSet {
+  std::vector<std::vector<std::uint8_t>> dnskeys;
+  std::vector<std::uint8_t> rrsig;
+  std::uint32_t expiration = 0;
+};
+
 // What this node signs with (spec section 6): its own zone-signing key, and
 // the zone's key-signing key where this node can sign with it. The DNSKEY
 // set is every node's published zone-signing key and the key-signing key's.
@@ -141,8 +149,12 @@ struct SigningKeys {
   const dannan::crypto::Hash* nsec3_sha1 = nullptr;
   dns::SignatureWindow window;
   // The DNSKEY sets the threshold key has signed, by zone origin: each set
-  // and its RRSIG RDATA, served as they are.
-  std::map<std::string, std::pair<std::vector<std::vector<std::uint8_t>>, std::vector<std::uint8_t>>> signed_sets{};
+  // and its RRSIG RDATA, served as they are, whenever that runs out.
+  std::map<std::string, ThresholdSignedSet> signed_sets{};
+  // The window the coordinator would ask a DNSKEY set to be signed for now
+  // (Threshold::Wanted::window): a signature that does not last half of it
+  // is due to be made again (key_set_signature_lasts, Decision 118).
+  dns::SignatureWindow key_set_window{};
 };
 
 // The DNSKEY RDATA a node's zone-signing key publishes, and the
@@ -265,6 +277,22 @@ struct Snapshot {
   // The keys of the change batches' records and acknowledgements the build
   // read (batch_key), so a node acknowledges only what it serves.
   std::vector<std::string> batches{};
+  // Each zone served with the threshold key's signature over its DNSKEY set
+  // (Decision 118): when that runs out, whether the coordinator would sign
+  // the set again now and has not (due), and whether it has run out
+  // (expired). The zone is served with it either way.
+  struct KeySetSignature {
+    std::uint32_t expiration = 0;
+    bool due = false;
+    bool expired = false;
+
+    bool operator==(const KeySetSignature&) const = default;
+  };
+  std::map<std::string, KeySetSignature> key_set_signatures{};
+  // A line for each zone whose key-set signature is due, said at WARN, and
+  // for each whose signature has run out, said at ERROR, every load.
+  std::vector<std::string> key_set_warnings{};
+  std::vector<std::string> key_set_errors{};
 };
 
 // Builds the catalogs from the space's registers, in any order: the same
@@ -518,6 +546,10 @@ class Zones {
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
   // How many changes were refused for waiting past their deadline on a reseed.
   std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
+  // How many times a load found a zone's key-set signature due, and how many
+  // found one run out: once per zone per load (Decision 118).
+  std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
+  std::uint64_t key_set_signatures_expired() const { return _key_set_signatures_expired.load(); }
   // The serial the zone's reseed proposes while another caller is deciding
   // one (Decision 114); none to the caller deciding it, and for every other
   // zone. The admin API's create, change and removal of a zone ask it first.
@@ -757,6 +789,8 @@ class Zones {
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
+  std::atomic<std::uint64_t> _key_set_signatures_due{0};
+  std::atomic<std::uint64_t> _key_set_signatures_expired{0};
 };
 
 // A name as the space keys it: lowercase, absolute. Throws
