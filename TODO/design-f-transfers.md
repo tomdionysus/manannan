@@ -232,23 +232,27 @@ again). No stopgap, then:
   ours no lower) and the existing TCP bounds.
 - EDNS EXPIRE (RFC 7314), as both references offer it.
 
-E's limits, against Knot 3.6 (coordinator: listed before code). "Not
-documented" means Knot's reference does not state it.
+E's limits, against Knot 3.6 (coordinator: listed before code; revised on
+its ruling). Knot values are from the 3.6 reference manual, by option
+name. "Not stated" means the manual says nothing.
 
 | Limit | Ours | Setting | Knot |
 | --- | --- | --- | --- |
-| Transfer access with no rule | refused | `transfer_keys`, `transfer_networks` per zone | refused: "outgoing zone transfers (XFR) require authorization"; acl `action: transfer`, rules by address and key, first match; `deny` rules |
-| Transfer to NOTIFY targets | allowed only with `transfer_from_notify: true` (default off) | per zone | `automatic-acl` (server default off) |
-| Concurrent outbound transfers | none of its own, under `dns.tcp_connections` (256) and `dns.tcp_per_client` (8) | existing | none (`remote-pool-limit` is connection reuse); `tcp-max-clients` half the fd limit |
-| Idle TCP connection | `dns.tcp_timeout` 30s (exists) | existing | `tcp-idle-timeout` 10 s |
-| Write of one transfer message | `dns.tcp_timeout` 30s per message, not per transfer | existing | `tcp-io-timeout` 500 ms, which covers outgoing transfers |
-| IXFR below the journal floor | answered as AXFR (RFC 1995 4) | `dns.journal_octets` (exists, 100 MiB) | `journal-max-usage` 100 MiB; the fallback is not documented; `provide-ixfr: off` forces AXFR |
-| Journal depth | unlimited | none | `journal-max-depth` 20 (summary text, to confirm) |
-| IXFR over UDP | the whole answer if it fits, else the SOA alone (RFC 1995 2) | none | not documented |
-| Transfer message size | 65535 octets (the TCP message bound) | none | not documented |
-| TSIG on a multi-message transfer | every message signed (RFC 8945 5.3.1) | none | per acl and remote key; signing of each message not documented |
-| EDNS EXPIRE (RFC 7314) | answered on transfers and SOA queries, the zone's SOA expire | none | used as a secondary (`no-edns` turns it off); serving it not documented |
-| Provide IXFR | on | `provide_ixfr` per zone | `provide-ixfr` on |
+| Transfer access with no rule | refused | `transfer_keys`, `transfer_networks` per zone | refused: XFR "require authorization" (configuration, Access control); `acl` `action: transfer`, first match, `deny` |
+| Transfer to NOTIFY targets | allowed only with `transfer_from_notify: true` | per zone, default off | `automatic-acl`, default `off` |
+| Concurrent outbound transfers | none of its own; under `dns.tcp_connections` (256) and `dns.tcp_per_client` | existing | none stated; `tcp-max-clients` "one half of the file descriptor limit" |
+| Transfers one secondary pulls at once | `dns.tcp_per_client` raised from 8 to 16; past it a new connection is closed and the secondary retries at its next refresh | `dns.tcp_per_client` | Knot as a secondary: concurrency not stated; refresh runs as a background operation, `background-workers` "at most 10" by default. BIND: `transfers-per-ns` 2. 16 is above both |
+| Write or read of one transfer message | 500 ms | new `dns.transfer_timeout`; `dns.tcp_timeout` stays for queries | `tcp-io-timeout` `500` ms, which covers "outgoing zone transfers" |
+| Idle TCP connection | `dns.tcp_timeout` 30 s | existing | `tcp-idle-timeout` `10` s; BIND `tcp-idle-timeout` 30 s, the existing basis |
+| Journal size | 100 MiB | `dns.journal_octets` | `journal-max-usage` `100M` |
+| Journal depth | 20 changes below the newest snapshot, from 2 | new `dns.journal_depth` | `journal-max-depth` `20`, minimum `2`; "Zone-in-journal changeset isn't counted" |
+| IXFR below the journal | answered as AXFR (RFC 1995 4) | none | not stated; `provide-ixfr: off` forces AXFR |
+| IXFR over UDP | the whole answer if it fits, else the SOA alone (RFC 1995 2) | none | not stated |
+| Transfer message size | 65535 octets | none | not stated |
+| TSIG on a multi-message transfer | every message signed (RFC 8945 5.3.1) | none | per `acl` and `remote` `key`; each message not stated |
+| EDNS EXPIRE (RFC 7314) | answered on transfers and SOA queries | none | used as a secondary (`no-edns` turns it off); serving not stated |
+| Provide IXFR | on | `provide_ixfr` per zone | `provide-ixfr` `on` |
+| NOTIFY targets and delay | the zone's notify list; apex NS hosts only with `notify_ns: true`; no delay | per zone | `notify` remotes only; `notify-delay` `0` |
 
 ### F. NOTIFY out and in (RFC 1996)
 
