@@ -170,6 +170,7 @@ struct Views {
     std::vector<Network> networks;
     std::shared_ptr<const dns::Catalog> outside;
     std::shared_ptr<const dns::Catalog> inside;
+    std::string name{};
   };
   std::shared_ptr<const dns::Catalog> outside;
   std::shared_ptr<const dns::Catalog> inside;
@@ -210,6 +211,16 @@ struct DnsServer::Shared {
       for (const auto& network : view.networks)
         if (network.contains(address)) return internal ? view.inside : view.outside;
     return internal ? views.inside : views.outside;
+  }
+
+  // What a transfer to a client at `address` is served from: its view's
+  // outside catalog, never the internal one, which a secondary would serve
+  // to anyone (Decision 109), and the view's name ("" the default).
+  std::pair<std::shared_ptr<const dns::Catalog>, std::string> transfer_view(const Views& views, std::span<const std::uint8_t> address) const {
+    for (const auto& view : views.views)
+      for (const auto& network : view.networks)
+        if (network.contains(address)) return {view.outside, view.name};
+    return {views.outside, std::string()};
   }
 
   std::mutex mutex;
@@ -384,9 +395,10 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
     // IXFR over UDP (RFC 1995 2) goes to the transfer handler, rate limited as an update is; its first message is the answer.
     if (_shared->transfer && query_type(std::span(_buffer.data(), size)) == dns::rr_type_ixfr) {
       if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
+      auto [served, view] = _shared->transfer_view(*_catalog, client.span());
       _shared->transfer(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
-                        std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false, _shared->catalog_for(*_catalog, client.span()),
-                        std::string(), [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
+                        std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false, std::move(served), std::move(view),
+                        [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
                           reply(messages.empty() ? std::vector<std::uint8_t>{} : std::move(messages.front()));
                         });
       return;
@@ -518,8 +530,9 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
     const std::uint16_t type = query_type(_query);
     if (_shared->transfer && (type == dns::rr_type_axfr || type == dns::rr_type_ixfr)) {
       arm();
-      _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true, _shared->catalog_for(*_catalog, client.span()),
-                        std::string(), [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
+      auto [served, view] = _shared->transfer_view(*_catalog, client.span());
+      _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true, std::move(served), std::move(view),
+                        [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
                           asio::post(self->_socket.get_executor(), [self, messages = std::move(messages)]() mutable {
                             if (messages.empty()) return self->shut();
                             self->_messages = std::move(messages);
@@ -775,6 +788,7 @@ void DnsServer::serve(std::shared_ptr<const dns::Catalog> catalog, std::shared_p
     Views::View entry;
     entry.outside = std::move(view.catalog);
     entry.inside = view.internal ? std::move(view.internal) : entry.outside;
+    entry.name = std::move(view.name);
     for (const auto& text : view.networks) {
       try {
         entry.networks.push_back(parse_network(text));

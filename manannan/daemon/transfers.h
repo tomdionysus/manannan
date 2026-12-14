@@ -8,11 +8,15 @@
 // the request's TSIG answered as RFC 8945 5.2 says before the list is read,
 // then the first rule that matches the client's address and key decides,
 // then the zone's NOTIFY targets when transfer_from_notify is set; anything
-// else is REFUSED. What is served is the zone as the client's catalog
-// answers it (RFC 5936 AXFR); IXFR is answered as AXFR over TCP (RFC 1995 4
-// allows it) and with the SOA alone over UDP (RFC 1995 2).
+// else is REFUSED. What is served is the zone as the outside catalog of the
+// client's view answers it, never the internal one (RFC 5936 AXFR). IXFR
+// (RFC 1995) is answered from the journal with one condensed step from the
+// client's serial, where that serial names the zone's content alone; else
+// as AXFR over TCP (RFC 1995 4 allows it) and with the SOA alone over UDP
+// (Decision 109).
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -44,6 +48,13 @@ class Transfers {
                                                 const dns::Catalog& catalog, const std::string& view, std::uint64_t now);
 
  private:
+  // An IXFR's records (RFC 1995 4) from the serial `behind` changes before the
+  // zone's `records` (its AXFR) as one condensed step, built from the journal
+  // and taken from what the view's outside catalog served then; none where
+  // the serial does not name the content alone, or the version is not here.
+  std::optional<std::vector<dns::Record>> incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
+                                                      std::uint32_t behind, const std::string& view);
+
   Zones& _zones;
   std::string _node;
   const Sealer& _sealer;

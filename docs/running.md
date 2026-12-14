@@ -488,14 +488,23 @@ nothing: the status lists it under `dangling` and the node warns once.
 A signed request is checked before the rules (RFC 8945 5.2): a key the
 zone does not hold, a signature that does not verify, or a time outside
 the fudge is answered NOTAUTH, and an unreadable TSIG FORMERR. A request
-the rules let in gets the zone as the client's view serves it, SOA first
-and last, over as many messages as it needs, each signed when the request
-was. A name that is not the apex of a zone the node serves is answered
-NOTAUTH; one the rules do not let in, REFUSED.
+the rules let in gets the zone as the client's view serves it outside its
+internal networks, SOA first and last, over as many messages as it needs,
+each signed when the request was. Internal record sets are never
+transferred: a secondary would serve them to anyone. A name that is not the
+apex of a zone the node serves is answered NOTAUTH; one the rules do not
+let in, REFUSED.
 
-This version answers IXFR with the whole zone over TCP, which RFC 1995
-allows, and over UDP with the SOA alone, so the secondary asks again over
-TCP. Transfers wait for a thread of their own under the bound
+An IXFR carries the secondary's SOA (without it, FORMERR). A secondary at
+the zone's serial, or past it, gets the SOA alone. One behind gets the
+changes since its serial as one step (RFC 1995), built from the journal,
+when the zone is unsigned and has no record set bound to nodes or a
+service and none that expires, at its serial and now: only then does a
+serial name the zone's content alone. Otherwise, or when its serial is
+older than `dns.journal_depth` changes or `dns.journal_octets`, or not
+one this zone had, it gets the whole zone over TCP, which RFC 1995 allows,
+and the SOA alone over UDP, so it asks again over TCP. Over UDP the
+changes go only when one message holds them. Transfers wait for a thread of their own under the bound
 `dns.update_queue`, as updates do; past it they go unanswered.
 
 ## DNSSEC

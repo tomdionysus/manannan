@@ -6,8 +6,10 @@
 //
 #include "manannan/daemon/transfers.h"
 
+#include <map>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "manannan/daemon/dns_server.h"
@@ -60,6 +62,39 @@ bool notify_target(const std::vector<NotifyTarget>& targets, std::span<const std
   return false;
 }
 
+// An SOA's SERIAL (RFC 1035 3.3.13): the fifth field from its end.
+std::uint32_t soa_serial(const dns::Record& soa) {
+  const auto& d = soa.rdata;
+  const std::size_t at = d.size() - 20;
+  return std::uint32_t{d[at]} << 24 | std::uint32_t{d[at + 1]} << 16 | std::uint32_t{d[at + 2]} << 8 | d[at + 3];
+}
+
+// The records `before` holds and `after` does not, as `before` orders them;
+// each record compared by its owner in any case, type, class, TTL and data.
+std::vector<dns::Record> missing_from(const std::vector<dns::Record>& before, const std::vector<dns::Record>& after) {
+  using Key = std::tuple<std::string, std::uint16_t, std::uint16_t, std::uint32_t, std::vector<std::uint8_t>>;
+  const auto key = [](const dns::Record& r) { return Key{r.name.lowered().to_text(), r.type, r.klass, r.ttl, r.rdata}; };
+  std::map<Key, std::size_t> held;
+  for (const auto& r : after) ++held[key(r)];
+  std::vector<dns::Record> out;
+  for (const auto& r : before) {
+    auto found = held.find(key(r));
+    if (found != held.end() && found->second > 0)
+      --found->second;
+    else
+      out.push_back(r);
+  }
+  return out;
+}
+
+// An AXFR's body: its records without the SOA it starts and ends with.
+std::vector<dns::Record> body_of(std::vector<dns::Record> records) {
+  if (records.size() < 2) return {};
+  records.pop_back();
+  records.erase(records.begin());
+  return records;
+}
+
 }  // namespace
 
 bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client, const std::string& key) {
@@ -86,9 +121,37 @@ bool acl_rule_matches(const AclRule& rule, std::span<const std::uint8_t> client,
 Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs) {}
 
+std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
+                                                               std::uint32_t behind, const std::string& view) {
+  // Only where a serial names the content alone (Decision 109): a signed
+  // zone's signatures, and the answers of a bound or expiring set, are not.
+  if (!settings.provide_ixfr || settings.dnssec) return std::nullopt;
+  const std::string origin = zone.origin().to_text();
+  const auto head = _zones.served_serial(origin);
+  // The catalog answered from is the state served here, and the client's
+  // serial is on its chain.
+  if (!head || static_cast<std::uint32_t>(*head) != soa_serial(records.front()) || *head < behind) return std::nullopt;
+  const auto version = _zones.version(origin, *head - behind);
+  if (!version || version->head != *head || !version->fixed || !version->head_fixed) return std::nullopt;
+  // The version as this client's view served it: its outside catalog.
+  const Snapshot built = build_snapshot(version->registers);
+  std::shared_ptr<const dns::Catalog> catalog = built.catalog;
+  if (!view.empty()) {
+    const auto found = built.views.find(view);
+    if (found == built.views.end()) return std::nullopt;
+    catalog = found->second.catalog;
+  }
+  const dns::Zone* old = catalog->find(zone.origin());
+  if (!old || !(old->origin().lowered() == zone.origin().lowered())) return std::nullopt;
+  const auto before = dns::axfr_records(*old);
+  const auto old_body = body_of(before);
+  const auto new_body = body_of(records);
+  return dns::ixfr_records(records.front(),
+                           {dns::IxfrStep{before.front(), missing_from(old_body, new_body), records.front(), missing_from(new_body, old_body)}});
+}
+
 std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::uint8_t> query, std::span<const std::uint8_t> client, bool tcp,
                                                          const dns::Catalog& catalog, const std::string& view, std::uint64_t now) {
-  (void)view;
   dns::Message request;
   if (dns::parse_message(query, request, dns::ParseLimits{.max_records = max_request_records}) != dns::ParseError::none) {
     // FORMERR to what has a header to answer; nothing to what has not.
@@ -115,11 +178,15 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
 
   if (request.questions.size() != 1) return answer(dns::rcode::formerr);
   const auto& question = request.questions.front();
+  // An IXFR carries the client's SOA (RFC 1995 3).
+  const bool ixfr = question.type == dns::rr_type_ixfr;
+  if (ixfr && (request.authorities.size() != 1 || request.authorities.front().type != dns::rr_type::soa || request.authorities.front().rdata.size() < 20))
+    return answer(dns::rcode::formerr);
   // A zone this node serves, asked for at its apex (RFC 5936 2.2.1).
   const dns::Zone* zone = catalog.find(question.name);
   if (!zone || !(zone->origin().lowered() == question.name.lowered())) return answer(dns::rcode::notauth);
   const auto settings = _zones.settings(zone->origin().to_text());
-  if (!settings) return answer(dns::rcode::notauth);
+  if (!settings) return answer(dns::rcode::notauth);  // LCOV_EXCL_LINE: a zone the catalog serves has its settings
 
   // The first rule that matches decides; then the NOTIFY targets, when
   // transfer_from_notify lets them in; else REFUSED (Decision 108).
@@ -132,14 +199,25 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
   if (!allowed && settings->transfer_from_notify && notify_target(settings->notify, client, key)) allowed = true;
   if (!allowed || !*allowed) return answer(dns::rcode::refused);
 
-  // IXFR over UDP: the SOA alone, for the client to come again over TCP
-  // (RFC 1995 2); over TCP the whole zone, which RFC 1995 4 allows.
   auto records = dns::axfr_records(*zone);
-  if (!tcp) records.resize(1);
   std::optional<dns::TransferSigning> signing;
   if (verified) signing.emplace(dns::TransferSigning{*checked.key, *mac, checked.check.record->mac, now, checked.check.record->fudge});
-  auto messages = dns::transfer_messages(request, records, tcp ? tcp_message_octets : udp_message_octets, signing ? &*signing : nullptr);
-  if (messages.empty()) return answer(dns::rcode::servfail);  // a record no message holds
+  const std::size_t largest = tcp ? tcp_message_octets : udp_message_octets;
+  if (ixfr) {
+    // A client at the zone's serial or past it: the SOA alone (RFC 1995 2).
+    const std::uint32_t current = soa_serial(records.front());
+    const std::uint32_t behind = current - soa_serial(request.authorities.front());
+    if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, signing ? &*signing : nullptr);
+    if (auto changes = incremental(*zone, *settings, records, behind, view)) {
+      auto messages = dns::transfer_messages(request, *changes, largest, signing ? &*signing : nullptr);
+      if (tcp ? !messages.empty() : messages.size() == 1) return messages;
+    }
+    // Otherwise the whole zone, which RFC 1995 4 allows, over TCP; over UDP
+    // the SOA alone, for the client to come again over TCP (RFC 1995 2).
+    if (!tcp) records.resize(1);
+  }
+  auto messages = dns::transfer_messages(request, records, largest, signing ? &*signing : nullptr);
+  if (messages.empty()) return answer(dns::rcode::servfail);  // LCOV_EXCL_LINE: a record no message holds; the store bounds a set below it
   return messages;
 }
 

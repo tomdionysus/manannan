@@ -40,7 +40,7 @@ project:
       - A single node is a complete deployment, a cluster of one.
     non_goals:
       - A public, open resolver. The resolver listens only on loopback, private, link-local or unique local addresses.
-      - Replication to other DNS servers. AXFR and IXFR queries are refused; replication is the store's, inside the cluster.
+      - Replication inside the cluster by zone transfer. That is the store's; AXFR and IXFR are for secondaries outside it.
       - A cluster transport, membership or storage of its own. Those are Dannan's and Dagda's.
       - Plugins loaded at run time. Since 0.6.0 every plugin is built into the daemon, and no headers are installed.
       - Nodes with special roles. Any node can do every job.
@@ -358,7 +358,7 @@ standards:
     identifier: RFC 1035
     url: https://www.rfc-editor.org/rfc/rfc1035
     relationship: implements
-    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers out (AXFR; IXFR answered as AXFR over TCP and with the SOA over UDP) follow each zone's ordered access list after the request's TSIG is checked (RFC 8945 5.2), served from the client's view and signed under its key; no rule that matches is REFUSED, a name off a served apex NOTAUTH.
+    conformance: Class IN only, over UDP and TCP (RFC 7766). Zone transfers out (AXFR; IXFR from the journal as one condensed step where the serial names the content alone, i.e. unsigned with no node-bound, service or expiring set, else AXFR over TCP and the SOA over UDP; FORMERR without the client's SOA) follow each zone's ordered access list after the request's TSIG is checked (RFC 8945 5.2), served from the outside catalog of the client's view (internal sets are never transferred) and signed under its key; no rule that matches is REFUSED, a name off a served apex NOTAUTH.
   - name: EDNS(0)
     title: Extension Mechanisms for DNS (EDNS(0))
     publisher: IETF

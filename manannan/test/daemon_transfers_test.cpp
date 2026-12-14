@@ -210,6 +210,9 @@ TEST(Transfers, AClientsAddressAndKeyMatchTheFirstRuleDecision108) {
   EXPECT_TRUE(acl_rule_matches(AclRule{"transfer", {}, {}, false}, elsewhere, ""));
   EXPECT_TRUE(acl_rule_matches(AclRule{"transfer", {}, {"a.xfr.example.com."}, true}, elsewhere, "a.xfr.example.com."));
   EXPECT_FALSE(acl_rule_matches(AclRule{"transfer", {"192.0.2.5/32"}, {}, false}, a_next, ""));
+  // A network stored before the admin API refused such: it matches no one.
+  EXPECT_FALSE(acl_rule_matches(AclRule{"transfer", {"not a network"}, {}, false}, a_net, ""));
+  EXPECT_TRUE(acl_rule_matches(AclRule{"transfer", {"not a network", "192.0.2.0/24"}, {}, false}, a_net, ""));
 }
 
 TEST(Transfers, FollowTheZonesAccessListDecision108) {
@@ -253,6 +256,26 @@ TEST(Transfers, FollowTheZonesAccessListDecision108) {
   // A rule that matches first still decides.
   s.rules({AclRule{"transfer", {"203.0.113.0/24"}, {}, true}}, targets, true);
   EXPECT_EQ(rcode_of(s.ask(axfr, notifier)), dns::rcode::refused);
+  // A target stored before the admin API refused such is no one's.
+  s.rules({}, {{"not an address", ""}, {"203.0.113.9:53", ""}}, true);
+  EXPECT_TRUE(whole_zone(s.ask(axfr, notifier)));
+  s.rules({}, {{"not an address", ""}}, true);
+  EXPECT_EQ(rcode_of(s.ask(axfr, notifier)), dns::rcode::refused);
+}
+
+// What is not a transfer request: a response is not answered; two questions
+// are FORMERR.
+TEST(Transfers, AnswerNoResponseAndRefuseTwoQuestions) {
+  Served s;
+  s.rules({AclRule{"transfer", {}, {}, false}});
+  auto response = query("example.com", dns::rr_type_axfr);
+  response[2] |= 0x80;  // QR
+  EXPECT_TRUE(s.ask(response, a_net).empty());
+  dns::Writer writer;
+  writer.header().id = 0x4444;
+  EXPECT_TRUE(writer.add_question({dns_name("example.com"), dns::rr_type_axfr, dns::rr_class::in}));
+  EXPECT_TRUE(writer.add_question({dns_name("example.com"), dns::rr_type_axfr, dns::rr_class::in}));
+  EXPECT_EQ(rcode_of(s.ask(writer.finish(), a_net)), dns::rcode::formerr);
 }
 
 TEST(Transfers, AnswerABadTsigBeforeTheAccessListRfc8945Section52) {

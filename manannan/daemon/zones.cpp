@@ -1214,10 +1214,72 @@ std::optional<Zones::Served> Zones::served(const std::string& zone) const {
   return found->second;
 }
 
+std::optional<std::uint64_t> Zones::served_serial(const std::string& origin) const {
+  const auto state = served(key_name(origin));
+  if (!state || state->applied.empty()) return std::nullopt;
+  return state->serial;
+}
+
+namespace {
+
+// Whether a zone's registers name its content by its serial alone: the zone
+// not signed, no set bound to nodes or a service, and none that expires.
+bool fixed_content(const std::string& zone, const std::map<std::string, dagda::heads::Register>& registers) {
+  const std::string sets = set_prefix + zone + "/";
+  for (const auto& [key, held] : registers) {
+    if (held.expires_ns) return false;
+    try {
+      if (key == zone_prefix + zone && decode_zone(text(held.value)).dnssec) return false;
+      if (!key.starts_with(sets)) continue;
+      const std::string rest = key.substr(sets.size());
+      const auto slash = rest.rfind('/');
+      if (slash == std::string::npos) continue;  // not served either way
+      const RecordSet set = decode_record_set(rest.substr(0, slash), type_part(rest.substr(slash + 1)), text(held.value));
+      if (!set.nodes.empty() || set.service) return false;
+    } catch (const std::exception&) {
+      // Dropped from every version alike.
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64_t serial) {
-  (void)origin;
-  (void)serial;
-  return std::nullopt;
+  const std::string zone = key_name(origin);
+  const auto state = served(zone);
+  if (!state || state->applied.empty() || serial > state->serial) return std::nullopt;
+  // Down the chain from the applied entry to the one `serial` names, over no
+  // more changes and octets than the journal keeps for IXFR.
+  std::optional<std::string> at = state->applied;
+  std::uint64_t octets = 0;
+  std::uint64_t depth = 0;
+  try {
+    while (true) {
+      if (!at) return std::nullopt;
+      const auto name = parse_entry_name(*at);
+      if (!name || name->serial < serial) return std::nullopt;
+      if (name->serial == serial) break;
+      const auto body = entry_text(zone, *at);
+      if (!body) return std::nullopt;
+      octets += body->size();
+      if (octets > _journal.journal_octets || ++depth > _journal.journal_depth) return std::nullopt;
+      at = parse_entry(*body).prev;
+    }
+    const Served built = build(zone, *at, std::nullopt, nullptr);
+    ZoneVersion version;
+    version.fixed = fixed_content(zone, built.registers);
+    version.head = state->serial;
+    version.head_fixed = fixed_content(zone, state->registers);
+    for (const auto& [key, held] : built.registers)
+      version.registers.push_back(StoredRegister{key, text(held.value), held.stamp, dannan::identity::to_string(held.node)});
+    version.registers.push_back(StoredRegister{serial_prefix + zone, std::to_string(built.serial), built.serial, {}});
+    version.registers.push_back(StoredRegister{applied_prefix + zone, built.applied, built.serial, {}});
+    for (auto& view : list(view_prefix)) version.registers.push_back(std::move(view));
+    return version;
+  } catch (const std::exception&) {
+    return std::nullopt;  // a part not held here, or damaged
+  }
 }
 
 std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const std::string& zone) const {
