@@ -117,8 +117,9 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "dns.update_records", Kind::value, "the most records an update may carry, every section's together, 1 to 13104 (default 13104, any message)");
   add(reader, "dns.update_queue", Kind::value, "updates waiting for the update thread before more go unanswered, 1 to 1048576 (default 64)");
   add(reader, "dns.tcp_connections", Kind::value, "DNS connections over TCP held at once, 1 to 1048576 (default 256)");
-  add(reader, "dns.tcp_per_client", Kind::value, "DNS connections over TCP one address may hold, 1 to 1048576 (default 8)");
-  add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 30s)");
+  add(reader, "dns.tcp_per_client", Kind::value, "DNS connections over TCP one address may hold, 1 to 1048576 (default 16)");
+  add(reader, "dns.tcp_timeout", Kind::value, "how long an idle DNS connection over TCP is kept, a number with ms, s, m or h (default 10s)");
+  add(reader, "dns.transfer_timeout", Kind::value, "how long each message of a zone transfer may take to write, a number with ms, s, m or h (default 500ms)");
   add(reader, "dns.change_tries", Kind::value,
       "how often a change to a zone, overtaken by another, is decided again before it is given up, 1 to 1048576 (default 8)");
   add(reader, "dns.snapshot_entries", Kind::value,
@@ -324,6 +325,14 @@ DnsServerSettings dns_settings(const dannan::config::Settings& settings) {
       throw settings.refuse("dns.tcp_timeout", "a number with ms, s, m or h");
     }
     if (dns.tcp_timeout <= std::chrono::milliseconds(0)) throw settings.refuse("dns.tcp_timeout", "more than nothing");
+  }
+  if (const auto text = settings.text("dns.transfer_timeout")) {
+    try {
+      dns.transfer_timeout = parse_duration(*text);
+    } catch (const std::invalid_argument&) {
+      throw settings.refuse("dns.transfer_timeout", "a number with ms, s, m or h");
+    }
+    if (dns.transfer_timeout <= std::chrono::milliseconds(0)) throw settings.refuse("dns.transfer_timeout", "more than nothing");
   }
   // RFC 4892: what the server says of itself in class CH, one TXT string each.
   for (const auto& [name, into] : {std::pair{"dns.version", &dns.engine.chaos.version}, std::pair{"dns.hostname", &dns.engine.chaos.hostname},
@@ -997,6 +1006,7 @@ class Serving {
       status.journal_off = _journal_off;
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
+      status.tcp_refused = _dns ? _dns->refused_connections() : 0;
       return status;
     };
     sources.key = [this] { return _threshold ? _threshold->key() : std::nullopt; };
@@ -1575,6 +1585,10 @@ class Serving {
     const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
     _service->on_cycle([this, &readiness, valid_for] {
       _start_writes.retry();
+      // A client whose DNS connections over TCP were closed past the bounds, once a cycle (Decision 106).
+      if (_dns)
+        for (const auto& client : _dns->take_refused_clients())
+          _program.logger("manannan").warn("DNS connections over TCP from " + client + " were closed past dns.tcp_connections or dns.tcp_per_client");
       readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for);
     });
     // What this node sees of its own addresses, for the cluster.

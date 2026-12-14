@@ -186,13 +186,17 @@ interfaces:
         unit: connections
         description: Held at once, above BIND's 150; dns.tcp_connections sets it.
       - name: TCP connections from one address
-        value: 8
+        value: 16
         unit: connections
-        description: Manannan's own protective bound, which BIND does not have; dns.tcp_per_client sets it.
+        description: Manannan's own protective bound, above Knot's background-workers (at most 10) and BIND's transfers-per-ns (2), so a secondary is never refused below either; one past it is counted in the status (dns.tcp_refused) and logged; dns.tcp_per_client sets it.
       - name: TCP idle wait
-        value: 30
+        value: 10
         unit: seconds
-        description: BIND's tcp-idle-timeout; dns.tcp_timeout sets it.
+        description: Knot's tcp-idle-timeout; dns.tcp_timeout sets it.
+      - name: Zone transfer message write
+        value: 500
+        unit: milliseconds
+        description: Knot's tcp-io-timeout, which covers outgoing zone transfers; dns.transfer_timeout sets it.
       - name: Zone change tries
         value: 8
         unit: tries

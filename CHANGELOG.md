@@ -6,7 +6,9 @@ Newest first.
 
 Not yet released. Upgrade every node of a cluster together: a 0.5 node and a
 0.6 node take no part in each other's key signing (docs/running.md,
-Upgrading).
+Upgrading). Two defaults change to Knot's: `dns.tcp_timeout` from 30 s to
+10 s (tcp-idle-timeout), and `dns.tcp_per_client` from 8 to 16; a setting in
+the configuration keeps its own value.
 
 - What is sealed to a node (update keys' secrets, shares of the key-signing
   key) is sealed with X25519 and ML-KEM-768 together, and a node's own key is

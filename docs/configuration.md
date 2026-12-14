@@ -164,8 +164,9 @@ it, and the journal stays off whatever `cluster.genesis` says.
 | `update_records` | `13104` | The most records a dynamic update may carry, every section's together, from 1; the default is the most a 64 KiB message holds, and more is FORMERR |
 | `update_queue` | `64` | Updates waiting for the node's update thread, from 1 to 1048576; past it more go unanswered, and the client retries |
 | `tcp_connections` | `256` | DNS connections over TCP held at once, from 1 to 1048576; past it a new one is closed |
-| `tcp_per_client` | `8` | DNS connections over TCP one address may hold, from 1 to 1048576 |
-| `tcp_timeout` | `30s` | How long a connection over TCP waits for its next query, or to read or write one: a number with `ms`, `s`, `m` or `h` |
+| `tcp_per_client` | `16` | DNS connections over TCP one address may hold, from 1 to 1048576. One past it (or past `tcp_connections`) is closed at once, counted in the admin API's status (`dns.tcp_refused`) and logged once a cycle for each client |
+| `tcp_timeout` | `10s` | How long a connection over TCP waits for its next query, or to read or write one (Knot's tcp-idle-timeout): a number with `ms`, `s`, `m` or `h` |
+| `transfer_timeout` | `500ms` | How long each message of a zone transfer out may take to write (Knot's tcp-io-timeout): a number with `ms`, `s`, `m` or `h` |
 | `change_tries` | `8` | How often a change to a zone (an update, or an admin API write) that another node's change overtakes is decided again before it is given up, from 1 to 1048576 |
 | `snapshot_entries` | `1000` | A journalled zone is snapshotted every this many serials, from 1 to 4294967296; a node builds a zone from its newest snapshot and the changes above it |
 | `snapshot_octets` | `16777216` | Or once this many octets of changes are applied since the last snapshot, up to 1099511627776; `0` for none |

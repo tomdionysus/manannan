@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <boost/asio.hpp>
@@ -21,6 +22,8 @@
 #include <stdexcept>
 #include <utility>
 #include <variant>
+
+#include "manannan/dns/transfer.h"
 
 namespace manannan::daemon {
 
@@ -176,12 +179,25 @@ struct Views {
 // Whether a message is a dynamic update (RFC 2136 2.2: opcode 5).
 bool is_update(std::span<const std::uint8_t> message) { return message.size() >= dns::header_octets && ((message[2] >> 3) & 0x0f) == 5; }
 
+// The type a standard query with one question asks for; 0 for any other message.
+std::uint16_t query_type(std::span<const std::uint8_t> message) {
+  if (message.size() < dns::header_octets || (message[2] & 0xf8) != 0 || message[4] != 0 || message[5] != 1) return 0;
+  std::size_t at = dns::header_octets;
+  while (at < message.size() && message[at] != 0) {
+    if ((message[at] & 0xc0) != 0) return 0;
+    at += 1 + message[at];
+  }
+  if (at + 3 > message.size()) return 0;
+  return static_cast<std::uint16_t>(message[at + 1] << 8 | message[at + 2]);
+}
+
 struct DnsServer::Shared {
   const dannan::contract::TimeSource* time = nullptr;
   const dannan::contract::WallClock* wall = nullptr;
   DnsServerSettings settings;
   DnsServer::UpdateHandler update;
   DnsServer::ResolveHandler resolve;
+  DnsServer::TransferHandler transfer;
   std::vector<Network> internal_networks;
   dns::CookieSecret secret{};
   std::unique_ptr<dns::RateLimiter> limiter;
@@ -208,6 +224,8 @@ struct DnsServer::Shared {
   std::size_t connections = 0;
   std::map<std::string, std::size_t> per_client;
   std::vector<Bound> bound;
+  std::uint64_t refused = 0;
+  std::vector<std::string> refused_clients;
 
   // Registers an element, and gives it the catalog to answer from; nullptr
   // once the server is stopping.
@@ -232,11 +250,15 @@ struct DnsServer::Shared {
     idle.notify_all();
   }
 
-  // Whether one more TCP connection from `client` is within the bounds.
-  bool admit(const std::string& client) {
+  // Whether one more TCP connection from `client` is within the bounds; one
+  // past them is counted, and `address` noted once until taken.
+  bool admit(const std::string& client, const std::string& address) {
     const std::lock_guard lock(mutex);
-    if (stopped || connections >= settings.tcp_connections || per_client[client] >= settings.tcp_per_client) {
+    if (stopped) return false;
+    if (connections >= settings.tcp_connections || per_client[client] >= settings.tcp_per_client) {
       if (per_client[client] == 0) per_client.erase(client);
+      ++refused;
+      if (std::find(refused_clients.begin(), refused_clients.end(), address) == refused_clients.end()) refused_clients.push_back(address);
       return false;
     }
     ++connections;
@@ -359,6 +381,16 @@ class UdpListener : public Element, public std::enable_shared_from_this<UdpListe
                       std::vector<std::uint8_t>(client.span().begin(), client.span().end()), reply_later());
       return;
     }
+    // IXFR over UDP (RFC 1995 2) goes to the transfer handler, rate limited as an update is; its first message is the answer.
+    if (_shared->transfer && query_type(std::span(_buffer.data(), size)) == dns::rr_type_ixfr) {
+      if (_shared->limiter->decide(client.span(), steady_seconds(*_shared->time)) != dns::RateVerdict::answer) return;
+      _shared->transfer(std::vector<std::uint8_t>(_buffer.begin(), _buffer.begin() + static_cast<std::ptrdiff_t>(size)),
+                        std::vector<std::uint8_t>(client.span().begin(), client.span().end()), false,
+                        [reply = reply_later()](std::vector<std::vector<std::uint8_t>> messages) {
+                          reply(messages.empty() ? std::vector<std::uint8_t>{} : std::move(messages.front()));
+                        });
+      return;
+    }
     const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
     auto reply = dns::answer(_shared->catalog_for(*_catalog, client.span()), std::span(_buffer.data(), size), dns::Transport::udp,
                              dns::Client{client.span(), &cookies}, _shared->settings.engine);
@@ -442,8 +474,9 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
   }
 
   // Every read and write must finish within the timeout, or the connection ends.
-  void arm() {
-    _timer.expires_after(_shared->settings.tcp_timeout);
+  void arm() { arm(_shared->settings.tcp_timeout); }
+  void arm(std::chrono::milliseconds timeout) {
+    _timer.expires_after(timeout);
     _timer.async_wait([self = shared_from_this()](const error_code& error) {
       if (!error) self->shut();
     });
@@ -481,6 +514,20 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
                       });
       return;
     }
+    // A zone transfer goes to its handler; its messages are written in turn.
+    const std::uint16_t type = query_type(_query);
+    if (_shared->transfer && (type == dns::rr_type_axfr || type == dns::rr_type_ixfr)) {
+      arm();
+      _shared->transfer(_query, std::vector<std::uint8_t>(client.span().begin(), client.span().end()), true,
+                        [self = shared_from_this()](std::vector<std::vector<std::uint8_t>> messages) {
+                          asio::post(self->_socket.get_executor(), [self, messages = std::move(messages)]() mutable {
+                            if (messages.empty()) return self->shut();
+                            self->_messages = std::move(messages);
+                            self->send_messages(0);
+                          });
+                        });
+      return;
+    }
     const dns::Cookies cookies{_shared->secret, unix_seconds(*_shared->wall)};
     auto answer = dns::answer(_shared->catalog_for(*_catalog, client.span()), _query, dns::Transport::tcp, dns::Client{client.span(), &cookies},
                               _shared->settings.engine);
@@ -511,6 +558,25 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
     });
   }
 
+  // A transfer's messages from `next` on, each written within the transfer timeout; then the next query.
+  void send_messages(std::size_t next) {
+    if (!_socket.is_open()) return;
+    if (next == _messages.size()) {
+      _messages.clear();
+      return read_length();
+    }
+    const auto& octets = _messages[next];
+    _reply.clear();
+    _reply.push_back(static_cast<std::uint8_t>(octets.size() >> 8));
+    _reply.push_back(static_cast<std::uint8_t>(octets.size()));
+    _reply.insert(_reply.end(), octets.begin(), octets.end());
+    arm(_shared->settings.transfer_timeout);
+    asio::async_write(_socket, asio::buffer(_reply), [self = shared_from_this(), next](const error_code& error, std::size_t) {
+      if (error) return self->shut();
+      self->send_messages(next + 1);
+    });
+  }
+
   std::shared_ptr<Shared> _shared;
   tcp::socket _socket;
   asio::steady_timer _timer;
@@ -519,6 +585,7 @@ class TcpConnection : public Element, public std::enable_shared_from_this<TcpCon
   std::array<std::uint8_t, 2> _length{};
   std::vector<std::uint8_t> _query;
   std::vector<std::uint8_t> _reply;
+  std::vector<std::vector<std::uint8_t>> _messages;
   std::shared_ptr<const Views> _catalog;
   bool _enrolled = false;
 };
@@ -578,7 +645,8 @@ class TcpAcceptor : public Element, public std::enable_shared_from_this<TcpAccep
       const auto peer = socket.remote_endpoint(peer_error);
       if (!peer_error) {
         const Octets client(peer.address());
-        if (self->_shared->admit(client.key())) std::make_shared<TcpConnection>(std::move(socket), self->_shared, client.key(), peer.address())->begin();
+        if (self->_shared->admit(client.key(), peer.address().to_string()))
+          std::make_shared<TcpConnection>(std::move(socket), self->_shared, client.key(), peer.address())->begin();
       }
       self->accept();
     });
@@ -661,6 +729,8 @@ void DnsServer::on_update(UpdateHandler handler) { _shared->update = std::move(h
 
 void DnsServer::on_resolve(ResolveHandler handler) { _shared->resolve = std::move(handler); }
 
+void DnsServer::on_transfer(TransferHandler handler) { _shared->transfer = std::move(handler); }
+
 void DnsServer::start() {
   std::vector<std::shared_ptr<UdpListener>> udp_listeners;
   std::vector<std::shared_ptr<TcpAcceptor>> tcp_acceptors;
@@ -730,8 +800,14 @@ std::vector<Bound> DnsServer::bound() const {
   return _shared->bound;
 }
 
-void DnsServer::on_transfer(TransferHandler) {}
-std::uint64_t DnsServer::refused_connections() const { return 0; }
-std::vector<std::string> DnsServer::take_refused_clients() { return {}; }
+std::uint64_t DnsServer::refused_connections() const {
+  const std::lock_guard lock(_shared->mutex);
+  return _shared->refused;
+}
+
+std::vector<std::string> DnsServer::take_refused_clients() {
+  const std::lock_guard lock(_shared->mutex);
+  return std::exchange(_shared->refused_clients, {});
+}
 
 }  // namespace manannan::daemon

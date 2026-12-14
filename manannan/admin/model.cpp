@@ -281,7 +281,8 @@ json::object status_json(const ClusterStatus& status) {
           {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}},
           {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}},
           {"unbuilt", std::move(unbuilt)},
-          {"damaged", std::move(damaged)}};
+          {"damaged", std::move(damaged)},
+          {"dns", json::object{{"tcp_refused", status.tcp_refused}}}};
 }
 
 json::object dnssec_json(const DnssecState& state) {
