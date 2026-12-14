@@ -41,8 +41,21 @@ NEXT, in order:
    entry_body/parse_entry, Entry and ZoneChange carry the keys,
    apply_in_memory keeps the old stamp), the present-register check with
    a counter, the two forcing tests, the unknown-op refusal and its test,
-   running.md's upgrade note. More review findings from the coordinator
-   are coming; do not merge until it says.
+   running.md's upgrade note. Then the review's findings, each red
+   first: (2) a transfer whose stored build fails answers SERVFAIL,
+   logged and counted, never live data; (3) materialise's change gets a
+   deadline bounded by the interval, tested with a stuck decide (reseed
+   pending); (4) the pass writes nothing unless every member advertises
+   the journal (only 0.6 builds do, and they read wire v2; 0.5.5 has no
+   journal code), tested mixed; (5) a write counts only when the
+   committing fn call turned expected into mine; an ambiguous retry, an
+   unknown outcome, or a "may be agreed yet" throw count as unknown; the
+   fake agreed registers learn to rerun fn; the race forced by it; (6) a
+   several-set one-change test and the transfer test. Nits: node.cpp
+   names a materialise failure; the resolution catch narrowed and the
+   rest counted; running.md says a write moves the zone register's stamp
+   (operators' read preconditions); serves() comment. Send the diff and
+   gates to the coordinator; do not merge until it says.
    Dagda 0.8.6 (the unwatch fix): Manannan checked and not exposed
    (coordinator accepted); repin only on the coordinator's final id.
    Then S2 key state in the serial (B1), S3
