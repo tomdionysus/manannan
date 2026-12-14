@@ -290,9 +290,11 @@ void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, 
 }
 
 std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers,
-                               std::optional<dannan::contract::TimePoint>) {
+                               std::optional<dannan::contract::TimePoint> deadline) {
   std::map<std::string, std::optional<std::string>> writes;
   std::size_t dropped_count = 0;
+  // A drop refused for a reseed waited on past the deadline: the other keys go on, and it is thrown once they have.
+  std::optional<ReseedPending> pending;
   for (const auto& [name, key] : read_update_keys(zones)) {
     const auto mine = key.sealed.find(node);
     if (mine == key.sealed.end()) continue;
@@ -320,26 +322,34 @@ std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Seal
         if (other != node && !sealers.count(other)) dropped.insert(other);
     if (dropped.empty() || !opens()) continue;
     const std::string register_key = update_key_prefix + name;
-    zones.change(key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
-                 [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&) -> std::optional<ZoneChange> {
-                   const auto held = zones.held(register_key);
-                   auto now = key_held(held);
-                   if (!now || now->id != id) return std::nullopt;  // removed or made again meanwhile: the next load reads it anew
-                   std::vector<RegisterOp> ops;
-                   for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/"))
-                     if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
-                   const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
-                   const bool next_dropped = now->next && std::erase_if(now->next->sealed, gone) > 0;
-                   if (std::erase_if(now->sealed, gone) > 0 || next_dropped) {
-                     now->name = name;
-                     ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(*now)), {}, {}, RegisterExpect::at(held->version())));
-                   }
-                   if (ops.empty()) return std::nullopt;  // LCOV_EXCL_LINE: what was read a moment before is gone
-                   return ZoneChange{.ops = std::move(ops), .counted = false};
-                 });
+    try {
+      zones.change(
+          key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
+          [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&) -> std::optional<ZoneChange> {
+            const auto held = zones.held(register_key);
+            auto now = key_held(held);
+            if (!now || now->id != id) return std::nullopt;  // removed or made again meanwhile: the next load reads it anew
+            std::vector<RegisterOp> ops;
+            for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/"))
+              if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
+            const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
+            const bool next_dropped = now->next && std::erase_if(now->next->sealed, gone) > 0;
+            if (std::erase_if(now->sealed, gone) > 0 || next_dropped) {
+              now->name = name;
+              ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(*now)), {}, {}, RegisterExpect::at(held->version())));
+            }
+            if (ops.empty()) return std::nullopt;  // LCOV_EXCL_LINE: what was read a moment before is gone
+            return ZoneChange{.ops = std::move(ops), .counted = false};
+          },
+          deadline);
+    } catch (const ReseedPending& refused) {
+      if (!pending) pending.emplace(refused);
+      continue;
+    }
     dropped_count += dropped.size();
   }
   zones.write_values(writes);
+  if (pending) throw *pending;
   return writes.size() + dropped_count;
 }
 
@@ -406,11 +416,11 @@ std::vector<std::uint8_t> tsig_failure_answer(const CheckedRequest& checked, con
 Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::size_t max_records)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _max_records(max_records) {}
 
-std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers, std::optional<dannan::contract::TimePoint>) {
-  return reseal_update_keys(_zones, _node, _sealer, sealers);
+std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers, std::optional<dannan::contract::TimePoint> deadline) {
+  return reseal_update_keys(_zones, _node, _sealer, sealers, deadline);
 }
 
-std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message, std::uint64_t now, std::optional<dannan::contract::TimePoint>) {
+std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message, std::uint64_t now, std::optional<dannan::contract::TimePoint> deadline) {
   dns::Message request;
   if (dns::parse_message(message, request, dns::ParseLimits{.max_records = _max_records}) != dns::ParseError::none) {
     // FORMERR to what has a header to answer; nothing to what has not.
@@ -481,9 +491,19 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
   }
   try {
     if (origin)
-      _zones.change(*origin, "an update to the zone " + *origin, decide);
+      _zones.change(*origin, "an update to the zone " + *origin, decide, deadline);
     else
       decide(std::nullopt);
+  } catch (const ReseedPending&) {
+    // Its deadline passed while the zone's reseed was decided, before it was
+    // judged: nothing is written. Answered as its TSIG allows, SERVFAIL when
+    // it verifies; an unsigned update is refused, as ever.
+    const auto checked = check_request(message, _zones, _node, _sealer, now, _macs);
+    if (checked.check.outcome == dns::TsigCheck::Outcome::unsigned_message) return response(request, dns::rcode::refused);
+    if (checked.check.outcome != dns::TsigCheck::Outcome::verified)
+      return tsig_failure_answer(checked, [&](std::uint16_t rcode) { return response(request, rcode); }, now, _macs);
+    signing = Signing{*checked.key, checked.check.record->fudge, checked.check.record->mac};
+    return sign(dns::rcode::servfail);
   } catch (const RecordSetTooLarge&) {
     // A set past the YAML's bound while not every member reads wire form (no
     // set one message carries passes the bound in wire form): the cluster's

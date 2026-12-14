@@ -7,6 +7,7 @@
 #include "manannan/daemon/zones.h"
 
 #include <dagda/heads/register_map.h>
+#include <dannan/contract/time_wait.h>
 #include <dannan/identity/node_id.h>
 #include <yaml-cpp/yaml.h>
 
@@ -1357,17 +1358,92 @@ std::optional<std::uint64_t> Zones::reseed_pending(const std::string& origin) co
   return found->second;
 }
 
-void Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint>) {
+void Zones::SerialMutex::lock() {
+  std::unique_lock lock(_mutex);
+  _woken.wait(lock, [this] { return !_held; });
+  _held = true;
+}
+
+bool Zones::SerialMutex::try_lock() {
+  std::lock_guard lock(_mutex);
+  if (_held) return false;
+  _held = true;
+  return true;
+}
+
+void Zones::SerialMutex::unlock() {
+  {
+    std::lock_guard lock(_mutex);
+    _held = false;
+    ++_events;
+  }
+  _woken.notify_all();
+}
+
+void Zones::SerialMutex::wake() {
+  {
+    std::lock_guard lock(_mutex);
+    ++_events;
+  }
+  _woken.notify_all();
+}
+
+std::uint64_t Zones::SerialMutex::events() {
+  std::lock_guard lock(_mutex);
+  return _events;
+}
+
+void Zones::SerialMutex::wait_past(std::uint64_t seen) {
+  std::unique_lock lock(_mutex);
+  _woken.wait(lock, [&] { return _events != seen; });
+}
+
+void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& zone, const std::string& what,
+                        const std::optional<dannan::contract::TimePoint>& deadline) {
+  if (!deadline || !_journal.time || !_journal.executor) {
+    lock.lock();
+    return;
+  }
+  // The deadline's wait, armed once the zone is found pending, and cancelled however this ends.
+  struct Alarm {
+    std::shared_ptr<dannan::contract::TimeWait> wait;
+    ~Alarm() {
+      if (wait) wait->cancel();
+    }
+  } alarm;
+  for (;;) {
+    // Read before the look, so a let go, decision or deadline after it is not missed.
+    const auto seen = _serial_mutex->events();
+    if (lock.try_lock()) return;
+    // Not pending: the mutex is held by a change, a settle or a reseed yet to
+    // be held as pending, each of which lets it go or holds the zone pending,
+    // and either wakes this.
+    if (const auto serial = reseed_pending(zone)) {
+      if (_journal.time->now() >= *deadline) {
+        ++_reseed_waits_refused;
+        if (_warn)
+          _warn("cannot write " + what + ": its deadline passed while the zone " + zone + " had a reseed pending at serial " + std::to_string(*serial) +
+                ", so it is refused");
+        throw ReseedPending(zone, *serial);
+      }
+      if (!alarm.wait)
+        alarm.wait = dannan::contract::TimeWait::start(_journal.executor, *_journal.time, *deadline, [serial_mutex = _serial_mutex] { serial_mutex->wake(); });
+    }
+    _serial_mutex->wait_past(seen);
+  }
+}
+
+void Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
   bool reseed = false;
   for (int tries = 0; tries < _tries; ++tries) {
-    std::unique_lock lock(_serial_mutex, std::defer_lock);
+    std::unique_lock lock(*_serial_mutex, std::defer_lock);
     if (tries > 0) {
-      converge();   // what overtook the last try is in this one's read
-      lock.lock();  // and no other change here overtakes this one
+      converge();                               // what overtook the last try is in this one's read
+      take_serial(lock, zone, what, deadline);  // and no other change here overtakes this one
     }
     if (journalled() || (journal_ports() && served(zone))) {
-      if (!lock) lock.lock();
+      if (!lock) take_serial(lock, zone, what, deadline);
       if (journal_change(zone, decide, what, reseed)) return;
       continue;
     }
@@ -1376,7 +1452,7 @@ void Zones::change(const std::string& origin, const std::string& what, const Dec
     if (read) stored = StoredRegister{zone_prefix + zone, text(read->value), read->stamp, dannan::identity::to_string(read->node)};
     auto decided = decide(stored);
     if (!decided) return;
-    if (!lock) lock.lock();
+    if (!lock) take_serial(lock, zone, what, deadline);
     if (commit_zone(zone, read, std::move(*decided), what)) return;
   }
   const std::string gave_up = "cannot write " + what + ": the zone " + zone + " changed under each of " + std::to_string(_tries) + " tries";
@@ -1637,10 +1713,13 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
     bool held = false;
     ~Deciding() {
       if (!held) return;
-      std::lock_guard lock(zones._served_mutex);
-      zones._deciding.erase(zone);
-      zones._reseeds.erase(zone);
-      zones._decider.reset();
+      {
+        std::lock_guard lock(zones._served_mutex);
+        zones._deciding.erase(zone);
+        zones._reseeds.erase(zone);
+        zones._decider.reset();
+      }
+      zones._serial_mutex->wake();  // a change waiting for the decision looks again
     }
   } deciding{*this, zone};
   // The serial a reseed decided on the newest chain proposes: reckoned
@@ -1660,11 +1739,15 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       base = std::move(newest);
       reseed = true;
       proposed = past_journal(zone, base->serial);
-      std::lock_guard lock(_served_mutex);
-      _deciding.insert_or_assign(zone, *base);
-      _reseeds.insert_or_assign(zone, *proposed);
-      _decider = std::this_thread::get_id();
-      deciding.held = true;
+      {
+        std::lock_guard lock(_served_mutex);
+        _deciding.insert_or_assign(zone, *base);
+        _reseeds.insert_or_assign(zone, *proposed);
+        _decider = std::this_thread::get_id();
+        deciding.held = true;
+      }
+      // A change already waiting for the serial mutex now waits no later than its deadline.
+      _serial_mutex->wake();
     }
   }
   const auto read = held(zone_prefix + zone);
@@ -1804,7 +1887,7 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
 void Zones::settle(const std::string& origin) {
   if (!journal_ports()) return;
   const std::string zone = key_name(origin);
-  std::lock_guard lock(_serial_mutex);
+  std::lock_guard lock(*_serial_mutex);
   const auto head = _journal.agreed->read(agreed_name(zone), _deadline);
   if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
   if (!head.value) return;
@@ -1859,7 +1942,7 @@ std::vector<std::string> Zones::settle_pending() {
       const std::string marks = damage_prefix + zone + "/";
       const auto found = store_list(marks);
       if (found.empty()) continue;
-      std::lock_guard lock(_serial_mutex);
+      std::lock_guard lock(*_serial_mutex);
       const auto state = served(zone);
       if (!state) continue;
       bool below = false;

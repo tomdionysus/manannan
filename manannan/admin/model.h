@@ -123,10 +123,11 @@ struct ClusterStatus {
   std::map<std::string, std::string> unbuilt{};                // journalled zones not served here, each with why (Decision 100)
   std::map<std::string, std::vector<std::string>> damaged{};   // their entries and snapshots found damaged, by key
   std::uint64_t tcp_refused = 0;                               // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
+  std::uint64_t reseed_waits_refused = 0;                      // changes refused when their deadline passed while their zone's reseed was decided
   std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
-//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?},
+//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "reseed_waits_refused"},
 //  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
 //  "dangling": {zone: [key]}}.
 json::object status_json(const ClusterStatus& status);

@@ -508,6 +508,10 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_EQ(older_json.at("dns").at("tcp_refused").to_number<int>(), 0);
   older.tcp_refused = 5;
   EXPECT_EQ(status_json(older).at("dns").at("tcp_refused").to_number<int>(), 5);
+  // Changes refused when their deadline passed while their zone's reseed was decided.
+  EXPECT_EQ(older_json.at("journal").at("reseed_waits_refused").to_number<int>(), 0);
+  older.reseed_waits_refused = 2;
+  EXPECT_EQ(status_json(older).at("journal").at("reseed_waits_refused").to_number<int>(), 2);
   // Keys a zone's rules name that are no key of the zone (Decision 108).
   EXPECT_TRUE(older_json.at("dangling").as_object().empty());
   older.dangling["example.com."] = {"gone.example.com."};

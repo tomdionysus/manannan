@@ -665,7 +665,7 @@ class Serving {
         _store(store),
         _dns_settings(std::move(dns)),
         _resolver_settings(std::move(resolver)),
-        _recursion_queue(std::make_shared<UpdateQueue>(_resolver_settings ? _resolver_settings->queue : 256)),
+        _recursion_queue(std::make_shared<RecursionQueue>(_resolver_settings ? _resolver_settings->queue : 256)),
         _serials_store(std::move(serials_store)),
         _update_queue(std::make_shared<UpdateQueue>(_dns_settings.update_queue)),
         _admin_settings(std::move(admin)),
@@ -689,11 +689,12 @@ class Serving {
     if (!_dns_settings.listen.empty()) {
       _dns = std::make_unique<DnsServer>(_program.io(), _dns_settings, _entropy, _time, _wall);
       // Updates queue for a thread of their own; past the bound they go unanswered, as a full network would.
-      _dns->on_update(
-          [queue = _update_queue](std::vector<std::uint8_t> message, std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)> reply) {
-            // The reply is copied: a refused push drops its job, and the reply is still needed.
-            if (!queue->push({std::move(message), reply})) reply({});
-          });
+      // Each has a deadline from its arrival, by which a wait for its zone's reseed ends (Zones::change).
+      _dns->on_update([queue = _update_queue, time = &_time](std::vector<std::uint8_t> message, std::vector<std::uint8_t>,
+                                                             std::function<void(std::vector<std::uint8_t>)> reply) {
+        // The reply is copied: a refused push drops its job, and the reply is still needed.
+        if (!queue->push({std::move(message), reply, time->now() + zone_deadline})) reply({});
+      });
       // Transfers likewise, on a thread of their own, wherever zones are
       // served (the store and key custody): the zone's access list decides
       // (Decision 108), and without the handler the engine refuses them.
@@ -779,12 +780,12 @@ class Serving {
           if (_updates) {
             const auto now = wall_seconds();
             try {
-              response = _updates->handle(job->first, static_cast<std::uint64_t>(now));
+              response = _updates->handle(job->message, static_cast<std::uint64_t>(now), job->deadline);
             } catch (const std::exception& error) {                                                            // LCOV_EXCL_LINE
               _program.logger("manannan").warn(std::string("an update could not be taken: ") + error.what());  // LCOV_EXCL_LINE
             }
           }
-          job->second(std::move(response));
+          job->reply(std::move(response));
         }
       });
     if (_dns)
@@ -890,7 +891,15 @@ class Serving {
     std::deque<Job> _jobs;
     bool _stopping = false;
   };
-  using UpdateQueue = JobQueue<std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>>;
+  using RecursionQueue = JobQueue<std::pair<std::vector<std::uint8_t>, std::function<void(std::vector<std::uint8_t>)>>>;
+  // An update as the DNS server hands it on, with its deadline: its arrival
+  // and zone_deadline, waited in the queue included.
+  struct UpdateJob {
+    std::vector<std::uint8_t> message;
+    std::function<void(std::vector<std::uint8_t>)> reply;
+    dannan::contract::TimePoint deadline;
+  };
+  using UpdateQueue = JobQueue<UpdateJob>;
   // A transfer as the DNS server hands it on.
   struct TransferJob {
     std::vector<std::uint8_t> query;
@@ -997,6 +1006,9 @@ class Serving {
                         _dns_settings.journal_octets,
                         _dns_settings.journal_depth};
     }
+    // The time and the executor a change waiting for a zone's reseed keeps its deadline by.
+    journal.time = &_time;
+    journal.executor = _program.io().get_executor();
     if (_journal_off.empty())
       _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
     else
@@ -1078,6 +1090,7 @@ class Serving {
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
+      status.reseed_waits_refused = _zones->reseed_waits_refused();
       status.dangling = _dangling;
       return status;
     };
@@ -1484,7 +1497,7 @@ class Serving {
     // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
     if (_updates && _threshold) {
       try {
-        if (const auto sealed = _updates->reseal(serving_sealing_keys()))
+        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _time.now() + zone_deadline))
           log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
                    " sealings");
       } catch (const std::exception& error) {
@@ -1497,7 +1510,7 @@ class Serving {
         for (const auto& [name, path] : _update_inis) kept.insert(name);
         keep_claims(*_zones, kept, _node_id);
         for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
-                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings))
+                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _time.now() + zone_deadline))
           log.info(line);
       } catch (const std::exception& error) {
         log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());
@@ -1815,7 +1828,7 @@ class Serving {
   std::unique_ptr<Forwarder> _forwarder;
   std::unique_ptr<DnsServer> _resolver;
   std::unique_ptr<dns::Recursor> _recursor;
-  std::shared_ptr<UpdateQueue> _recursion_queue;
+  std::shared_ptr<RecursionQueue> _recursion_queue;
   std::vector<std::thread> _recursion_threads;
   // The zones' agreed serials, over the node's agreement and served from
   // the store the root hands in (none: no journal); before the zones, which hold them.

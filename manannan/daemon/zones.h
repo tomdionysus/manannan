@@ -55,6 +55,7 @@
 #include <atomic>
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -698,9 +699,40 @@ class Zones {
   Journal _journal;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
+  // The serial mutex: a mutex that says when it is let go, so a change waiting
+  // for it while a reseed is decided can also be woken by the reseed's
+  // decision or by its own deadline, and never blocks where neither reaches
+  // it. Every lock(), unlock(), wake() and wait_past() takes `_mutex` alone,
+  // for a moment; try_lock() never fails but when the mutex is held. Shared
+  // with the deadline's wait, which may run after the Zones is gone.
+  class SerialMutex {
+   public:
+    void lock();
+    bool try_lock();
+    void unlock();
+    // Something a waiter looks again for has happened.
+    void wake();
+    // How many times it has been let go or woken, for wait_past().
+    std::uint64_t events();
+    // Waits until it has been let go or woken since events() gave `seen`.
+    void wait_past(std::uint64_t seen);
+
+   private:
+    std::mutex _mutex;
+    std::condition_variable _woken;
+    bool _held = false;
+    std::uint64_t _events = 0;
+  };
+  // Takes the serial mutex into `lock` for a change of `zone` (`what`). While
+  // another caller decides a reseed of the zone, waits for the decision no
+  // later than `deadline`, in the journal's time: past it, counts and warns of
+  // the change, and throws ReseedPending. Without a deadline, or the journal's
+  // time and executor, waits as long as the mutex is held.
+  void take_serial(std::unique_lock<SerialMutex>& lock, const std::string& zone, const std::string& what,
+                   const std::optional<dannan::contract::TimePoint>& deadline);
   // Held from reading a zone's serial to committing the next, and by a change
   // that was overtaken from its next read to its commit.
-  std::mutex _serial_mutex;
+  std::shared_ptr<SerialMutex> _serial_mutex = std::make_shared<SerialMutex>();
   // The journalled zones as this node serves them; each replaced whole.
   std::map<std::string, Served> _served;
   // Zones with an agreed serial this node could not build: served from

@@ -368,7 +368,9 @@ json::object status_json(const ClusterStatus& status) {
           {"zones", status.zones},
           {"repairs", strings_json(status.repairs)},
           {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}},
-          {"journal", status.journal_off.empty() ? json::object{{"journalled", true}} : json::object{{"journalled", false}, {"why", status.journal_off}}},
+          {"journal", status.journal_off.empty()
+                          ? json::object{{"journalled", true}, {"reseed_waits_refused", status.reseed_waits_refused}}
+                          : json::object{{"journalled", false}, {"why", status.journal_off}, {"reseed_waits_refused", status.reseed_waits_refused}}},
           {"unbuilt", std::move(unbuilt)},
           {"damaged", std::move(damaged)},
           {"dns", json::object{{"tcp_refused", status.tcp_refused}}},
