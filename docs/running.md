@@ -265,7 +265,9 @@ serial past every entry the journal holds, on a snapshot of the zone as
 the node served it. A node that had not served it seeds on the newest
 chain it can build, which may hold a change never agreed, so that change
 carries the whole zone and names nothing before it: a secondary asking
-for an IXFR from a serial below it gets the whole zone. A node that starts builds every journalled zone
+for an IXFR from a serial below it gets the whole zone. That chain is not
+served until the reseed's serial is agreed: if it is not, the node goes on
+serving nothing for the zone. A node that starts builds every journalled zone
 before it serves it. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.

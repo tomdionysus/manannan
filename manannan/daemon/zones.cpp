@@ -1155,7 +1155,7 @@ void Zones::open() {
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + space + ": " + read.why);  // LCOV_EXCL_LINE
 }
 
-std::vector<StoredRegister> Zones::list(const std::string& prefix) {
+std::vector<StoredRegister> Zones::list(const std::string& prefix, bool deciding) {
   const auto stored = [](const std::string& key, const dagda::heads::Register& held) {
     return StoredRegister{key, text(held.value), held.stamp, dannan::identity::to_string(held.node)};
   };
@@ -1167,10 +1167,12 @@ std::vector<StoredRegister> Zones::list(const std::string& prefix) {
   {
     std::lock_guard lock(_served_mutex);
     for (const auto& [zone, state] : _served) built.push_back(zone);
+    if (deciding)
+      for (const auto& [zone, state] : _deciding) built.push_back(zone);
     hidden = _unbuilt;
   }
   for (const auto& zone : built)
-    if (auto view = served_view(zone)) views[zone] = std::move(*view);
+    if (auto view = served_view(zone, deciding)) views[zone] = std::move(*view);
   std::map<std::string, StoredRegister> found;
   for (const auto& [key, held] : store_list(prefix)) {
     if (const auto zone = zone_of_key(key); zone && (views.count(*zone) || hidden.count(*zone))) continue;
@@ -1282,8 +1284,12 @@ std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64
   }
 }
 
-std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const std::string& zone) const {
+std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const std::string& zone, bool deciding) const {
   auto state = served(zone);
+  if (!state && deciding) {
+    std::lock_guard lock(_served_mutex);
+    if (const auto found = _deciding.find(zone); found != _deciding.end()) state = found->second;
+  }
   if (!state) return std::nullopt;
   const std::int64_t now_ns = _journal.wall ? static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000 : 0;
   std::map<std::string, dagda::heads::Register> view;
@@ -1309,7 +1315,7 @@ void Zones::converge() {
 
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   converge();
-  return build_snapshot(list(""), bindings, keys);
+  return build_snapshot(list("", false), bindings, keys);
 }
 
 dns::RecordSets Zones::record_sets(const std::string& origin) {
@@ -1366,7 +1372,7 @@ void Zones::change(const std::string& origin, const std::string& what, const Dec
 
 std::optional<dagda::heads::Register> Zones::held(const std::string& key) {
   if (const auto zone = zone_of_key(key)) {
-    if (const auto view = served_view(*zone)) {
+    if (const auto view = served_view(*zone, true)) {
       const auto found = view->find(key);
       if (found == view->end()) return std::nullopt;
       return found->second;
@@ -1590,6 +1596,17 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
   // serial first, at a caught-up view, so it chains to what the cluster has.
   auto base = served(zone);
   if (!base || reseed) converge();
+  // Held for the decision only, and let go however this call ends.
+  struct Deciding {
+    Zones& zones;
+    const std::string& zone;
+    bool held = false;
+    ~Deciding() {
+      if (!held) return;
+      std::lock_guard lock(zones._served_mutex);
+      zones._deciding.erase(zone);
+    }
+  } deciding{*this, zone};
   if (!base) {
     const auto head = _journal.agreed->read(agreed_name(zone), _deadline);
     if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
@@ -1598,12 +1615,13 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       base = served(zone);
     } else if (auto newest = build_newest(zone)) {
       // The agreed serial lost: decided from, and seeded on, the newest
-      // chain this node can build, which it serves from now.
-      std::lock_guard lock(_served_mutex);
-      _served.insert_or_assign(zone, *newest);
-      _unbuilt.erase(zone);
+      // chain this node can build. Never proven, it is not served: the
+      // decision reads it, and what the reseed commits is served (Decision 112).
       base = std::move(newest);
       reseed = true;
+      std::lock_guard lock(_served_mutex);
+      _deciding.insert_or_assign(zone, *base);
+      deciding.held = true;
     }
   }
   const auto read = held(zone_prefix + zone);

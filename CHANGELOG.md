@@ -88,7 +88,8 @@ the configuration keeps its own value.
   one serial names one content on every node and none is reused. Entries a
   failed try left are swept; a lost agreed serial is founded again past
   every serial served, and IXFR crosses it only from a state the founding
-  node served. Until then, a node keeps the serial above.
+  node served; a node that never served the zone serves nothing of it until
+  that founding is agreed. Until then, a node keeps the serial above.
 - A change of a zone's settings is no longer lost to a change of its records
   made at the same time on the same node, nor is a removed zone brought back
   by one: each change is written only on the zone it was decided from, and

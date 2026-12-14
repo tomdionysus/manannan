@@ -564,8 +564,9 @@ class Zones {
 
  private:
   // Every register under `prefix`, a journalled zone's from this node's
-  // served state, not the store's.
-  std::vector<StoredRegister> list(const std::string& prefix);
+  // served state, not the store's; with `deciding`, a zone a reseed is being
+  // decided on from the state it is decided from (never for what is served).
+  std::vector<StoredRegister> list(const std::string& prefix, bool deciding = true);
   // The store's registers under `prefix`, as held.
   std::map<std::string, dagda::heads::Register> store_list(const std::string& prefix);
   // Whether this node has what journalling takes (a zone journalled once
@@ -635,7 +636,9 @@ class Zones {
   static void apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
-  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const std::string& zone) const;
+  // With `deciding`, a zone not served whose reseed is being decided gives
+  // the state it is decided from.
+  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const std::string& zone, bool deciding) const;
   // The newest state any chain in the journal builds, not proven; none when none does.
   std::optional<Served> build_newest(const std::string& zone);
   // This node's served state of `zone`, if it has built one.
@@ -664,6 +667,9 @@ class Zones {
   // Zones with an agreed serial this node could not build: served from
   // neither memory nor the store until they build.
   std::map<std::string, std::string> _unbuilt;  // zone to why
+  // While a reseed is decided on the newest chain this node builds, that
+  // chain: what the decision reads, never served (Decision 112).
+  std::map<std::string, Served> _deciding;
   std::map<std::string, std::set<std::string>> _damaged;
   mutable std::mutex _served_mutex;
 };
