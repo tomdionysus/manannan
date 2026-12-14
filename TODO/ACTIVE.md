@@ -55,7 +55,9 @@ Building now (venus claimed, task bdtt6ugqg): 983cc05, tests 3-4:
   damage, unbuilt) and openapi.json status "unbuilt"/"damaged".
 Done since: 983cc05 (tests 3-4, 524/524), recovery b47a5ab (red seen) +
 1607854 (525/525 once), Decision 103.
-NEXT: red tests 5-8 (the note's order): the four
+NEXT: red tests 5-8 (coordinator: the journal floor's sweep also removes
+damage/ markers below it and each swept snapshot's snapshot-index/ entry;
+assert it in the first floor-sweep test, i.e. test 8's journal_octets) (the note's order): the four
 Condition-1 tests, TheFirstChangeSnapshotsTheOldKeys, test (e)'s four with
 IXFR/AXFR, TheSnapshotIntervalAndJournalFloorAreSettings (wire
 dns.snapshot_entries, dns.snapshot_octets 16 MiB, dns.journal_octets 100
