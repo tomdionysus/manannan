@@ -2936,3 +2936,238 @@ TEST(Materialise, SeveralSetsAreOneChange) {
   EXPECT_EQ(addresses(stored), std::set<std::string>{"192.0.2.7"});
   EXPECT_EQ(ask(stored, "other.example.com.", rr_type::a).answers.size(), 1u);
 }
+
+namespace {
+
+// Removes example.com.'s journal entry at `serial` from what `api` holds.
+void drop_entry(dagda::Context& api, std::uint64_t serial) {
+  Zones plain(api);
+  plain.open();
+  std::string padded = std::to_string(serial);
+  padded.insert(0, 20 - padded.size(), '0');
+  std::map<std::string, std::optional<std::string>> gone;
+  for (const auto& [key, value] : plain.values("journal/example.com./" + padded + "/")) gone.emplace(key, std::nullopt);
+  ASSERT_FALSE(gone.empty());
+  plain.write_values(gone);
+}
+
+}  // namespace
+
+// The second review of S1, point 1: a round that put the change to the
+// cluster from the entry it was decided at lands unseen, and another node
+// agrees its own change on top before the retried round reads the serial.
+// On the chain to what is agreed, the change took effect: it is never
+// decided again, and is counted unknown, never as nothing written.
+TEST(Materialise, AWriteLandedUnseenAndBuiltOnIsCountedUnknownNeverNo) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  peer.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  const auto before = j.agreed_serial();
+  j.agreed.rerun_next = true;
+  j.agreed.first_lands = true;
+  j.agreed.between = [&] { peer.put_record_set("example.com", www); };
+  zones.materialise(bound_to(7, j.wall), time.now(), interval);
+  EXPECT_EQ(zones.materialised_writes(), 0u);
+  EXPECT_EQ(zones.materialised_unknown(), 1u);
+  EXPECT_EQ(j.agreed_serial(), before + 2);
+}
+
+// Point 1, the admin API: a put, and a zone's creation, that landed unseen
+// and were built on are not applied again: the serial rises once for each,
+// and the zone just made is not refused as one that exists.
+TEST(Zones, AChangeLandedUnseenAndBuiltOnIsNeverAppliedAgain) {
+  {
+    Journalled j;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    peer.open();
+    zones.put_zone("example.com", example);
+    const auto before = j.agreed_serial();
+    j.agreed.rerun_next = true;
+    j.agreed.first_lands = true;
+    j.agreed.between = [&] { peer.put_record_set("example.com", www); };
+    zones.put_record_set("example.com", mail);
+    EXPECT_EQ(j.agreed_serial(), before + 2);
+  }
+  {
+    Journalled j;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    peer.open();
+    j.agreed.rerun_next = true;
+    j.agreed.first_lands = true;
+    j.agreed.between = [&] { peer.put_record_set("example.com", www); };
+    EXPECT_NO_THROW(zones.create_zone("example.com", example));
+    EXPECT_EQ(j.agreed_serial(), 2u);
+  }
+}
+
+// Point 1: after a round that may have taken the change, the agreed serial
+// is lost, or the chain to the one agreed cannot be read here: whether the
+// change took effect cannot be told, so it is not decided again, and is
+// counted unknown.
+TEST(Materialise, AChangeWhoseLandingCannotBeReadIsCountedUnknown) {
+  const auto after = [](const std::function<void(Journalled&, Zones&)>& between) {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    peer.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    j.agreed.rerun_next = true;
+    j.agreed.first_lands = true;
+    j.agreed.between = [&] { between(j, peer); };
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    return std::pair(zones.materialised_writes(), zones.materialised_unknown());
+  };
+  const std::pair<std::uint64_t, std::uint64_t> unknown{0, 1};
+  EXPECT_EQ(after([](Journalled& j, Zones&) { j.agreed.lose(); }), unknown);
+  EXPECT_EQ(after([](Journalled& j, Zones& peer) {
+              peer.put_record_set("example.com", www);
+              drop_entry(j.a.api(), j.agreed_serial());
+            }),
+            unknown);
+}
+
+// Point 2: what a pass knows is counted when its change throws: a set gone
+// by the decision when the change is then refused, and a change agreed
+// whose settling here then fails, as unknown.
+TEST(Materialise, WhatIsKnownIsCountedWhenTheChangeThrows) {
+  {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    Zones remover(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    remover.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.put_record_set("example.com", RecordSet{"other.example.com.", "A", 60, {}, {bound_node}});
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    j.agreed.before_change = [&] {
+      remover.remove_record_set("example.com", "node.example.com.", "A");
+      j.agreed.before_change = [&] { j.agreed.fail_next = true; };  // the retried decision's agreement is not taken
+    };
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    EXPECT_EQ(zones.materialised_absent(), 1u);
+    EXPECT_EQ(zones.materialised_writes(), 0u);
+  }
+  {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    const auto next = j.agreed_serial() + 1;
+    // Agreed, and its entry gone from this node before it settles to it.
+    j.agreed.before_change = [&] { drop_entry(j.a.api(), next); };
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    EXPECT_EQ(j.agreed_serial(), next);
+    EXPECT_EQ(zones.materialised_writes(), 0u);
+    EXPECT_EQ(zones.materialised_unknown(), 1u);
+  }
+}
+
+// Point 3: a stamp-keeping put whose register is gone where its entry is
+// applied is passed over, the set staying gone, and counted.
+TEST(Zones, AKeepAppliedWhereItsRegisterIsGoneIsCounted) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  const std::string value = zones.values("rrset/").at("rrset/example.com./node.example.com./A");
+  const std::string gone = "rrset/example.com./gone.example.com./A";
+  zones.change("example.com", "a kept set not held", [&](const std::optional<StoredRegister>&) {
+    manannan::daemon::ZoneChange change;
+    change.ops.push_back(dagda::heads::RegisterOp::put(gone, dagda::store::Bytes(value.begin(), value.end())));
+    change.keep_stamp.insert(gone);
+    return std::optional(change);
+  });
+  EXPECT_EQ(zones.keeps_absent(), 1u);
+  EXPECT_EQ(zones.values("rrset/").count(gone), 0u);
+}
+
+// Point 4: the pass's bound governs every agreement call of its change, not
+// only the wait for a reseed: none is let wait past the interval; and no try
+// begins past it. The pass's now and the journal's time are one clock, as
+// node.cpp gives both.
+TEST(Materialise, EveryCallOfThePassIsBoundedByItsInterval) {
+  {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    auto journal = j.journal();
+    journal.time = &time;
+    Zones zones(j.a.api(), std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
+    zones.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    j.agreed.forget_waits();
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    ASSERT_EQ(zones.materialised_writes(), 1u);
+    EXPECT_GT(j.agreed.longest(), std::chrono::milliseconds(0));
+    EXPECT_LE(j.agreed.longest(), interval);
+  }
+  {
+    Journalled j;
+    dannan::test::SteppedTime time;
+    auto journal = j.journal();
+    journal.time = &time;
+    Zones zones(j.a.api(), std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
+    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    peer.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", bound);
+    zones.materialise(bound_to(7, j.wall), time.now(), interval);
+    const auto now = time.now();
+    // The first try overtaken, and the bound passed before the next.
+    j.agreed.before_change = [&] {
+      peer.put_record_set("example.com", www);
+      time.advance(interval * 2);
+    };
+    const auto before = j.agreed_serial();
+    zones.materialise(bound_to(7, j.wall), now, interval);
+    EXPECT_EQ(zones.materialised_writes(), 0u);
+    EXPECT_EQ(j.agreed_serial(), before + 1);  // the peer's alone
+  }
+}
+
+// The whole-zone seed (a lost agreed serial, decided on the newest chain):
+// its puts of the zone's registers are plain, so a stamp-keeping change
+// seeded on it keeps the set rather than passing over a register the empty
+// state does not hold.
+TEST(Zones, AStampKeepingChangeSeededOnTheWholeZoneKeepsItsSets) {
+  Journalled j;
+  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", bound);
+  const std::string key = "rrset/example.com./node.example.com./A";
+  const std::string value = zones.values("rrset/").at(key);
+  j.agreed.lose();
+  Zones fresh(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  fresh.change("example.com", "a kept set on a seeded zone", [&](const std::optional<StoredRegister>&) {
+    manannan::daemon::ZoneChange change;
+    change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+    change.keep_stamp.insert(key);
+    return std::optional(change);
+  });
+  EXPECT_EQ(fresh.values("rrset/").count(key), 1u);
+  EXPECT_EQ(fresh.keeps_absent(), 0u);
+}

@@ -407,17 +407,28 @@ class ReseedPending : public std::runtime_error {
       : std::runtime_error("the zone " + zone + " has a reseed pending at serial " + std::to_string(serial)) {}
 };
 
-// A change's outcome may not be known yet: its serial was put to the
-// cluster, and is neither agreed nor passed by as far as this node can read.
-// Nothing is known written; it may land later. Thrown by Zones::change.
+// A change's outcome is not known: its serial was put to the cluster, and
+// whether it took effect cannot be read here (the agreement ended unknown,
+// or a round may have taken it before the agreed serial moved on or was
+// lost, and the chain to it cannot be read). It may have landed, or land
+// later. Thrown by Zones::change, which never decides it again.
 class MayYetBeAgreed : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
 
+// A change took effect, on the agreed chain, but what follows it on this
+// node failed: bringing the zone to it here, or what it writes outside the
+// zone. Thrown by Zones::change, which never decides it again.
+class Landed : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 // Whether a change was this call's (Zones::change): not, it was, or it took
-// effect and whose it is cannot be told (another node's identical change may
-// have landed in its place, or this call's own landed unseen).
+// effect, on the agreed chain, and whose it is cannot be told (another
+// node's identical change may have landed in its place, or this call's own
+// landed unseen). A change that took effect is never decided again.
 enum class Made { no, yes, unknown };
 
 // What one change writes, with its zone's register, in one commit.
@@ -584,8 +595,12 @@ class Zones {
   // already made the same change, entry for entry, so the agreed serial
   // already named it. Made::unknown when it took effect and whose it was
   // cannot be told: an earlier round of the agreement may have landed unseen,
-  // or its outcome was not known and was read after. Throws MayYetBeAgreed
-  // when the outcome is not known and nothing has landed yet.
+  // or its outcome was not known and was read after; it is on the agreed
+  // chain, and the caller has nothing to apply again. Throws MayYetBeAgreed
+  // when whether it took effect cannot be read, and Landed when it took
+  // effect and what follows it here failed. `deadline` also bounds every
+  // store and agreement call the change makes, each waiting no later than
+  // it, and no try begins past it (std::runtime_error, naming `what`).
   Made change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
   // The deadline of a change asked at `asked`, for change's `deadline`: `asked`
   // and the constructor's `deadline` (dns.change_deadline).
@@ -611,6 +626,9 @@ class Zones {
   std::uint64_t materialised_unknown() const { return _materialised_unknown.load(); }
   std::uint64_t materialised_absent() const { return _materialised_absent.load(); }
   std::uint64_t materialise_failures() const { return _materialise_failures.load(); }
+  // The stamp-keeping puts (Decision 122) applied where their register was
+  // gone, so passed over: each time an entry holding one is applied here.
+  std::uint64_t keeps_absent() const { return _keeps_absent.load(); }
   // How many times a snapshot served held a zone's key-set signature due, and
   // how many held one run out: once per zone per load served (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
@@ -779,8 +797,9 @@ class Zones {
   Served build(const std::string& zone, const std::string& head, const std::optional<Served>& base, std::set<std::string>* kept,
                std::uint64_t* started = nullptr, bool write = false);
   // Applies one entry, named "<serial> <digest>", to `state`: the ops on the
-  // zone's own keys, stamped with its serial; nothing is written.
-  static void apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
+  // zone's own keys, stamped with its serial; nothing is written. Returns
+  // how many stamp-keeping puts found their register gone, passed over.
+  static std::size_t apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
   // With `deciding`, to the caller deciding it, a zone not served whose
@@ -883,6 +902,15 @@ class Zones {
   std::atomic<std::uint64_t> _materialised_unknown{0};
   std::atomic<std::uint64_t> _materialised_absent{0};
   std::atomic<std::uint64_t> _materialise_failures{0};
+  std::atomic<std::uint64_t> _keeps_absent{0};
+  // The deadline of the change each caller is in, by thread (change's
+  // `deadline`), under _bounds_mutex.
+  std::map<std::thread::id, dannan::contract::TimePoint> _bounds;
+  mutable std::mutex _bounds_mutex;
+  // How long a store or agreement call waits: the constructor's deadline,
+  // and no later than the deadline of the change this caller is in, in the
+  // journal's time; at least a millisecond.
+  std::chrono::milliseconds wait() const;
   std::atomic<std::uint64_t> _reseed_waits_refused{0};
   std::atomic<std::uint64_t> _key_set_signatures_due{0};
   std::atomic<std::uint64_t> _key_set_signatures_expired{0};

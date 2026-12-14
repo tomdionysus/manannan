@@ -1610,6 +1610,8 @@ void Zones::take_serial(std::unique_lock<SerialMutex>& lock, const std::string& 
 
 dannan::contract::TimePoint Zones::deadline_from(dannan::contract::TimePoint asked) const { return asked + _deadline; }
 
+std::chrono::milliseconds Zones::wait() const { return _deadline; }
+
 Made Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
   bool reseed = false;
@@ -2304,7 +2306,7 @@ std::optional<Zones::Served> Zones::build_newest(const std::string& zone) {
   return std::nullopt;
 }
 
-void Zones::apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body) {
+std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body) {
   using dagda::heads::RegisterOp;
   const auto named = parse_entry_name(name);
   const Entry entry = parse_entry(body);
@@ -2337,6 +2339,7 @@ void Zones::apply_in_memory(const std::string& zone, Served& state, const std::s
   else if (const auto found = state.registers.find(key); found != state.registers.end())
     found->second.stamp = named->serial;  // written again, so a change read before it is stale
   state.applied = name;
+  return 0;
   state.serial = named->serial;
 }
 

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -25,7 +26,8 @@ namespace manannan::test {
 
 class FakeAgreedRegisters final : public daemon::AgreedRegisters {
  public:
-  daemon::Agreed change(const std::string& name, const Fn& fn, std::chrono::milliseconds) override {
+  daemon::Agreed change(const std::string& name, const Fn& fn, std::chrono::milliseconds wait) override {
+    waited(wait);
     // What another proposer does first, outside the lock: it may change a name itself.
     if (auto first = std::exchange(before_change, nullptr)) first();
     if (std::exchange(rerun_next, false)) {
@@ -52,7 +54,8 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
     return committed(next);
   }
 
-  daemon::Agreed read(const std::string& name, std::chrono::milliseconds) override {
+  daemon::Agreed read(const std::string& name, std::chrono::milliseconds wait) override {
+    waited(wait);
     std::lock_guard lock(_mutex);
     if (fail_reads > 0) {
       --fail_reads;
@@ -86,6 +89,15 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   std::function<void()> between;        // with rerun_next: run between the rounds, outside the lock
   int fail_reads = 0;                   // so many reads are refused
   int changes = 0;
+  // The longest any change or read was let wait since it was last set to zero.
+  std::chrono::milliseconds longest() {
+    std::lock_guard lock(_mutex);
+    return _longest;
+  }
+  void forget_waits() {
+    std::lock_guard lock(_mutex);
+    _longest = std::chrono::milliseconds(0);
+  }
 
  private:
   static daemon::Agreed refused(const std::string& why) {
@@ -116,7 +128,13 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
     return found->second;
   }
 
+  void waited(std::chrono::milliseconds wait) {
+    std::lock_guard lock(_mutex);
+    _longest = std::max(_longest, wait);
+  }
+
   std::mutex _mutex;
+  std::chrono::milliseconds _longest{0};
   std::map<std::string, std::string> _values;
   std::optional<std::pair<std::string, std::string>> _held;
 };
