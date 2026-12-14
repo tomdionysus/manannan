@@ -55,7 +55,23 @@ NEXT, in order:
    on every store and agreement call of the change, (5) fn's shared state
    by value (shared_ptr), plus the whole-zone seed copying keep_stamp, and
    running.md: a pre-"keep" 0.6 dev node refuses these entries. IN
-   PROGRESS, red first; LLMS.yaml is rationalised before any release.
+   PROGRESS, red first, uncommitted in ~/devroot/manannan: zones.h done
+   (Landed, MayYetBeAgreed widened, keeps_absent, _bounds and wait(),
+   apply_in_memory returns the keeps passed over); zones.cpp stubs
+   (wait() returns _deadline, apply_in_memory returns 0); the fake
+   records longest()/forget_waits(). Next: the forcing tests (point 1
+   materialiser and admin put/create_zone via rerun_next+first_lands+
+   between peer put; lost serial and unreadable chain -> unknown; point 2
+   absent on a refused change and Landed via a dropped entry; point 3
+   keep on an absent key via change(); point 4 longest() <= interval
+   with journal.time set, and no try past the deadline; the seed's
+   keep_stamp on a lost serial), commit red, run on jupiter, then the
+   mend (shared_ptr rounds; declined after saw_expected reads the chain:
+   on it -> unknown, lost or unreadable -> MayYetBeAgreed; settle/finish
+   after landing throw Landed; absent counted in every catch; whole
+   seed clears keep_stamp; wait() everywhere; status keeps_absent;
+   running.md). 0.5.5 has no agreed registers: not a shipped fault.
+   LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
