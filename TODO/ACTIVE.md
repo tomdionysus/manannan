@@ -31,39 +31,9 @@ Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed,
 COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
 111 accepted; test 5 to B. Order: D, then the 111 serve fault, then A+B
 with test 5.
-NOW: D and the 112 serve fault, on feature/tir-laws, local commits (none
-pushed yet): f81716d (pins: Dannan 0.15.0 71bc650f, Dagda develop
-300a148b; development only, coordinator OK, nothing packaged); 6c2dca5
-(manannan/test/daemon_agreed_registers_test.cpp: two guards of existing
-code, report if never seen to fail, and the finding
-DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone, red until Dannan
-0.16.0's register forwarding); 6f1d0ca and 9b5e909 (the port to 0.15.0:
-the root makes PosixFileSystem and ProcessEnvironment and hands them on;
-http::Client's argument order; http::Server's readiness and logger in the
-admin mount tests; keycheck likewise); 717005c (112's red test,
-Zones.AReseedNotAgreedServesNothingUnproven); both reds seen on venus at
-9b5e909 (later-member: change refused; 112: on_b served SOA and www after
-the failed reseed). 7edb1f0 is the 112 mend: the head-lost path decides
-from build_newest held in Zones::_deciding (read by held() and list(),
-never by load(), let go when journal_change ends) and seeds the reseed
-from it; the zone is served only once the reseed's serial is agreed. A
-first mend that only stopped serving it broke decide (NoZone in three
-reseed tests): fixed before anything was pushed. venus (prefix
-/root/mn-d-prefix, build dir /root/mn-red/build-d, configured with tests,
-keycheck, warnings as errors). Local commits since: 7edb1f0 (112 mend),
-6978068 (resolvers take entropy and files). Whole suite at 6978068:
-553 ran, 531 passed; every Zones and AgreedRegisters test green (112's
-red now green). The 22 failures were the rest of the 0.15.0 port, now
-61ba068 (one commit): dagda::NodeOptions gets wall, files and store_files
-(PosixLocalStoreFiles, made in the root and in keycheck); every TLS client
-and the admin listener take the Suite's lists, the external chains under
-their own refusable relaxations (Decision 39, tls.relaxations.<name>.refuse,
-docs/configuration.md). Ported from feature/dannan-0.15-tip. Building and
-the whole suite once on venus at 61ba068. If admin_mount_test fails, its
-listener needs a tuning too.
-Then the whole suite once, push all, tell the coordinator (two
-AgreedRegisters guards never seen to fail; 112's red and green), COMPLETED.md.
-Then, red first each: A+B (with test 5; closes 109's gap: signed zones
+D, the 112 fault and the 0.15.0 port: 554/554 at 61ba068, pushed,
+COMPLETED.md, coordinator told.
+NOW: red first each: A+B (with test 5; closes 109's gap: signed zones
 get no IXFR until a serial names the signed content, with a test), F, G,
 H, (g); LLMS.yaml rationalised before any release.
 - E (Decisions 106-110): E1-E5 done (COMPLETED.md).

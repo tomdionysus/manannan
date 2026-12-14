@@ -3,6 +3,23 @@
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
+## D, the 112 serve fault and the Dannan 0.15.0 port, 2026-12-14 (feature/tir-laws f81716d..61ba068)
+
+- Pins (development only, nothing packaged; Decision 113): Dannan 0.15.0
+  71bc650f, Dagda develop 300a148b. The port: the root makes the file
+  system, environment, store files and wall clock and hands them on;
+  resolvers take entropy and files; every TLS context takes the Suite's
+  lists, external chains under their own refusable relaxations
+  (Decision 39, tls.relaxations.<name>.refuse).
+- D: two AgreedRegisters guards passed first time, never seen to fail.
+  DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone seen red (change
+  refused); stays disabled until Dannan 0.16.0's register forwarding.
+- 112: Zones.AReseedNotAgreedServesNothingUnproven red at 9b5e909, green
+  from 7edb1f0. Gap kept: an admin API read during the decide window can
+  see the unproven chain; DNS never can.
+- Gate: 554/554 at 61ba068, one whole-suite run on venus, 1 disabled, no
+  warnings. Coordinator told.
+
 ## 0.6 capability (c), (d), (e), 2026-12-13 (feature/tir-laws)
 
 - (c) e954e90: admin.body_limit (64 KiB), admin.batch_limit (1 MiB),
