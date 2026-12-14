@@ -60,23 +60,18 @@ AXFR/IXFR, judged against Knot: IXFR falls back to AXFR below the floor,
 ACL/TSIG as Knot, NOTIFY to configured secondaries; every limit E sets is
 listed with Knot's equivalent BEFORE code), then 5 and 7 (they assert on
 IXFR/AXFR).
-- Test 6 f0585d0 (TheFirstChangeSnapshotsTheOldKeys: after the seed, a stray
-  rrset/ key written by a journal-less node is served by no node): green at
-  HEAD and red on c44d449 building on venus (task b9l8ldtv0; venus claimed).
-- Test 8 in progress, uncommitted in zones.{h,cpp}: Journal.snapshot_octets
-  (16 MiB; Served.octets counts entries applied since its snapshot) and
-  Journal.journal_octets (100 MiB): trim(zone, after) runs after a periodic
-  snapshot, walks the chain down from it via prev, counting entry octets;
-  the oldest snapshot after a chain entry (or the seed) within the floor is
-  the floor serial; journal/, snapshot/, snapshot-index/, damage/ keys below
-  it are removed. Still to do: wire dns.snapshot_entries,
-  dns.snapshot_octets, dns.journal_octets in node.cpp (DnsSettings, add(),
-  settings.number, refusal cases in daemon_node_test ~670), the zones test
-  TheSnapshotIntervalAndJournalFloorAreSettings (entries=2 snapshots at 2,4;
-  octets=1 every entry; floor 0 removes below the newest incl. snapshot 2,
-  its index, a damage marker at 1; a big floor removes nothing), then
-  configuration.md, running.md, LLMS.yaml interfaces. dnssec.refresh_batch
-  goes with test 5 (no setting that does nothing).
+- Test 6 DONE: f0585d0 (TheFirstChangeSnapshotsTheOldKeys) green at HEAD,
+  red on c44d449 (lines 1293, 1319), each run once on venus.
+- Test 8: tests 5dbf9a8, code 01cd7e9 (dns.snapshot_entries 1000,
+  dns.snapshot_octets 16 MiB, dns.journal_octets 100 MiB; trim after each
+  periodic snapshot removes journal/, snapshot/, snapshot-index/, damage/
+  below the oldest snapshot within the floor; docs and LLMS.yaml). Its
+  first suite run went red once at 1398: a chain that starts within the
+  floor lost entry 1. Fixed in the next commit (the chain's first entry is
+  the floor). Whole suite running once on venus (task b93tze4bt).
+- E: the limits table against Knot 3.6 is drafted in
+  TODO/design-f-transfers.md, to send to the coordinator before code.
+  dnssec.refresh_batch goes with test 5.
 Then D. Waiting: the adapter test on a real Agreement (dagda-ee's
 ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() are
 on Dagda develop 6751acbd; installed with 0.9.0's fixtures); Dagda 0.9.0 majority; Dannan 0.16.0 founding for
