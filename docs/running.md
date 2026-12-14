@@ -268,7 +268,15 @@ carries the whole zone and names nothing before it: a secondary asking
 for an IXFR from a serial below it gets the whole zone. That chain is not
 served until the reseed's serial is agreed: if it is not, the node goes on
 serving nothing for the zone. Nor does the admin API show it: while the
-reseed is decided, the zone reads as absent on that node. A node that starts builds every journalled zone
+reseed is decided, the admin API on that node lists the zone as reseed
+pending, with the serial the reseed proposes (`"reseed_pending": N`) and
+none of its content, and refuses a create, change or removal of it, or a
+read of its record sets, DNSSEC or keys, with 409 `reseed_pending` until
+the reseed is decided. A change that does not come through the admin API
+(an RFC 2136 UPDATE, a key roll's step, the dropping of a sealing to a node
+that stopped serving) waits for the decision instead, each bounded as any
+change of the zone is, and is then made on the agreed content. A node that
+starts builds every journalled zone
 before it serves it. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.
@@ -447,7 +455,11 @@ If-Match: <the ETag of the roll's report>
 ```
 
 `POST /api/v1/keys/roll` stages a roll of every key, as after a node is
-retired; it is never external, and names each key it refused, and why.
+retired; it is never external, and names each key it refused, and why. A
+zone whose reseed is being decided on the node is skipped, its keys not
+rolled, so the call never stops halfway: the response lists it under
+`"skipped"` as `{"zone", "reason": "reseed pending", "reseed_pending": N}`.
+Roll again once the reseed is decided.
 
 While a roll is staged the old secret still signs, and a node that stopped
 serving before the roll may still know the old secret until it commits.
@@ -632,6 +644,11 @@ one address are refused for 15 minutes, and each is logged.
 
 Each change through the API is recorded, with who made it, in the change
 log (`GET /api/v1/audit`), kept 90 days.
+
+A zone whose reseed is being decided on the node (see "Answering DNS")
+reads as `{"name", "reseed_pending"}` alone, with no ETag; every other route
+of the zone, and creating it again, answers 409 `reseed_pending`, naming
+the serial, until the reseed is decided. Try again once it is.
 
 Past 256 requests at once the server answers 503 with `Retry-After: 1`, and
 the node logs `admin API: answered 503: the server is busy`, once a minute

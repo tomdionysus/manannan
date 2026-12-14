@@ -125,6 +125,11 @@ class StoreBackend : public Backend {
   daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
 
  private:
+  // Throws daemon::ReseedPending while another caller decides a reseed of
+  // the zone: the admin API's create, change and removal of it are refused
+  // then, never held until the reseed is decided (Decision 114).
+  void refuse_while_reseeding(const std::string& origin);
+
   daemon::Zones& _zones;
   daemon::AdminLog& _log;
   const dannan::crypto::Hash& _sha256;

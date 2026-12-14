@@ -209,15 +209,27 @@ std::vector<std::string> StoreBackend::origins() { return _zones.origins(); }
 
 std::optional<daemon::ZoneState> StoreBackend::zone(const std::string& origin) { return _zones.zone(origin); }
 
-void StoreBackend::create_zone(const std::string& origin, const daemon::ZoneSettings& zone) { _zones.create_zone(origin, zone); }
+void StoreBackend::refuse_while_reseeding(const std::string& origin) {
+  if (const auto pending = _zones.reseed_pending(origin)) throw daemon::ReseedPending(daemon::key_name(origin), *pending);
+}
 
-void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) { _zones.put_zone(origin, zone, read); }
+void StoreBackend::create_zone(const std::string& origin, const daemon::ZoneSettings& zone) {
+  refuse_while_reseeding(origin);
+  _zones.create_zone(origin, zone);
+}
+
+void StoreBackend::put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) {
+  refuse_while_reseeding(origin);
+  _zones.put_zone(origin, zone, read);
+}
 
 void StoreBackend::remove_zone(const std::string& origin, std::uint64_t read) {
+  refuse_while_reseeding(origin);
   _zones.remove_zone(origin, read, [&] { return daemon::update_key_removals(_zones, origin); });
 }
 
 void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uint64_t read) {
+  refuse_while_reseeding(batch.zone);
   std::string record = encode_batch_record(batch, resolved, _sha256);
   if (record.size() > most_batch_record)
     throw ApiError(400, "too_large",
@@ -244,6 +256,8 @@ std::optional<Batch> StoreBackend::batch(const std::string& origin, const std::s
   const auto zone = _zones.zone(origin);
   // A zone's removal takes its batches in the same commit, so a record outlives it in no replica.
   if (!zone) return std::nullopt;  // LCOV_EXCL_LINE
+  // Its sets are not shown while a reseed is pending, so whether the batch stands is not told (Decision 114).
+  if (zone->reseed_pending) throw daemon::ReseedPending(daemon::key_name(origin), *zone->reseed_pending);
   std::vector<BatchWrite> writes;
   Batch batch = read_batch_record(daemon::key_name(origin), id, record->second, &writes);
 
@@ -296,6 +310,8 @@ ClusterStatus StoreBackend::status() {
 std::optional<DnssecState> StoreBackend::dnssec(const std::string& origin) {
   const auto zone = _zones.zone(origin);
   if (!zone) return std::nullopt;
+  // A zone with a reseed pending has no settings to tell (Decision 114).
+  if (zone->reseed_pending) throw daemon::ReseedPending(daemon::key_name(origin), *zone->reseed_pending);
   return dnssec_state(origin, zone->settings, _zones.values("dnskey/"), _sources.key(), _sources.signed_set(daemon::key_name(origin)), _sha256);
 }
 

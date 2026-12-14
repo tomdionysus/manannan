@@ -1349,6 +1349,14 @@ dns::RecordSets Zones::record_sets(const std::string& origin) {
   return sets;
 }
 
+std::optional<std::uint64_t> Zones::reseed_pending(const std::string& origin) const {
+  const std::string zone = key_name(origin);
+  std::lock_guard lock(_served_mutex);
+  const auto found = _reseeds.find(zone);
+  if (found == _reseeds.end() || deciding_here()) return std::nullopt;
+  return found->second;
+}
+
 void Zones::change(const std::string& origin, const std::string& what, const Decide& decide) {
   const std::string zone = key_name(origin);
   bool reseed = false;
@@ -1471,9 +1479,14 @@ void Zones::put_record_set(const std::string& origin, const RecordSet& set) {
 }
 
 std::vector<std::string> Zones::origins() {
-  std::vector<std::string> found;
-  for (const auto& stored : list(zone_prefix)) found.push_back(stored.key.substr(std::char_traits<char>::length(zone_prefix)));
-  return found;
+  std::set<std::string> found;
+  for (const auto& stored : list(zone_prefix)) found.insert(stored.key.substr(std::char_traits<char>::length(zone_prefix)));
+  {
+    // A zone with a reseed pending holds nothing to any other caller, but is named (Decision 114).
+    std::lock_guard lock(_served_mutex);
+    for (const auto& [zone, serial] : _reseeds) found.insert(zone);
+  }
+  return {found.begin(), found.end()};
 }
 
 std::optional<StoredRegister> Zones::zone_register(const std::string& zone) {
@@ -1490,6 +1503,12 @@ std::optional<ZoneSettings> Zones::settings(const std::string& origin) {
 
 std::optional<ZoneState> Zones::zone(const std::string& origin) {
   const std::string zone = key_name(origin);
+  if (const auto pending = reseed_pending(zone)) {
+    // Named with the serial its reseed proposes, and nothing of the unproven chain it is decided from.
+    ZoneState state;
+    state.reseed_pending = pending;
+    return state;
+  }
   const auto settings = zone_register(zone);
   if (!settings) return std::nullopt;
   ZoneState state{decode_zone(settings->value), settings->stamp, {}, std::nullopt};
@@ -1595,6 +1614,15 @@ bool Zones::commit_zone(const std::string& zone, const std::optional<dagda::head
 
 bool Zones::journalled() const { return _journal.agreed && _journal.sha256 && _journal.every_member && _journal.every_member(); }
 
+std::uint64_t Zones::past_journal(const std::string& zone, std::uint64_t at) {
+  std::uint64_t highest = at;
+  for (const auto& stored_part : journal_from(zone, std::nullopt, [](const std::string&) { return true; }))
+    if (const auto name = entry_of_key(zone, stored_part.key)) highest = std::max(highest, name->serial);
+  for (const auto& [key, held] : store_list(snapshot_of(zone)))
+    if (const auto name = snapshot_of_key(zone, key)) highest = std::max(highest, name->serial);
+  return highest + 1;
+}
+
 bool Zones::journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed) {
   // Decided from the zone as this node serves it, at the entry it has
   // applied; a change decided from a stale one is declined, and decided again
@@ -1611,9 +1639,14 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       if (!held) return;
       std::lock_guard lock(zones._served_mutex);
       zones._deciding.erase(zone);
+      zones._reseeds.erase(zone);
       zones._decider.reset();
     }
   } deciding{*this, zone};
+  // The serial a reseed decided on the newest chain proposes: reckoned
+  // before the zone is held as pending, so every caller told it is pending
+  // is told the serial the reseed then proposes (Decision 114).
+  std::optional<std::uint64_t> proposed;
   if (!base) {
     const auto head = _journal.agreed->read(agreed_name(zone), _deadline);
     if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
@@ -1626,8 +1659,10 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
       // decision reads it, and what the reseed commits is served (Decision 112).
       base = std::move(newest);
       reseed = true;
+      proposed = past_journal(zone, base->serial);
       std::lock_guard lock(_served_mutex);
       _deciding.insert_or_assign(zone, *base);
+      _reseeds.insert_or_assign(zone, *proposed);
       _decider = std::this_thread::get_id();
       deciding.held = true;
     }
@@ -1690,12 +1725,8 @@ bool Zones::journal_change(const std::string& zone, const Decide& decide, const 
         held = std::move(plain);
       }
     }
-    std::uint64_t highest = at;
-    for (const auto& stored_part : journal_from(zone, std::nullopt, [](const std::string&) { return true; }))
-      if (const auto name = entry_of_key(zone, stored_part.key)) highest = std::max(highest, name->serial);
-    for (const auto& [key, held] : store_list(snapshot_of(zone)))
-      if (const auto name = snapshot_of_key(zone, key)) highest = std::max(highest, name->serial);
-    ours.serial = highest + 1;
+    // A reseed held as pending proposes exactly the serial it was named with.
+    ours.serial = proposed ? *proposed : past_journal(zone, at);
     if (from && !from->proven) {
       std::vector<dagda::heads::RegisterOp> ops;
       for (const auto& [key, held] : registers) ops.push_back(dagda::heads::RegisterOp::put(key, held.value, {}, held.expires_ns));

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -66,9 +68,17 @@ std::string zone_parameter(const Call& call) {
   }
 }
 
+// A zone with a reseed pending (Decision 114): nothing of it is read or
+// written until the reseed is decided.
+ApiError reseed_pending(const std::string& origin, std::uint64_t serial) {
+  return ApiError(409, "reseed_pending", daemon::ReseedPending(origin, serial).what());
+}
+
+// The zone with its content: 404 when there is none, 409 while a reseed of it is pending.
 daemon::ZoneState zone_or_404(Backend& backend, const std::string& origin) {
   auto zone = backend.zone(origin);
   if (!zone) throw ApiError(404, "no_zone", "no zone " + origin);
+  if (zone->reseed_pending) throw reseed_pending(origin, *zone->reseed_pending);
   return std::move(*zone);
 }
 
@@ -78,7 +88,9 @@ void check_match(const Call& call, const daemon::ZoneState& zone) {
   if (*call.if_match != etag(zone.stamp)) throw ApiError(412, "precondition_failed", "the zone has changed since its ETag was read");
 }
 
+// A zone with a reseed pending is its name and the serial pending alone.
 json::object zone_summary(const std::string& origin, const daemon::ZoneState& zone) {
+  if (zone.reseed_pending) return json::object{{"name", origin}, {"reseed_pending", *zone.reseed_pending}};
   auto out = zone_json(origin, zone.settings);
   out["record_sets"] = zone.sets.size();
   return out;
@@ -148,7 +160,11 @@ Reply create_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   std::string origin;
   const auto settings = read_zone(body_of(call), true, &origin);
-  if (backend.zone(origin)) throw ApiError(409, "exists", "the zone " + origin + " exists");
+  if (const auto held = backend.zone(origin)) {
+    // Never a second zone beside one whose reseed is pending.
+    if (held->reseed_pending) throw reseed_pending(origin, *held->reseed_pending);
+    throw ApiError(409, "exists", "the zone " + origin + " exists");
+  }
   check_zone_keys(backend, origin, settings);
   backend.create_zone(origin, settings);
   note(call, backend, "zone.create", origin);
@@ -159,8 +175,11 @@ Reply create_zone(const Call& call, Backend& backend) {
 Reply get_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
-  const auto zone = zone_or_404(backend, origin);
-  return {200, zone_summary(origin, zone), etag(zone.stamp)};
+  const auto zone = backend.zone(origin);
+  if (!zone) throw ApiError(404, "no_zone", "no zone " + origin);
+  // A zone with a reseed pending has no ETag: nothing may be changed from it.
+  if (zone->reseed_pending) return {200, zone_summary(origin, *zone)};
+  return {200, zone_summary(origin, *zone), etag(zone->stamp)};
 }
 
 Reply patch_zone_route(const Call& call, Backend& backend) {
@@ -473,12 +492,23 @@ Reply abort_roll(const Call& call, Backend& backend) {
 
 // Every key's roll staged, as after a node is retired; never external, so no
 // secret is given: a key refused (one staged already, or no node keeps its
-// ini) is named with why, and the others are staged.
+// ini) is named with why, and the others are staged. A zone with a reseed
+// pending is passed over, its keys unstaged, and named under "skipped" with
+// the serial pending, so the call never stops halfway (Decision 114).
 Reply roll_every_key(const Call& call, Backend& backend) {
   check_query(call, {});
   no_body(call);
   json::array keys;
+  json::array skipped;
+  std::map<std::string, std::optional<std::uint64_t>> pending;  // zone to its reseed's serial, read once each
   for (const auto& [name, key] : backend.update_keys()) {
+    auto found = pending.find(key.zone);
+    if (found == pending.end()) {
+      const auto zone = backend.zone(key.zone);
+      found = pending.emplace(key.zone, zone ? zone->reseed_pending : std::nullopt).first;
+      if (found->second) skipped.emplace_back(json::object{{"zone", key.zone}, {"reason", "reseed pending"}, {"reseed_pending", *found->second}});
+    }
+    if (found->second) continue;
     json::object one{{"key", name}, {"zone", key.zone}};
     try {
       backend.stage_roll(key.zone, name, false);
@@ -490,7 +520,7 @@ Reply roll_every_key(const Call& call, Backend& backend) {
     }
     keys.emplace_back(std::move(one));
   }
-  return {200, json::object{{"keys", std::move(keys)}}};
+  return {200, json::object{{"keys", std::move(keys)}, {"skipped", std::move(skipped)}}};
 }
 
 std::vector<Route> make_routes() {
@@ -547,6 +577,8 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return failed(412, "precondition_failed", error.what());
   } catch (const daemon::AlreadyExists& error) {
     return failed(409, "exists", error.what());
+  } catch (const daemon::ReseedPending& error) {
+    return failed(409, "reseed_pending", error.what());
   } catch (const daemon::RollRefused& error) {
     return failed(409, "roll_refused", error.what());
   } catch (const std::invalid_argument& error) {

@@ -3,7 +3,7 @@
   "info": {
     "title": "Manannan admin API",
     "version": "1",
-    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone; none for the session's own routes. The dashboard's session sends its CSRF token in X-CSRF-Token with every change; a bearer token needs none."
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone; none for the session's own routes. The dashboard's session sends its CSRF token in X-CSRF-Token with every change; a bearer token needs none."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"session": []}, {"bearer": []}],
@@ -239,7 +239,7 @@
     },
     "/keys/roll": {
       "post": {
-        "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why",
+        "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why, and a zone with a reseed pending is skipped and named",
         "x-role": "administrator",
         "responses": {
           "200": {"description": "Each key's outcome", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollsStaged"}}}},
@@ -336,7 +336,7 @@
       "RollStaged": {
         "allOf": [{"$ref": "#/components/schemas/Roll"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "An external roll's next secret, as long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
-      "RollsStaged": {"type": "object", "required": ["keys"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}}},
+      "RollsStaged": {"type": "object", "required": ["keys", "skipped"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}, "skipped": {"type": "array", "description": "Each zone whose keys were not rolled because its reseed is being decided on the node, so the call never stops halfway; roll again once it is decided", "items": {"type": "object", "required": ["zone", "reason", "reseed_pending"], "additionalProperties": false, "properties": {"zone": {"type": "string"}, "reason": {"type": "string", "enum": ["reseed pending"]}, "reseed_pending": {"type": "integer", "description": "The serial the zone's reseed proposes"}}}}}},
       "UpdateKeyMade": {
         "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "As long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
@@ -352,7 +352,8 @@
           "notify": {"type": "array", "description": "Where the zone's NOTIFY goes", "items": {"type": "object", "required": ["address"], "additionalProperties": false, "properties": {"address": {"type": "string", "description": "ADDRESS or ADDRESS:PORT, [ADDRESS]:PORT for IPv6; given its port, 53 by default (400 invalid_address)"}, "key": {"type": "string", "description": "The zone key NOTIFY is signed with"}}}},
           "notify_ns": {"type": "boolean", "default": false, "description": "NOTIFY to the apex NS hosts too"},
           "provide_ixfr": {"type": "boolean", "default": true, "description": "false: every IXFR answered as AXFR"},
-          "record_sets": {"type": "integer", "readOnly": true}
+          "record_sets": {"type": "integer", "readOnly": true},
+          "reseed_pending": {"type": "integer", "readOnly": true, "description": "Only while a reseed of the zone is being decided on the node: the serial it proposes; the zone then has no other field but name"}
         }
       },
       "RecordSet": {

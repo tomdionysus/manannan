@@ -496,8 +496,14 @@ class Zones {
   // this node's other changes held off. `decide` writes nothing itself. What
   // `decide` throws is thrown on, with nothing written. Throws
   // std::runtime_error, naming `what`, with nothing written, when as many
-  // tries as the constructor was given have each been overtaken.
+  // tries as the constructor was given have each been overtaken. While
+  // another caller decides a reseed of the zone, it waits for the decision
+  // and is then decided from the agreed content (Decision 114).
   void change(const std::string& origin, const std::string& what, const Decide& decide);
+  // The serial the zone's reseed proposes while another caller is deciding
+  // one (Decision 114); none to the caller deciding it, and for every other
+  // zone. The admin API's create, change and removal of a zone ask it first.
+  std::optional<std::uint64_t> reseed_pending(const std::string& origin) const;
   // The register `key` as it is now: its value and its version.
   std::optional<dagda::heads::Register> held(const std::string& key);
   // The journalled zones not served here because their agreed serial does not
@@ -534,9 +540,11 @@ class Zones {
   // Writes a record set of an existing zone, replacing one of its owner and type.
   void put_record_set(const std::string& origin, const RecordSet& set);
   void remove_record_set(const std::string& origin, const std::string& owner, const std::string& type, const std::string& view = "");
-  // Every zone's origin, in key order.
+  // Every zone's origin, in key order, a zone with a reseed pending among them.
   std::vector<std::string> origins();
   // A zone as this node's replica holds it; none when there is no such zone.
+  // To any caller but the one deciding it, a zone with a reseed pending holds
+  // only the serial the reseed proposes (ZoneState::reseed_pending).
   std::optional<ZoneState> zone(const std::string& origin);
   // A zone's settings alone, without its record sets; none when there is no such zone.
   std::optional<ZoneSettings> settings(const std::string& origin);
@@ -608,6 +616,9 @@ class Zones {
   // `reseed`: the agreed serial was found absent, so this try seeds it past
   // the journal (in), and the next must (out).
   bool journal_change(const std::string& zone, const Decide& decide, const std::string& what, bool& reseed);
+  // The serial a change seeded on a state at `at` takes: past every serial
+  // the zone's journal and its snapshots hold, and past `at`.
+  std::uint64_t past_journal(const std::string& zone, std::uint64_t at);
   // Brings the zone to `head` (the agreed register's value), sweeping, and on
   // while the agreed serial moves; with _serial_mutex held. `chained`, if
   // given, gains every entry on the chains it built.
@@ -686,8 +697,11 @@ class Zones {
   // While a reseed is decided on the newest chain this node builds, that
   // chain: what the decision reads, never served (Decision 112). Only the
   // caller deciding reads it; to every other (DNS, the admin API) the zone
-  // is not there until the reseed commits, as one unbuilt.
+  // holds nothing until the reseed commits, as one unbuilt, and the admin
+  // API names it only as pending at the serial the reseed proposes, which
+  // `_reseeds` holds from the moment the zone is in `_deciding` (Decision 114).
   std::map<std::string, Served> _deciding;
+  std::map<std::string, std::uint64_t> _reseeds;
   std::optional<std::thread::id> _decider;
   // Whether this caller is the one deciding; under _served_mutex.
   bool deciding_here() const { return _decider == std::this_thread::get_id(); }
