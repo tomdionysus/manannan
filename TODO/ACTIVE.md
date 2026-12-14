@@ -18,63 +18,45 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS (2026-12-14): feature/tir-laws, E (outbound transfers,
-Decisions 106-110). Done and pushed, each red seen, whole suite once:
-C (518), the immutable model and tests 1-4, 6, 8 (527), journal depth
-(Decision 105), E1+E2 (535), E3a (537 at f2df106), E3b (542 at 934113c).
-History: TODO/COMPLETED.md, "feature/tir-laws through E4".
-E4 (Decision 109, IXFR from the journal; transfers from the view's
-outside catalog, fixing E3b's internal-view leak): 546/546 at 4182313,
-pushed; the E3b coverage owed went in with it. Coordinator told.
-E5 (Decision 110): 550/550 at 18557df, pushed, COMPLETED.md.
-Test 7 (Decision 111, reseed IXFR fault): 550/550 at b9e7d92, pushed,
-COMPLETED.md. Coordinator ruled (2026-12-14): 107 amendment, 109, 110,
-111 accepted; test 5 to B. Order: D, then the 111 serve fault, then A+B
-with test 5.
-D, the 112 fault and the 0.15.0 port: 554/554 at 61ba068, pushed,
-COMPLETED.md, coordinator told.
-Decision 114 (admin read gap): red at 5ad04c8 (1361, 1362), 555/555 at
-9f73e2c, pushed. Guards forced red; Dannan answered.
-Decision 115 (reseed pending): red at 74b4d42 (4 tests; the UPDATE test
-forced red by the refusal put back), 559/559 at 5a9fbb5 on neptune, pushed.
-Decision 116 (each waiter's own deadline): red at 5d5125b (3 tests),
-562/562 at d9f574f on neptune, pushed.
-NOW: Decision 118, DNSSEC types refused in a signed zone (red first), then
-the threshold signature's expiry kept and reported (red first), each with
-one whole-suite run, with Decision 116's follow-up between them:
-dns.change_deadline (node.cpp's fixed zone_deadline made a setting, default
-30s, above zero, documented and in LLMS.yaml; it bounds an UPDATE, its
-agreement and store calls, roll and sealing waits; one test that a
-non-default value is honoured). Accepted by the coordinator. Neptune tree /root/mn-115 is warm at d9f574f.
-Checks before S1: answered to the coordinator (2026-12-14). Two DNSSEC
-faults, F1 and F2, reported under Tom's disclosure ruling; details stay
-with the coordinator, not in this file. Ruled: Decision 118.
-SHA-1: refused only by our own relaxations.dnssec.nsec3.refuse
-(default false); no host cause, so no new guard; S3 reports it at load.
-Decision 118 part 1 rulings: an admin DELETE of these types stays allowed
-(cleanup), as does a class ANY type ANY delete. An UPDATE prerequisite
-naming one of them is REFUSED until S3, a gap against BIND (which evaluates
-against the signed zone): only S2/S3 put the DNSKEY set, signatures and
-denial in the content. The gap test is inverted at S3 to evaluate against
-the served sets (exists, not exists, value-dependent). Listed in
-docs/running.md. After F2 and before S1: every registered mnemonic Knot
-accepts, in and out of the admin API (today type_from_text knows 10), red
-first.
-After the mnemonics and before S1: repin the development build to Dannan
-develop b5ea978a (register forwarding: Registers::apply forwards set,
-clear, CAS, forget from outside a slot's set; a set, clear or forget that
-meets silence answers unknown, so retries use CAS; agree::Unanswered gains
-`refused`, an ABI change; transact from outside a part's set is refused,
-naming 0.17.0). Enable DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone.
-Nothing is packaged from it; the production journal waits for the 0.16.0
-tag.
-THEN, Decision 117, red first each with one whole-suite run: S1 materialiser
-(A), S2 key state in the serial (B1), S3 stored signatures and denial,
-refresh, signed IXFR (B2a, test 5's three), S4 refresh batches and jitter
-(B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
-- E (Decisions 106-110): E1-E5 done (COMPLETED.md).
+IN PROGRESS (2026-12-14): feature/tir-laws. Everything through Decision 116
+is done and pushed (562/562 at d9f574f); history in TODO/COMPLETED.md.
+LOCAL, NOT PUSHED (on feature/tir-laws above d9f574f, rewritten by
+autosquash, so hashes are current as of this note):
+  963c4e8 Test: Decision 118 part 1 (4 tests), b763626 its mend;
+  7fc70f3 Test: dns.change_deadline (2 tests), 735a177 its mend;
+  5a79e6a docs and the GAP comment for the prerequisite refusal.
+NOW: red run of 963c4e8 on corvus-jupiter (tree /root/mn-118, build-d,
+prefix /root/mn-d-prefix, testing and keycheck ON; claimed to 14:56Z).
+g++ 14 there gives a false -Wstringop-overread on ordering byte vectors:
+the tests compare hex strings instead. Then b763626 and the whole suite
+once; then 7fc70f3 red (Daemon.TakesAChangeDeadlineAndRefusesNone,
+Zones.AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDeadline)
+and 735a177 with the whole suite once; push (neutral subjects: F1 is not
+named in public until 0.6.0 is released); tell the coordinator.
+NEXT, in order, each red first with one whole-suite run:
+1. Decision 118 part 2: the threshold signature keeps its expiration;
+   WARN and a counter from the refresh point, ERROR each load past expiry,
+   a status flag; still served past it (Knot).
+2. Mnemonics: every registered type mnemonic Knot accepts, in and out of
+   the admin API (type_from_text knows 10 today).
+3. Repin development to Dannan develop b5ea978a (register forwarding:
+   Registers::apply forwards set, clear, CAS, forget; silence answers
+   unknown, so retries use CAS; agree::Unanswered gains `refused`, ABI;
+   transact from outside a part's set refused, naming 0.17.0). Enable
+   DISABLED_ANodeThatJoinsAfterTheFoundingChangesAZone. Nothing packaged
+   from it; the production journal waits for the 0.16.0 tag.
+4. Decision 117: S1 materialiser (A), S2 key state in the serial (B1), S3
+   stored signatures and denial, refresh, signed IXFR, test 5's three, and
+   the prerequisite GAP inverted (B2a), S4 refresh batches and jitter
+   (B2b); then F, G, H, (g). LLMS.yaml rationalised before any release.
+Rulings in force: Decision 118 (an admin DELETE of these types and a class
+ANY type ANY delete stay allowed; a prerequisite naming one is REFUSED
+until S3, listed in docs/running.md). F1 and F2 were reported to the
+coordinator under Tom's disclosure ruling; details stay there. SHA-1 is
+refused only by our own relaxations.dnssec.nsec3.refuse (default false);
+S3 reports it at load.
 Waiting: Dagda 0.9.0 (RegisterOptions::majority, DurableStore, the tag);
-Dannan 0.16.0 (register forwarding, founding without a founder, Tir Admin).
+Dannan 0.16.0 tag (founding without a founder, Tir Admin).
 NEXT, the 0.6 capability work (Decision 85), red first, one item at a time,
 each built and run once on a claimed Pi; gates are whole-suite numbers
 (coordinator). Limits go into LLMS.yaml's interfaces as each item lands.
