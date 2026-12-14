@@ -22,10 +22,10 @@
 
 set -eu
 
-# Until Dannan 0.15.0 and Dagda 0.9.0 are tagged: Dannan's feature/crypto-ports (the Suite,
-# ML-DSA-65 identities, custody v2, the cluster key v2) and Dagda's feature/wrap2 on it.
-DANNAN_PIN=fef4d9a3c76d7b89edf9e993682b2e2a87aed0ba
-DAGDA_PIN=8f429dd39585e7453ef36db6f2a5f1587d932832
+# Dannan 0.15.0, and until Dagda 0.9.0 is tagged, Dagda's develop on it (wrap/2, and the
+# cluster fixture's agreement genesis for tests on a real Agreement).
+DANNAN_PIN=71bc650f0d2336bc78258b712bed53b41fec2f9d
+DAGDA_PIN=300a148b10f7378754b4d7a9c38dc15ea8146f42
 
 if [ $# -lt 1 ]; then
   echo "usage: tools/siblings.sh <prefix> [cmake arguments]" >&2
