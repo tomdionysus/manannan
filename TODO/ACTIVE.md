@@ -20,7 +20,11 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-DONE: S2 (Decision 127) on feature/key-state, 9f6ccc1; S3 next. Done:
+DONE and ACCEPTED (coordinator): S2 (Decision 127) on feature/key-state,
+9f6ccc1. NEXT: S3 (Decision 117: stored RRSIGs and denial signed at decide
+time, Decision 101); not started, design to propose to the coordinator
+first, as S2 was. Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes); the
+coordinator sends the final id once tagged, then repin. Done:
 steps 5+6 9f6ccc1 (626 + 1 disabled), steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
 step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
 disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
@@ -41,7 +45,7 @@ S2 steps, in order:
      disabled on neptune; reported.
   5+6. DONE 9f6ccc1 (pushed): the race test, (e) and (k) checks, the rest
      mapped to earlier tests; CHANGELOG, running.md, LLMS.yaml. 626 + 1
-     disabled on neptune; reported. S3 next unless the coordinator objects.
+     disabled on neptune; accepted.
 NEXT, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
