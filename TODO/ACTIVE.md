@@ -28,8 +28,15 @@ Decision 117 S1, the materialiser, through four coordinator reviews
 NEXT, in order:
 1. The Manannan store port (Decision 125; owed under the IoC rule, the
    store being outside the process), ahead of S2. Branch
-   feature/store-port from 3cebb9a: store.h (Store, DagdaStore) written,
-   Zones, Upstream, Threshold and AdminLog converted, tests being moved. Scope
+   feature/store-port from 3cebb9a: 550abdd the port (store.h, the
+   adapter dagda_store.h, every module and test moved, node.cpp's root
+   builds it, the IoC rule "Dagda store"; lease acquire joined the port, as
+   node.cpp calls it), ba20c5a the store-wait test (RecordingStore over
+   the real adapter). Every zones.cpp call site already takes wait(bound),
+   so red is shown with the condition out on the Pi only (the journal
+   entry's commit handed _deadline), not committed; then green, the whole
+   suite once each on jupiter /root/mn-118 build-d (waiting for 2 cores).
+   Then fast-forward feature/tir-laws, push, send the coordinator. Scope
    (accepted): one manannan::daemon::Store covering exactly what the daemon
    calls (registers open/get/get_register/list/commit, heads
    read/watch/unwatch, leases read/standing), each call's wait explicit,
