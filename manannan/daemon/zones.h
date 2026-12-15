@@ -144,11 +144,11 @@ struct ThresholdSignedSet {
 bool key_set_signature_lasts(const dns::SignatureWindow& window, std::uint32_t expiration);
 
 // What this node signs with (spec section 6): its own zone-signing key, and
-// the zone's key-signing key where this node can sign with it. The DNSKEY
-// set is every node's published zone-signing key and the key-signing key's.
+// the DNSKEY sets the threshold key has signed, the one path for the
+// key-signing key's signatures (Decision 128): a cluster of one or two signs
+// through the ceremony at t=1.
 struct SigningKeys {
   std::shared_ptr<const dns::Ed25519Key> zone_signing;
-  std::shared_ptr<const dns::Ed25519Key> key_signing;  // a whole key held here, or none
   // SHA-256, for the CDS records' digests (RFC 4509); set with zone_signing.
   const dannan::crypto::Hash* sha256 = nullptr;
   // SHA-1, for NSEC3 (RFC 5155): the relaxation "dnssec.nsec3" (Decision

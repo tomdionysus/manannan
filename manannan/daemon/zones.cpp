@@ -324,26 +324,6 @@ std::vector<std::string> bound_addresses(const RecordSet& set, const Bindings& b
   return {chosen.begin(), chosen.end()};
 }
 
-// The zone's records signed (spec section 6): the DNSKEY set of every
-// published key, this node's and the key-signing key's, signed by the
-// key-signing key; everything else by this node's zone-signing key.
-std::vector<dns::Record> sign_records(const dns::Name& origin, std::vector<dns::Record> records, const std::vector<std::vector<std::uint8_t>>& published,
-                                      const SigningKeys& keys, bool nsec, std::uint32_t ttl) {
-  const auto ksk = key_signing_dnskey(*keys.key_signing);
-  const auto zsk = zone_signing_dnskey(*keys.zone_signing);
-  dns::RRset dnskeys{origin, dns::rr_type::dnskey, dns::rr_class::in, ttl, {}};
-  for (const auto& rdata : published)
-    if (std::find(dnskeys.rdatas.begin(), dnskeys.rdatas.end(), rdata) == dnskeys.rdatas.end()) dnskeys.rdatas.push_back(rdata);
-  for (const auto& own : {zsk, ksk})
-    if (std::find(dnskeys.rdatas.begin(), dnskeys.rdatas.end(), own) == dnskeys.rdatas.end()) dnskeys.rdatas.push_back(own);
-  for (const auto& rdata : dnskeys.rdatas) records.push_back(dns::Record{origin, dns::rr_type::dnskey, dns::rr_class::in, ttl, rdata});
-  add_child_ds(origin, dnskeys.rdatas, ttl, *keys.sha256, records);
-  records.push_back(
-      dns::Record{origin, dns::rr_type::rrsig, dns::rr_class::in, ttl, dns::sign_rrset(dnskeys, *keys.key_signing, dns::key_tag(ksk), origin, keys.window)});
-  return dns::sign_zone(origin, records, *keys.zone_signing, dns::key_tag(zsk),
-                        dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1});
-}
-
 struct Candidate {
   StoredRegister stored;
   RecordSet set;
@@ -1061,7 +1041,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       snapshot.key_set_ttls[origin_key] = settings.ttl;
     }
     const auto threshold_set = keys.signed_sets.find(origin_key);
-    const bool threshold_signed = settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end();
+    const bool threshold_signed = settings.dnssec && keys.zone_signing && threshold_set != keys.signed_sets.end();
     // The DNSKEY set as the threshold key signed it. A node whose own key is
     // not in it yet would sign what validators refuse, so it does not serve the zone.
     if (threshold_signed && std::find(threshold_set->second.dnskeys.begin(), threshold_set->second.dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) ==
@@ -1086,9 +1066,9 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
                                             " and is due to be signed again: it is once enough of the key-signing key's holders answer");
       snapshot.key_set_signatures[origin_key] = signature;
     }
-    if (settings.dnssec && !threshold_signed && !(keys.zone_signing && keys.key_signing))
-      snapshot.repairs.push_back("zone " + origin_key +
-                                 " served unsigned: " + (keys.zone_signing ? "no key-signing key on this node yet" : "no zone-signing key on this node"));
+    if (settings.dnssec && !threshold_signed)
+      snapshot.repairs.push_back("zone " + origin_key + " served unsigned: " +
+                                 (keys.zone_signing ? "the key-signing key has not signed its DNSKEY set yet" : "no zone-signing key on this node"));
 
     // The zone once per view: the default (view "") holds the sets tagged with
     // no view; a view holds its own sets, and the default's where it has none
@@ -1132,7 +1112,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       }
       // NSEC3 needs SHA-1; where the root refuses it, NSEC whatever the settings ask.
       const bool nsec = settings.nsec || keys.nsec3_sha1 == nullptr;
-      const bool signs = threshold_signed || (settings.dnssec && keys.zone_signing && keys.key_signing);
+      const bool signs = threshold_signed;
       if (signs) snapshot.signed_zones.push_back(origin_key);
       if (signs && !nsec) snapshot.nsec3_zones.push_back(origin_key);
       if (threshold_signed) {
@@ -1148,9 +1128,6 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         };
         all = add_set(std::move(all));
         public_records = add_set(std::move(public_records));
-      } else if (settings.dnssec && keys.zone_signing && keys.key_signing) {
-        all = sign_records(*origin, std::move(all), published, keys, nsec, settings.ttl);
-        public_records = sign_records(*origin, std::move(public_records), published, keys, nsec, settings.ttl);
       }
       try {
         auto internal_zone = std::make_shared<const dns::Zone>(*origin, all, keys.nsec3_sha1);

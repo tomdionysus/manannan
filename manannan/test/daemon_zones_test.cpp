@@ -478,11 +478,45 @@ bool signed_by(const std::vector<manannan::dns::Record>& section, std::uint16_t 
   return false;
 }
 
+// The key-set signature's times (Decision 118): now, on the hour, as the
+// build's bindings give it, and the window the coordinator would ask a DNSKEY
+// set to be signed for now, from an hour before the hour to thirty days after
+// (node.cpp's window_of(30)). It asks again once a signature does not last
+// half that window: expiring before now + 1294200.
+constexpr std::uint32_t key_set_now = 1800000000;  // 2027-01-15T08:00:00Z
+constexpr std::uint32_t key_set_refresh = key_set_now - 3600 + (30 * 86400 + 3600) / 2;
+const manannan::dns::SignatureWindow key_set_window{key_set_now - 3600, key_set_now + 30 * 86400};
+
+manannan::daemon::Bindings at_key_set_now() {
+  manannan::daemon::Bindings bindings;
+  bindings.now_ns = std::int64_t{key_set_now} * 1000000000;
+  return bindings;
+}
+
+// What a node serving example.com. signs with when the threshold key (`group`
+// stands in for it) has signed its DNSKEY set until `expiration`; and that
+// set's RRSIG RDATA.
+struct ThresholdSigned {
+  manannan::daemon::SigningKeys keys;
+  std::vector<std::uint8_t> ksk;
+  std::vector<std::uint8_t> rrsig;
+};
+ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, const std::shared_ptr<const manannan::dns::Ed25519Key>& zone_signing,
+                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration) {
+  ThresholdSigned out{{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}};
+  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), out.ksk};
+  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
+  out.rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(out.ksk), set.owner, {expiration - 30 * 86400, expiration});
+  out.keys.signed_sets["example.com."] = manannan::daemon::ThresholdSignedSet{dnskeys, out.rrsig, expiration};
+  out.keys.key_set_window = key_set_window;
+  return out;
+}
+
 TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   using manannan::dns::Ed25519Key;
   const manannan::test::DnssecAdapters dnssec;
   const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
-  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);  // stands in for the threshold key, at t=1 here
   const Ed25519Key other = Ed25519Key::generate(dnssec.ed25519_signer);
   ZoneSettings settings = example;
   settings.dnssec = true;
@@ -492,16 +526,17 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
       set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)),
       {"dnskey/" + std::string(32, 'b'), hex_of(manannan::daemon::zone_signing_dnskey(other)), stamp_at(3), std::string(32, 'b')},
   };
-  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  const manannan::daemon::SigningKeys& keys = signed_set.keys;
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
 
-  // Every node's key and the key-signing key, the set signed by the latter.
+  // The DNSKEY set as the threshold key signed it, this node's key and the key-signing key's, signed by the latter.
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
-  EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 3);
-  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, manannan::daemon::key_signing_dnskey(*key_signing), dnssec.ed25519));
+  EXPECT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == rr_type::dnskey; }), 2);
+  EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, signed_set.ksk, dnssec.ed25519));
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
-  EXPECT_EQ(m.answers.front().rdata, manannan::daemon::key_signing_dnskey(*key_signing));
+  EXPECT_EQ(m.answers.front().rdata, signed_set.ksk);
   // The rest by this node's zone-signing key, with NSEC3 denial.
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
@@ -528,9 +563,9 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
 
-  // Without a key-signing key on this node, served unsigned, and said.
-  snapshot = build_snapshot(registers, {}, {zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}});
-  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: no key-signing key on this node yet"));
+  // Before the threshold key has signed the DNSKEY set, served unsigned, and said.
+  snapshot = build_snapshot(registers, {}, {zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}});
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: the key-signing key has not signed its DNSKEY set yet"));
   EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
   EXPECT_TRUE(snapshot.signed_zones.empty());
   snapshot = build_snapshot(registers, {}, {});
@@ -555,7 +590,7 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
   const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
   const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
   keys.signed_sets["example.com."] = {dnskeys, rrsig};
 
   Snapshot snapshot = build_snapshot(registers, {}, keys);
@@ -632,7 +667,7 @@ TEST(Zones, ASignedZoneServesOnlyTheDnssecRecordsTheServerMakes) {
   std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
   const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
   const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
   keys.signed_sets["example.com."] = {dnskeys, rrsig};
 
   const Snapshot snapshot = build_snapshot(registers, {}, keys);
@@ -645,40 +680,6 @@ TEST(Zones, ASignedZoneServesOnlyTheDnssecRecordsTheServerMakes) {
   EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).size(), 1u);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
   EXPECT_FALSE(signed_by(m.answers, rr_type::a, manannan::daemon::key_signing_dnskey(elsewhere), dnssec.ed25519));
-}
-
-// The key-set signature's times (Decision 118): now, on the hour, as the
-// build's bindings give it, and the window the coordinator would ask a DNSKEY
-// set to be signed for now, from an hour before the hour to thirty days after
-// (node.cpp's window_of(30)). It asks again once a signature does not last
-// half that window: expiring before now + 1294200.
-constexpr std::uint32_t key_set_now = 1800000000;  // 2027-01-15T08:00:00Z
-constexpr std::uint32_t key_set_refresh = key_set_now - 3600 + (30 * 86400 + 3600) / 2;
-const manannan::dns::SignatureWindow key_set_window{key_set_now - 3600, key_set_now + 30 * 86400};
-
-manannan::daemon::Bindings at_key_set_now() {
-  manannan::daemon::Bindings bindings;
-  bindings.now_ns = std::int64_t{key_set_now} * 1000000000;
-  return bindings;
-}
-
-// What a node serving example.com. signs with when the threshold key (`group`
-// stands in for it) has signed its DNSKEY set until `expiration`; and that
-// set's RRSIG RDATA.
-struct ThresholdSigned {
-  manannan::daemon::SigningKeys keys;
-  std::vector<std::uint8_t> ksk;
-  std::vector<std::uint8_t> rrsig;
-};
-ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, const std::shared_ptr<const manannan::dns::Ed25519Key>& zone_signing,
-                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration) {
-  ThresholdSigned out{{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}};
-  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), out.ksk};
-  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
-  out.rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(out.ksk), set.owner, {expiration - 30 * 86400, expiration});
-  out.keys.signed_sets["example.com."] = manannan::daemon::ThresholdSignedSet{dnskeys, out.rrsig, expiration};
-  out.keys.key_set_window = key_set_window;
-  return out;
 }
 
 // RFC 4034 3.1.4, RFC 4035 2.2: in every RRset an AXFR of a signed zone
@@ -702,7 +703,7 @@ TEST(Zones, EveryRrsigInATransferCarriesTheTtlOfTheSetItCovers) {
     const auto ksk = manannan::daemon::key_signing_dnskey(group);
     const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
     const manannan::dns::RRset set{origin, rr_type::dnskey, manannan::dns::rr_class::in, ttl, dnskeys};
-    manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+    manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
     keys.signed_sets["example.com."] = {dnskeys, manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), origin, {1, 0xffffffffu})};
     const Snapshot snapshot = build_snapshot(registers, {}, keys);
     ASSERT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
@@ -890,9 +891,10 @@ TEST(Zones, TurningDnssecOnLeavesOutTheDnssecRecordsTheZoneHolds) {
   using manannan::dns::Ed25519Key;
   const manannan::test::DnssecAdapters dnssec;
   const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
-  const auto key_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);  // stands in for the threshold key, at t=1 here
   const Ed25519Key elsewhere = Ed25519Key::generate(dnssec.ed25519_signer);
-  const manannan::daemon::SigningKeys keys{zone_signing, key_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  const manannan::daemon::SigningKeys& keys = signed_set.keys;
   const auto foreign = manannan::daemon::key_signing_dnskey(elsewhere);
   ZoneSettings settings = example;
   auto registers = presigned_registers(settings, elsewhere);
@@ -905,14 +907,14 @@ TEST(Zones, TurningDnssecOnLeavesOutTheDnssecRecordsTheZoneHolds) {
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, foreign, dnssec.ed25519));
 
-  // On: the stored sets left out, the zone signed with this node's keys alone.
+  // On: the stored sets left out, the zone signed with this node's key and the threshold key's set alone.
   settings.dnssec = true;
   registers[0] = zone_register("example.com.", settings, stamp_at(5));
   snapshot = build_snapshot(registers, {}, keys);
   EXPECT_EQ(snapshot.repairs,
             std::vector<std::string>{"example.com.: record sets of DNSKEY, RRSIG dropped: in a zone with dnssec on the server makes those types itself"});
   m = ask_signed(snapshot, "example.com.", rr_type::dnskey);
-  const auto own = hex_set({manannan::daemon::zone_signing_dnskey(*zone_signing), manannan::daemon::key_signing_dnskey(*key_signing)});
+  const auto own = hex_set({manannan::daemon::zone_signing_dnskey(*zone_signing), signed_set.ksk});
   EXPECT_EQ(rdatas_of(m.answers, rr_type::dnskey), own);
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig).size(), 1u);
