@@ -20,6 +20,13 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
+BUILD (2026-12-15): jupiter is down; step 1 builds on saturn in /root/mn-s2
+(the tree, the dannan and dagda git dirs beside it, and a prefix from
+tools/siblings.sh at the unchanged pins: Dannan 01acfe9, Dagda c600382;
+the coordinator confirmed the pins must not move). One combined red run
+(the coordinator accepts it): every new test must fail, each failure named
+against the change it waits on, and the red count reported per test.
+
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
 coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
