@@ -45,6 +45,7 @@
 #include "manannan/test/fixtures/clocks.h"
 #include "manannan/test/fixtures/crypto.h"
 #include "manannan/test/fixtures/dns_zone.h"
+#include "manannan/test/fixtures/recording_store.h"
 
 namespace {
 using manannan::daemon::AclRule;
@@ -3424,6 +3425,48 @@ TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
       time.now() + span);
   EXPECT_EQ(made, manannan::daemon::Made::yes);
   EXPECT_GE(j.agreed.last_read_wait(), std::chrono::duration_cast<std::chrono::milliseconds>(span) / Zones::landing_share);
+}
+
+// Every store call a change makes, at every call site, is given at most what
+// is left of the change's bound, never the constructor's whole deadline: the
+// store port's calls are recorded, each with its wait and the steady time it
+// was made, through the real adapter.
+TEST(Zones, EveryStoreCallOfAChangeWaitsAtMostWhatIsLeftOfItsBound) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  auto journal = j.journal();
+  journal.time = &time;
+  manannan::daemon::DagdaStore real(j.a.api());
+  manannan::test::RecordingStore store(real, time);
+  Zones zones(store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", ftp);
+  const std::string key = "rrset/example.com./ftp.example.com./A";
+  const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
+  store.forget();
+  // The agreement takes a second of the change's three: what follows it has less left.
+  j.agreed.before_change = [&] { time.advance(std::chrono::seconds(1)); };
+  const auto deadline = time.now() + std::chrono::seconds(3);
+  const auto made = zones.change(
+      "example.com", "a set written again",
+      [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
+        manannan::daemon::ZoneChange change;
+        change.ops.push_back(dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end())));
+        return std::optional(change);
+      },
+      deadline);
+  EXPECT_EQ(made, manannan::daemon::Made::yes);
+  const auto calls = store.calls();
+  std::set<std::string> names;
+  for (const auto& call : calls) {
+    names.insert(call.name);
+    ASSERT_TRUE(call.wait) << call.name << " waits on nothing inside a change";
+    EXPECT_LE(*call.wait, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - call.at)) << call.name;
+    EXPECT_GE(*call.wait, std::chrono::milliseconds(1)) << call.name;
+  }
+  EXPECT_TRUE(names.contains("commit"));
+  EXPECT_TRUE(names.contains("list") || names.contains("get"));
 }
 
 // Point 4: the pass's bound governs every agreement call of its change, not
