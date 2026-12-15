@@ -29,9 +29,10 @@ S2 steps, in order:
      cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
      decode); the coordinator writes round = stored + 1 (any epoch); the
      sign request covers DNSKEY, CDS and CDNSKEY, a round-2 part per RRset.
-  2. The single holder (sign_records, zones.cpp:330): find where
-     SigningKeys.key_signing is set (node.cpp, signing_keys() near
-     :1349); it signs all three and writes keystate.
+  2. Decision 128, its own commit: remove the whole-key path (nothing in
+     node.cpp sets key_signing; tests at daemon_zones_test.cpp:485, 846,
+     555, 632 drive it); move each test to t=1/t=2 or name its cover;
+     the count does not fall.
   3. Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
      a guarded change like materialise (zones.cpp:2637), removed with the
      zone (remove_zone :1756) or dnssec off; the build (zones.cpp:1060,
@@ -966,6 +967,16 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
    node.cpp; tests wrap it in a recording decorator in the in-process
    cluster rather than re-implement register semantics. Reason: the store is
    outside the process, and no test could see a store call's wait.
+128. One signing path (coordinator, 2026-12-15). The whole-key path
+   (SigningKeys.key_signing, sign_records, the repair branch's whole-key
+   half) is removed: no node ever had a whole KSK, and a cluster of one or
+   two signs through the threshold ceremony at t=1. Its tests move to the
+   threshold path at t=1 or t=2, or are named as covered there, with the
+   covering test; the count does not fall. The removal is its own commit.
+   Gap against Knot, put to Tom by the coordinator: an imported or offline
+   KSK. If it is carried, it comes in as a t=1 share in the threshold
+   store, never as a second path. Reason: production never ran the whole-key
+   path, and only the tests kept it alive.
 127. S2, key state in the serial (coordinator, 2026-12-15). A journalled
    signed zone holds keystate/<zone>, written through a guarded
    Zones::change by any node (no role), removed in the same change as the
