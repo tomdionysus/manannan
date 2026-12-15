@@ -85,7 +85,7 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   manannan::daemon::DagdaStore zones_store(a.api());
   manannan::daemon::Zones zones(zones_store);
   manannan::daemon::DagdaStore threshold_store(a.api());
-  manannan::daemon::Threshold threshold(threshold_store, node, sealer, frost, entropy);
+  manannan::daemon::Threshold threshold(threshold_store, node, sealer, frost, entropy, hashes.sha256);
   manannan::daemon::DagdaStore upstream_store(a.api());
   manannan::daemon::Upstream upstream(upstream_store, hashes.sha256);
   manannan::daemon::DagdaStore log_store(a.api());

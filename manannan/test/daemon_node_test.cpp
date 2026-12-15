@@ -646,17 +646,24 @@ int ask_udp(int port, const std::vector<std::uint8_t>& query) {
 }
 
 // What an answer for a DNSKEY set says: its RCODE, how many DNSKEY records it
-// answers, and the expiration of each RRSIG over the DNSKEY set it answers
-// (RFC 4034 3.1); an RCODE of -1 for no answer or one that does not parse.
+// answers and the TTL of each, and the expiration and original TTL of each
+// RRSIG over the DNSKEY set it answers (RFC 4034 3.1); an RCODE of -1 for no
+// answer or one that does not parse.
 struct KeySetAnswer {
   int rcode = -1;
   int dnskeys = 0;
   std::vector<std::uint32_t> expirations;
+  std::vector<std::uint32_t> ttls;
+  std::vector<std::uint32_t> original_ttls;
 };
 KeySetAnswer key_set_answer(const std::vector<std::uint8_t>& reply) {
   KeySetAnswer out;
   if (reply.size() < 12) return out;
   const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(reply[at] << 8 | reply[at + 1]); };
+  const auto u32 = [&](std::size_t at) {
+    return static_cast<std::uint32_t>(reply[at]) << 24 | static_cast<std::uint32_t>(reply[at + 1]) << 16 | static_cast<std::uint32_t>(reply[at + 2]) << 8 |
+           reply[at + 3];
+  };
   // Past the name at `at`, labels or a pointer; past the end when it runs over.
   const auto skip_name = [&](std::size_t at) {
     while (at < reply.size()) {
@@ -674,13 +681,18 @@ KeySetAnswer key_set_answer(const std::vector<std::uint8_t>& reply) {
     at = skip_name(at);
     if (at + 10 > reply.size()) return {};
     const unsigned type = u16(at);
+    const std::uint32_t ttl = u32(at + 4);
     const std::size_t length = u16(at + 8);
     at += 10;
     if (at + length > reply.size()) return {};
-    if (type == 48) ++out.dnskeys;
-    if (type == 46 && length >= 12 && u16(at) == 48)
-      out.expirations.push_back(static_cast<std::uint32_t>(reply[at + 8]) << 24 | static_cast<std::uint32_t>(reply[at + 9]) << 16 |
-                                static_cast<std::uint32_t>(reply[at + 10]) << 8 | reply[at + 11]);
+    if (type == 48) {
+      ++out.dnskeys;
+      out.ttls.push_back(ttl);
+    }
+    if (type == 46 && length >= 12 && u16(at) == 48) {
+      out.expirations.push_back(u32(at + 8));
+      out.original_ttls.push_back(u32(at + 4));
+    }
     at += length;
   }
   out.rcode = reply[3] & 0x0f;
@@ -918,7 +930,7 @@ TEST(Daemon, ServesTheZonesInItsStore) {
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
 // and body, or the failure.
 std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {},
-                      const std::string& csrf = {}) {
+                      const std::string& csrf = {}, const std::string& if_match = {}) {
   namespace asio = boost::asio;
   try {
     asio::io_context io;
@@ -931,6 +943,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
     if (!cookie.empty()) request += "Cookie: " + cookie + "\r\n";
     if (!csrf.empty()) request += "X-CSRF-Token: " + csrf + "\r\n";
+    if (!if_match.empty()) request += "If-Match: " + if_match + "\r\n";
     request += "\r\n" + body;
     asio::write(stream, asio::buffer(request));
     boost::beast::flat_buffer buffer;
@@ -940,6 +953,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     if (const auto cache = answer.find(boost::beast::http::field::cache_control); cache != answer.end())
       out += "\nCache-Control: " + std::string(cache->value());
     if (const auto set = answer.find(boost::beast::http::field::set_cookie); set != answer.end()) out += "\nSet-Cookie: " + std::string(set->value());
+    if (const auto tag = answer.find(boost::beast::http::field::etag); tag != answer.end()) out += "\nETag: " + std::string(tag->value());
     return out;
   } catch (const std::exception& error) {
     return std::string("failed: ") + error.what();
@@ -1337,8 +1351,8 @@ class FaultyNode {
                                            (dnssec ? R"("dnssec":true})" : R"("dnssec":false})"));
   }
 
-  // A POST to the admin API, signed in as the administrator: the last answer.
-  std::string admin_post(const std::string& path, const std::string& body) const {
+  // A request to the admin API, signed in as the administrator, with `if_match` when it is given: the last answer.
+  std::string admin_ask(const std::string& method, const std::string& path, const std::string& body, const std::string& if_match) const {
     const auto session = ask_https(_admin, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
     const auto between = [&](const std::string& from, char to) {
       const auto at = session.find(from);
@@ -1348,8 +1362,11 @@ class FaultyNode {
     };
     const auto cookie = between("Set-Cookie: ", ';');
     if (cookie.empty()) return session;
-    return ask_https(_admin, path, "POST", body, cookie, between(R"("csrf_token":")", '"'));
+    return ask_https(_admin, path, method, body, cookie, between(R"("csrf_token":")", '"'), if_match);
   }
+
+  // A POST to the admin API, signed in as the administrator: the last answer.
+  std::string admin_post(const std::string& path, const std::string& body) const { return admin_ask("POST", path, body, {}); }
 
  private:
   // The address sanitizer does not start behind another preloaded library unless told to.
@@ -1708,5 +1725,111 @@ TEST(Daemon, ANodeWithoutDnsSaysNothingOfAKeySetSignature) {
   EXPECT_TRUE(contains(output, refused)) << output;
   EXPECT_FALSE(contains(output, "answering DNS")) << output;
   EXPECT_FALSE(contains(output, "the key-set signature of example.com.")) << output;
+}
+
+// The SOA serial an answer for example.com's SOA carries; 0 for none.
+std::uint32_t soa_serial(const std::vector<std::uint8_t>& reply) {
+  if (reply.size() < 12) return 0;
+  const auto u16 = [&](std::size_t at) { return static_cast<unsigned>(reply[at] << 8 | reply[at + 1]); };
+  const auto skip_name = [&](std::size_t at) {
+    while (at < reply.size()) {
+      const auto length = reply[at];
+      if (length == 0) return at + 1;
+      if ((length & 0xc0) == 0xc0) return at + 2;
+      at += 1u + length;
+    }
+    return reply.size() + 1;
+  };
+  std::size_t at = skip_name(12) + 4;
+  for (unsigned i = 0; i < u16(6); ++i) {
+    at = skip_name(at);
+    if (at + 10 > reply.size()) return 0;
+    const unsigned type = u16(at);
+    const std::size_t length = u16(at + 8);
+    at += 10;
+    if (at + length > reply.size()) return 0;
+    if (type == 6) {
+      const auto serial = skip_name(skip_name(at));
+      if (serial + 4 > at + length) return 0;
+      return static_cast<std::uint32_t>(reply[serial]) << 24 | static_cast<std::uint32_t>(reply[serial + 1]) << 16 |
+             static_cast<std::uint32_t>(reply[serial + 2]) << 8 | reply[serial + 3];
+    }
+    at += length;
+  }
+  return 0;
+}
+
+// RFC 4034 3.1.4, RFC 4035 2.2: the RRSIG over the DNSKEY set, made by the
+// threshold key, carries the TTL the set is served with, which is the zone's
+// (300 here, not the 3600 the signature once always said). A changed TTL has
+// the set signed again: the serial moves, and the set is served at the new
+// TTL with a signature that says it.
+TEST(Daemon, TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges) {
+  FaultyNode node("daemon-key-set-ttl");
+  auto [status, output] = node.make_signed_zone_back(0);
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "the DNSKEY set of example.com. is signed by the key-signing key")) << output;
+
+  const std::vector<std::uint8_t> soa_query{0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1};
+  const std::string signed_line = "the DNSKEY set of example.com. is signed by the key-signing key";
+  const std::string serving = "serving 1 zones: example.com.";
+  // The DNSKEY answer once it is signed and `ready` holds of it, waiting up to ten seconds for a load to serve it.
+  const auto answer_once = [&](const std::function<bool(const KeySetAnswer&)>& ready) {
+    KeySetAnswer answer;
+    for (int i = 0; i < 40; ++i) {
+      answer = key_set_answer(node.answer(dnskey_query));
+      if (!answer.original_ttls.empty() && ready(answer)) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    return answer;
+  };
+  const auto all_at = [](const std::vector<std::uint32_t>& ttls, std::uint32_t ttl) {
+    return std::all_of(ttls.begin(), ttls.end(), [&](auto t) { return t == ttl; });
+  };
+  KeySetAnswer before, after;
+  std::uint32_t serial_before = 0, serial_after = 0;
+  std::string patched;
+  std::size_t mark = std::string::npos;  // the output's length when the TTL was changed
+  std::tie(status, output) = node.run(90, {{[&](const std::string& so_far) {
+                                              if (!contains(so_far, serving)) return false;
+                                              mark = so_far.size();
+                                              return true;
+                                            },
+                                            [&](pid_t) {
+                                              before = answer_once([](const KeySetAnswer&) { return true; });
+                                              serial_before = soa_serial(node.answer(soa_query));
+                                              // The admin API may listen after the zone is served (it logs no line when it does): asked
+                                              // again, for up to ten seconds, until it answers.
+                                              std::string zone;
+                                              for (int i = 0; i < 40; ++i) {
+                                                zone = node.admin_ask("GET", "/api/v1/zones/example.com.", {}, {});
+                                                if (zone.starts_with("200 ")) break;
+                                                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                                              }
+                                              const auto at = zone.find("\nETag: ");
+                                              const auto tag = at == std::string::npos ? std::string() : zone.substr(at + 7, zone.find('\n', at + 7) - at - 7);
+                                              patched = node.admin_ask("PATCH", "/api/v1/zones/example.com.", R"({"ttl":7200})", tag);
+                                            }},
+                                           // Signed again after the change, and served once a load has it.
+                                           {[&](const std::string& so_far) { return so_far.find(signed_line, mark) != std::string::npos; },
+                                            [&](pid_t child) {
+                                              after = answer_once([&](const KeySetAnswer& a) { return all_at(a.original_ttls, 7200) && all_at(a.ttls, 7200); });
+                                              serial_after = soa_serial(node.answer(soa_query));
+                                              ::kill(child, SIGTERM);
+                                            }}});
+  EXPECT_EQ(status, 0) << output;
+  ASSERT_TRUE(patched.starts_with("200 ")) << patched;
+
+  ASSERT_EQ(before.rcode, 0) << output;
+  ASSERT_FALSE(before.original_ttls.empty()) << output;
+  EXPECT_EQ(before.ttls, std::vector<std::uint32_t>(before.ttls.size(), 300u)) << output;
+  EXPECT_EQ(before.original_ttls, std::vector<std::uint32_t>(before.original_ttls.size(), 300u)) << output;
+
+  ASSERT_EQ(after.rcode, 0) << output;
+  ASSERT_FALSE(after.original_ttls.empty()) << output;
+  EXPECT_EQ(after.ttls, std::vector<std::uint32_t>(after.ttls.size(), 7200u)) << output;
+  EXPECT_EQ(after.original_ttls, std::vector<std::uint32_t>(after.original_ttls.size(), 7200u)) << output;
+  EXPECT_NE(serial_before, 0u);
+  EXPECT_NE(serial_after, serial_before) << output;
 }
 }  // namespace

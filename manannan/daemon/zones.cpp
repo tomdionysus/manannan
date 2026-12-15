@@ -1056,7 +1056,10 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       snapshot.repairs.push_back(origin_key + ": record sets of " + names + " dropped: in a zone with dnssec on the server makes those types itself");
     }
 
-    if (settings.dnssec) snapshot.key_sets[origin_key] = published;
+    if (settings.dnssec) {
+      snapshot.key_sets[origin_key] = published;
+      snapshot.key_set_ttls[origin_key] = settings.ttl;
+    }
     const auto threshold_set = keys.signed_sets.find(origin_key);
     const bool threshold_signed = settings.dnssec && keys.zone_signing && !keys.key_signing && threshold_set != keys.signed_sets.end();
     // The DNSKEY set as the threshold key signed it. A node whose own key is

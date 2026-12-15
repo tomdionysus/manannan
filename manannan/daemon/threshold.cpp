@@ -9,9 +9,11 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "dagda/lease/fence.h"
@@ -77,19 +79,28 @@ std::optional<std::string> text_field(const std::string* value, const char* fiel
   return readable([&] { return load(*value)[field].as<std::string>(); });
 }
 
-// The hex `field` of a round's register, when it answers `request`; none when it is another's or cannot be read.
-std::optional<std::vector<std::uint8_t>> answer_for(const std::string* value, const std::string& request, const char* field) {
+// How many RRsets one request signs: the DNSKEY, CDS and CDNSKEY sets.
+constexpr std::size_t signed_sets_per_request = 3;
+
+// The hex list `field` of a round's register, one for each RRset signed, when it answers `request`; none when
+// it is another's, cannot be read, or holds another number.
+std::optional<std::vector<std::vector<std::uint8_t>>> answer_for(const std::string* value, const std::string& request, const char* field) {
   if (value == nullptr) return std::nullopt;
   return readable([&] {
     const YAML::Node n = load(*value);
     if (n["request"].as<std::string>() != request) throw std::invalid_argument("another request's");
-    return from_hex(n[field].as<std::string>());
+    std::vector<std::vector<std::uint8_t>> each;
+    for (const auto& one : n[field]) each.push_back(from_hex(one.as<std::string>()));
+    if (each.size() != signed_sets_per_request) throw std::invalid_argument("not one for each set");
+    return each;
   });
 }
-std::optional<std::vector<std::uint8_t>> commitment_for(const std::string* value, const std::string& request) {
-  return answer_for(value, request, "commitment");
+std::optional<std::vector<std::vector<std::uint8_t>>> commitment_for(const std::string* value, const std::string& request) {
+  return answer_for(value, request, "commitments");
 }
-std::optional<std::vector<std::uint8_t>> part_for(const std::string* value, const std::string& request) { return answer_for(value, request, "part"); }
+std::optional<std::vector<std::vector<std::uint8_t>>> part_for(const std::string* value, const std::string& request) {
+  return answer_for(value, request, "parts");
+}
 
 using Secret = ThresholdScheme::Secret;
 using Octets = ThresholdScheme::Octets;
@@ -210,10 +221,16 @@ std::string encode(const SignedKeySet& s) {
   for (const auto& k : s.dnskeys) n["dnskeys"].push_back(to_hex(k));
   n["rrsig"] = to_hex(s.rrsig);
   n["expiration"] = s.expiration;
+  n["inception"] = s.inception;
+  n["ttl"] = s.ttl;
+  n["cds_rrsig"] = to_hex(s.cds_rrsig);
+  n["cdnskey_rrsig"] = to_hex(s.cdnskey_rrsig);
+  n["epoch"] = s.epoch;
+  n["round"] = s.round;
   return emit(n);
 }
 
-// A signed DNSKEY set; none when it does not decode.
+// A signed DNSKEY set; none when it does not decode. One written before rounds has none of the later fields.
 std::optional<SignedKeySet> decode_signed(const std::string& value) {
   return readable([&] {
     const YAML::Node n = load(value);
@@ -221,6 +238,12 @@ std::optional<SignedKeySet> decode_signed(const std::string& value) {
     for (const auto& k : n["dnskeys"]) s.dnskeys.push_back(from_hex(k.as<std::string>()));
     s.rrsig = from_hex(n["rrsig"].as<std::string>());
     s.expiration = n["expiration"].as<std::uint32_t>();
+    s.inception = n["inception"].as<std::uint32_t>(0);
+    s.ttl = n["ttl"].as<std::uint32_t>(0);
+    s.cds_rrsig = from_hex(n["cds_rrsig"].as<std::string>(""));
+    s.cdnskey_rrsig = from_hex(n["cdnskey_rrsig"].as<std::string>(""));
+    s.epoch = n["epoch"].as<std::uint64_t>(0);
+    s.round = n["round"].as<std::uint64_t>(0);
     return s;
   });
 }
@@ -234,21 +257,22 @@ std::optional<std::uint32_t> member_id(const std::vector<std::string>& nodes, co
 
 std::string ceremony_context(std::uint64_t id) { return "manannan ceremony " + std::to_string(id); }
 
-// The RRSIG over a zone's DNSKEY set, without its signature, and what it signs.
-dns::Rrsig rrsig_fields(const dns::Name& origin, const Request& request, const ThresholdKey& key) {
-  return dns::Rrsig{dns::rr_type::dnskey,
-                    key.algorithm,
-                    dns::rrsig_labels(origin),
-                    request.ttl,
-                    request.expiration,
-                    request.inception,
-                    dns::key_tag(key.dnskey()),
-                    origin,
-                    {}};
+// The RRSIG over a zone's RRset of `type` (DNSKEY, CDS or CDNSKEY), without its signature, and what it signs.
+dns::Rrsig rrsig_fields(const dns::Name& origin, const Request& request, const ThresholdKey& key, std::uint16_t type) {
+  return dns::Rrsig{type, key.algorithm, dns::rrsig_labels(origin), request.ttl, request.expiration, request.inception, dns::key_tag(key.dnskey()), origin, {}};
 }
 
-std::vector<std::uint8_t> to_sign(const dns::Name& origin, const Request& request, const ThresholdKey& key) {
-  return dns::signed_data(rrsig_fields(origin, request, key), origin, dns::rr_class::in, request.dnskeys);
+// The types one request signs, in the order of its commitments and parts.
+constexpr std::array<std::uint16_t, signed_sets_per_request> signed_types{dns::rr_type::dnskey, dns::rr_type::cds, dns::rr_type::cdnskey};
+
+// What a request signs: for each of signed_types, the data its RRSIG covers.
+std::vector<std::vector<std::uint8_t>> to_sign(const dns::Name& origin, const Request& request, const ThresholdKey& key, const dannan::crypto::Hash& sha256) {
+  const auto records = key_set_records(origin, request.dnskeys, sha256);
+  const std::array<const std::vector<std::vector<std::uint8_t>>*, signed_sets_per_request> sets{&records.dnskey, &records.cds, &records.cdnskey};
+  std::vector<std::vector<std::uint8_t>> messages;
+  for (std::size_t i = 0; i < signed_sets_per_request; ++i)
+    messages.push_back(dns::signed_data(rrsig_fields(origin, request, key, signed_types[i]), origin, dns::rr_class::in, *sets[i]));
+  return messages;
 }
 
 std::string random_id(dannan::crypto::Entropy& entropy) {
@@ -258,6 +282,22 @@ std::string random_id(dannan::crypto::Entropy& entropy) {
 }
 
 }  // namespace
+
+bool signed_after(const SignedKeySet& a, const SignedKeySet& b) {
+  if (a.round != 0 && b.round != 0) return std::tie(a.epoch, a.round) > std::tie(b.epoch, b.round);
+  if ((a.round != 0) != (b.round != 0)) return a.round != 0;
+  return std::tie(a.inception, a.expiration) > std::tie(b.inception, b.expiration);
+}
+
+KeySetRecords key_set_records(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, const dannan::crypto::Hash& sha256) {
+  KeySetRecords records{dnskeys, {}, {}};
+  for (const auto& rdata : dnskeys) {
+    if (rdata.size() < 4 || (rdata[1] & dns::dnskey_sep) == 0) continue;
+    records.cdnskey.push_back(rdata);
+    records.cds.push_back(dns::ds_rdata(origin, rdata, sha256));
+  }
+  return records;
+}
 
 std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, algorithm, group_key); }
 
@@ -330,8 +370,8 @@ bool KeySetFollowUp::after(const KeySets& now) {
 std::vector<std::string> KeySetFollowUp::unsettled() { return std::exchange(_unsettled, {}); }
 
 Threshold::Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
-                     std::chrono::milliseconds deadline)
-    : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
+                     const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
+    : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _sha256(sha256), _deadline(deadline) {}
 
 std::optional<ThresholdKey> Threshold::decode_key(const std::string& value) const {
   const auto k = readable([&] {
@@ -885,11 +925,14 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         ordered.insert(to_hex(key->dnskey()));
         std::vector<std::vector<std::uint8_t>> desired;
         for (const auto& k : ordered) desired.push_back(from_hex(k));
+        const auto ttl_of = wanted.ttls.find(zone);
+        const std::uint32_t ttl = ttl_of == wanted.ttls.end() ? wanted.ttl : ttl_of->second;
         const auto* s = value("rrsig/" + zone);
         const std::optional<SignedKeySet> current = s ? decode_signed(*s) : std::nullopt;
         // Asked again at half its window (zones.h, key_set_signature_lasts): a load warns of it from then (Decision 118).
         const auto lasts = [&](std::uint32_t expiration) { return key_set_signature_lasts(wanted.window, expiration); };
-        const bool needed = !current || current->dnskeys != desired || !lasts(current->expiration);
+        // A set signed before rounds has no CDS or CDNSKEY signature: signed again.
+        const bool needed = !current || current->dnskeys != desired || current->ttl != ttl || current->round == 0 || !lasts(current->expiration);
         const auto* r = value("sign/" + zone);
         std::optional<Request> request = r ? decode_request(*r) : std::nullopt;
         // A request whose chosen signers have not all answered in time is asked again, so one gone silent holds nothing up.
@@ -897,10 +940,9 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
             request && !request->set.empty() && wanted.now != 0 && request->asked != 0 && wanted.now > std::uint64_t{request->asked} + answer_within;
         // A set no t distinct holders make, written by no coordinator of this key: asked again.
         const bool unsound = request && !request->set.empty() && !sound_set(request->set, key->t, key->holders);
-        if (needed &&
-            (!request || request->dnskeys != desired || request->generation != key->generation || !lasts(request->expiration) || stalled || unsound)) {
-          request =
-              Request{random_id(_entropy), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, wanted.ttl, {}, wanted.now};
+        if (needed && (!request || request->dnskeys != desired || request->ttl != ttl || request->generation != key->generation ||
+                       !lasts(request->expiration) || stalled || unsound)) {
+          request = Request{random_id(_entropy), epoch, key->generation, desired, wanted.window.inception, wanted.window.expiration, ttl, {}, wanted.now};
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "a signing request");
           lines.push_back(stalled   ? "asked again for the DNSKEY set of " + zone + ": a chosen holder did not answer in time"
                           : unsound ? "asked again for the DNSKEY set of " + zone + ": its chosen signers are not t of the key's holders"
@@ -913,8 +955,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           write({dagda::heads::RegisterOp::remove("sign/" + zone)}, "a signing request's removal");
           continue;
         }
-        // Round one's commitments, by identifier; the first t chosen.
-        std::map<std::uint32_t, Octets> commitments;
+        // Round one's commitments, by identifier, one for each set; the first t chosen.
+        std::map<std::uint32_t, std::vector<Octets>> commitments;
         for (const auto& holder : key->holders) {
           if (const auto commitment = commitment_for(value("round1/" + zone + "/" + holder), request->id))
             commitments[*member_id(key->holders, holder)] = *commitment;
@@ -929,10 +971,10 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           write({dagda::heads::RegisterOp::put("sign/" + zone, bytes(encode(*request)))}, "the signers chosen");
           continue;
         }
-        // Round two: every chosen signer's part, checked, then the aggregate.
-        std::map<std::uint32_t, Octets> chosen;
-        std::map<std::uint32_t, Octets> parts;
-        const auto message = to_sign(*origin, *request, *key);
+        // Round two: every chosen signer's parts, checked, then the aggregate of each set.
+        std::map<std::uint32_t, std::vector<Octets>> chosen;
+        std::map<std::uint32_t, std::vector<Octets>> parts;
+        const auto messages = to_sign(*origin, *request, *key, _sha256);
         bool complete = true;
         for (const auto& signer : request->set) {
           const auto id = *member_id(key->holders, signer);
@@ -946,22 +988,40 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
           parts[id] = *part;
         }
         if (!complete) continue;
+        // Set `i`'s commitments, or parts, by identifier.
+        const auto of_set = [](const std::map<std::uint32_t, std::vector<Octets>>& each, std::size_t i) {
+          std::map<std::uint32_t, Octets> one;
+          for (const auto& [id, all_sets] : each) one[id] = all_sets[i];
+          return one;
+        };
         bool sound = true;
-        for (const auto& [id, part] : parts)
-          sound = sound && _scheme.check_part(id, key->public_shares.at(key->holders[id - 1]), part, message, chosen, key->group_key);
+        for (std::size_t i = 0; i < signed_sets_per_request; ++i) {
+          const auto chosen_i = of_set(chosen, i);
+          for (const auto& [id, part] : of_set(parts, i))
+            sound = sound && _scheme.check_part(id, key->public_shares.at(key->holders[id - 1]), part, messages[i], chosen_i, key->group_key);
+        }
         std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove("sign/" + zone)};
         for (const auto& holder : key->holders) {
           ops.push_back(dagda::heads::RegisterOp::remove("round1/" + zone + "/" + holder));
           ops.push_back(dagda::heads::RegisterOp::remove("round2/" + zone + "/" + holder));
         }
         if (sound) {
-          const auto signature = _scheme.aggregate(message, chosen, parts, key->group_key);
-          sound = signature && _scheme.verify(key->group_key, message, *signature);
-          if (sound) {
-            dns::Rrsig rrsig = rrsig_fields(*origin, *request, *key);
+          std::vector<std::vector<std::uint8_t>> rrsigs;
+          for (std::size_t i = 0; i < signed_sets_per_request && sound; ++i) {
+            const auto chosen_i = of_set(chosen, i);
+            const auto signature = _scheme.aggregate(messages[i], chosen_i, of_set(parts, i), key->group_key);
+            sound = signature && _scheme.verify(key->group_key, messages[i], *signature);
+            if (!sound) break;
+            dns::Rrsig rrsig = rrsig_fields(*origin, *request, *key, signed_types[i]);
             rrsig.signature = *signature;
-            ops.push_back(
-                dagda::heads::RegisterOp::put("rrsig/" + zone, bytes(encode(SignedKeySet{request->dnskeys, dns::rrsig_rdata(rrsig), request->expiration}))));
+            rrsigs.push_back(dns::rrsig_rdata(rrsig));
+          }
+          if (sound) {
+            // The round goes on from the one stored, whoever coordinated it: a new coordinator never starts again.
+            const SignedKeySet made{request->dnskeys,   rrsigs[0],      request->expiration,
+                                    request->inception, request->ttl,   rrsigs[1],
+                                    rrsigs[2],          request->epoch, (current ? current->round : 0) + 1};
+            ops.push_back(dagda::heads::RegisterOp::put("rrsig/" + zone, bytes(encode(made))));
           }
         }
         write(std::move(ops), "the signed DNSKEY set");
@@ -1096,11 +1156,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       // Committed to this request already, from this process: its nonces are here, or spent.
       const bool committed = commitment_for(value("round1/" + zone + "/" + _node), request.id) && _nonces.count(zone) && _nonces.at(zone).first == request.id;
       if (!committed) {
-        auto round = _scheme.commit(*my_id, *share);
-        _nonces[zone] = {request.id, std::move(round.nonces)};
+        // A commitment, and its nonces, for each set: a nonce signs once.
+        std::vector<ThresholdScheme::Secret> nonces;
         YAML::Node n;
         n["request"] = request.id;
-        n["commitment"] = to_hex(round.commitment);
+        for (std::size_t i = 0; i < signed_sets_per_request; ++i) {
+          auto round = _scheme.commit(*my_id, *share);
+          nonces.push_back(std::move(round.nonces));
+          n["commitments"].push_back(to_hex(round.commitment));
+        }
+        _nonces[zone] = {request.id, std::move(nonces)};
         write({dagda::heads::RegisterOp::put("round1/" + zone + "/" + _node, bytes(emit(n)))}, "this node's commitment");
         continue;
       }
@@ -1108,21 +1173,30 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       // Fewer than t parts, or a part for a set some non-holder is in, signs nothing (and spends no nonce).
       if (!sound_set(request.set, key->t, key->holders)) continue;
       if (part_for(value("round2/" + zone + "/" + _node), request.id)) continue;
-      std::map<std::uint32_t, Octets> chosen;
+      std::vector<std::map<std::uint32_t, Octets>> chosen(signed_sets_per_request);
+      bool all_committed = true;
       for (const auto& signer : request.set) {
         const auto commitment = commitment_for(value("round1/" + zone + "/" + signer), request.id);
-        if (!commitment) break;
-        chosen[*member_id(key->holders, signer)] = *commitment;
+        if (!commitment) {
+          all_committed = false;
+          break;
+        }
+        for (std::size_t i = 0; i < signed_sets_per_request; ++i) chosen[i][*member_id(key->holders, signer)] = (*commitment)[i];
       }
       const auto origin = dns::Name::from_text(zone);
       auto& nonces = _nonces.at(zone).second;
-      if (chosen.size() != request.set.size() || !origin || !nonces) continue;
-      const auto part = _scheme.sign(*my_id, *share, *nonces, to_sign(*origin, request, *key), chosen, key->group_key);
-      nonces.reset();  // a nonce signs once
-      if (!part) continue;
+      if (!all_committed || !origin || !nonces) continue;
+      const auto messages = to_sign(*origin, request, *key, _sha256);
       YAML::Node n;
       n["request"] = request.id;
-      n["part"] = to_hex(*part);
+      bool signed_each = true;
+      for (std::size_t i = 0; i < signed_sets_per_request && signed_each; ++i) {
+        const auto part = _scheme.sign(*my_id, *share, (*nonces)[i], messages[i], chosen[i], key->group_key);
+        signed_each = part.has_value();
+        if (part) n["parts"].push_back(to_hex(*part));
+      }
+      nonces.reset();  // a nonce signs once
+      if (!signed_each) continue;
       write({dagda::heads::RegisterOp::put("round2/" + zone + "/" + _node, bytes(emit(n)))}, "this node's signature share");
       lines.push_back("signed its part of the DNSKEY set of " + zone);
     }

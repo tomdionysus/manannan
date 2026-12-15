@@ -114,7 +114,8 @@ int check(dagda::Context& store, const std::string& node, const Sealer& sealing,
   int result = 0;
   dannan::crypto::openssl::SystemEntropy entropy;
   manannan::frost::FrostEd25519 frost{entropy};
-  Threshold threshold(store, node, sealing, frost, entropy);
+  const dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
+  Threshold threshold(store, node, sealing, frost, entropy, sha256);
   threshold.open();
   if (!list_keys(store, threshold.space_id())) return 1;
   const auto key = threshold.key();

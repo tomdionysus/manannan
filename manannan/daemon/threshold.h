@@ -36,9 +36,14 @@
 //   by a re-sharing, as a new one.
 // - sign/<zone>: the coordinator's request to sign a DNSKEY set, with the
 //   RRSIG's fields; round1/<zone>/<node> and round2/<zone>/<node>: the
-//   commitments and signature parts of the holders the coordinator chose;
-//   rrsig/<zone>: the DNSKEY set and its aggregate RRSIG, which every node
-//   serves.
+//   commitments and signature parts of the holders the coordinator chose,
+//   one for each RRset signed: the DNSKEY set, and the CDS and CDNSKEY sets
+//   derived from its key-signing keys (RFC 7344 section 4.1: these are
+//   signed by a key in both the DNSKEY and the DS set). Each holder derives
+//   the CDS and CDNSKEY sets itself, so a request signs nothing else;
+//   rrsig/<zone>: the DNSKEY set and the three aggregate RRSIGs, with the
+//   coordinator's epoch and a round, one more than the round stored there
+//   (a new coordinator goes on from it), which orders signed sets.
 //
 // The scheme is the ThresholdScheme port (threshold_scheme.h): every value
 // of its is opaque octets here. The round registers were commit/, part/
@@ -86,12 +91,39 @@ struct ThresholdKey {
   std::vector<std::uint8_t> dnskey() const;
 };
 
-// A DNSKEY set signed by the threshold key.
+// A DNSKEY set signed by the threshold key, with the CDS and CDNSKEY sets
+// derived from it (key_set_records) signed as well.
 struct SignedKeySet {
   std::vector<std::vector<std::uint8_t>> dnskeys;
-  std::vector<std::uint8_t> rrsig;  // RRSIG RDATA
+  std::vector<std::uint8_t> rrsig;  // RRSIG RDATA, over the DNSKEY set
   std::uint32_t expiration = 0;
+  std::uint32_t inception = 0;
+  std::uint32_t ttl = 0;  // the TTL the three sets are signed for
+  std::vector<std::uint8_t> cds_rrsig{};
+  std::vector<std::uint8_t> cdnskey_rrsig{};
+  // The coordinator's epoch and the round it signed in; round 0: a set
+  // written before rounds, which orders by inception, then expiration.
+  std::uint64_t epoch = 0;
+  std::uint64_t round = 0;
+
+  bool operator==(const SignedKeySet&) const = default;
 };
+
+// Whether `a` was signed after `b`: by (epoch, round) when both have a
+// round; a set with a round is after one without; otherwise by inception,
+// then expiration.
+bool signed_after(const SignedKeySet& a, const SignedKeySet& b);
+
+// The records of a signed set at `origin`, at `ttl`: the DNSKEY set, then
+// for each key-signing (SEP) key in it a CDNSKEY and a CDS with SHA-256
+// (RFC 7344, RFC 8078). By type, in that order, each set's RDATA in the
+// order the set holds its keys.
+struct KeySetRecords {
+  std::vector<std::vector<std::uint8_t>> dnskey;
+  std::vector<std::vector<std::uint8_t>> cds;
+  std::vector<std::vector<std::uint8_t>> cdnskey;
+};
+KeySetRecords key_set_records(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, const dannan::crypto::Hash& sha256);
 
 // How large the key is (Decision 67): one holder on one or two nodes, so a
 // holder lost for good never strands the key; a majority from three, so
@@ -106,9 +138,10 @@ class Threshold {
 
   // `sealer`: this node's, that seals the shares. `scheme`: the threshold
   // signature scheme the key is made and signed with. `entropy`: the
-  // root's, for each signing request's ID. All three outlive this.
+  // root's, for each signing request's ID. `sha256`: the CDS digest. All
+  // four outlive this.
   Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
-            std::chrono::milliseconds deadline = std::chrono::seconds(30));
+            const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space; it writes nothing.
   void open();
@@ -134,6 +167,9 @@ class Threshold {
     bool majority = false;
     std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;  // zone origin -> zone-signing DNSKEYs
     dns::SignatureWindow window;
+    // Each zone's TTL, which its DNSKEY, CDS and CDNSKEY sets are served and
+    // signed at; `ttl` for a zone not named.
+    std::map<std::string, std::uint32_t> ttls;
     std::uint32_t ttl = 3600;
     // Unix seconds now; a request whose chosen signers have not all answered
     // ten minutes after it was asked is asked again. None: never.
@@ -188,11 +224,12 @@ class Threshold {
   const Sealer& _sealer;
   const ThresholdScheme& _scheme;
   dannan::crypto::Entropy& _entropy;
+  const dannan::crypto::Hash& _sha256;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _space{};
-  // Round one's nonces, by zone and request id: in memory only, and none
-  // once they have signed.
-  std::map<std::string, std::pair<std::string, std::optional<ThresholdScheme::Secret>>> _nonces;
+  // Round one's nonces, by zone and request id, one for each RRset signed:
+  // in memory only, and none once they have signed.
+  std::map<std::string, std::pair<std::string, std::optional<std::vector<ThresholdScheme::Secret>>>> _nonces;
   std::optional<std::uint64_t> _watch;
 };
 

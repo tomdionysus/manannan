@@ -118,9 +118,11 @@ struct ValidatorAdapters {
 
 // Sealing's (Decision 44): X25519+ML-KEM-768 over the system's entropy,
 // HKDF-SHA-384 and AES-256-GCM, and sealers made from a fill octet as each
-// node's custody. Neither copied nor moved: the KEM holds the entropy.
+// node's custody; and SHA-256, the threshold key's CDS digest. Neither
+// copied nor moved: the KEM holds the entropy.
 struct SealingAdapters {
   dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::crypto::openssl::EvpHash sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpKem kem{dannan::crypto::algorithm::x25519_ml_kem_768, entropy};
   dannan::crypto::openssl::EvpHkdf hkdf_sha384{dannan::crypto::algorithm::sha384};
   dannan::crypto::openssl::EvpAead aead{dannan::crypto::algorithm::aes_256_gcm};

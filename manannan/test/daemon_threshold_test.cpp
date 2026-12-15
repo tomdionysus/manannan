@@ -13,7 +13,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -21,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "dagda/lease/lease.h"
@@ -35,6 +38,7 @@
 namespace {
 using manannan::daemon::HybridSealer;
 using manannan::daemon::Sealer;
+using manannan::daemon::SignedKeySet;
 using manannan::daemon::Threshold;
 using manannan::daemon::threshold_for;
 
@@ -71,7 +75,7 @@ struct Member {
 Member member(const manannan::test::SealingAdapters& adapters, dagda::test::ClusterNode& on, const std::string& id, std::uint8_t fill,
               const manannan::daemon::ThresholdScheme& frost, dannan::crypto::Entropy& entropy) {
   Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), std::make_unique<manannan::daemon::DagdaStore>(on.api()), nullptr};
-  m.threshold = std::make_unique<Threshold>(*m.store, id, *m.sealer, frost, entropy);
+  m.threshold = std::make_unique<Threshold>(*m.store, id, *m.sealer, frost, entropy, adapters.sha256);
   m.threshold->open();
   m.threshold->publish_sealing_key();
   return m;
@@ -269,13 +273,13 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
 
   // Never opened: nothing can be read.
   manannan::daemon::DagdaStore unopened_store(a.api());
-  Threshold unopened(unopened_store, node, sealing, frost, entropy);
+  Threshold unopened(unopened_store, node, sealing, frost, entropy, adapters.sha256);
   EXPECT_THROW(unopened.sealers(), std::runtime_error);
   EXPECT_THROW(unopened.sealing_keys(), std::runtime_error);
   EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
 
   manannan::daemon::DagdaStore threshold_store(a.api());
-  Threshold threshold(threshold_store, node, sealing, frost, entropy);
+  Threshold threshold(threshold_store, node, sealing, frost, entropy, adapters.sha256);
   threshold.open();
   threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
@@ -370,7 +374,7 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   const manannan::test::SealingAdapters adapters;
   const auto sealer = adapters.hybrid(1);
   manannan::daemon::DagdaStore threshold_store(a.api());
-  Threshold threshold(threshold_store, node, sealer, frost, entropy);
+  Threshold threshold(threshold_store, node, sealer, frost, entropy, adapters.sha256);
   threshold.open();
   threshold.publish_sealing_key();
   Threshold::Wanted wanted;
@@ -1286,6 +1290,132 @@ TEST_F(Decode, AKeyOfTZeroOrAboveItsHoldersSignsNothing) {
     put_raw(*nodes[0], {{"ksk", encoded}});
     EXPECT_TRUE(says(steps(1), "the key-signing key cannot be read")) << t;
   }
+}
+
+// S2 (Decision 127): the key-signing key signs the DNSKEY set and the CDS and
+// CDNSKEY sets derived from it (RFC 7344 section 4.1: by a key in both the
+// DNSKEY and the DS set), each at the zone's TTL (RFC 4034 3.1.4), and each
+// signed set carries the coordinator's epoch and a round that goes on from
+// the one stored.
+class KeyRecords : public Laws {
+ protected:
+  Threshold::Wanted wanted_at(std::uint32_t ttl) const {
+    Threshold::Wanted wanted = whole();
+    wanted.key_sets[zone] = {zsk};
+    wanted.ttls[zone] = ttl;
+    wanted.window = {1000, 0x7fffffff};
+    return wanted;
+  }
+  // Steps every member, `coordinator` coordinating under `epoch`, until the stored set holds `done`.
+  bool sign_until(const Threshold::Wanted& wanted, std::size_t coordinator, std::uint64_t epoch, const std::function<bool(const SignedKeySet&)>& done) {
+    for (int round = 0; round < 14; ++round) {
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        Threshold::Wanted mine = wanted;
+        if (i == coordinator) mine.coordinator_epoch = epoch;
+        members[i].threshold->step(mine);
+      }
+      const auto now = members[0].threshold->signed_set(zone);
+      if (now && done(*now)) return true;
+    }
+    return false;
+  }
+  // Every RRSIG of `s` is the key-signing key's over its set at `ttl`, and the CDS is the key's DS.
+  void expect_signed_by_the_key(const SignedKeySet& s, std::uint32_t ttl) {
+    const auto key = *members[0].threshold->key();
+    const auto origin = *manannan::dns::Name::from_text(zone);
+    const auto records = manannan::daemon::key_set_records(origin, s.dnskeys, adapters.sha256);
+    ASSERT_EQ(records.cds.size(), 1u);
+    EXPECT_EQ(records.cds[0], manannan::dns::ds_rdata(origin, key.dnskey(), adapters.sha256)) << "the CDS is not the key-signing key's DS";
+    EXPECT_EQ(records.cdnskey, std::vector<std::vector<std::uint8_t>>{key.dnskey()});
+    const std::array<std::tuple<std::uint16_t, const std::vector<std::vector<std::uint8_t>>*, const std::vector<std::uint8_t>*>, 3> sets{
+        std::tuple{manannan::dns::rr_type::dnskey, &records.dnskey, &s.rrsig}, std::tuple{manannan::dns::rr_type::cds, &records.cds, &s.cds_rrsig},
+        std::tuple{manannan::dns::rr_type::cdnskey, &records.cdnskey, &s.cdnskey_rrsig}};
+    for (const auto& [type, rdatas, rrsig] : sets) {
+      const auto parsed = manannan::dns::parse_rrsig(*rrsig);
+      ASSERT_TRUE(parsed) << type;
+      EXPECT_EQ(parsed->type_covered, type);
+      EXPECT_EQ(parsed->key_tag, manannan::dns::key_tag(key.dnskey())) << type;
+      EXPECT_EQ(parsed->original_ttl, ttl) << type;
+      const manannan::dns::RRset rrset{origin, type, manannan::dns::rr_class::in, ttl, *rdatas};
+      EXPECT_TRUE(manannan::dns::verify_rrsig(rrset, *rrsig, key.dnskey(), dnssec.ed25519)) << type;
+    }
+  }
+
+  const std::string zone = "example.com.";
+  const manannan::test::DnssecAdapters dnssec;
+  const std::vector<std::uint8_t> zsk = manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key());
+};
+
+// One node: the key is 1 of 1, and its one holder signs all three sets.
+TEST_F(KeyRecords, OneHolderSignsTheCdsAndCdnskeySetsWithTheKey) {
+  start(1);
+  make_key();
+  ASSERT_EQ(members[0].threshold->key()->t, 1u);
+  ASSERT_TRUE(sign_until(wanted_at(300), 0, lease.epoch, [](const SignedKeySet&) { return true; }));
+  expect_signed_by_the_key(*members[0].threshold->signed_set(zone), 300);
+}
+
+// Three nodes: 2 of 3 sign all three sets, at a TTL above 3600 as well.
+TEST_F(KeyRecords, TwoOfThreeSignTheCdsAndCdnskeySetsWithTheKey) {
+  start(3);
+  make_key();
+  ASSERT_EQ(members[0].threshold->key()->t, 2u);
+  ASSERT_TRUE(sign_until(wanted_at(86400), 0, lease.epoch, [](const SignedKeySet&) { return true; }));
+  expect_signed_by_the_key(*members[0].threshold->signed_set(zone), 86400);
+}
+
+// The zone's TTL changes: the stored set is signed again for it.
+TEST_F(KeyRecords, AChangedTtlIsSignedAgain) {
+  start(3);
+  make_key();
+  ASSERT_TRUE(sign_until(wanted_at(300), 0, lease.epoch, [](const SignedKeySet&) { return true; }));
+  ASSERT_TRUE(sign_until(wanted_at(7200), 0, lease.epoch, [](const SignedKeySet& s) { return s.ttl == 7200; })) << "never signed again for the new TTL";
+  expect_signed_by_the_key(*members[0].threshold->signed_set(zone), 7200);
+}
+
+// Two sets signed in the same hour, so with one inception: the round orders
+// them. A new coordinator, under a later epoch, goes on from the stored round.
+TEST_F(KeyRecords, TheRoundGoesOnAcrossTheHourAndACoordinatorsHandover) {
+  start(3);
+  make_key();
+  ASSERT_TRUE(sign_until(wanted_at(300), 0, lease.epoch, [](const SignedKeySet&) { return true; }));
+  const auto first = *members[0].threshold->signed_set(zone);
+  EXPECT_EQ(first.round, 1u);
+  EXPECT_EQ(first.epoch, lease.epoch);
+  // The same window, another TTL: a second set in the same hour.
+  ASSERT_TRUE(sign_until(wanted_at(600), 0, lease.epoch, [](const SignedKeySet& s) { return s.ttl == 600; }));
+  const auto second = *members[0].threshold->signed_set(zone);
+  EXPECT_EQ(second.inception, first.inception);
+  EXPECT_EQ(second.round, 2u);
+  EXPECT_TRUE(manannan::daemon::signed_after(second, first));
+  EXPECT_FALSE(manannan::daemon::signed_after(first, second));
+  // b coordinates now, under a later epoch: round 3, not 1.
+  ASSERT_TRUE(sign_until(wanted_at(900), 1, lease.epoch + 1, [](const SignedKeySet& s) { return s.ttl == 900; }));
+  const auto third = *members[0].threshold->signed_set(zone);
+  EXPECT_EQ(third.round, 3u);
+  EXPECT_EQ(third.epoch, lease.epoch + 1);
+  EXPECT_TRUE(manannan::daemon::signed_after(third, second));
+}
+
+// The order of signed sets: by (epoch, round) when both have a round; one with a round is after one
+// without; otherwise by inception, then expiration.
+TEST(SignedKeySets, AreOrderedByEpochAndRoundThenInceptionThenExpiration) {
+  using manannan::daemon::signed_after;
+  const auto set = [](std::uint64_t epoch, std::uint64_t round, std::uint32_t inception, std::uint32_t expiration) {
+    SignedKeySet s;
+    s.epoch = epoch;
+    s.round = round;
+    s.inception = inception;
+    s.expiration = expiration;
+    return s;
+  };
+  EXPECT_TRUE(signed_after(set(2, 1, 0, 0), set(1, 9, 5, 5))) << "a later epoch wins over a later round";
+  EXPECT_TRUE(signed_after(set(1, 2, 0, 0), set(1, 1, 5, 5))) << "a later round wins over a later inception";
+  EXPECT_FALSE(signed_after(set(1, 1, 5, 5), set(1, 1, 5, 5)));
+  EXPECT_TRUE(signed_after(set(1, 1, 0, 0), set(0, 0, 9, 9))) << "a round wins over none";
+  EXPECT_FALSE(signed_after(set(0, 0, 9, 9), set(1, 1, 0, 0)));
+  EXPECT_TRUE(signed_after(set(0, 0, 6, 1), set(0, 0, 5, 9))) << "without rounds, inception first";
+  EXPECT_TRUE(signed_after(set(0, 0, 5, 9), set(0, 0, 5, 8))) << "then expiration";
 }
 
 }  // namespace

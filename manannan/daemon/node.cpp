@@ -1067,7 +1067,7 @@ class Serving {
       _previous_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, _derive_v1(HybridSealer::custody_label));
       _box_sealer.emplace(BoxKeys::from_seed(_derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
       _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
-      _threshold = std::make_unique<Threshold>(*_port, _node_id, *_sealing, _frost, _entropy);
+      _threshold = std::make_unique<Threshold>(*_port, _node_id, *_sealing, _frost, _entropy, _sha256);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       // Transfers out, whose TSIG keys are the zones' keys sealed alike.
@@ -1448,6 +1448,7 @@ class Serving {
       wanted.lease = lease.lease;
     }
     wanted.key_sets = _key_sets;
+    wanted.ttls = _key_set_ttls;
     wanted.window = window_of(key_set_days);
     wanted.now = static_cast<std::uint32_t>(wall_seconds());
     auto lines = _threshold->step(wanted);
@@ -1610,6 +1611,7 @@ class Serving {
                  " loads in a row; no more loads are asked for them until they settle: " + named);
       }
       _key_sets = snapshot.key_sets;
+      _key_set_ttls = snapshot.key_set_ttls;
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged, counted or said of it.
       if (!_dns) return;
       // The threshold key's signatures over the DNSKEY sets of the zones served (Decision 118), counted and shown in the status.
@@ -1944,6 +1946,7 @@ class Serving {
   std::thread _transfer_thread;
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
+  std::map<std::string, std::uint32_t> _key_set_ttls;  // as the last load read them, on the zone thread
   std::vector<std::string> _zone_repairs;
   std::vector<std::string> _nsec3_zones;                                 // as the last load signed them, on the zone thread
   std::vector<std::string> _signed_zones;                                // likewise

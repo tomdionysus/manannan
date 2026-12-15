@@ -286,6 +286,9 @@ struct Snapshot {
   // Each zone that asks for DNSSEC, and every published zone-signing key:
   // the DNSKEY set the key-signing key is to sign.
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;
+  // The TTL of each of those zones: what its DNSKEY, CDS and CDNSKEY sets are
+  // served at, so what the key-signing key signs them for.
+  std::map<std::string, std::uint32_t> key_set_ttls;
   // Each view's catalogs, and the networks it answers.
   struct View {
     std::shared_ptr<const dns::Catalog> catalog;

@@ -681,6 +681,53 @@ ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, c
   return out;
 }
 
+// RFC 4034 3.1.4, RFC 4035 2.2: in every RRset an AXFR of a signed zone
+// carries (Zone::rrsets, RFC 5936 2.2), each RRSIG's original TTL is the TTL
+// of the RRset it covers: the DNSKEY set's, at the zone's TTL, as the
+// threshold key signs it, and every set the zone-signing key signs (www's A
+// at 60, the SOA, NS, NSEC3PARAM, CDS, CDNSKEY and the denial chain), at a
+// zone TTL below 3600 and one above.
+TEST(Zones, EveryRrsigInATransferCarriesTheTtlOfTheSetItCovers) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);  // stands in for the threshold key here
+  const auto origin = *manannan::dns::Name::from_text("example.com.");
+  for (const std::uint32_t ttl : {300u, 86400u}) {
+    ZoneSettings settings = example;
+    settings.dnssec = true;
+    settings.ttl = ttl;
+    const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
+                                                set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
+    const auto ksk = manannan::daemon::key_signing_dnskey(group);
+    const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
+    const manannan::dns::RRset set{origin, rr_type::dnskey, manannan::dns::rr_class::in, ttl, dnskeys};
+    manannan::daemon::SigningKeys keys{zone_signing, nullptr, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
+    keys.signed_sets["example.com."] = {dnskeys, manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), origin, {1, 0xffffffffu})};
+    const Snapshot snapshot = build_snapshot(registers, {}, keys);
+    ASSERT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+    const auto* zone = snapshot.catalog->find(origin);
+    ASSERT_NE(zone, nullptr);
+    std::set<std::uint16_t> covered;
+    for (const auto* rrsigs : zone->rrsets()) {
+      if (rrsigs->type != rr_type::rrsig) continue;
+      for (const auto& rdata : rrsigs->rdatas) {
+        const auto rrsig = manannan::dns::parse_rrsig(rdata);
+        ASSERT_TRUE(rrsig);
+        const auto* node = zone->find(rrsigs->owner);
+        ASSERT_NE(node, nullptr);
+        const auto* signed_set = node->get(rrsig->type_covered);
+        ASSERT_NE(signed_set, nullptr) << rrsigs->owner.to_text() << " " << rrsig->type_covered;
+        EXPECT_EQ(rrsig->original_ttl, signed_set->ttl) << "zone TTL " << ttl << ": " << rrsigs->owner.to_text() << " type " << rrsig->type_covered;
+        covered.insert(rrsig->type_covered);
+      }
+    }
+    // Every kind of signed set was looked at.
+    for (const auto type : {rr_type::soa, rr_type::ns, rr_type::a, rr_type::dnskey, rr_type::cds, rr_type::cdnskey, rr_type::nsec3})
+      EXPECT_TRUE(covered.count(type)) << "zone TTL " << ttl << ": no RRSIG over type " << type;
+  }
+}
+
 std::vector<StoredRegister> signed_zone_registers() {
   ZoneSettings settings = example;
   settings.dnssec = true;
