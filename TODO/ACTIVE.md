@@ -140,13 +140,22 @@ NEXT, in order:
      review (A: a seed or snapshot read as passed by; C: a zone taken in the
      landing window) answered: red 86e2496 (616: 614 passed, the 2 new
      failed), fix 5b60018, test corrected 3cebb9a (unknown is thrown as
-     MayYetBeAgreed), green 616/616, 1 disabled (jupiter). Pushed, sent.
-     No merge until the coordinator sends the result.
+     MayYetBeAgreed), green 616/616, 1 disabled (jupiter). ACCEPTED and
+     LANDED: feature/tir-laws fast-forwarded to 3cebb9a (origin, forge);
+     develop untouched until the 0.6.0 gate (Decision 57, confirmed).
 1a. The Manannan store port (coordinator: owed under the IoC rule, the
    store being outside the process): its own branch straight after S1
-   lands, ahead of S2. get, list, commit; a real adapter over
-   dagda::Context wired in node.cpp; a fake recording each call's wait.
-   Then a per-call-site store-wait test against the fake, seen red first.
+   lands, ahead of S2. Branch feature/store-port from 3cebb9a. Scope
+   (accepted): one manannan::daemon::Store covering exactly what the daemon
+   calls (registers open/get/get_register/list/commit, heads
+   read/watch/unwatch, leases read/standing), each call's wait explicit,
+   Dagda's value types unwrapped; DagdaStore built in node.cpp and handed
+   to Zones, Upstream, Threshold, AdminLog and the admin sessions; the IoC
+   check names dagda::Context only in node.cpp and the adapter. Tests: a
+   RecordingStore decorator over DagdaStore in the in-process cluster
+   (real semantics, names and waits recorded), no re-implemented fake.
+   The per-call-site store-wait test red first, then the suite; land by
+   fast-forward of feature/tir-laws.
    LLMS.yaml is rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
