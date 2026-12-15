@@ -721,6 +721,12 @@ node serves the admin API over HTTPS under `/api/v1/`, described by
 `/usr/share/manannan/openapi.json`. Every node serves it, and a change made
 on one reaches the others through the store.
 
+The API listens before the node can read its store. Until it can, sign-in
+answers 503 `unavailable`. The node logs "the admin API is ready: its store
+can be read" once that changes. In the node's readiness, the check
+`manannan.admin` reads `not_ready` until then and `ready` after. A script
+waits for that line or that check before signing in.
+
 To set the local administrator, on any node:
 
 ```sh

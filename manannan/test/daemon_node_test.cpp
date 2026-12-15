@@ -1773,6 +1773,8 @@ TEST(Daemon, TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges) 
   const std::vector<std::uint8_t> soa_query{0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 6, 0, 1};
   const std::string signed_line = "the DNSKEY set of example.com. is signed by the key-signing key";
   const std::string serving = "serving 1 zones: example.com.";
+  // Logged once the admin API can sign in, which may come after the zone is served.
+  const std::string admin_up = "the admin API is ready: its store can be read";
   // The DNSKEY answer once it is signed and `ready` holds of it, waiting up to ten seconds for a load to serve it.
   const auto answer_once = [&](const std::function<bool(const KeySetAnswer&)>& ready) {
     KeySetAnswer answer;
@@ -1788,24 +1790,17 @@ TEST(Daemon, TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges) 
   };
   KeySetAnswer before, after;
   std::uint32_t serial_before = 0, serial_after = 0;
-  std::string patched;
+  std::string zone, patched;
   std::size_t mark = std::string::npos;  // the output's length when the TTL was changed
   std::tie(status, output) = node.run(90, {{[&](const std::string& so_far) {
-                                              if (!contains(so_far, serving)) return false;
+                                              if (!contains(so_far, serving) || !contains(so_far, admin_up)) return false;
                                               mark = so_far.size();
                                               return true;
                                             },
                                             [&](pid_t) {
                                               before = answer_once([](const KeySetAnswer&) { return true; });
                                               serial_before = soa_serial(node.answer(soa_query));
-                                              // The admin API may listen after the zone is served (it logs no line when it does): asked
-                                              // again, for up to ten seconds, until it answers.
-                                              std::string zone;
-                                              for (int i = 0; i < 40; ++i) {
-                                                zone = node.admin_ask("GET", "/api/v1/zones/example.com.", {}, {});
-                                                if (zone.starts_with("200 ")) break;
-                                                std::this_thread::sleep_for(std::chrono::milliseconds(250));
-                                              }
+                                              zone = node.admin_ask("GET", "/api/v1/zones/example.com.", {}, {});
                                               const auto at = zone.find("\nETag: ");
                                               const auto tag = at == std::string::npos ? std::string() : zone.substr(at + 7, zone.find('\n', at + 7) - at - 7);
                                               patched = node.admin_ask("PATCH", "/api/v1/zones/example.com.", R"({"ttl":7200})", tag);
@@ -1818,7 +1813,7 @@ TEST(Daemon, TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges) 
                                               ::kill(child, SIGTERM);
                                             }}});
   EXPECT_EQ(status, 0) << output;
-  ASSERT_TRUE(patched.starts_with("200 ")) << patched;
+  ASSERT_TRUE(patched.starts_with("200 ")) << patched << "\nthe zone read before it: " << zone;
 
   ASSERT_EQ(before.rcode, 0) << output;
   ASSERT_FALSE(before.original_ttls.empty()) << output;

@@ -1212,6 +1212,7 @@ class Serving {
       }
       log.info("serving the admin API over HTTPS on " + host + " port " + std::to_string(listener->port()));
     }
+    _program.context().readiness().set("manannan.admin", dannan::status::Health::not_ready, "the admin API cannot read its store yet");
   }
 
   // The record `manannan admin-password` left in the state directory, into
@@ -1239,6 +1240,26 @@ class Serving {
     log.info("the local administrator is now " + std::string(name->as_string()) + ", for every node");
   }
 
+  // The admin API listens before its store may be read (its space has no decoded head yet): until
+  // a read of it succeeds, sign-in answers 503. Read at each load of the zones (a minute apart at
+  // most) and after each cycle of the service until one succeeds, which is logged once;
+  // "manannan.admin" in the node's readiness, not_ready from the listening, says which holds.
+  void check_admin() {
+    std::string why;
+    {
+      const std::lock_guard lock(_administrator_mutex);
+      if (!_admin_store) return;
+      if (!_admin_readable) try {
+          (void)_admin_store->get(admin::local_administrator_key);
+          _admin_readable = true;
+          _program.logger("manannan").info("the admin API is ready: its store can be read");
+        } catch (const std::exception& error) {
+          why = std::string("the admin API cannot read its store yet: ") + error.what();
+        }
+    }
+    if (why.empty()) _program.context().readiness().set("manannan.admin", dannan::status::Health::ready);
+  }
+
   void stop_admin() {
     if (_admin_server) {
       auto stopped = std::make_shared<std::promise<void>>();
@@ -1253,6 +1274,7 @@ class Serving {
     {
       const std::lock_guard lock(_administrator_mutex);
       _admin_store.reset();
+      _admin_readable = false;
     }
     _admin_log.reset();
   }
@@ -1528,6 +1550,7 @@ class Serving {
   void load_zones() {
     const auto log = _program.logger("manannan");
     _zone_writes.retry();
+    check_admin();
     try {
       roll_zone_signing();
     } catch (const std::exception& error) {
@@ -1767,6 +1790,7 @@ class Serving {
     const auto valid_for = std::chrono::duration_cast<std::chrono::milliseconds>(_config.cadence * 3);
     _service->on_cycle([this, &readiness, valid_for] {
       _start_writes.retry();
+      check_admin();
       // A client whose DNS connections over TCP were closed past the bounds, once a cycle (Decision 106).
       if (_dns)
         for (const auto& client : _dns->take_refused_clients())
@@ -1963,6 +1987,7 @@ class Serving {
   std::unique_ptr<admin::StoreBackend> _admin_backend;
   std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
+  bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded
   std::unique_ptr<admin::Sessions> _sessions;
   std::unique_ptr<dannan::http::Server> _admin_server;
   std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
