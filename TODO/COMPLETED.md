@@ -7,6 +7,16 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+
+## Decision 127 S2, steps 5 and 6: tests and docs (9f6ccc1)
+
+A key state overtaken by DNSSEC turned off or the zone removed writes
+nothing (forced through a store wrapper on the keystate read); a later
+signing moves the serial; a second node building later holds the same
+state at one serial. CHANGELOG (RFC 7344 4.1, the TTL fix), running.md,
+LLMS.yaml. Gate: 626 passed, 1 disabled, one run on neptune; red in one
+run (re-read skipped: lines 1365, 1367 and a NoZone; uncounted: 996, 1008).
+
 ## Decision 127 S2, steps 3 and 4: the key state in the zone (272523a)
 
 keystate/<zone> holds a zone's key records as the threshold key signed

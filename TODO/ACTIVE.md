@@ -20,8 +20,8 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: S2 (Decision 127) on feature/key-state, step 5 next. Done:
-steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
+DONE: S2 (Decision 127) on feature/key-state, 9f6ccc1; S3 next. Done:
+steps 5+6 9f6ccc1 (626 + 1 disabled), steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
 step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
 disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
 128, one signing path, 624 + 1 disabled). Builds on saturn in /root/mn-s2
@@ -39,27 +39,9 @@ S2 steps, in order:
      list sent; accepted.
   3+4. DONE 272523a (pushed): keystate/<zone> in the zone, 625 + 1
      disabled on neptune; reported.
-  5. Tests, each red once on a claimed Pi, each mapped to the test that
-     covers it if one already does: (a) a new threshold signature writes
-     keystate in one change, the serial moves, AXFR at that serial carries
-     DNSKEY, RRSIG, CDS and CDNSKEY from storage; (b) two nodes holding the
-     same set write once; (c) an older set (signing order) leaves a newer
-     stored one alone; (d) a node whose threshold state differs from
-     storage serves what is stored; (e) a re-signing moves the serial; (f)
-     due and expired read the stored set; (g) the ZSK roll reads it; (h) a
-     journal-off signed zone is unchanged; (i) after key_set_days is
-     shortened a new signature still replaces the stored set; (j) removal
-     in the same change at dnssec off and at zone delete (confirmed one
-     change, no interleaving test owed); (k) two nodes answer the same
-     DNSKEY RRSIG at one serial, across one rebuilding later (no holder
-     since Decision 128); (l, coordinator) a put_key_state held after its
-     read, a dnssec-off put_zone or remove_zone landed, then released,
-     leaves no keystate (red: skip the re-read). Plus a lease handover
-     (round from the stored round plus 1), two sets in one hour ordered by
-     round, CDS/CDNSKEY RRSIGs by the KSK's tag validated against the DS at
-     t=1 and t=2.
-  6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
-     upgrade); LLMS.yaml; delete signalling listed as owed after S3.
+  5+6. DONE 9f6ccc1 (pushed): the race test, (e) and (k) checks, the rest
+     mapped to earlier tests; CHANGELOG, running.md, LLMS.yaml. 626 + 1
+     disabled on neptune; reported. S3 next unless the coordinator objects.
 NEXT, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
