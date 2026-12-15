@@ -22,12 +22,8 @@ keycheck on the live nodes; he approved it on copies.
 
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
-coordinator. S2 (Decision 117's key state in the serial) is PROPOSED to the
-coordinator (keystate/<zone> written by any node's load through
-Zones::change, newer expiration only; the build, the "not in the signed
-set" check, Decision 118's due/expired and the ZSK roll read it; CDS and
-CDNSKEY derived; tests (a) to (h)); open: the whole-key holder's path, CDS
-stored or derived. Waiting on its answer before any code.
+coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
+feature/store-port.
 NEXT, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
@@ -953,6 +949,27 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
    node.cpp; tests wrap it in a recording decorator in the in-process
    cluster rather than re-implement register semantics. Reason: the store is
    outside the process, and no test could see a store call's wait.
+127. S2, key state in the serial (coordinator, 2026-12-15). A journalled
+   signed zone holds keystate/<zone>, written through a guarded
+   Zones::change by any node (no role), removed in the same change as the
+   zone or its signing. It holds the DNSKEY set and the KSK's RRSIGs over
+   the DNSKEY, CDS and CDNSKEY RRsets. CDS and CDNSKEY are derived from the
+   stored set and the zone's TTL. rrsig/<zone> gains a round, which the lease
+   holder writes as the stored round plus 1, never from 0 after a handover.
+   keystate orders by (epoch, round), falling back to inception and then
+   expiration only for a set without one; a loser re-reads and compares. The
+   single holder writes keystate too (signed for key_set_days, re-signed at
+   half). The KSK signs CDS and CDNSKEY (RFC 7344 section 4.1; until now
+   each node's ZSK did): one threshold request with a part per RRset. The
+   protocol change is covered by the whole-cluster upgrade, and running.md
+   and the CHANGELOG say so. The build, the "not in the signed set" check,
+   Decision 118's due and expired, and the ZSK roll's next_in_sets read
+   keystate. ZSK signatures still differ by node: S3. Signed IXFR stays
+   AXFR. Delete signalling (RFC 8078) is owed in 0.6.0 after S3, its switch
+   in the chain. Tests (a) to (k), plus a lease handover, two sets in one
+   hour, and the CDS/CDNSKEY RRSIGs by the KSK validated against the DS on
+   both paths. Reason: the serial must decide the key records on every
+   signing path.
 126. S1 landed on feature/tir-laws (fast-forward to 3cebb9a), not develop
    (coordinator, 2026-12-15). Reason: Decision 57, the 0.6 line pins an
    unpublished Dagda; develop moves at the 0.6.0 gate.
