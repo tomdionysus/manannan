@@ -27,6 +27,12 @@ the coordinator confirmed the pins must not move). One combined red run
 (the coordinator accepts it): every new test must fail, each failure named
 against the change it waits on, and the red count reported per test.
 
+STEP 1 DONE: e01027f on feature/key-state (pushed), 624 passed + 1
+disabled on saturn (617 + 7 new); red shown per test (combined run, then one
+forcing run for the round, which the TTL break hid); reported to the
+coordinator. TTL conditions (a) and (b) met; (c) in step 6. NEXT: step 2,
+Decision 128 (one signing path), its own commit, count kept.
+
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
 coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
