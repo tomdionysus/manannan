@@ -44,8 +44,18 @@ the new TTL. (c) CHANGELOG under 0.6.0 names RFC 4034 3.1.4 and RFC 4035
 exposed. Step 1's threshold tests are written (KeyRecords in
 daemon_threshold_test.cpp: t=1 and t=2 validated against the DS, the TTL
 re-signed, the round across the hour and a handover; SignedKeySets
-ordering). Still to do: tests (a) and (b) at the node level, then the
-build and a red run on a claimed Pi.
+ordering). (a) is Zones.EveryRrsigInATransferCarriesTheTtlOfTheSetItCovers
+(zone TTLs 300 and 86400, over Zone::rrsets) plus the node-level
+Daemon.TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges,
+which also covers (b): TTL 300 served and signed, PATCH to 7200, serial
+moves, RRSIG 7200. The test HTTPS helper gained If-Match and ETag, and
+FaultyNode gained admin_ask. Everything is written, formatted and
+uncommitted. Next: a build on a claimed Pi (jupiter is down; queued for
+2 cores on saturn or neptune), then one red run with these breaks at once:
+to_sign uses the DNSKEY rdata for all three sets; round always 1;
+wanted.ttl in place of ttls (threshold.cpp:929); node.cpp not passing
+wanted.ttls; sign_zone's original TTL fixed at 3600. Then restore, the
+whole suite green, commit, push, and report to the coordinator.
 S2 steps, in order:
   1. Threshold (threshold.h/.cpp): SignedKeySet gains epoch, round,
      cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
