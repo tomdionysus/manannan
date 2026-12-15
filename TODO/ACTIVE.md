@@ -24,7 +24,13 @@ DONE and ACCEPTED (coordinator): S2 (Decision 127) on feature/key-state,
 9f6ccc1. NEXT: S3 (Decision 117: stored RRSIGs and denial signed at decide
 time, Decision 101); not started, design to propose to the coordinator
 first, as S2 was. Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes); the
-coordinator sends the final id once tagged, then repin. Done:
+coordinator sends the final id once tagged, then repin. Dannan asked what
+0.16.0 must keep (2026-12-15); answered: nothing holds a release; forwarded
+transact WANTED with founding without a founder (production's journal-on
+step needs both); the certificate listener, CORS, the auth port and
+sanitized debs WANTED; the rest not needed. Open: Decision 100's "gating
+Dannan 0.16.0" reads stale against Decision 83; confirm with the
+coordinator. Done:
 steps 5+6 9f6ccc1 (626 + 1 disabled), steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
 step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
 disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
