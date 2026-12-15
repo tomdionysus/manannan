@@ -619,7 +619,7 @@ verification:
   - title: The inversion-of-control check
     path: manannan/test/ioc_check_test.cpp
     kind: tests
-    description: Fails when anything outside the composition root and the listed adapters names a clock, a socket, a thread or randomness.
+    description: Fails when anything outside the composition root and the listed adapters names a clock, a socket, a thread, randomness or Dagda's store (reached only through the Store port).
   - title: The key check
     path: tools/keycheck/
     kind: tests

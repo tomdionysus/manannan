@@ -212,6 +212,9 @@ on any of the following outside the root and the adapters it lists:
 - the process's memory
 - randomness
 - an OpenSSL or libsodium header
+- Dagda's store (its node, its context, or the context's own calls): the
+  daemon reaches the store only through the `Store` port
+  (`manannan/daemon/store.h`), whose one adapter is `DagdaStore`
 - a concrete adapter, named directly
 
 A new adapter goes on that list with a one-line reason; anything else takes
