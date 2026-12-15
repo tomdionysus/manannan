@@ -23,7 +23,24 @@ keycheck on the live nodes; he approved it on copies.
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
 coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
-feature/store-port.
+feature/store-port (tip db18785; feature/tir-laws equal). No S2 code yet.
+S2 steps, in order:
+  1. Threshold (threshold.h/.cpp): SignedKeySet gains epoch, round,
+     cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
+     decode); the coordinator writes round = stored + 1 (any epoch); the
+     sign request covers DNSKEY, CDS and CDNSKEY, a round-2 part per RRset.
+  2. The single holder (sign_records, zones.cpp:330): find where
+     SigningKeys.key_signing is set (node.cpp, signing_keys() near
+     :1349); it signs all three and writes keystate.
+  3. Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
+     a guarded change like materialise (zones.cpp:2637), removed with the
+     zone (remove_zone :1756) or dnssec off; the build (zones.cpp:1060,
+     1135) reads it; next_in_sets (node.cpp:1480) reads it.
+  4. node.cpp: each load writes keystate from the threshold's sets.
+  5. Tests (a) to (k), handover, two in one hour, KSK tag on CDS/CDNSKEY
+     validated against the DS on both paths: each red once on a claimed Pi.
+  6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
+     upgrade); LLMS.yaml; delete signalling listed as owed after S3.
 NEXT, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
