@@ -27,17 +27,10 @@ the coordinator confirmed the pins must not move). One combined red run
 (the coordinator accepts it): every new test must fail, each failure named
 against the change it waits on, and the red count reported per test.
 
-IN PROGRESS (coordinator condition on step 1, its own commit): the admin
-API listens before its store space has a decoded head, so sign-in answers
-503 "no head of this space is decoded here yet" for the first seconds.
-node.cpp check_admin, run after each service cycle, reads the admin store
-until one read succeeds, then logs "the admin API is ready: its store can be
-read" once. The readiness check "manannan.admin" reads not_ready until then
-and ready after. The daemon key-set test waits on that line (its 10s GET
-retry is gone). Red seen with the check removed; the whole suite is running
-on saturn (claim "main"); then commit, push, report. running.md documents it.
-There is no sd_notify and no in-tree unit file: the readiness check and the
-line are the signals.
+ADMIN READINESS DONE: a7e1374 (pushed), 624 + 1 disabled. check_admin reads
+the admin store at each zone load and service cycle until it succeeds, then
+logs "the admin API is ready: its store can be read" and turns the readiness
+check manannan.admin (not_ready from listening) ready. Reported.
 
 STEP 1 DONE: e01027f on feature/key-state (pushed), 624 passed + 1
 disabled on saturn (617 + 7 new); red shown per test (combined run, then one
