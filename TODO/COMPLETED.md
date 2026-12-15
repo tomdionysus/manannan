@@ -5,6 +5,137 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 
 History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mail@tomcully.com>; trees are identical. Commit ids in this file before that date are the old ones: build/before-author-fix.bundle (in the main checkout) keeps them, and build/author-rewrite-commit-map.txt maps old to new.
 
+
+## Decision 117 S1, the materialiser, 2026-12-13 to 2026-12-15 (feature/materialise, fast-forwarded onto feature/tir-laws at 3cebb9a)
+
+Four coordinator reviews; last gate 616/616 with 1 disabled at 3cebb9a
+(jupiter, one run; red seen for every forcing test). The plan's working
+notes at landing, kept as they were:
+
+feature/tir-laws, then feature/materialise. Pushed through 58b12df, whole
+suite 583/583 with 1 disabled (jupiter): Decision 119 (726d77a test, 56a3b86
+mend; red seen) and Decision 120 (475cc42 test, red 8/8; 58b12df mend).
+The whole-daemon key-set tests do not read the admin status: signing in is
+a store write, and the scheduled re-sign (a set made 31 days back) lands on
+the first step writes are let through (coordinator accepted). Pushed above it: 263d6f9 (the no-DNS daemon test's comment: a guard that
+cannot fail today, its forcing test). Then 773ca79: Dannan 0.15.0 at its published tag's
+commit 01acfe94 (same tree as the old pin), Dagda c600382 kept (0.8.6 would
+drop wrap/2 and the genesis); the later-member test stays disabled until
+Dannan 0.16.0's register forwarding and a Dagda on Dannan 0.16 (the cut
+after 0.9.0). Prefix rebuilt from the pins (jupiter /root/mn-r-prefix,
+build-r): whole suite 583/583, 1 disabled. Coordinator ruled; later-member
+writes are not a 0.6 must-have (refused cleanly).
+NEXT, in order:
+1. Decision 117 S1 (Decisions 121, 122): branch feature/materialise,
+   pushed, 773ca79..cef0b2f. The coordinator's review is answered: red
+   7fb7caf (7 forcing tests red for their reasons, 2 guards green: 594
+   passed, 7 failed, 1 disabled), mend cef0b2f, whole suite 601/601 with 1
+   disabled (jupiter, one run). Done: the keep op (stamp kept, absent
+   counted, never minted), unknown op refused by name, transfer SERVFAIL on
+   a failed stored build (warned, stored_build_failures), the every-member
+   gate, the deadline min(change deadline, interval) (no forcing test: a
+   reseed is pending only on a zone not served, and the pass visits served
+   zones only), Made {no, yes, unknown} and MayYetBeAgreed, the narrowed
+   catch (materialise_failures), node.cpp's own failure line, the status
+   counters (materialise: unknown, absent, failures,
+   stored_build_failures), running.md. Second review of cef0b2f: 2, 4, 6
+   and SERVFAIL accepted; merge held for (1) a landed write read as "no"
+   when a peer agrees the serial before the retry (unknown, and admin
+   callers read back, never re-apply; say whether 0.5.5 has it), (2) count
+   absent and a landed write as unknown when change throws, (3) a keep
+   skipped at apply for an absent register counted, (4) the pass's bound
+   on every store and agreement call of the change, (5) fn's shared state
+   by value (shared_ptr), plus the whole-zone seed copying keep_stamp, and
+   running.md: a pre-"keep" 0.6 dev node refuses these entries. Answered:
+   red 98b02d1 + 29c620d (stub fix; red 601 passed, 7 failed, the new
+   tests, each for its reason), mend 8069d68, whole suite 608/608 with 1
+   disabled (jupiter, one clean run; an earlier run deadlocked on a
+   wait() self-call, fixed, and the next was poisoned by the killed run's
+   live daemon child). 0.5.5 not affected (accepted). Coordinator's third
+   ruling, IN PROGRESS, uncommitted in ~/devroot/manannan:
+   (a) red-first pair: in the unknown-outcome branch a lost serial and a
+   settle_to failure at a later head become MayYetBeAgreed. Written: the
+   fake's before_read hook and Materialise.AnOutcomeNotKnownWhoseReading
+   IsLostOrUnreadableIsNeverDecidedAgain. Next: commit red, run, mend
+   (journal_change after the read: !now.value -> MayYetBeAgreed; settle_to
+   at a later head wrapped -> MayYetBeAgreed), green.
+   (b) RULED (coordinator): pass the bound explicitly. Remove _bounds,
+   _bounds_mutex and wait(); a small Bound value (deadline + time, or
+   the ms wait) is handed down to every store and agreement call of
+   change(), with NO default argument, so a call that forgets it does
+   not compile. A forcing test, red against the map: a store/agreement
+   call made off the change() thread still honours the pass's bound
+   (e.g. the fake runs the call on another std::thread and records the
+   wait). Also report on _decider (zones.cpp ~1948, keyed by
+   this_thread::get_id): what it carries, whether any reader can run
+   on another thread; if one can, make it explicit too, else say why
+   with code evidence. Found: _decider (zones.h:875) is the identity of
+   the caller deciding a reseed (Decision 112); deciding_here() is read
+   by list(prefix, deciding) (zones.cpp:1347), served_view(zone,
+   deciding) (:1466), both of which already take an explicit `deciding`
+   bool, and by reseed_pending (:1532). A reader off the deciding thread
+   fails safe (sees the zone unbuilt/pending, never unproven data), but
+   it is the same ambient identity: make it explicit too - the Bound
+   value carries "this call decides zone Z", handed to
+   the decide path; reseed_pending/list/served_view take it instead of
+   asking the thread. Red test: a read made on another thread on behalf
+   of the decision (e.g. the decide callback reading through a
+   std::thread) sees the decided chain / the bound.
+   Red: 9f6ad9b (the unknown-outcome pair; DiesWithTheTestThatStartedIt
+   with its run-<pid> check) and 2697e9d (a decide reading on a
+   std::async thread sees what its own thread sees). For the coordinator:
+   every change() call and Decide runs on the caller's thread today, so
+   the deadline map was not wrong in practice; Bound makes it structural
+   (a call without one does not compile). held/values/record_sets and
+   converge(bound) take a Bound; other public reads (zone, origins,
+   settings, version, batch, rollover, served_serial) are entry points
+   with their own unbounded Bound, not for use inside a decide.
+   PROGRESS (uncommitted, ~/devroot/manannan working tree, on 9f6ad9b):
+   - (a) mended in journal_change's unknown branch (lost -> MayYetBeAgreed,
+     later-head settle_to failure -> MayYetBeAgreed).
+   - zones.h/.cpp converted: public struct Zones::Bound {optional deadline;
+     string deciding}; Decide(zone, const Bound&); private helpers take
+     `const Bound& bound` FIRST (no default); journal_change takes Bound by
+     value and sets bound.deciding = zone at a reseed; wait(bound);
+     _bounds, _bounds_mutex, _decider, deciding_here removed;
+     held/values/record_sets(x, const Bound&); public converge() =
+     converge(Bound{}); entry points declare `const Bound bound;  // outside
+     any change`; remove_zone's `also` takes the Bound; reseed_pending no
+     longer asks the thread.
+   - Callers converted (updates.cpp/h, key_roll.cpp: KeyEdit takes the
+     Bound, transfers.cpp, admin/store_backend.cpp, the tests). Forcing test
+     AChangesReadsOnAnotherThreadAreTheChanges committed red (2697e9d).
+   - (c) done uncommitted: run_daemon forks with PR_SET_PDEATHSIG on Linux
+     (posix_spawn kept under #else); work_directory under run-<pid>, dead
+     runs swept.
+   - Red run at 2697e9d on neptune (/root/mn-115, build-d, Release, Werror):
+     611 tests, 608 passed, 3 failed (exactly the three new: DiesWith...,
+     AChangesReadsOnAnotherThread..., AnOutcomeNotKnown...), 1 disabled.
+   - Fix 9eadaa2, pushed; green 611/611. Coordinator's third review (held):
+     A. a change landed below the newest snapshot was decided again (the
+        chain check used build's visited set): fix, a walk of prev links to
+        our serial (on_chain).
+     B. a refused read-back after an unknown outcome: MayYetBeAgreed.
+     C. the work after agreement gets its own window: the change's span is
+        split, Zones::landing_share (a quarter) at its end is the landing
+        window (Bound.landing); the agreement and tries end before it. The
+        materialiser's whole change stays within now+interval.
+     D. keeps_absent counted only in settle_to's build (write=true).
+     E. pidfd wait in DiesWithTheTestThatStartedIt, skipped off Linux;
+        support.h notes the sweep needs the death signal. A store-wait check
+        cannot be made: Dagda's Context is concrete, no store port. Asked.
+     Answered: red 06ac858 (614 tests, 610 passed, 4 failed: exactly the
+     four new or extended, each for its fault; 1 disabled), fix 1381962,
+     green 614/614 with 1 disabled (jupiter, one run each); pushed to
+     origin and forge, sent cef0b2f..1381962 with the counts. Store-wait
+     check: the structural argument accepted for S1 (coordinator). Fourth
+     review (A: a seed or snapshot read as passed by; C: a zone taken in the
+     landing window) answered: red 86e2496 (616: 614 passed, the 2 new
+     failed), fix 5b60018, test corrected 3cebb9a (unknown is thrown as
+     MayYetBeAgreed), green 616/616, 1 disabled (jupiter). ACCEPTED and
+     LANDED: feature/tir-laws fast-forwarded to 3cebb9a (origin, forge);
+     develop untouched until the 0.6.0 gate (Decision 57, confirmed).
+
 ## Decision 118 part 2, 2026-12-14 (feature/tir-laws 2cab2ba..496078b)
 
 The threshold key-set signature's expiration is kept. From the coordinator's
