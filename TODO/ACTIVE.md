@@ -1064,6 +1064,26 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
 72. dunfaire joins the 0.5.5 cluster now (Tom, 2026-12-12, "Join now on
     0.5.5"; asked when, with "at 0.6.0" recommended). Supersedes "no third
     DNS node until 0.6.0" for dunfaire. Reason: Tom's: one cluster, Tir law.
+123. What follows an agreed change has its own window (coordinator,
+   2026-12-14): the last quarter of a change's span (Zones::landing_share)
+   is kept for settling, the writes outside the zone and the read-back; the
+   tries and agreement end before it, and a change that takes the zone only
+   inside it ends as a timeout before any write. Reason: an agreement that
+   used all its time left the landing on the 1 ms floor, so a landed admin
+   write read back as not known. Decision 114's UPDATE answer is unchanged.
+124. A change's read-back says "passed by" only at an entry body below its
+   serial; a seed, a snapshot or a disordered chain is not known
+   (coordinator, 2026-12-15). Reason: a seed's state may hold the change;
+   unknown is never a false no.
+125. Manannan gets a store port, manannan::daemon::Store, owed under the
+   IoC rule (coordinator, 2026-12-15): exactly what the daemon calls, each
+   wait explicit, Dagda's value types unwrapped; DagdaStore built in
+   node.cpp; tests wrap it in a recording decorator in the in-process
+   cluster rather than re-implement register semantics. Reason: the store is
+   outside the process, and no test could see a store call's wait.
+126. S1 landed on feature/tir-laws (fast-forward to 3cebb9a), not develop
+   (coordinator, 2026-12-15). Reason: Decision 57, the 0.6 line pins an
+   unpublished Dagda; develop moves at the 0.6.0 gate.
 
 76. Tir Admin integration, held for Dannan 0.16 (descoped from 0.6 by
     the maintainer) (Tom, 2026-12-13): a
