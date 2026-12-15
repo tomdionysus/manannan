@@ -35,7 +35,10 @@ NEXT, in order:
    the real adapter). Every zones.cpp call site already takes wait(bound),
    so red is shown with the condition out on the Pi only (the journal
    entry's commit handed _deadline), not committed; then green, the whole
-   suite once each on jupiter /root/mn-118 build-d (waiting for 2 cores).
+   suite once each on jupiter /root/mn-118 build-d. The first builds found
+   two misses, fixed: 9f3348c (the overtaken-change tests' Zones over the
+   port) and 1644d11 (the transfers fixture took a's context before the
+   node was started: a segfault). Red run under way at 1644d11.
    Then fast-forward feature/tir-laws, push, send the coordinator. Scope
    (accepted): one manannan::daemon::Store covering exactly what the daemon
    calls (registers open/get/get_register/list/commit, heads
