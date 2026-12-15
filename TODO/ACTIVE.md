@@ -23,7 +23,21 @@ keycheck on the live nodes; he approved it on copies.
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
 coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
-feature/store-port (tip db18785; feature/tir-laws equal). No S2 code yet.
+feature/key-state, branched from db18785 (feature/tir-laws equal).
+Step 1 is written, uncommitted in ~/devroot/manannan and not yet built:
+threshold.h/.cpp (SignedKeySet gains inception, ttl, cds_rrsig,
+cdnskey_rrsig, epoch, round; signed_after; key_set_records; three
+commitments and parts per request, round1 "commitments" and round2
+"parts" lists; round = stored + 1; a set with round 0 or another TTL is
+signed again; Threshold takes a SHA-256 Hash); Wanted.ttls; Snapshot gains
+key_set_ttls, which node.cpp passes to the threshold. FINDING, fixed by
+this: node.cpp never set Wanted.ttl, so every threshold DNSKEY RRSIG
+carried an original TTL of 3600 whatever the zone's TTL (RFC 4034 3.1.4,
+RFC 4035 2.2). Tell the coordinator. Step 1's tests are still to write:
+the three RRSIGs validated (the CDS and CDNSKEY ones by the KSK's tag,
+against the DS) at t=1 and t=2, the round across a lease handover, two
+sets in one hour ordered by round, the zone's TTL in the RRSIGs; then the
+build and a red run on a claimed Pi.
 S2 steps, in order:
   1. Threshold (threshold.h/.cpp): SignedKeySet gains epoch, round,
      cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
