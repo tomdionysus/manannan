@@ -85,7 +85,19 @@ S2 steps, in order:
   2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
      Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
      list sent. Lesson: touch files rsync restores over a red edit.
-  3. Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
+  3. NEXT, design read so far: (i) ThresholdSignedSet (zones.h ~130)
+     gains cds_rrsig, cdnskey_rrsig, inception, ttl, epoch, round, filled
+     in node.cpp signing_keys (~1430) from SignedKeySet; (ii) add_set
+     (zones.cpp ~1141) pushes the CDS and CDNSKEY RRSIGs beside the DNSKEY
+     one: dns::sign_zone already skips any set a given RRSIG covers
+     (dnssec.cpp:367), so the ZSK stops signing them with no dns change;
+     (iii) keystate/<zone> register: encode/decode, guarded write ordered
+     by (epoch, round), then inception, then expiration; a loser re-reads;
+     removed with the zone and with dnssec off; (iv) the build reads
+     keystate from the registers in place of keys.signed_sets for the set,
+     the not-in-set check and Decision 118's due/expired. Sync with
+     rsync -rlc --no-times.
+     Was: Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
      a guarded change like materialise (zones.cpp:2637), removed with the
      zone (remove_zone :1756) or dnssec off; the build (zones.cpp:1060,
      1135) reads it; next_in_sets (node.cpp:1480) reads it.
