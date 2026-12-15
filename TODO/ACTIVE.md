@@ -39,8 +39,25 @@ S2 steps, in order:
      list sent; accepted.
   3+4. DONE 272523a (pushed): keystate/<zone> in the zone, 625 + 1
      disabled on neptune; reported.
-  5. Tests (a) to (k), handover, two in one hour, KSK tag on CDS/CDNSKEY
-     validated against the DS on both paths: each red once on a claimed Pi.
+  5. Tests, each red once on a claimed Pi, each mapped to the test that
+     covers it if one already does: (a) a new threshold signature writes
+     keystate in one change, the serial moves, AXFR at that serial carries
+     DNSKEY, RRSIG, CDS and CDNSKEY from storage; (b) two nodes holding the
+     same set write once; (c) an older set (signing order) leaves a newer
+     stored one alone; (d) a node whose threshold state differs from
+     storage serves what is stored; (e) a re-signing moves the serial; (f)
+     due and expired read the stored set; (g) the ZSK roll reads it; (h) a
+     journal-off signed zone is unchanged; (i) after key_set_days is
+     shortened a new signature still replaces the stored set; (j) removal
+     in the same change at dnssec off and at zone delete (confirmed one
+     change, no interleaving test owed); (k) two nodes answer the same
+     DNSKEY RRSIG at one serial, across one rebuilding later (no holder
+     since Decision 128); (l, coordinator) a put_key_state held after its
+     read, a dnssec-off put_zone or remove_zone landed, then released,
+     leaves no keystate (red: skip the re-read). Plus a lease handover
+     (round from the stored round plus 1), two sets in one hour ordered by
+     round, CDS/CDNSKEY RRSIGs by the KSK's tag validated against the DS at
+     t=1 and t=2.
   6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
      upgrade); LLMS.yaml; delete signalling listed as owed after S3.
 NEXT, in order:
