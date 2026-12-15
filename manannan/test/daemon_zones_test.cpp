@@ -3432,7 +3432,10 @@ TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
 // Every store call a change makes, at every call site, is given at most what
 // is left of the change's bound, never the constructor's whole deadline: the
 // store port's calls are recorded, each with its wait and the steady time it
-// was made, through the real adapter.
+// was made, through the real adapter. Red is shown by handing the commit of
+// the journal entry's parts (the one that also puts journalled_prefix + zone)
+// `_deadline` in place of `wait(bound)`: that commit then waits 30000ms
+// against 3000ms left.
 TEST(Zones, EveryStoreCallOfAChangeWaitsAtMostWhatIsLeftOfItsBound) {
   Journalled j;
   dannan::test::SteppedTime time;
