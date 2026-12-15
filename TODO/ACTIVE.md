@@ -973,9 +973,12 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
    two signs through the threshold ceremony at t=1. Its tests move to the
    threshold path at t=1 or t=2, or are named as covered there, with the
    covering test; the count does not fall. The removal is its own commit.
-   Gap against Knot, put to Tom by the coordinator: an imported or offline
-   KSK. If it is carried, it comes in as a t=1 share in the threshold
-   store, never as a second path. Reason: production never ran the whole-key
+   An imported or offline KSK (Knot has it) is owed in 0.6.0, after S3 and
+   delete signalling, unless Tom descopes it (the coordinator has told
+   him). It comes in as a t=1 share in the threshold store, never as a
+   second path; its design (import format, an offline key signing a key
+   set brought in from outside, after Knot's KSR/SKR flow) is done when it
+   is reached, with the round and keystate rules unchanged. Reason: production never ran the whole-key
    path, and only the tests kept it alive.
 127. S2, key state in the serial (coordinator, 2026-12-15). A journalled
    signed zone holds keystate/<zone>, written through a guarded
