@@ -33,10 +33,18 @@ signed again; Threshold takes a SHA-256 Hash); Wanted.ttls; Snapshot gains
 key_set_ttls, which node.cpp passes to the threshold. FINDING, fixed by
 this: node.cpp never set Wanted.ttl, so every threshold DNSKEY RRSIG
 carried an original TTL of 3600 whatever the zone's TTL (RFC 4034 3.1.4,
-RFC 4035 2.2). Tell the coordinator. Step 1's tests are still to write:
-the three RRSIGs validated (the CDS and CDNSKEY ones by the KSK's tag,
-against the DS) at t=1 and t=2, the round across a lease handover, two
-sets in one hour ordered by round, the zone's TTL in the RRSIGs; then the
+RFC 4035 2.2). The coordinator accepted it: no 0.5 patch (production zones
+are unsigned until 0.6.0), and three conditions. (a) A red test first: at
+zone TTLs below and above 3600, every RRSIG in an AXFR (DNSKEY, CDS,
+CDNSKEY and every ZSK RRSIG from sign_zone) has an original TTL equal to
+its RRset's TTL. A ZSK RRSIG that is off gets fixed in the same step.
+(b) A zone TTL change re-signs: the serial moves and the new RRSIG carries
+the new TTL. (c) CHANGELOG under 0.6.0 names RFC 4034 3.1.4 and RFC 4035
+2.2. This can be named openly: it is a correctness fault and no data is
+exposed. Step 1's threshold tests are written (KeyRecords in
+daemon_threshold_test.cpp: t=1 and t=2 validated against the DS, the TTL
+re-signed, the round across the hour and a handover; SignedKeySets
+ordering). Still to do: tests (a) and (b) at the node level, then the
 build and a red run on a claimed Pi.
 S2 steps, in order:
   1. Threshold (threshold.h/.cpp): SignedKeySet gains epoch, round,
