@@ -725,7 +725,11 @@ The API listens before the node can read its store. Until it can, sign-in
 answers 503 `unavailable`. The node logs "the admin API is ready: its store
 can be read" once that changes. In the node's readiness, the check
 `manannan.admin` reads `not_ready` until then and `ready` after. A script
-waits for that line or that check before signing in.
+waits for that line or that check before signing in. The node tries a read
+at each zone load (at least once a minute) and after each service cycle. A
+read is what brings a node's first head of the space, so the line comes at the
+first read that succeeds, at most about a minute after the store can serve
+one.
 
 To set the local administrator, on any node:
 
