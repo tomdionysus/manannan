@@ -21,7 +21,13 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
-(pushed); the record is in COMPLETED.md. Next is S2.
+(pushed, db18785 records how its red is shown); accepted by the
+coordinator. S2 (Decision 117's key state in the serial) is PROPOSED to the
+coordinator (keystate/<zone> written by any node's load through
+Zones::change, newer expiration only; the build, the "not in the signed
+set" check, Decision 118's due/expired and the ZSK roll read it; CDS and
+CDNSKEY derived; tests (a) to (h)); open: the whole-key holder's path, CDS
+stored or derived. Waiting on its answer before any code.
 NEXT, in order:
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
