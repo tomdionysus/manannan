@@ -685,7 +685,11 @@ Upgrading from 0.5 to 0.6, upgrade every node together. The key and every
 node's share carry over, but a 0.5 node and a 0.6 node take no part in each
 other's signing rounds or re-sharing: the signed DNSKEY sets already made
 are served throughout, and new ones are signed once the holders the
-coordinator chooses all run 0.6. Each node seals its own share again in
+coordinator chooses all run 0.6. From 0.6 a signing covers the CDS and
+CDNSKEY sets too, and the signed sets are held in the zone itself, so every
+node serves the same key records at one serial; until the first signing on
+0.6, a zone's CDS and CDNSKEY sets are signed by each node's zone-signing
+key, as 0.5 signed them. Each node seals its own share again in
 the new form at its first step, under the same relaxation; with
 `sealing.x25519` refused, a share 0.5 sealed is not read, and the key
 must be made again. The zone journal, and with it the materialiser, starts

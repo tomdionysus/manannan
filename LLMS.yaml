@@ -444,7 +444,7 @@ standards:
     identifier: RFC 7344
     url: https://www.rfc-editor.org/rfc/rfc7344
     relationship: implements
-    conformance: The child's side only. Manannan publishes the records and does not act on those of other zones.
+    conformance: The child's side only. Manannan publishes the records, signed by the key-signing key (section 4.1), and does not act on those of other zones. Delete signalling (RFC 8078) is not yet published.
     references:
       - url: https://www.rfc-editor.org/rfc/rfc8078
         title: RFC 8078, managing DS records from the parent

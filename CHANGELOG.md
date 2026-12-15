@@ -133,6 +133,19 @@ the configuration keeps its own value.
 - The admin API's bounds on a request's body are settings:
   `admin.body_limit` (64 KiB) and, for a change batch, `admin.batch_limit`
   (1 MiB).
+- The key-signing key signs the CDS and CDNSKEY sets as well as the DNSKEY
+  set (RFC 7344 section 4.1); each node's zone-signing key signed them
+  before. The three sets and their signatures are held in the zone
+  (`keystate/<zone>`), journalled with it, so every node serves the same
+  key records at one serial. A newer signing raises the serial, and the
+  key state goes with the zone and with its DNSSEC. Every node of a
+  cluster takes this together (docs/running.md, Upgrading).
+- Fixed: the key-set signatures carried an original TTL of 3600 whatever
+  the zone's TTL, so they did not validate at any other (RFC 4034 section
+  3.1.4, RFC 4035 section 2.2). They now carry the zone's TTL and are
+  signed again when it changes.
+- Owed in 0.6.0: delete signalling (RFC 8078) and a key-signing key kept
+  offline.
 - A threshold-signed zone's DNSKEY set signature that is due to be signed
   again (half its thirty days left) is logged at WARN on each load, and one
   past its expiration at ERROR, saying how long ago; the zone is still served

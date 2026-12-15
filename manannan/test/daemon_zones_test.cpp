@@ -999,10 +999,19 @@ TEST(Zones, AZoneHoldsItsKeyStateInSigningOrderDecision127) {
   EXPECT_EQ(zones.put_key_state("example.com.", first), Made::no);
   EXPECT_EQ(zones.put_key_state("example.com.", in_round(key_set_now + 25 * 86400, 1)), Made::no);
   EXPECT_EQ(zones.load().key_states.at("example.com."), first);
-  // A later round, though it expires sooner: written.
+  // A later round, though it expires sooner (key_set_days shortened): written, and the serial moves.
   const auto later = in_round(key_set_now + 10 * 86400, 3);
+  const std::uint32_t signed_at = serial_of(zones.load(), "example.com.");
   EXPECT_EQ(zones.put_key_state("example.com.", later), Made::yes);
-  EXPECT_EQ(zones.load().key_states.at("example.com."), later);
+  snapshot = zones.load();
+  EXPECT_EQ(snapshot.key_states.at("example.com."), later);
+  EXPECT_GT(serial_of(snapshot, "example.com."), signed_at);
+  // Another node, building later, holds the same state at the same serial.
+  Zones there(zones_store);
+  there.open();
+  const Snapshot built = there.load();
+  EXPECT_EQ(built.key_states, snapshot.key_states);
+  EXPECT_EQ(serial_of(built, "example.com."), serial_of(snapshot, "example.com."));
 
   // DNSSEC turned off takes the key state with it: turned on again, the zone holds none.
   zones.put_zone("example.com", example);
@@ -1280,6 +1289,85 @@ class OvertakenChange : public ::testing::Test {
   std::optional<Zones> zones, other;
   int decided = 0;
 };
+
+namespace {
+
+// A store that runs `meanwhile` on the first read of `key` and is the given
+// store otherwise: what another node writes between a decision's reads.
+class ReadingThen final : public manannan::daemon::Store {
+ public:
+  ReadingThen(Store& store, std::string key, std::function<void()> meanwhile) : _store(store), _key(std::move(key)), _meanwhile(std::move(meanwhile)) {}
+
+  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
+  dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
+    return _store.commit(space, std::move(ops), wait);
+  }
+  dagda::RegisterRead get(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    if (key == _key && _meanwhile) std::exchange(_meanwhile, {})();
+    return _store.get(space, key, wait);
+  }
+  dagda::RegisterRead get_register(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    return _store.get_register(space, key, wait);
+  }
+  dagda::RegisterList list(const dagda::heads::SpaceId& space, const std::string& prefix, dannan::sched::Cursor<std::string> from, std::size_t operations,
+                           std::chrono::milliseconds wait) override {
+    return _store.list(space, prefix, std::move(from), operations, wait);
+  }
+  dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
+    return _store.read_head(space, how, wait);
+  }
+  dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
+                         std::function<void(dagda::heads::HeadMoved)> notice) override {
+    return _store.watch(space, std::move(executor), std::move(notice));
+  }
+  void unwatch(const dagda::heads::SpaceId& space, std::uint64_t token) override { _store.unwatch(space, token); }
+  dagda::lease::Acquisition acquire_lease(const std::string& scope, const std::string& name, std::chrono::milliseconds wait) override {
+    return _store.acquire_lease(scope, name, wait);
+  }
+  std::optional<dagda::lease::Lease> read_lease(const std::string& scope, const std::string& name) const override { return _store.read_lease(scope, name); }
+  dagda::lease::Standing standing(const std::string& scope, const std::string& name, const dagda::lease::Lease& mine) const override {
+    return _store.standing(scope, name, mine);
+  }
+
+ private:
+  Store& _store;
+  std::string _key;
+  std::function<void()> _meanwhile;
+};
+
+}  // namespace
+
+// A key state decided against a zone with DNSSEC on, overtaken after it read
+// the stored state by DNSSEC turned off or the zone removed, is decided again
+// from the zone as it is then and writes nothing (Decision 127).
+TEST_F(OvertakenChange, AKeyStateDoesNotOutliveTheDnssecTurnedOffOrTheZoneRemovedMeanwhile) {
+  using manannan::daemon::Made;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const manannan::dns::Ed25519Key>(manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer));
+  const auto group = manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer);
+  auto state = threshold_signed(dnssec, zone_signing, group, key_set_now + 20 * 86400).state;
+  state.epoch = 1;
+  state.round = 1;
+  ZoneSettings signing = example;
+  signing.dnssec = true;
+  for (const bool removed : {false, true}) {
+    other->put_zone("example.com", signing);
+    int overtaken = 0;
+    ReadingThen store(*port, "keystate/example.com.", [&] {
+      ++overtaken;
+      if (removed)
+        other->remove_zone("example.com");
+      else
+        other->put_zone("example.com", example);
+    });
+    Zones racing(store);
+    racing.open();
+    EXPECT_EQ(racing.put_key_state("example.com.", state), Made::no) << removed;
+    EXPECT_EQ(overtaken, 1) << removed;
+    EXPECT_TRUE(other->values("keystate/", Zones::Bound{}).empty()) << removed;
+    if (removed) other->create_zone("example.com", example);
+  }
+}
 
 // The second open joined the space the first opened: the store owns it, so
 // the first going takes nothing from the second, which reads and writes on.
