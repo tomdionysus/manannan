@@ -169,7 +169,7 @@ struct Served {
   manannan::test::FakeAgreedRegisters agreed;
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode& a = cluster.add("a", clock.node());
-  manannan::daemon::DagdaStore store{a.api()};
+  std::optional<manannan::daemon::DagdaStore> store;  // over a's context, once it is started
   std::optional<Zones> zones;
   std::optional<Transfers> transfers;
   std::vector<std::string> warnings;
@@ -185,7 +185,8 @@ struct Served {
     EXPECT_TRUE(cluster.converged());
     Journal journal;
     if (journalled) journal = Journal{&agreed, &ports.sha256, [] { return true; }, &clock.wall};
-    zones.emplace(store, std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
+    store.emplace(a.api());
+    zones.emplace(*store, std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
     zones->open();
     transfers.emplace(*zones, node, sealer, ports.tsig, 1232, [this](const std::string& line) { warnings.push_back(line); });
     zones->put_zone("example.com", settings);
