@@ -6,6 +6,19 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mail@tomcully.com>; trees are identical. Commit ids in this file before that date are the old ones: build/before-author-fix.bundle (in the main checkout) keeps them, and build/author-rewrite-commit-map.txt maps old to new.
 
 
+
+## Decision 127 S2, steps 3 and 4: the key state in the zone (272523a)
+
+keystate/<zone> holds a zone's key records as the threshold key signed
+them: journalled, written by any node through a counted change, in signing
+order, removed with the zone and with its DNSSEC. The build serves the
+DNSKEY, CDNSKEY and CDS sets with the KSK's RRSIGs (RFC 7344 4.1) from it;
+the not-in-set check, Decision 118's due and expired and next_in_sets read
+it. SignedKeySet moved to key_set.h. Gate: 625 passed, 1 disabled, one run
+on neptune; red in two runs (six breaks, each failure at its own break).
+The first run's OvertakenUpdate failure was put_zone reading keystate on
+every try; it now reads it only when DNSSEC is turned off.
+
 ## Decision 127 S2, steps 1 and 2, and admin readiness, 2026-12-15 (feature/key-state)
 
 All gates on saturn (jupiter down), one whole-suite run each; every new or

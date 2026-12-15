@@ -20,7 +20,8 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: S2 (Decision 127) on feature/key-state. Done and accepted:
+IN PROGRESS: S2 (Decision 127) on feature/key-state, step 5 next. Done:
+steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
 step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
 disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
 128, one signing path, 624 + 1 disabled). Builds on saturn in /root/mn-s2
@@ -36,35 +37,8 @@ S2 steps, in order:
   2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
      Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
      list sent; accepted.
-  3+4. IN PROGRESS, one commit (a reader without its writer would unsign
-     every zone), UNCOMMITTED in ~/devroot/manannan:
-     DONE in the tree: new daemon/key_set.h/.cpp (SignedKeySet,
-     signed_after, encode_key_set/decode_key_set, KeySetRecords and
-     key_set_records, moved out of threshold.h/.cpp; threshold now calls
-     decode_key_set/encode_key_set); zones.h: ThresholdSignedSet and
-     SigningKeys.signed_sets removed, Snapshot.key_states added,
-     Zones::put_key_state declared, header comment on keystate/; zones.cpp:
-     keystate_prefix, in zone_of_key (so it is journalled and served from
-     memory), build reads keystate (repair "the key state of X dropped: it
-     cannot be read"), add_set serves DNSKEY/CDNSKEY/CDS via key_set_records
-     with the KSK's three RRSIGs (sign_zone keeps a given RRSIG in place of
-     its own; a pre-round set has none for CDS/CDNSKEY, so the ZSK signs them
-     until re-signed), add_child_ds removed, put_zone removes keystate when
-     dnssec goes off, remove_zone removes it, put_key_state (change(): no
-     zone or no dnssec -> nothing; stored decodes and set not signed_after
-     -> nothing; else put, counted).
-     Code and the zones tests are DONE in the tree (CMake, node.cpp, the
-     test helper now writes a keystate/ register, new test
-     Zones.AZoneHoldsItsKeyStateInSigningOrderDecision127, CDS/CDNSKEY
-     KSK RRSIGs checked against the DS). Built on NEPTUNE /root/mn-s2
-     (saturn's prefix copied there, same path). Red seen: run A (five
-     breaks, failures at lines 650-656, 671, 685, 999-1001, 1010) and B
-     (remove_zone, line 1017). Whole suite: 624 pass, 1 fail
-     OvertakenUpdate.IsServfailWhenEveryTryIsOvertaken, 10.8 s instead of
-     ~0.35 s: put_zone's new keystate read ran on every try. Fixed by
-     reading keystate only when the change turns DNSSEC off (the stored
-     settings had it on). LEFT: rebuild, one whole-suite run, commit, push,
-     report, COMPLETED entry.
+  3+4. DONE 272523a (pushed): keystate/<zone> in the zone, 625 + 1
+     disabled on neptune; reported.
   5. Tests (a) to (k), handover, two in one hour, KSK tag on CDS/CDNSKEY
      validated against the DS on both paths: each red once on a claimed Pi.
   6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
