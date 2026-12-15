@@ -7,7 +7,7 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 ## Resume here
 
-State (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
+Production (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
 macnessa and inverbeg serve DNS (dns1, dns2) and hold the key-signing key
 2 of 2 (generation 2, key tag 53484, zones unsigned); dunfaire joined
 2026-12-12 17:51Z as a member without DNS (its Virgin hub cannot forward
@@ -20,42 +20,32 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-DONE and ACCEPTED (coordinator): S2 (Decision 127) on feature/key-state,
-9f6ccc1. NEXT: S3 (Decision 117: stored RRSIGs and denial signed at decide
-time, Decision 101); not started, design to propose to the coordinator
-first, as S2 was. Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes); the
-coordinator sends the final id once tagged, then repin. Dannan asked what
-0.16.0 must keep (2026-12-15); answered: nothing holds a release; forwarded
-transact WANTED with founding without a founder (production's journal-on
-step needs both); CORS is IN 0.16.0, already on Dannan's develop in the
-admin kit (dannan::admin::Api; origins from settings, Bearer, no
-credentials or CSRF across origins): Manannan takes it by moving its admin
-routes onto admin::Api with the Tir Admin integration; the certificate listener, the auth port and
-sanitized debs WANTED; the rest not needed. Open: Decision 100's "gating
-Dannan 0.16.0" reads stale against Decision 83; confirm with the
-coordinator. Done:
-steps 5+6 9f6ccc1 (626 + 1 disabled), steps 3+4 272523a (625 + 1 disabled, built on neptune /root/mn-s2). Accepted:
-step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
-disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
-128, one signing path, 624 + 1 disabled). Builds on saturn in /root/mn-s2
-(jupiter down), pins Dannan 01acfe9 and Dagda c600382 unmoved; sync with
-rsync -rlc --no-times (coordinator, so a restored file is never left as a
-stale object). TTL finding condition (c), the CHANGELOG line, is in step 6.
-Waiting on others: Dagda 0.8.6 final and 0.9.0, Dannan 0.16.0, the
-coordinator's 0.6.0 yes. On Tom: the offline KSK descope or not, the live
-TSIG write test, pushing tags, main and develop.
+STOPPED on Tom's word (2026-12-15): nothing runs, no claims held. S2
+(Decision 127) is DONE and ACCEPTED at 9f6ccc1 on feature/key-state
+(pushed; record in COMPLETED.md). Builds: /root/mn-s2 on saturn and
+neptune (Ninja Release, tests on, warnings as errors); pins Dannan 01acfe9
+and Dagda c600382 unmoved; sync with rsync -rlc --no-times.
 
-S2 steps, in order:
-  1. DONE e01027f: threshold rounds and the three sets.
-  2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
-     Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
-     list sent; accepted.
-  3+4. DONE 272523a (pushed): keystate/<zone> in the zone, 625 + 1
-     disabled on neptune; reported.
-  5+6. DONE 9f6ccc1 (pushed): the race test, (e) and (k) checks, the rest
-     mapped to earlier tests; CHANGELOG, running.md, LLMS.yaml. 626 + 1
-     disabled on neptune; accepted.
-NEXT, in order:
+Open questions: Decision 100's "gating Dannan 0.16.0" reads stale against
+Decision 83 (confirm with the coordinator); the offline KSK, kept or
+descoped (Tom).
+
+Dannan 0.16.0 (asked 2026-12-15, answered): no Manannan release is held
+for its tag. Forwarded transact is WANTED in the same release as founding
+without a founder (production's journal-on step needs both). CORS is in
+0.16.0, already on Dannan's develop in the admin kit (dannan::admin::Api;
+origins from settings, Bearer, no credentials or CSRF across origins):
+Manannan takes it by moving its admin routes onto admin::Api with the Tir
+Admin integration. The two-certificate listener, the auth port and the
+sanitized debs are WANTED; the rest is not needed.
+
+NEXT, in order (when Tom resumes):
+1. S3 (Decision 117: stored RRSIGs and denial signed at decide time,
+   Decision 101): design to the coordinator first, as S2 was; then code,
+   each test seen red once. Then S4 (refresh batches), delete signalling
+   (RFC 8078), the offline KSK unless descoped, and the rest of Decision
+   117 (F, G, H, (g)). Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes):
+   repin once the coordinator sends the tagged id.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
@@ -85,7 +75,7 @@ NEXT, in order:
    one patch per bug. 0.6.0 qualifies (post-quantum transport
    and sealing, signed zones, every member keeping the keys; the live
    nodes take it).
-4. HELD for Dannan 0.16 (descoped from 0.6, the maintainer; Decision 76): auth through Dannan's auth port (the admin password
+5. HELD for Dannan 0.16 (descoped from 0.6, the maintainer; Decision 76): auth through Dannan's auth port (the admin password
    and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
    plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
    common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
