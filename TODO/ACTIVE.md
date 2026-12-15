@@ -82,20 +82,9 @@ S2 steps, in order:
      cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
      decode); the coordinator writes round = stored + 1 (any epoch); the
      sign request covers DNSKEY, CDS and CDNSKEY, a round-2 part per RRset.
-  2. IN PROGRESS (uncommitted on feature/key-state): key_signing,
-     sign_records and the repair's whole-key half removed; the repair now
-     says "the key-signing key has not signed its DNSKEY set yet". Moved
-     to t=1 via threshold_signed (helper moved above them):
-     Zones.SignsAZoneThatAsksWithThisNodesKeys and
-     Zones.TurningDnssecOnLeavesOutTheDnssecRecordsTheZoneHolds; red seen
-     (add_set without the DNSKEY set and RRSIG: 6 and 3 failures). Whole
-     suite pending (expect 624 + 1 disabled), then commit, push, send the
-     moved-test list to the coordinator. Lesson: after rsync restores a
-     file over a red edit on the Pi, touch it, or ninja keeps the red object.
-     Was: Decision 128, its own commit: remove the whole-key path (nothing in
-     node.cpp sets key_signing; tests at daemon_zones_test.cpp:485, 846,
-     555, 632 drive it); move each test to t=1/t=2 or name its cover;
-     the count does not fall.
+  2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
+     Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
+     list sent. Lesson: touch files rsync restores over a red edit.
   3. Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
      a guarded change like materialise (zones.cpp:2637), removed with the
      zone (remove_zone :1756) or dnssec off; the build (zones.cpp:1060,
