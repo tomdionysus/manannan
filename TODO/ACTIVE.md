@@ -27,8 +27,10 @@ first, as S2 was. Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes); the
 coordinator sends the final id once tagged, then repin. Dannan asked what
 0.16.0 must keep (2026-12-15); answered: nothing holds a release; forwarded
 transact WANTED with founding without a founder (production's journal-on
-step needs both); CORS asked for IN 0.16.0 (Tom, 2026-12-15: "not a
-huge bit"); the certificate listener, the auth port and
+step needs both); CORS is IN 0.16.0, already on Dannan's develop in the
+admin kit (dannan::admin::Api; origins from settings, Bearer, no
+credentials or CSRF across origins): Manannan takes it by moving its admin
+routes onto admin::Api with the Tir Admin integration; the certificate listener, the auth port and
 sanitized debs WANTED; the rest not needed. Open: Decision 100's "gating
 Dannan 0.16.0" reads stale against Decision 83; confirm with the
 coordinator. Done:
