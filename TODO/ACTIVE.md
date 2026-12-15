@@ -20,38 +20,9 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-IN PROGRESS: the store port (1a below), branch feature/store-port from
-feature/tir-laws 3cebb9a. Landed before it on feature/tir-laws (pushed):
-Decision 117 S1, the materialiser, through four coordinator reviews
-(Decisions 121 to 124), last gate 616/616 with 1 disabled at 3cebb9a
-(jupiter, one run); the record is in COMPLETED.md.
+DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
+(pushed); the record is in COMPLETED.md. Next is S2.
 NEXT, in order:
-1. The Manannan store port (Decision 125; owed under the IoC rule, the
-   store being outside the process), ahead of S2. Branch
-   feature/store-port from 3cebb9a: 550abdd the port (store.h, the
-   adapter dagda_store.h, every module and test moved, node.cpp's root
-   builds it, the IoC rule "Dagda store"; lease acquire joined the port, as
-   node.cpp calls it), ba20c5a the store-wait test (RecordingStore over
-   the real adapter). Every zones.cpp call site already takes wait(bound),
-   so red is shown with the condition out on the Pi only (the journal
-   entry's commit handed _deadline), not committed; then green, the whole
-   suite once each on jupiter /root/mn-118 build-d. The first builds found
-   two misses, fixed: 9f3348c (the overtaken-change tests' Zones over the
-   port) and 1644d11 (the transfers fixture took a's context before the
-   node was started: a segfault). Red run under way at 1644d11.
-   Then fast-forward feature/tir-laws, push, send the coordinator. Scope
-   (accepted): one manannan::daemon::Store covering exactly what the daemon
-   calls (registers open/get/get_register/list/commit, heads
-   read/watch/unwatch, leases read/standing), each call's wait explicit,
-   Dagda's value types unwrapped; DagdaStore built in node.cpp and handed
-   to Zones, Upstream, Threshold, AdminLog and the admin sessions; the IoC
-   check names dagda::Context only in node.cpp and the adapter. Tests: a
-   RecordingStore decorator over DagdaStore in the in-process cluster
-   (real semantics, names and waits recorded), no re-implemented fake.
-   The per-call-site store-wait test red first, then the suite; land by
-   fast-forward of feature/tir-laws.
-   Then S2, S3, S4, F, G, H, (g) of Decision 117. LLMS.yaml is
-   rationalised before any release.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.

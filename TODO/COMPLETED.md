@@ -1690,3 +1690,18 @@ reseed on a chain the node never served names no predecessor and carries
 the whole zone, so IXFR across it answers AXFR. Docs: running.md, CHANGELOG.
 Coordinator told, with the open gap (the unproven chain served before the
 reseed commits) and test 5 moved to B.
+
+## The store port (Decision 125), 2026-12-15
+
+feature/store-port from 3cebb9a, fast-forwarded into feature/tir-laws at
+1644d11. 550abdd the port: manannan::daemon::Store (store.h) over every
+store call (registers open/get/get_register/list/commit, heads read/watch/
+unwatch, leases acquire/read/standing), each wait handed in by its caller;
+DagdaStore (dagda_store.h) its one adapter, built in node.cpp's root; the
+IoC rule "Dagda store". ba20c5a the test
+(Zones.EveryStoreCallOfAChangeWaitsAtMostWhatIsLeftOfItsBound, a
+RecordingStore over the real adapter). ae45279 docs. 9f3348c and 1644d11:
+two test misses the first builds found. Red (the journal entry's commit
+handed _deadline, on the Pi only): 616 passed, 1 failed (the new test,
+30000ms against 3000ms), 1 disabled. Green at 1644d11: 617/617, 1
+disabled. jupiter, build-d, one run each. Reported to the coordinator.
