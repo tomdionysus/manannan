@@ -36,23 +36,31 @@ S2 steps, in order:
   2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
      Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
      list sent; accepted.
-  3. NEXT, design read so far: (i) ThresholdSignedSet (zones.h ~130)
-     gains cds_rrsig, cdnskey_rrsig, inception, ttl, epoch, round, filled
-     in node.cpp signing_keys (~1430) from SignedKeySet; (ii) add_set
-     (zones.cpp ~1141) pushes the CDS and CDNSKEY RRSIGs beside the DNSKEY
-     one: dns::sign_zone already skips any set a given RRSIG covers
-     (dnssec.cpp:367), so the ZSK stops signing them with no dns change;
-     (iii) keystate/<zone> register: encode/decode, guarded write ordered
-     by (epoch, round), then inception, then expiration; a loser re-reads;
-     removed with the zone and with dnssec off; (iv) the build reads
-     keystate from the registers in place of keys.signed_sets for the set,
-     the not-in-set check and Decision 118's due/expired. Sync with
-     rsync -rlc --no-times.
-     Was: Zones: keystate/<zone> (a new constexpr prefix beside zones.cpp:29),
-     a guarded change like materialise (zones.cpp:2637), removed with the
-     zone (remove_zone :1756) or dnssec off; the build (zones.cpp:1060,
-     1135) reads it; next_in_sets (node.cpp:1480) reads it.
-  4. node.cpp: each load writes keystate from the threshold's sets.
+  3+4. IN PROGRESS, one commit (a reader without its writer would unsign
+     every zone), UNCOMMITTED in ~/devroot/manannan:
+     DONE in the tree: new daemon/key_set.h/.cpp (SignedKeySet,
+     signed_after, encode_key_set/decode_key_set, KeySetRecords and
+     key_set_records, moved out of threshold.h/.cpp; threshold now calls
+     decode_key_set/encode_key_set); zones.h: ThresholdSignedSet and
+     SigningKeys.signed_sets removed, Snapshot.key_states added,
+     Zones::put_key_state declared, header comment on keystate/; zones.cpp:
+     keystate_prefix, in zone_of_key (so it is journalled and served from
+     memory), build reads keystate (repair "the key state of X dropped: it
+     cannot be read"), add_set serves DNSKEY/CDNSKEY/CDS via key_set_records
+     with the KSK's three RRSIGs (sign_zone keeps a given RRSIG in place of
+     its own; a pre-round set has none for CDS/CDNSKEY, so the ZSK signs them
+     until re-signed), add_child_ds removed, put_zone removes keystate when
+     dnssec goes off, remove_zone removes it, put_key_state (change(): no
+     zone or no dnssec -> nothing; stored decodes and set not signed_after
+     -> nothing; else put, counted).
+     TODO: CMake add daemon/key_set.cpp; node.cpp signing_keys drops the
+     signed_sets copy (~1429); load_zones (~1626) calls put_key_state for
+     each _threshold->signed_sets() entry before _zones->load, try/catch
+     warn; keep _key_states = snapshot.key_states; roll_zone_signing
+     next_in_sets (~1502) reads _key_states; store_backend.h/.cpp and tests
+     using SignedKeySet include key_set.h if needed; daemon_zones_test's
+     threshold_signed helper writes a keystate register instead of
+     keys.signed_sets (tests at ~510, 594, 671, 707); build, red, green.
   5. Tests (a) to (k), handover, two in one hour, KSK tag on CDS/CDNSKEY
      validated against the DS on both paths: each red once on a claimed Pi.
   6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
