@@ -32,6 +32,8 @@ constexpr const char* key_prefix = "dnskey/";
 constexpr const char* view_prefix = "view/";
 constexpr const char* batch_prefix = "batch/";
 constexpr const char* serial_prefix = "serial/";
+// A signed zone's key records as the threshold key signed them (Decision 127).
+constexpr const char* keystate_prefix = "keystate/";
 constexpr const char* ack_part = "/ack/";
 constexpr const char* journal_prefix = "journal/";
 constexpr const char* applied_prefix = "applied/";
@@ -185,17 +187,6 @@ void check_settings(const std::string& origin, const ZoneSettings& settings) {
 // Throws ZoneChanged unless the zone `held` is the one whose stamp was `read`, when one was.
 void check_read(const std::string& zone, const std::optional<StoredRegister>& held, const std::optional<std::uint64_t>& read) {
   if (read && (!held || held->stamp != *read)) throw ZoneChanged(zone);
-}
-
-// CDS and CDNSKEY at the apex for each key-signing key in the DNSKEY set
-// (RFC 7344, RFC 8078), so the parent can take the DS from the zone.
-void add_child_ds(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, std::uint32_t ttl, const dannan::crypto::Hash& sha256,
-                  std::vector<dns::Record>& records) {
-  for (const auto& rdata : dnskeys) {
-    if (rdata.size() < 4 || (rdata[1] & dns::dnskey_sep) == 0) continue;
-    records.push_back(dns::Record{origin, dns::rr_type::cdnskey, dns::rr_class::in, ttl, rdata});
-    records.push_back(dns::Record{origin, dns::rr_type::cds, dns::rr_class::in, ttl, dns::ds_rdata(origin, rdata, sha256)});
-  }
 }
 
 // A bound record set's shape: A or AAAA, no records of its own, and node ids.
@@ -946,6 +937,9 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
   std::map<std::string, std::string> applied;
   for (const auto& stored : registers)
     if (stored.key.starts_with(applied_prefix)) applied[stored.key.substr(std::char_traits<char>::length(applied_prefix))] = stored.value;
+  std::map<std::string, std::string> key_states;
+  for (const auto& stored : registers)
+    if (stored.key.starts_with(keystate_prefix)) key_states[stored.key.substr(std::char_traits<char>::length(keystate_prefix))] = stored.value;
 
   for (const auto& [origin_key, parts] : zones) {
     if (!parts.settings) continue;
@@ -1040,12 +1034,20 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       snapshot.key_sets[origin_key] = published;
       snapshot.key_set_ttls[origin_key] = settings.ttl;
     }
-    const auto threshold_set = keys.signed_sets.find(origin_key);
-    const bool threshold_signed = settings.dnssec && keys.zone_signing && threshold_set != keys.signed_sets.end();
-    // The DNSKEY set as the threshold key signed it. A node whose own key is
-    // not in it yet would sign what validators refuse, so it does not serve the zone.
-    if (threshold_signed && std::find(threshold_set->second.dnskeys.begin(), threshold_set->second.dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) ==
-                                threshold_set->second.dnskeys.end()) {
+    // The zone's key records as the threshold key signed them (Decision 127).
+    std::optional<SignedKeySet> key_state;
+    if (const auto held = key_states.find(origin_key); settings.dnssec && held != key_states.end()) {
+      key_state = decode_key_set(held->second);
+      if (key_state)
+        snapshot.key_states[origin_key] = *key_state;
+      else
+        snapshot.repairs.push_back("the key state of " + origin_key + " dropped: it cannot be read");
+    }
+    const bool threshold_signed = settings.dnssec && keys.zone_signing && key_state;
+    // A node whose own key is not in the signed DNSKEY set yet would sign
+    // what validators refuse, so it does not serve the zone.
+    if (threshold_signed &&
+        std::find(key_state->dnskeys.begin(), key_state->dnskeys.end(), zone_signing_dnskey(*keys.zone_signing)) == key_state->dnskeys.end()) {
       snapshot.repairs.push_back("zone " + origin_key + " not served here: this node's key is not yet in its signed DNSKEY set");
       continue;
     }
@@ -1053,7 +1055,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
     // once the coordinator would sign the set again and has not, run out past
     // its expiration. The zone is served with it either way, as Knot does.
     if (threshold_signed) {
-      const std::uint32_t expiration = threshold_set->second.expiration;
+      const std::uint32_t expiration = key_state->expiration;
       Snapshot::KeySetSignature signature{expiration, false, bindings.now_ns / 1000000000 > std::int64_t{expiration}};
       signature.due = !signature.expired && !key_set_signature_lasts(keys.key_set_window, expiration);
       if (signature.expired)
@@ -1116,12 +1118,20 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
       if (signs) snapshot.signed_zones.push_back(origin_key);
       if (signs && !nsec) snapshot.nsec3_zones.push_back(origin_key);
       if (threshold_signed) {
-        const auto& dnskeys = threshold_set->second.dnskeys;
-        const auto& rrsig = threshold_set->second.rrsig;
+        // The DNSKEY set and the CDS and CDNSKEY sets derived from it (RFC
+        // 7344, RFC 8078), each with the key-signing key's RRSIG (RFC 7344
+        // section 4.1), which sign_zone keeps in place of its own. A set
+        // signed before the CDS and CDNSKEY were has none for them: those
+        // two are signed by this node's key until it is signed again.
+        const auto key_records = key_set_records(*origin, key_state->dnskeys, *keys.sha256);
         const auto add_set = [&](std::vector<dns::Record> records) {
-          for (const auto& rdata : dnskeys) records.push_back(dns::Record{*origin, dns::rr_type::dnskey, dns::rr_class::in, settings.ttl, rdata});
-          add_child_ds(*origin, dnskeys, settings.ttl, *keys.sha256, records);
-          records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
+          const auto add = [&](std::uint16_t type, const std::vector<std::vector<std::uint8_t>>& rdatas, const std::vector<std::uint8_t>& rrsig) {
+            for (const auto& rdata : rdatas) records.push_back(dns::Record{*origin, type, dns::rr_class::in, settings.ttl, rdata});
+            if (!rdatas.empty() && !rrsig.empty()) records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
+          };
+          add(dns::rr_type::dnskey, key_records.dnskey, key_state->rrsig);
+          add(dns::rr_type::cdnskey, key_records.cdnskey, key_state->cdnskey_rrsig);
+          add(dns::rr_type::cds, key_records.cds, key_state->cds_rrsig);
           const auto zsk = zone_signing_dnskey(*keys.zone_signing);
           return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
                                 dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1});
@@ -1361,7 +1371,7 @@ std::map<std::string, dagda::heads::Register> Zones::store_list(const Bound& bou
 }
 
 std::optional<std::string> Zones::zone_of_key(const std::string& key) {
-  for (const char* prefix : {zone_prefix, serial_prefix, applied_prefix})
+  for (const char* prefix : {zone_prefix, serial_prefix, applied_prefix, keystate_prefix})
     if (key.starts_with(prefix)) return key.substr(std::char_traits<char>::length(prefix));
   if (!key.starts_with(set_prefix)) return std::nullopt;
   const std::string rest = key.substr(std::char_traits<char>::length(set_prefix));
@@ -1727,9 +1737,15 @@ void Zones::create_zone(const std::string& origin, const ZoneSettings& zone) {
 void Zones::put_zone(const std::string& origin, const ZoneSettings& zone, std::optional<std::uint64_t> read) {
   const std::string key = key_name(origin);
   check_settings(origin, zone);
-  change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held, const Bound&) {
+  change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held, const Bound& bound) {
     check_read(key, held, read);
-    return std::optional(ZoneChange{.settings = zone});
+    ZoneChange put{.settings = zone};
+    // A zone's DNSSEC turned off takes its key state with it (Decision 127).
+    // Only a zone with DNSSEC on holds one (put_key_state), so the store is
+    // read for it only when this change turns DNSSEC off.
+    if (!zone.dnssec && held && decode_zone(held->value).dnssec && this->held(keystate_prefix + key, bound))
+      put.ops.push_back(dagda::heads::RegisterOp::remove(keystate_prefix + key));
+    return std::optional(std::move(put));
   });
 }
 
@@ -1742,9 +1758,21 @@ void Zones::remove_zone(const std::string& origin, std::optional<std::uint64_t> 
     ZoneChange removal{.remove = true};
     for (const auto& stored : list(bound, set_prefix + key + "/")) removal.ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
     for (const auto& stored : list(bound, batch_prefix + key + "/")) removal.ops.push_back(dagda::heads::RegisterOp::remove(stored.key));
+    if (this->held(keystate_prefix + key, bound)) removal.ops.push_back(dagda::heads::RegisterOp::remove(keystate_prefix + key));
     if (also)
       for (auto& op : also(bound)) removal.ops.push_back(std::move(op));
     return removal;
+  });
+}
+
+Made Zones::put_key_state(const std::string& origin, const SignedKeySet& set) {
+  const std::string zone = key_name(origin);
+  const std::string key = keystate_prefix + zone;
+  return change(zone, "the key state of " + zone, [&](const std::optional<StoredRegister>& held, const Bound& bound) -> std::optional<ZoneChange> {
+    if (!held || !decode_zone(held->value).dnssec) return std::nullopt;
+    if (const auto stored = this->held(key, bound))
+      if (const auto state = decode_key_set(text(stored->value)); state && !signed_after(set, *state)) return std::nullopt;
+    return ZoneChange{.ops = {dagda::heads::RegisterOp::put(key, bytes(encode_key_set(set)))}};
   });
 }
 

@@ -24,6 +24,7 @@ add_library(manannan_core STATIC
   daemon/forwarder.cpp
   daemon/forwarder_network.cpp
   daemon/key_roll.cpp
+  daemon/key_set.cpp
   daemon/migrate.cpp
   daemon/owed_writes.cpp
   daemon/rollover.cpp

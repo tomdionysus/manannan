@@ -1426,8 +1426,6 @@ class Serving {
     keys.sha256 = &_sha256;
     keys.window = window_of(14);
     keys.key_set_window = window_of(key_set_days);
-    if (_threshold)
-      for (auto& [zone, set] : _threshold->signed_sets()) keys.signed_sets[zone] = {std::move(set.dnskeys), std::move(set.rrsig), set.expiration};
     return keys;
   }
 
@@ -1499,13 +1497,13 @@ class Serving {
     const RolloverState state = take_up(kept, now);
     const auto next = zone_signing_dnskey(*derived_key(state.generation + 1, state));
     bool next_in_sets = false;
+    // In every signed zone's key state, as the last load read it (Decision 127).
     if (_threshold) {
-      const auto sets = _threshold->signed_sets();
       next_in_sets = !_key_sets.empty();
       for (const auto& [zone, keys] : _key_sets) {
-        const auto set = sets.find(zone);
+        const auto set = _key_states.find(zone);
         next_in_sets =
-            next_in_sets && set != sets.end() && std::find(set->second.dnskeys.begin(), set->second.dnskeys.end(), next) != set->second.dnskeys.end();
+            next_in_sets && set != _key_states.end() && std::find(set->second.dnskeys.begin(), set->second.dnskeys.end(), next) != set->second.dnskeys.end();
       }
     }
     const RolloverStep step = turn(kept, state, now, next_in_sets);
@@ -1622,6 +1620,15 @@ class Serving {
     } catch (const std::exception& error) {                                                 // LCOV_EXCL_LINE: the store failing mid-read
       log.warn(std::string("the zones' rule keys could not be checked: ") + error.what());  // LCOV_EXCL_LINE
     }
+    // Each zone's key state (Decision 127): the threshold's signed sets, each
+    // written where it is later than what the zone holds, by any node.
+    if (_threshold) {
+      try {
+        for (const auto& [zone, set] : _threshold->signed_sets()) _zones->put_key_state(zone, set);
+      } catch (const std::exception& error) {
+        log.warn(std::string("the zones' key states could not be written: ") + error.what());
+      }
+    }
     try {
       const auto bound = bindings();
       const auto snapshot = _zones->load(bound, signing_keys());
@@ -1635,6 +1642,7 @@ class Serving {
       }
       _key_sets = snapshot.key_sets;
       _key_set_ttls = snapshot.key_set_ttls;
+      _key_states = snapshot.key_states;
       // Without DNS the snapshot is only for the key sets: nothing is served, acknowledged, counted or said of it.
       if (!_dns) return;
       // The threshold key's signatures over the DNSKEY sets of the zones served (Decision 118), counted and shown in the status.
@@ -1971,6 +1979,7 @@ class Serving {
   std::vector<std::string> _threshold_lines;
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> _key_sets;
   std::map<std::string, std::uint32_t> _key_set_ttls;  // as the last load read them, on the zone thread
+  std::map<std::string, SignedKeySet> _key_states;     // likewise: each signed zone's key state (Decision 127)
   std::vector<std::string> _zone_repairs;
   std::vector<std::string> _nsec3_zones;                                 // as the last load signed them, on the zone thread
   std::vector<std::string> _signed_zones;                                // likewise

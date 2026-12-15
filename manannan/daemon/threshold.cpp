@@ -216,38 +216,6 @@ std::optional<Request> decode_request(const std::string& value) {
   return readable([&] { return decode_request_fields(value); });
 }
 
-std::string encode(const SignedKeySet& s) {
-  YAML::Node n;
-  for (const auto& k : s.dnskeys) n["dnskeys"].push_back(to_hex(k));
-  n["rrsig"] = to_hex(s.rrsig);
-  n["expiration"] = s.expiration;
-  n["inception"] = s.inception;
-  n["ttl"] = s.ttl;
-  n["cds_rrsig"] = to_hex(s.cds_rrsig);
-  n["cdnskey_rrsig"] = to_hex(s.cdnskey_rrsig);
-  n["epoch"] = s.epoch;
-  n["round"] = s.round;
-  return emit(n);
-}
-
-// A signed DNSKEY set; none when it does not decode. One written before rounds has none of the later fields.
-std::optional<SignedKeySet> decode_signed(const std::string& value) {
-  return readable([&] {
-    const YAML::Node n = load(value);
-    SignedKeySet s;
-    for (const auto& k : n["dnskeys"]) s.dnskeys.push_back(from_hex(k.as<std::string>()));
-    s.rrsig = from_hex(n["rrsig"].as<std::string>());
-    s.expiration = n["expiration"].as<std::uint32_t>();
-    s.inception = n["inception"].as<std::uint32_t>(0);
-    s.ttl = n["ttl"].as<std::uint32_t>(0);
-    s.cds_rrsig = from_hex(n["cds_rrsig"].as<std::string>(""));
-    s.cdnskey_rrsig = from_hex(n["cdnskey_rrsig"].as<std::string>(""));
-    s.epoch = n["epoch"].as<std::uint64_t>(0);
-    s.round = n["round"].as<std::uint64_t>(0);
-    return s;
-  });
-}
-
 // The scheme's identifier of `node` among `nodes`: its place, from 1.
 std::optional<std::uint32_t> member_id(const std::vector<std::string>& nodes, const std::string& node) {
   const auto at = std::find(nodes.begin(), nodes.end(), node);
@@ -282,22 +250,6 @@ std::string random_id(dannan::crypto::Entropy& entropy) {
 }
 
 }  // namespace
-
-bool signed_after(const SignedKeySet& a, const SignedKeySet& b) {
-  if (a.round != 0 && b.round != 0) return std::tie(a.epoch, a.round) > std::tie(b.epoch, b.round);
-  if ((a.round != 0) != (b.round != 0)) return a.round != 0;
-  return std::tie(a.inception, a.expiration) > std::tie(b.inception, b.expiration);
-}
-
-KeySetRecords key_set_records(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, const dannan::crypto::Hash& sha256) {
-  KeySetRecords records{dnskeys, {}, {}};
-  for (const auto& rdata : dnskeys) {
-    if (rdata.size() < 4 || (rdata[1] & dns::dnskey_sep) == 0) continue;
-    records.cdnskey.push_back(rdata);
-    records.cds.push_back(dns::ds_rdata(origin, rdata, sha256));
-  }
-  return records;
-}
 
 std::vector<std::uint8_t> ThresholdKey::dnskey() const { return dns::dnskey_rdata(dns::dnskey_zone_key | dns::dnskey_sep, algorithm, group_key); }
 
@@ -550,7 +502,7 @@ std::optional<SignedKeySet> Threshold::signed_set(const std::string& zone) {
   const auto all = read_all();
   const auto found = all.find("rrsig/" + zone);
   if (found == all.end()) return std::nullopt;
-  return decode_signed(found->second.value);
+  return decode_key_set(found->second.value);
 }
 
 Threshold::~Threshold() { unwatch(); }
@@ -590,7 +542,7 @@ std::map<std::string, SignedKeySet> Threshold::signed_sets() {
   for (const auto& [key, stored] : read_all()) {
     if (!key.starts_with("rrsig/")) continue;
     // One that cannot be read is no signature.
-    if (auto s = decode_signed(stored.value)) sets[key.substr(6)] = std::move(*s);
+    if (auto s = decode_key_set(stored.value)) sets[key.substr(6)] = std::move(*s);
   }
   return sets;
 }
@@ -928,7 +880,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         const auto ttl_of = wanted.ttls.find(zone);
         const std::uint32_t ttl = ttl_of == wanted.ttls.end() ? wanted.ttl : ttl_of->second;
         const auto* s = value("rrsig/" + zone);
-        const std::optional<SignedKeySet> current = s ? decode_signed(*s) : std::nullopt;
+        const std::optional<SignedKeySet> current = s ? decode_key_set(*s) : std::nullopt;
         // Asked again at half its window (zones.h, key_set_signature_lasts): a load warns of it from then (Decision 118).
         const auto lasts = [&](std::uint32_t expiration) { return key_set_signature_lasts(wanted.window, expiration); };
         // A set signed before rounds has no CDS or CDNSKEY signature: signed again.
@@ -1021,7 +973,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
             const SignedKeySet made{request->dnskeys,   rrsigs[0],      request->expiration,
                                     request->inception, request->ttl,   rrsigs[1],
                                     rrsigs[2],          request->epoch, (current ? current->round : 0) + 1};
-            ops.push_back(dagda::heads::RegisterOp::put("rrsig/" + zone, bytes(encode(made))));
+            ops.push_back(dagda::heads::RegisterOp::put("rrsig/" + zone, bytes(encode_key_set(made))));
           }
         }
         write(std::move(ops), "the signed DNSKEY set");

@@ -17,6 +17,11 @@
 // conflict. Every write of a record set writes its zone's register again,
 // so the zone's newest stamp moves with each change, removals included; and,
 // in the same commit, "serial/<origin>", the count its SOA serial comes from.
+// "keystate/<origin>" holds a signed zone's key records as the threshold key
+// signed them (key_set.h, Decision 127): any node writes the later of what it
+// holds and what the threshold has signed (Zones::put_key_state), a counted
+// change, so the serial moves with the key records; it goes in the same
+// change as the zone, or as the zone's DNSSEC turned off.
 // What is written to a zone is decided from what was read of it, so its
 // register is written only on the version that was read (Zones::change): a
 // change made meanwhile on this node is never lost under an older one. Two
@@ -71,6 +76,7 @@
 #include <vector>
 
 #include "manannan/daemon/agreed_registers.h"
+#include "manannan/daemon/key_set.h"
 #include "manannan/daemon/store.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/update.h"
@@ -129,24 +135,16 @@ struct ZoneSettings {
   bool operator==(const ZoneSettings&) const = default;
 };
 
-// A DNSKEY set the threshold key has signed: the set, its RRSIG RDATA, and
-// when that signature runs out, in Unix seconds.
-struct ThresholdSignedSet {
-  std::vector<std::vector<std::uint8_t>> dnskeys;
-  std::vector<std::uint8_t> rrsig;
-  std::uint32_t expiration = 0;
-};
-
 // Whether a DNSKEY set's signature expiring at `expiration` lasts half of
 // `window`, the one the coordinator would ask the set to be signed for now:
 // the coordinator asks for it to be signed again when it does not, and a
 // load says so until it is (Decision 118).
 bool key_set_signature_lasts(const dns::SignatureWindow& window, std::uint32_t expiration);
 
-// What this node signs with (spec section 6): its own zone-signing key, and
-// the DNSKEY sets the threshold key has signed, the one path for the
-// key-signing key's signatures (Decision 128): a cluster of one or two signs
-// through the ceremony at t=1.
+// What this node signs with (spec section 6): its own zone-signing key. The
+// key-signing key's signatures come from the zone itself, its keystate
+// register (Decision 127), the one path for them (Decision 128): a cluster
+// of one or two signs through the ceremony at t=1.
 struct SigningKeys {
   std::shared_ptr<const dns::Ed25519Key> zone_signing;
   // SHA-256, for the CDS records' digests (RFC 4509); set with zone_signing.
@@ -156,9 +154,6 @@ struct SigningKeys {
   // their settings ask, and none is served with NSEC3.
   const dannan::crypto::Hash* nsec3_sha1 = nullptr;
   dns::SignatureWindow window;
-  // The DNSKEY sets the threshold key has signed, by zone origin: each set
-  // and its RRSIG RDATA, served as they are, whenever that runs out.
-  std::map<std::string, ThresholdSignedSet> signed_sets{};
   // The window the coordinator would ask a DNSKEY set to be signed for now
   // (Threshold::Wanted::window): a signature that does not last half of it
   // is due to be made again (key_set_signature_lasts, Decision 118).
@@ -318,6 +313,10 @@ struct Snapshot {
   // Built from_store: each dynamic set left out for never having been
   // resolved, as "<owner> <type>".
   std::vector<std::string> unresolved{};
+  // Each zone that asks for DNSSEC and holds a key state that reads: the
+  // DNSKEY set and the signatures the threshold key made over it (Decision
+  // 127), what the zone serves and a zone-signing key roll looks for its next key in.
+  std::map<std::string, SignedKeySet> key_states{};
 };
 
 // Builds the catalogs from the space's registers, in any order: the same
@@ -329,11 +328,12 @@ struct Snapshot {
 // binding to a node with no address of the family is dropped, and a record
 // set left with none is dropped.
 //
-// A zone whose settings ask for DNSSEC is signed with `keys` when both are
-// there: its DNSKEY set (every "dnskey/<node>" register's key and the
-// key-signing key's) signed by the key-signing key, everything else by this
-// node's zone-signing key. Without them it is served unsigned, and the
-// repair says why.
+// A zone whose settings ask for DNSSEC is signed when it holds a key state
+// and `keys` has this node's zone-signing key: the DNSKEY, CDS and CDNSKEY
+// sets as the key state holds them, with the key-signing key's RRSIGs over
+// them, and everything else signed by this node's zone-signing key. Without
+// them it is served unsigned, and the repair says why. Its DNSKEY set to be
+// signed (Snapshot::key_sets) is every "dnskey/<node>" register's key.
 Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {});
 
 // A record set as a removal names it: its owner, type and view.
@@ -636,6 +636,12 @@ class Zones {
   // old by `now`, and removes the sets whose lease has run out, in one
   // counted change per zone.
   void materialise(const Bindings& bindings, dannan::contract::TimePoint now, std::chrono::milliseconds interval);
+  // Writes `set` as the zone's key state (Decision 127) when the zone asks
+  // for DNSSEC and `set` was signed after the key state it holds
+  // (signed_after), in one counted change; a node that loses the write to
+  // another reads again and compares. Made::no when the zone holds that set
+  // or a later one, asks for no DNSSEC, or is not there. Throws as change does.
+  Made put_key_state(const std::string& origin, const SignedKeySet& set);
   // The sets the pass wrote; of them, those written back to the value they
   // held before; and the expired sets it removed.
   std::uint64_t materialised_writes() const { return _materialised_writes.load(); }

@@ -493,23 +493,61 @@ manannan::daemon::Bindings at_key_set_now() {
   return bindings;
 }
 
-// What a node serving example.com. signs with when the threshold key (`group`
-// stands in for it) has signed its DNSKEY set until `expiration`; and that
-// set's RRSIG RDATA.
+// Each RDATA in hex, in no order (hex, as g++ 14 warns falsely on ordering
+// byte vectors).
+std::multiset<std::string> hex_set(const std::vector<std::vector<std::uint8_t>>& rdatas) {
+  std::multiset<std::string> out;
+  for (const auto& rdata : rdatas) out.insert(hex_of(rdata));
+  return out;
+}
+
+// The RDATA of each record of `type` in `section`, in hex, in no order.
+std::multiset<std::string> rdatas_of(const std::vector<manannan::dns::Record>& section, std::uint16_t type) {
+  std::multiset<std::string> out;
+  for (const auto& r : section)
+    if (r.type == type) out.insert(hex_of(r.rdata));
+  return out;
+}
+
+// What a node serving example.com. signs with, and the key state the zone
+// holds (Decision 127), when the threshold key (`group` stands in for it) has
+// signed the zone's key records at `ttl` until `expiration`: the DNSKEY set
+// and, unless `dnskey_only` (a set signed before the CDS and CDNSKEY were),
+// the CDS and CDNSKEY sets derived from it (RFC 7344 4.1). `rrsig` is the
+// RRSIG RDATA over the DNSKEY set.
 struct ThresholdSigned {
   manannan::daemon::SigningKeys keys;
   std::vector<std::uint8_t> ksk;
   std::vector<std::uint8_t> rrsig;
+  manannan::daemon::SignedKeySet state;
+  // The key state as the zone's keystate/ register holds it.
+  StoredRegister keystate() const { return {"keystate/example.com.", manannan::daemon::encode_key_set(state), stamp_at(9), std::string(32, 'a')}; }
 };
 ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, const std::shared_ptr<const manannan::dns::Ed25519Key>& zone_signing,
-                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration) {
-  ThresholdSigned out{{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}};
+                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration, std::uint32_t ttl = 3600, bool dnskey_only = false) {
+  ThresholdSigned out{{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}, {}};
+  const auto origin = *manannan::dns::Name::from_text("example.com.");
   const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), out.ksk};
-  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
-  out.rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(out.ksk), set.owner, {expiration - 30 * 86400, expiration});
-  out.keys.signed_sets["example.com."] = manannan::daemon::ThresholdSignedSet{dnskeys, out.rrsig, expiration};
+  const std::uint32_t inception = expiration - 30 * 86400;
+  const auto sign = [&](std::uint16_t type, const std::vector<std::vector<std::uint8_t>>& rdatas) {
+    const manannan::dns::RRset set{origin, type, manannan::dns::rr_class::in, ttl, rdatas};
+    return manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(out.ksk), origin, {inception, expiration});
+  };
+  out.rrsig = sign(rr_type::dnskey, dnskeys);
+  out.state = {dnskeys, out.rrsig, expiration, inception, ttl};
+  if (!dnskey_only) {
+    const auto records = manannan::daemon::key_set_records(origin, dnskeys, dnssec.sha256);
+    out.state.cds_rrsig = sign(rr_type::cds, records.cds);
+    out.state.cdnskey_rrsig = sign(rr_type::cdnskey, records.cdnskey);
+  }
   out.keys.key_set_window = key_set_window;
   return out;
+}
+
+// `registers` with the zone's key state as `signed_set` holds it.
+std::vector<StoredRegister> with_key_state(std::vector<StoredRegister> registers, const ThresholdSigned& signed_set) {
+  registers.push_back(signed_set.keystate());
+  return registers;
 }
 
 TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
@@ -528,6 +566,8 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   };
   const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
   const manannan::daemon::SigningKeys& keys = signed_set.keys;
+  const std::vector<StoredRegister> unsigned_registers = registers;
+  registers.push_back(signed_set.keystate());
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
 
@@ -563,8 +603,8 @@ TEST(Zones, SignsAZoneThatAsksWithThisNodesKeys) {
   m = ask_signed(snapshot, "nothing.example.com.", rr_type::a);
   EXPECT_TRUE(std::any_of(m.authorities.begin(), m.authorities.end(), [](const auto& r) { return r.type == rr_type::nsec; }));
 
-  // Before the threshold key has signed the DNSKEY set, served unsigned, and said.
-  snapshot = build_snapshot(registers, {}, {zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}});
+  // Before the threshold key has signed the DNSKEY set, the zone holding no key state: served unsigned, and said.
+  snapshot = build_snapshot(unsigned_registers, {}, keys);
   EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: the key-signing key has not signed its DNSKEY set yet"));
   EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
   EXPECT_TRUE(snapshot.signed_zones.empty());
@@ -584,14 +624,12 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);  // stands in for the threshold key here
   ZoneSettings settings = example;
   settings.dnssec = true;
-  const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
-                                              set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
-  const auto ksk = manannan::daemon::key_signing_dnskey(group);
-  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
-  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
-  const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
-  keys.signed_sets["example.com."] = {dnskeys, rrsig};
+  const std::vector<StoredRegister> unsigned_registers{zone_register("example.com.", settings, stamp_at(1)),
+                                                       set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  const auto registers = with_key_state(unsigned_registers, signed_set);
+  const auto& ksk = signed_set.ksk;
+  manannan::daemon::SigningKeys keys = signed_set.keys;
 
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
@@ -601,13 +639,51 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
   EXPECT_TRUE(signed_by(m.answers, rr_type::dnskey, ksk, dnssec.ed25519));
   m = ask_signed(snapshot, "www.example.com.", rr_type::a);
   EXPECT_TRUE(signed_by(m.answers, rr_type::a, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
-  // CDS and CDNSKEY name the key-signing key, for the parent (RFC 7344 3, RFC 8078).
+  // CDS and CDNSKEY name the key-signing key, for the parent (RFC 7344 3, RFC
+  // 8078), each signed by it as the key state holds them (RFC 7344 4.1): a
+  // parent validates them with the key its DS names.
+  const auto ds = manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk, dnssec.sha256);
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
   ASSERT_EQ(std::count_if(m.answers.begin(), m.answers.end(), [](const auto& r) { return r.type == manannan::dns::rr_type::cdnskey; }), 1);
   EXPECT_EQ(m.answers.front().rdata, ksk);
+  EXPECT_EQ(manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), m.answers.front().rdata, dnssec.sha256), ds);
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cdnskey, ksk, dnssec.ed25519));
+  EXPECT_FALSE(signed_by(m.answers, manannan::dns::rr_type::cdnskey, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig), hex_set({signed_set.state.cdnskey_rrsig}));
   m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cds);
-  EXPECT_EQ(m.answers.front().rdata, manannan::dns::ds_rdata(*manannan::dns::Name::from_text("example.com."), ksk, dnssec.sha256));
+  EXPECT_EQ(m.answers.front().rdata, ds);
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, ksk, dnssec.ed25519));
+  EXPECT_EQ(rdatas_of(m.answers, rr_type::rrsig), hex_set({signed_set.state.cds_rrsig}));
+
+  // A key state signed before the CDS and CDNSKEY were: those two signed by this node's key until it is signed again.
+  snapshot = build_snapshot(with_key_state(unsigned_registers, threshold_signed(dnssec, zone_signing, group, 0xffffffffu, 3600, true)), {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cds);
   EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cds, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
+  m = ask_signed(snapshot, "example.com.", manannan::dns::rr_type::cdnskey);
+  EXPECT_TRUE(signed_by(m.answers, manannan::dns::rr_type::cdnskey, manannan::daemon::zone_signing_dnskey(*zone_signing), dnssec.ed25519));
+  EXPECT_TRUE(signed_by(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers, rr_type::dnskey, ksk, dnssec.ed25519));
+
+  // A key state that cannot be read: dropped, said, and the zone served unsigned.
+  auto unreadable = registers;
+  unreadable.back().value = "zz";
+  snapshot = build_snapshot(unreadable, {}, keys);
+  EXPECT_TRUE(mentions(snapshot.repairs, "the key state of example.com. dropped: it cannot be read"));
+  EXPECT_TRUE(mentions(snapshot.repairs, "zone example.com. served unsigned: the key-signing key has not signed its DNSKEY set yet"));
+  EXPECT_TRUE(snapshot.key_states.empty());
+  EXPECT_TRUE(snapshot.signed_zones.empty());
+
+  // The key state read is the snapshot's, for the roll (next_in_sets).
+  EXPECT_EQ(build_snapshot(registers, {}, keys).key_states.at("example.com."), signed_set.state);
+
+  // A zone without dnssec serves no key state it holds.
+  ZoneSettings off = example;
+  auto off_registers = registers;
+  off_registers.front() = zone_register("example.com.", off, stamp_at(1));
+  snapshot = build_snapshot(off_registers, {}, keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_TRUE(snapshot.key_states.empty());
+  EXPECT_TRUE(ask_signed(snapshot, "example.com.", rr_type::dnskey).answers.empty());
 
   // A node whose key the signed set lacks does not serve the zone.
   keys.zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
@@ -618,22 +694,6 @@ TEST(Zones, ServesTheDnskeySetTheThresholdKeySigned) {
 
 // RDATA in the generic form (RFC 3597 5), as a record set stores a type read no other way.
 std::string generic_rdata(const std::vector<std::uint8_t>& rdata) { return "\\# " + std::to_string(rdata.size()) + " " + hex_of(rdata); }
-
-// Each RDATA in hex, in no order (hex, as g++ 14 warns falsely on ordering
-// byte vectors).
-std::multiset<std::string> hex_set(const std::vector<std::vector<std::uint8_t>>& rdatas) {
-  std::multiset<std::string> out;
-  for (const auto& rdata : rdatas) out.insert(hex_of(rdata));
-  return out;
-}
-
-// The RDATA of each record of `type` in `section`, in hex, in no order.
-std::multiset<std::string> rdatas_of(const std::vector<manannan::dns::Record>& section, std::uint16_t type) {
-  std::multiset<std::string> out;
-  for (const auto& r : section)
-    if (r.type == type) out.insert(hex_of(r.rdata));
-  return out;
-}
 
 // What a zone signed elsewhere holds: a DNSKEY at the apex and an RRSIG over
 // www's A set, both made with `elsewhere`, stored as record sets beside
@@ -662,13 +722,11 @@ TEST(Zones, ASignedZoneServesOnlyTheDnssecRecordsTheServerMakes) {
   const Ed25519Key elsewhere = Ed25519Key::generate(dnssec.ed25519_signer);  // a key the zone was signed with before
   ZoneSettings settings = example;
   settings.dnssec = true;
-  const auto registers = presigned_registers(settings, elsewhere);
-  const auto ksk = manannan::daemon::key_signing_dnskey(group);
-  std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
-  const manannan::dns::RRset set{*manannan::dns::Name::from_text("example.com."), rr_type::dnskey, manannan::dns::rr_class::in, 3600, dnskeys};
-  const auto rrsig = manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), set.owner, {1, 0xffffffffu});
-  manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
-  keys.signed_sets["example.com."] = {dnskeys, rrsig};
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  const auto registers = with_key_state(presigned_registers(settings, elsewhere), signed_set);
+  const auto& ksk = signed_set.ksk;
+  const auto& dnskeys = signed_set.state.dnskeys;
+  const manannan::daemon::SigningKeys& keys = signed_set.keys;
 
   const Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_EQ(snapshot.repairs,
@@ -698,14 +756,10 @@ TEST(Zones, EveryRrsigInATransferCarriesTheTtlOfTheSetItCovers) {
     ZoneSettings settings = example;
     settings.dnssec = true;
     settings.ttl = ttl;
+    const auto threshold = threshold_signed(dnssec, zone_signing, group, 0xffffffffu, ttl);
     const std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1)),
-                                                set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2))};
-    const auto ksk = manannan::daemon::key_signing_dnskey(group);
-    const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), ksk};
-    const manannan::dns::RRset set{origin, rr_type::dnskey, manannan::dns::rr_class::in, ttl, dnskeys};
-    manannan::daemon::SigningKeys keys{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}};
-    keys.signed_sets["example.com."] = {dnskeys, manannan::dns::sign_rrset(set, group, manannan::dns::key_tag(ksk), origin, {1, 0xffffffffu})};
-    const Snapshot snapshot = build_snapshot(registers, {}, keys);
+                                                set_register("example.com.", {"www.example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)), threshold.keystate()};
+    const Snapshot snapshot = build_snapshot(registers, {}, threshold.keys);
     ASSERT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
     const auto* zone = snapshot.catalog->find(origin);
     ASSERT_NE(zone, nullptr);
@@ -750,7 +804,7 @@ TEST(Zones, AKeySetSignatureTheCoordinatorWouldRenewIsWarnedOfDecision118) {
   // Twenty days left, and at the refresh point exactly: it lasts, nothing said.
   for (const std::uint32_t expiration : {key_set_now + 20 * 86400, key_set_refresh}) {
     const auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
-    const Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+    const Snapshot snapshot = build_snapshot(with_key_state(registers, signed_set), at_key_set_now(), signed_set.keys);
     EXPECT_TRUE(snapshot.key_set_warnings.empty()) << snapshot.key_set_warnings.front();
     EXPECT_TRUE(snapshot.key_set_errors.empty()) << snapshot.key_set_errors.front();
     EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
@@ -758,7 +812,7 @@ TEST(Zones, AKeySetSignatureTheCoordinatorWouldRenewIsWarnedOfDecision118) {
 
   // A second short of it: due, until it is signed again.
   auto signed_set = threshold_signed(dnssec, zone_signing, group, key_set_refresh - 1);
-  Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+  Snapshot snapshot = build_snapshot(with_key_state(registers, signed_set), at_key_set_now(), signed_set.keys);
   ASSERT_EQ(snapshot.key_set_warnings.size(), 1u);
   EXPECT_TRUE(mentions(snapshot.key_set_warnings, "example.com."));
   EXPECT_TRUE(mentions(snapshot.key_set_warnings, "2027-01-30T07:29:59Z"));
@@ -768,7 +822,7 @@ TEST(Zones, AKeySetSignatureTheCoordinatorWouldRenewIsWarnedOfDecision118) {
   // Ten days left, and the very second it runs out: due still, not expired; served with it.
   for (const std::uint32_t expiration : {key_set_now + 10 * 86400, key_set_now}) {
     signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
-    snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+    snapshot = build_snapshot(with_key_state(registers, signed_set), at_key_set_now(), signed_set.keys);
     ASSERT_EQ(snapshot.key_set_warnings.size(), 1u);
     EXPECT_TRUE(snapshot.key_set_errors.empty()) << snapshot.key_set_errors.front();
     EXPECT_EQ(snapshot.key_set_signatures.at("example.com."), (KeySetSignature{expiration, true, false}));
@@ -790,7 +844,7 @@ TEST(Zones, AKeySetSignaturePastExpiryIsAnErrorAndStillServedDecision118) {
   const std::uint32_t expiration = key_set_now - 7200;  // 2027-01-15T06:00:00Z
   const auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
 
-  const Snapshot snapshot = build_snapshot(registers, at_key_set_now(), signed_set.keys);
+  const Snapshot snapshot = build_snapshot(with_key_state(registers, signed_set), at_key_set_now(), signed_set.keys);
   ASSERT_EQ(snapshot.key_set_errors.size(), 1u);
   EXPECT_TRUE(mentions(snapshot.key_set_errors, "example.com."));
   EXPECT_TRUE(mentions(snapshot.key_set_errors, "7200 seconds"));
@@ -825,25 +879,34 @@ TEST(Zones, LoadsCountTheKeySetSignaturesDueAndExpiredDecision118) {
   const manannan::test::DnssecAdapters dnssec;
   const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
   const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  // Each set the zone holds as its key state, signed in the next round.
+  std::uint64_t round = 0;
+  const auto held = [&](std::uint32_t expiration) {
+    auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
+    signed_set.state.epoch = 1;
+    signed_set.state.round = ++round;
+    EXPECT_EQ(zones.put_key_state("example.com.", signed_set.state), manannan::daemon::Made::yes);
+    return signed_set.keys;
+  };
 
   // Twenty days left: nothing counted.
-  auto snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now + 20 * 86400).keys);
+  auto snapshot = zones.load(at_key_set_now(), held(key_set_now + 20 * 86400));
   zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
   EXPECT_EQ(zones.key_set_signatures_due(), 0u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
 
   // Ten days left, two loads: two counted due.
-  const auto due = threshold_signed(dnssec, zone_signing, group, key_set_now + 10 * 86400);
-  zones.count_key_set_signatures(zones.load(at_key_set_now(), due.keys));
-  snapshot = zones.load(at_key_set_now(), due.keys);
+  const auto due = held(key_set_now + 10 * 86400);
+  zones.count_key_set_signatures(zones.load(at_key_set_now(), due));
+  snapshot = zones.load(at_key_set_now(), due);
   zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.key_set_warnings.size(), 1u);  // one line a load, not more
   EXPECT_EQ(zones.key_set_signatures_due(), 2u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
 
   // Run out: one counted expired, the due count where it was.
-  snapshot = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now - 1).keys);
+  snapshot = zones.load(at_key_set_now(), held(key_set_now - 1));
   zones.count_key_set_signatures(snapshot);
   EXPECT_EQ(snapshot.origins, std::vector<std::string>{"example.com."});
   EXPECT_EQ(zones.key_set_signatures_due(), 2u);
@@ -868,11 +931,20 @@ TEST(Zones, ALoadNotServedCountsNoKeySetSignatureDecision118) {
   const manannan::test::DnssecAdapters dnssec;
   const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
   const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  // Each set the zone holds as its key state, signed in the next round.
+  std::uint64_t round = 0;
+  const auto held = [&](std::uint32_t expiration) {
+    auto signed_set = threshold_signed(dnssec, zone_signing, group, expiration);
+    signed_set.state.epoch = 1;
+    signed_set.state.round = ++round;
+    EXPECT_EQ(zones.put_key_state("example.com.", signed_set.state), manannan::daemon::Made::yes);
+    return signed_set.keys;
+  };
 
   // Due, and run out: each said in the snapshot, neither counted.
-  const auto due = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now + 10 * 86400).keys);
+  const auto due = zones.load(at_key_set_now(), held(key_set_now + 10 * 86400));
   EXPECT_EQ(due.key_set_warnings.size(), 1u);
-  const auto expired = zones.load(at_key_set_now(), threshold_signed(dnssec, zone_signing, group, key_set_now - 1).keys);
+  const auto expired = zones.load(at_key_set_now(), held(key_set_now - 1));
   EXPECT_EQ(expired.key_set_errors.size(), 1u);
   EXPECT_EQ(zones.key_set_signatures_due(), 0u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 0u);
@@ -882,6 +954,68 @@ TEST(Zones, ALoadNotServedCountsNoKeySetSignatureDecision118) {
   zones.count_key_set_signatures(expired);
   EXPECT_EQ(zones.key_set_signatures_due(), 1u);
   EXPECT_EQ(zones.key_set_signatures_expired(), 1u);
+}
+
+// A zone's key state (Decision 127) is written through a counted change, the
+// serial moving, only when the zone asks for DNSSEC and the set was signed
+// after the one it holds; it goes with the zone, and with its DNSSEC.
+TEST(Zones, AZoneHoldsItsKeyStateInSigningOrderDecision127) {
+  using manannan::daemon::Made;
+  using manannan::dns::Ed25519Key;
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
+  zones.open();
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  const auto in_round = [&](std::uint32_t expiration, std::uint64_t round) {
+    auto state = threshold_signed(dnssec, zone_signing, group, expiration).state;
+    state.epoch = 1;
+    state.round = round;
+    return state;
+  };
+  const auto first = in_round(key_set_now + 20 * 86400, 2);
+
+  // No zone, or one without dnssec: nothing written.
+  EXPECT_EQ(zones.put_key_state("example.com.", first), Made::no);
+  zones.create_zone("example.com", example);
+  EXPECT_EQ(zones.put_key_state("example.com.", first), Made::no);
+  EXPECT_TRUE(zones.load().key_states.empty());
+
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  zones.put_zone("example.com", settings);
+  const std::uint32_t before = serial_of(zones.load(), "example.com.");
+  EXPECT_EQ(zones.put_key_state("example.com.", first), Made::yes);
+  Snapshot snapshot = zones.load();
+  EXPECT_EQ(snapshot.key_states.at("example.com."), first);
+  EXPECT_GT(serial_of(snapshot, "example.com."), before);
+
+  // The same set again, and one of an earlier round though it expires later: nothing written.
+  EXPECT_EQ(zones.put_key_state("example.com.", first), Made::no);
+  EXPECT_EQ(zones.put_key_state("example.com.", in_round(key_set_now + 25 * 86400, 1)), Made::no);
+  EXPECT_EQ(zones.load().key_states.at("example.com."), first);
+  // A later round, though it expires sooner: written.
+  const auto later = in_round(key_set_now + 10 * 86400, 3);
+  EXPECT_EQ(zones.put_key_state("example.com.", later), Made::yes);
+  EXPECT_EQ(zones.load().key_states.at("example.com."), later);
+
+  // DNSSEC turned off takes the key state with it: turned on again, the zone holds none.
+  zones.put_zone("example.com", example);
+  zones.put_zone("example.com", settings);
+  EXPECT_TRUE(zones.load().key_states.empty());
+
+  // Removing the zone takes it too: made again, the zone holds none.
+  EXPECT_EQ(zones.put_key_state("example.com.", later), Made::yes);
+  zones.remove_zone("example.com");
+  zones.create_zone("example.com", settings);
+  snapshot = zones.load();
+  EXPECT_TRUE(snapshot.key_states.empty());
+  EXPECT_TRUE(snapshot.repairs.size() == 1 && mentions(snapshot.repairs, "served unsigned")) << ::testing::PrintToString(snapshot.repairs);
 }
 
 // A zone signed elsewhere is served as stored while dnssec is off; turned
@@ -897,9 +1031,9 @@ TEST(Zones, TurningDnssecOnLeavesOutTheDnssecRecordsTheZoneHolds) {
   const manannan::daemon::SigningKeys& keys = signed_set.keys;
   const auto foreign = manannan::daemon::key_signing_dnskey(elsewhere);
   ZoneSettings settings = example;
-  auto registers = presigned_registers(settings, elsewhere);
+  auto registers = with_key_state(presigned_registers(settings, elsewhere), signed_set);
 
-  // Off: served as stored, signatures and all.
+  // Off: served as stored, signatures and all, and the key state the zone holds not read.
   Snapshot snapshot = build_snapshot(registers, {}, keys);
   EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
   Message m = ask_signed(snapshot, "example.com.", rr_type::dnskey);

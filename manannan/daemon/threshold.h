@@ -70,6 +70,7 @@
 
 #include "dagda/lease/lease.h"
 #include "dannan/crypto/ports.h"
+#include "manannan/daemon/key_set.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/store.h"
 #include "manannan/daemon/threshold_scheme.h"
@@ -90,40 +91,6 @@ struct ThresholdKey {
   // The DNSKEY RDATA of the group key (SEP).
   std::vector<std::uint8_t> dnskey() const;
 };
-
-// A DNSKEY set signed by the threshold key, with the CDS and CDNSKEY sets
-// derived from it (key_set_records) signed as well.
-struct SignedKeySet {
-  std::vector<std::vector<std::uint8_t>> dnskeys;
-  std::vector<std::uint8_t> rrsig;  // RRSIG RDATA, over the DNSKEY set
-  std::uint32_t expiration = 0;
-  std::uint32_t inception = 0;
-  std::uint32_t ttl = 0;  // the TTL the three sets are signed for
-  std::vector<std::uint8_t> cds_rrsig{};
-  std::vector<std::uint8_t> cdnskey_rrsig{};
-  // The coordinator's epoch and the round it signed in; round 0: a set
-  // written before rounds, which orders by inception, then expiration.
-  std::uint64_t epoch = 0;
-  std::uint64_t round = 0;
-
-  bool operator==(const SignedKeySet&) const = default;
-};
-
-// Whether `a` was signed after `b`: by (epoch, round) when both have a
-// round; a set with a round is after one without; otherwise by inception,
-// then expiration.
-bool signed_after(const SignedKeySet& a, const SignedKeySet& b);
-
-// The records of a signed set at `origin`, at `ttl`: the DNSKEY set, then
-// for each key-signing (SEP) key in it a CDNSKEY and a CDS with SHA-256
-// (RFC 7344, RFC 8078). By type, in that order, each set's RDATA in the
-// order the set holds its keys.
-struct KeySetRecords {
-  std::vector<std::vector<std::uint8_t>> dnskey;
-  std::vector<std::vector<std::uint8_t>> cds;
-  std::vector<std::vector<std::uint8_t>> cdnskey;
-};
-KeySetRecords key_set_records(const dns::Name& origin, const std::vector<std::vector<std::uint8_t>>& dnskeys, const dannan::crypto::Hash& sha256);
 
 // How large the key is (Decision 67): one holder on one or two nodes, so a
 // holder lost for good never strands the key; a majority from three, so
