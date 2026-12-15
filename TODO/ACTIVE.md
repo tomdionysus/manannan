@@ -31,6 +31,9 @@ ADMIN READINESS DONE: a7e1374 (pushed), 624 + 1 disabled. check_admin reads
 the admin store at each zone load and service cycle until it succeeds, then
 logs "the admin API is ready: its store can be read" and turns the readiness
 check manannan.admin (not_ready from listening) ready. Reported.
+No head watch drives it: a node's first head of a space comes by reading it
+(Dagda heads_watch_test.cpp:242), so the read is the trigger; worst-case lag
+about a minute, stated in running.md (e458895). Coordinator asked; answered.
 
 STEP 1 DONE: e01027f on feature/key-state (pushed), 624 passed + 1
 disabled on saturn (617 + 7 new); red shown per test (combined run, then one
