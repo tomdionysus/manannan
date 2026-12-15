@@ -1066,8 +1066,9 @@ class OvertakenChange : public ::testing::Test {
     node = &cluster.add("a");
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
-    zones.emplace(node->api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
-    other.emplace(node->api());
+    port.emplace(node->api());
+    zones.emplace(*port, std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
+    other.emplace(*port);
     zones->open();
     other->open();
     zones->create_zone("example.com", example);
@@ -1092,6 +1093,7 @@ class OvertakenChange : public ::testing::Test {
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode* node = nullptr;
   std::vector<std::string> warnings;
+  std::optional<manannan::daemon::DagdaStore> port;  // outlives every Zones here
   std::optional<Zones> zones, other;
   int decided = 0;
 };
@@ -1106,7 +1108,7 @@ TEST_F(OvertakenChange, ASecondOpenOutlivesTheFirst) {
   const auto held = other->zone("example.com");
   ASSERT_TRUE(held);
   EXPECT_EQ(held->settings, changed);
-  zones.emplace(node->api());
+  zones.emplace(*port);
   zones->open();
   const auto again = zones->zone("example.com");
   ASSERT_TRUE(again);
@@ -1176,7 +1178,7 @@ TEST_F(OvertakenChange, IsGivenUpAfterTheTriesItIsGiven) {
     other->put_zone("example.com", changed);
   };
   std::optional<Zones> limited;
-  limited.emplace(node->api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); }, std::function<bool()>{}, 3);
+  limited.emplace(*port, std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); }, std::function<bool()>{}, 3);
   limited->open();
   EXPECT_THROW(limited->change("example.com", "a record set", putting_www(meanwhile, true)), std::runtime_error);
   EXPECT_EQ(decided, 3);
