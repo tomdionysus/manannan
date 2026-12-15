@@ -20,71 +20,22 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-BUILD (2026-12-15): jupiter is down; step 1 builds on saturn in /root/mn-s2
-(the tree, the dannan and dagda git dirs beside it, and a prefix from
-tools/siblings.sh at the unchanged pins: Dannan 01acfe9, Dagda c600382;
-the coordinator confirmed the pins must not move). One combined red run
-(the coordinator accepts it): every new test must fail, each failure named
-against the change it waits on, and the red count reported per test.
+IN PROGRESS: S2 (Decision 127) on feature/key-state. Done and accepted:
+step 1 e01027f (threshold rounds, three sets, TTL finding fixed, 624 + 1
+disabled), admin readiness a7e1374 + e458895, step 2 944f625 (Decision
+128, one signing path, 624 + 1 disabled). Builds on saturn in /root/mn-s2
+(jupiter down), pins Dannan 01acfe9 and Dagda c600382 unmoved; sync with
+rsync -rlc --no-times (coordinator, so a restored file is never left as a
+stale object). TTL finding condition (c), the CHANGELOG line, is in step 6.
+Waiting on others: Dagda 0.8.6 final and 0.9.0, Dannan 0.16.0, the
+coordinator's 0.6.0 yes. On Tom: the offline KSK descope or not, the live
+TSIG write test, pushing tags, main and develop.
 
-ADMIN READINESS DONE: a7e1374 (pushed), 624 + 1 disabled. check_admin reads
-the admin store at each zone load and service cycle until it succeeds, then
-logs "the admin API is ready: its store can be read" and turns the readiness
-check manannan.admin (not_ready from listening) ready. Reported.
-No head watch drives it: a node's first head of a space comes by reading it
-(Dagda heads_watch_test.cpp:242), so the read is the trigger; worst-case lag
-about a minute, stated in running.md (e458895). Coordinator asked; answered.
-
-STEP 1 DONE: e01027f on feature/key-state (pushed), 624 passed + 1
-disabled on saturn (617 + 7 new); red shown per test (combined run, then one
-forcing run for the round, which the TTL break hid); reported to the
-coordinator. TTL conditions (a) and (b) met; (c) in step 6. NEXT: step 2,
-Decision 128 (one signing path), its own commit, count kept.
-
-DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
-(pushed, db18785 records how its red is shown); accepted by the
-coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
-feature/key-state, branched from db18785 (feature/tir-laws equal).
-Step 1 (now committed, e01027f):
-threshold.h/.cpp (SignedKeySet gains inception, ttl, cds_rrsig,
-cdnskey_rrsig, epoch, round; signed_after; key_set_records; three
-commitments and parts per request, round1 "commitments" and round2
-"parts" lists; round = stored + 1; a set with round 0 or another TTL is
-signed again; Threshold takes a SHA-256 Hash); Wanted.ttls; Snapshot gains
-key_set_ttls, which node.cpp passes to the threshold. FINDING, fixed by
-this: node.cpp never set Wanted.ttl, so every threshold DNSKEY RRSIG
-carried an original TTL of 3600 whatever the zone's TTL (RFC 4034 3.1.4,
-RFC 4035 2.2). The coordinator accepted it: no 0.5 patch (production zones
-are unsigned until 0.6.0), and three conditions. (a) A red test first: at
-zone TTLs below and above 3600, every RRSIG in an AXFR (DNSKEY, CDS,
-CDNSKEY and every ZSK RRSIG from sign_zone) has an original TTL equal to
-its RRset's TTL. A ZSK RRSIG that is off gets fixed in the same step.
-(b) A zone TTL change re-signs: the serial moves and the new RRSIG carries
-the new TTL. (c) CHANGELOG under 0.6.0 names RFC 4034 3.1.4 and RFC 4035
-2.2. This can be named openly: it is a correctness fault and no data is
-exposed. Step 1's threshold tests are written (KeyRecords in
-daemon_threshold_test.cpp: t=1 and t=2 validated against the DS, the TTL
-re-signed, the round across the hour and a handover; SignedKeySets
-ordering). (a) is Zones.EveryRrsigInATransferCarriesTheTtlOfTheSetItCovers
-(zone TTLs 300 and 86400, over Zone::rrsets) plus the node-level
-Daemon.TheKeySetSignatureCarriesTheZonesTtlAndIsSignedAgainWhenItChanges,
-which also covers (b): TTL 300 served and signed, PATCH to 7200, serial
-moves, RRSIG 7200. The test HTTPS helper gained If-Match and ETag, and
-FaultyNode gained admin_ask. Everything is written, formatted and
-uncommitted. Next: a build on a claimed Pi (jupiter is down; queued for
-2 cores on saturn or neptune), then one red run with these breaks at once:
-to_sign uses the DNSKEY rdata for all three sets; round always 1;
-wanted.ttl in place of ttls (threshold.cpp:929); node.cpp not passing
-wanted.ttls; sign_zone's original TTL fixed at 3600. Then restore, the
-whole suite green, commit, push, and report to the coordinator.
 S2 steps, in order:
-  1. Threshold (threshold.h/.cpp): SignedKeySet gains epoch, round,
-     cds_rrsig, cdnskey_rrsig (encode at threshold.cpp:208, optional on
-     decode); the coordinator writes round = stored + 1 (any epoch); the
-     sign request covers DNSKEY, CDS and CDNSKEY, a round-2 part per RRset.
+  1. DONE e01027f: threshold rounds and the three sets.
   2. DONE 944f625 (pushed): one signing path, 624 + 1 disabled; moved
      Zones.SignsAZone... and Zones.TurningDnssecOn... to t=1; red 6 and 3;
-     list sent. Lesson: touch files rsync restores over a red edit.
+     list sent; accepted.
   3. NEXT, design read so far: (i) ThresholdSignedSet (zones.h ~130)
      gains cds_rrsig, cdnskey_rrsig, inception, ttl, epoch, round, filled
      in node.cpp signing_keys (~1430) from SignedKeySet; (ii) add_set

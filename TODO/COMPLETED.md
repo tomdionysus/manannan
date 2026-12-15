@@ -6,6 +6,26 @@ run and passed, sanitizers run). Each session leaves a handoff here.
 History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mail@tomcully.com>; trees are identical. Commit ids in this file before that date are the old ones: build/before-author-fix.bundle (in the main checkout) keeps them, and build/author-rewrite-commit-map.txt maps old to new.
 
 
+## Decision 127 S2, steps 1 and 2, and admin readiness, 2026-12-15 (feature/key-state)
+
+All gates on saturn (jupiter down), one whole-suite run each; every new or
+moved test seen red. All were accepted by the coordinator.
+- e01027f, step 1: threshold rounds (round = stored + 1, ordering by
+  (epoch, round), then inception, then expiration). The KSK signs DNSKEY,
+  CDS and CDNSKEY at the zone's TTL. FINDING fixed: threshold RRSIGs always
+  carried an original TTL of 3600 (RFC 4034 3.1.4, RFC 4035 2.2), so a
+  zone TTL change now re-signs. 624 passed + 1 disabled (617 + 7 new);
+  red per test.
+- a7e1374, e458895: check_admin logs "the admin API is ready: its store can
+  be read" and sets readiness manannan.admin; the lag is documented. 624 + 1
+  disabled. A head-watch trigger was tried and dropped: a node's first head
+  comes only by reading.
+- 944f625, step 2 (Decision 128): SigningKeys.key_signing and sign_records
+  are removed; the threshold is the one signing path (t=1 for one or two
+  nodes). Zones.SignsAZone... and Zones.TurningDnssecOn... were moved to
+  t=1, red 6 and 3. 624 + 1 disabled. One green was discarded as a stale
+  object, which led to rsync -rlc --no-times.
+
 ## Decision 117 S1, the materialiser, 2026-12-13 to 2026-12-15 (feature/materialise, fast-forwarded onto feature/tir-laws at 3cebb9a)
 
 Four coordinator reviews; last gate 616/616 with 1 disabled at 3cebb9a
