@@ -27,6 +27,18 @@ the coordinator confirmed the pins must not move). One combined red run
 (the coordinator accepts it): every new test must fail, each failure named
 against the change it waits on, and the red count reported per test.
 
+IN PROGRESS (coordinator condition on step 1, its own commit): the admin
+API listens before its store space has a decoded head, so sign-in answers
+503 "no head of this space is decoded here yet" for the first seconds.
+node.cpp check_admin, run after each service cycle, reads the admin store
+until one read succeeds, then logs "the admin API is ready: its store can be
+read" once. The readiness check "manannan.admin" reads not_ready until then
+and ready after. The daemon key-set test waits on that line (its 10s GET
+retry is gone). Red seen with the check removed; the whole suite is running
+on saturn (claim "main"); then commit, push, report. running.md documents it.
+There is no sd_notify and no in-tree unit file: the readiness check and the
+line are the signals.
+
 STEP 1 DONE: e01027f on feature/key-state (pushed), 624 passed + 1
 disabled on saturn (617 + 7 new); red shown per test (combined run, then one
 forcing run for the round, which the TTL break hid); reported to the
@@ -37,7 +49,7 @@ DONE: the store port (Decision 125), on feature/tir-laws at 1644d11
 (pushed, db18785 records how its red is shown); accepted by the
 coordinator. IN PROGRESS: S2 as Decision 127 (accepted), on
 feature/key-state, branched from db18785 (feature/tir-laws equal).
-Step 1 is written, uncommitted in ~/devroot/manannan and not yet built:
+Step 1 (now committed, e01027f):
 threshold.h/.cpp (SignedKeySet gains inception, ttl, cds_rrsig,
 cdnskey_rrsig, epoch, round; signed_after; key_set_records; three
 commitments and parts per request, round1 "commitments" and round2
