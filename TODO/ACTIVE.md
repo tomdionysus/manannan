@@ -53,14 +53,18 @@ S2 steps, in order:
      dnssec goes off, remove_zone removes it, put_key_state (change(): no
      zone or no dnssec -> nothing; stored decodes and set not signed_after
      -> nothing; else put, counted).
-     TODO: CMake add daemon/key_set.cpp; node.cpp signing_keys drops the
-     signed_sets copy (~1429); load_zones (~1626) calls put_key_state for
-     each _threshold->signed_sets() entry before _zones->load, try/catch
-     warn; keep _key_states = snapshot.key_states; roll_zone_signing
-     next_in_sets (~1502) reads _key_states; store_backend.h/.cpp and tests
-     using SignedKeySet include key_set.h if needed; daemon_zones_test's
-     threshold_signed helper writes a keystate register instead of
-     keys.signed_sets (tests at ~510, 594, 671, 707); build, red, green.
+     Code and the zones tests are DONE in the tree (CMake, node.cpp, the
+     test helper now writes a keystate/ register, new test
+     Zones.AZoneHoldsItsKeyStateInSigningOrderDecision127, CDS/CDNSKEY
+     KSK RRSIGs checked against the DS). Built on NEPTUNE /root/mn-s2
+     (saturn's prefix copied there, same path). Red seen: run A (five
+     breaks, failures at lines 650-656, 671, 685, 999-1001, 1010) and B
+     (remove_zone, line 1017). Whole suite: 624 pass, 1 fail
+     OvertakenUpdate.IsServfailWhenEveryTryIsOvertaken, 10.8 s instead of
+     ~0.35 s: put_zone's new keystate read ran on every try. Fixed by
+     reading keystate only when the change turns DNSSEC off (the stored
+     settings had it on). LEFT: rebuild, one whole-suite run, commit, push,
+     report, COMPLETED entry.
   5. Tests (a) to (k), handover, two in one hour, KSK tag on CDS/CDNSKEY
      validated against the DS on both paths: each red once on a claimed Pi.
   6. running.md and CHANGELOG (RFC 7344 section 4.1, whole-cluster
