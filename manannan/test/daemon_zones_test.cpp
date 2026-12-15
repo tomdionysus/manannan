@@ -32,6 +32,7 @@
 #include "dannan/test/fixtures/stepped_time.h"
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/updates.h"
@@ -257,8 +258,10 @@ TEST(Zones, RaisesTheSerialAtEveryChangeAlikeOnEveryNode) {
   auto& b = cluster.add("b");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones on_a(a.api());
-  Zones on_b(b.api());
+  manannan::daemon::DagdaStore on_a_store(a.api());
+  Zones on_a(on_a_store);
+  manannan::daemon::DagdaStore on_b_store(b.api());
+  Zones on_b(on_b_store);
   on_a.open();
   on_b.open();
   const auto serial = [](Zones& zones) { return serial_of(zones.load(), "example.com."); };
@@ -763,7 +766,8 @@ TEST(Zones, LoadsCountTheKeySetSignaturesDueAndExpiredDecision118) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   ZoneSettings settings = example;
   settings.dnssec = true;
@@ -806,7 +810,8 @@ TEST(Zones, ALoadNotServedCountsNoKeySetSignatureDecision118) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   ZoneSettings settings = example;
   settings.dnssec = true;
@@ -980,8 +985,10 @@ TEST(Zones, KeepsZonesOnEveryNodeAndTheSerialNeverGoesBack) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  Zones on_a(a.api());
-  Zones on_b(b.api());
+  manannan::daemon::DagdaStore on_a_store(a.api());
+  Zones on_a(on_a_store);
+  manannan::daemon::DagdaStore on_b_store(b.api());
+  Zones on_b(on_b_store);
   on_a.open();
   on_b.open();
   EXPECT_TRUE(on_a.load().origins.empty());
@@ -1244,7 +1251,8 @@ TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", example);
   const std::string legacy = "rrset/example.com./t.example.com./TYPE52";
@@ -1296,7 +1304,8 @@ TEST(Zones, WritesWireFormOnlyWhenEveryMemberReadsIt) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   bool every_member = false;
-  Zones zones(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, [&] { return every_member; });
   zones.open();
   zones.put_zone("example.com", example);
   const RecordSet large{"big.example.com.", "TXT", 60, {escaped_txt(250)}};
@@ -1312,7 +1321,8 @@ TEST(Zones, WritesWireFormOnlyWhenEveryMemberReadsIt) {
   every_member = false;
   EXPECT_EQ(zones.zone("example.com")->sets.size(), 1u);
   // A Zones told nothing never writes it.
-  Zones told_nothing(a.api());
+  manannan::daemon::DagdaStore told_nothing_store(a.api());
+  Zones told_nothing(told_nothing_store);
   told_nothing.open();
   EXPECT_THROW(told_nothing.put_record_set("example.com", {"other.example.com.", "TXT", 60, {escaped_txt(250)}}), RecordSetTooLarge);
 }
@@ -1322,7 +1332,8 @@ TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
 
   EXPECT_FALSE(zones.zone("example.com"));
@@ -1365,11 +1376,13 @@ TEST(Zones, ReadsAcrossPagesAndPassesOverWhatCannotBeRead) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  Zones unopened(a.api());
+  manannan::daemon::DagdaStore unopened_store(a.api());
+  Zones unopened(unopened_store);
   EXPECT_THROW(unopened.values("", Zones::Bound{}), std::runtime_error);
   EXPECT_THROW(unopened.origins(), std::runtime_error);
 
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   for (int batch = 0; batch < 3; ++batch) {
     std::map<std::string, std::optional<std::string>> fill;
@@ -1454,7 +1467,8 @@ const RecordSet ftp{"ftp.example.com.", "A", 60, {"192.0.2.21"}};
 
 TEST(Zones, JournalsEachChangeUnderAnAgreedSerial) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   // A new zone's first serial is 1, each change one more, served exactly.
   zones.put_zone("example.com", example);
@@ -1506,7 +1520,8 @@ TEST(Zones, JournalsOnlyWhileEveryMemberKeepsIt) {
 
   Journalled j;
   j.every_member = false;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", www);
@@ -1526,7 +1541,8 @@ TEST(Zones, JournalsOnlyWhileEveryMemberKeepsIt) {
 // is swept once an agreed serial passes it.
 TEST(Zones, AnEntryNoSerialNamesIsSweptOnceTheAgreedSerialPassesIt) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   j.agreed.fail_next = true;
@@ -1550,8 +1566,10 @@ TEST(Zones, AnEntryNoSerialNamesIsSweptOnceTheAgreedSerialPassesIt) {
 // rolls it forward from the entry, and serves it.
 TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -1573,8 +1591,10 @@ TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
 // again under the next serial.
 TEST(Zones, ConcurrentChangesEachGetASerialOfTheirOwn) {
   Journalled j;
-  Zones first(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones second(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore first_store(j.a.api());
+  Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore second_store(j.a.api());
+  Zones second(second_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   first.open();
   second.open();
   first.put_zone("example.com", example);
@@ -1593,8 +1613,10 @@ TEST(Zones, ConcurrentChangesEachGetASerialOfTheirOwn) {
 // its entry is still there, and it is applied.
 TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -1618,7 +1640,8 @@ TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
 // used again for other content; entries never applied are passed and swept.
 TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", www);
@@ -1649,8 +1672,10 @@ TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
 // winner seeds past the loser's entry (3), the loser then takes the next (4).
 TEST(Zones, OneOfTwoReseedsWins) {
   Journalled j;
-  Zones first(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones second(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore first_store(j.a.api());
+  Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore second_store(j.a.api());
+  Zones second(second_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   first.open();
   second.open();
   first.put_zone("example.com", example);
@@ -1675,12 +1700,14 @@ TEST(Zones, OneOfTwoReseedsWins) {
 // predecessor: it never served that chain, so IXFR across the seed is AXFR.
 TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   on_b.put_record_set("example.com", mail);
   EXPECT_EQ(j.agreed_serial(), 3u);
@@ -1698,12 +1725,14 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
 // from, and served only once its reseed commits.
 TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   ASSERT_TRUE(ask(on_b.load(), "example.com.", rr_type::soa).answers.empty());
   j.agreed.fail_next = true;
@@ -1720,12 +1749,14 @@ TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
 // Once the reseed fails, there is no zone again.
 TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   ASSERT_FALSE(on_b.zone("example.com"));
   std::optional<manannan::daemon::ZoneState> seen;
@@ -1758,12 +1789,14 @@ TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
 // the chain the reseed is decided from, as the change's own thread does.
 TEST(Zones, AChangesReadsOnAnotherThreadAreTheChanges) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   std::map<std::string, std::string> here;
   std::map<std::string, std::string> there;
@@ -1782,14 +1815,17 @@ TEST(Zones, AChangesReadsOnAnotherThreadAreTheChanges) {
 // never a second zone, and never held until the reseed is decided.
 TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
-  manannan::daemon::AdminLog log(j.b.api());
+  manannan::daemon::DagdaStore log_store(j.b.api());
+  manannan::daemon::AdminLog log(log_store);
   log.open();
   manannan::test::CountingEntropy entropy;
   manannan::admin::StoreBackend backend(on_b, log, j.hashes.sha256, entropy, manannan::admin::NodeSources{});
@@ -1831,12 +1867,14 @@ TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
 // refused for the reseed (Decision 114).
 TEST(Zones, AnUpdateDuringAReseedWaitsForItAndIsTakenAfter) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   j.agreed.lose();
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   // A key sealed to b, and an UPDATE signed with it adding host.example.com.
   const manannan::test::SealingAdapters adapters;
@@ -1958,12 +1996,14 @@ class NoFiles final : public manannan::daemon::SecretFiles {
 // wait is on injected time, so time is stepped past the deadline, not slept.
 TEST(Zones, AnUpdateWaitingForAReseedPastItsDeadlineIsAnsweredServfail) {
   Waiting w;
-  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_a_store(w.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   w.agreed.lose();
-  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_b_store(w.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_b.open();
   w.put_key(on_b);
   manannan::daemon::Updates updates(on_b, w.node, w.sealer, w.hashes.tsig);
@@ -2006,12 +2046,14 @@ TEST(Zones, AnUpdateWaitingForAReseedPastItsDeadlineIsAnsweredServfail) {
 TEST(Zones, AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDeadline) {
   Waiting w;
   const std::chrono::milliseconds change_deadline = std::chrono::seconds(10);
-  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_a_store(w.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   w.agreed.lose();
-  Zones on_b(w.b.api(), change_deadline, {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_b_store(w.b.api());
+  Zones on_b(on_b_store, change_deadline, {}, {}, Zones::default_tries, w.journal());
   on_b.open();
   w.put_key(on_b);
   manannan::daemon::Updates updates(on_b, w.node, w.sealer, w.hashes.tsig);
@@ -2052,12 +2094,14 @@ TEST(Zones, AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDead
 // drops the sealing.
 TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   Waiting w;
-  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_a_store(w.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   w.agreed.lose();
-  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_b_store(w.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_b.open();
   w.put_key(on_b, true);
   const std::map<std::string, manannan::daemon::Sealer::Octets> serving{{w.node, w.sealer.public_key()}};
@@ -2090,14 +2134,16 @@ TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
 // write that landed as not known.
 TEST(Zones, AZoneTakenInsideTheLandingWindowWritesNothing) {
   Waiting w;
-  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_a_store(w.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   const std::string key = "rrset/example.com./www.example.com./A";
   const std::string value = on_a.values("rrset/", Zones::Bound{}).at(key);
   w.agreed.lose();
-  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_b_store(w.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_b.open();
   const auto span = std::chrono::seconds(30);
   bool waited = false;
@@ -2137,7 +2183,8 @@ TEST(Zones, AZoneTakenInsideTheLandingWindowWritesNothing) {
 // load takes it.
 TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   Waiting w;
-  Zones on_a(w.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_a_store(w.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
@@ -2146,7 +2193,8 @@ TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   manannan::test::CountingEntropy entropy;
   manannan::daemon::stage_roll(on_a, "example.com", w.name, w.sealer, {{w.node, w.sealer.public_key()}}, entropy, w.now, true);
   w.agreed.lose();
-  Zones on_b(w.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
+  manannan::daemon::DagdaStore on_b_store(w.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
   on_b.open();
   NoFiles files;
   const manannan::daemon::RollSettings settings;
@@ -2186,13 +2234,15 @@ TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
 TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
   Journalled j;
   {
-    Zones before(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore before_store(j.a.api());
+    Zones before(before_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     before.open();
     before.put_zone("example.com", example);
     j.agreed.fail_next = true;
     EXPECT_THROW(before.put_record_set("example.com", www), std::runtime_error);
   }
-  Zones after(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore after_store(j.a.api());
+  Zones after(after_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   after.open();
   after.put_record_set("example.com", mail);
   EXPECT_EQ(j.agreed_serial(), 2u);
@@ -2208,14 +2258,16 @@ TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
 // same zone from the store's snapshot and entries alone.
 TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   // Made before the journal: kept in the store as 0.5 keeps it.
   j.every_member = false;
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   const std::uint32_t before = j.served(on_a);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   const auto counted = plain.values("serial/", Zones::Bound{});
   // The first journalled change snapshots the zone as served, and chains to it.
@@ -2230,7 +2282,8 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   EXPECT_EQ(plain.values("rrset/", Zones::Bound{}).size(), 1u);
   EXPECT_EQ(ask(plain.load(), "mail.example.com.", rr_type::a).answers.size(), 0u);
   // Another node builds the same zone from the store's snapshot and chain.
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
     on_b.converge();
@@ -2248,7 +2301,8 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
 // afterwards is served by no node, built or fresh.
 TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   j.every_member = false;
   on_a.put_zone("example.com", example);
@@ -2257,11 +2311,13 @@ TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
   const std::uint32_t before = j.served(on_a);
   j.every_member = true;
   on_a.put_record_set("example.com", ftp);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/", Zones::Bound{}).size(),
             1u);
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_b.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
     on_b.converge();
@@ -2277,7 +2333,8 @@ TEST(Immutable, TheFirstChangeSnapshotsTheOldKeys) {
   plain.put_record_set("example.com", stray);
   const RecordSet moved{"mail.example.com.", "A", 60, {"192.0.2.26"}};
   on_a.put_record_set("example.com", moved);
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
     on_b.converge();
@@ -2318,10 +2375,12 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     auto journal = j.journal();
     journal.snapshot_entries = 2;
     journal.snapshot_octets = 0;
-    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore on_a_store(j.a.api());
+    Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
     on_a.open();
     four_changes(on_a);
-    Zones plain(j.a.api());
+    manannan::daemon::DagdaStore plain_store(j.a.api());
+    Zones plain(plain_store);
     plain.open();
     EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{2, 4}));
     EXPECT_EQ(serials(plain, "snapshot-index/example.com./"), (std::set<std::uint64_t>{2, 4}));
@@ -2332,10 +2391,12 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     Journalled j;
     auto journal = j.journal();
     journal.snapshot_octets = 1;
-    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore on_a_store(j.a.api());
+    Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
     on_a.open();
     four_changes(on_a);
-    Zones plain(j.a.api());
+    manannan::daemon::DagdaStore plain_store(j.a.api());
+    Zones plain(plain_store);
     plain.open();
     EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{1, 2, 3, 4}));
   }
@@ -2346,12 +2407,14 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     journal.snapshot_entries = 2;
     journal.snapshot_octets = 0;
     journal.journal_octets = 0;
-    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore on_a_store(j.a.api());
+    Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
     on_a.open();
     on_a.put_zone("example.com", example);
     on_a.put_record_set("example.com", www);
     on_a.put_record_set("example.com", mail);
-    Zones plain(j.a.api());
+    manannan::daemon::DagdaStore plain_store(j.a.api());
+    Zones plain(plain_store);
     plain.open();
     plain.write_values({{"damage/example.com./00000000000000000001", std::string("1")}, {"damage/example.com./00000000000000000004", std::string("1")}});
     on_a.put_record_set("example.com", ftp);
@@ -2359,7 +2422,8 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     EXPECT_EQ(serials(plain, "snapshot-index/example.com./"), (std::set<std::uint64_t>{4}));
     EXPECT_EQ(serials(plain, "journal/example.com./"), (std::set<std::uint64_t>{4}));
     EXPECT_EQ(serials(plain, "damage/example.com./"), (std::set<std::uint64_t>{4}));
-    Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore fresh_store(j.b.api());
+    Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
     fresh.open();
     EXPECT_TRUE(dagda::test::wait_until([&] {
       fresh.converge();
@@ -2377,10 +2441,12 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
     journal.snapshot_entries = 1;
     journal.snapshot_octets = 0;
     journal.journal_depth = 2;
-    Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore on_a_store(j.a.api());
+    Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
     on_a.open();
     four_changes(on_a);
-    Zones plain(j.a.api());
+    manannan::daemon::DagdaStore plain_store(j.a.api());
+    Zones plain(plain_store);
     plain.open();
     EXPECT_EQ(serials(plain, "snapshot/example.com./"), (std::set<std::uint64_t>{2, 3, 4}));
     EXPECT_EQ(serials(plain, "journal/example.com./"), (std::set<std::uint64_t>{2, 3, 4}));
@@ -2392,8 +2458,10 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
 // chain, nor the store's older keys.
 TEST(Immutable, AStalledApplyCannotMixStates) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2405,7 +2473,8 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   on_a.put_record_set("example.com", mail);
   on_a.put_record_set("example.com", ftp);
   // Entry 3 gone from the store: b cannot build 4.
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   std::map<std::string, std::optional<std::string>> gone;
   for (const auto& [key, value] : plain.values("journal/example.com./00000000000000000003/", Zones::Bound{})) gone[key] = std::nullopt;
@@ -2424,7 +2493,8 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   EXPECT_EQ(j.served(on_a), 4u);
   // A node that has built nothing of it serves none of it, and says which
   // zone and why: in its settle lines (logged at WARN) and its status.
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   const auto lines = fresh.settle_pending();
   ASSERT_EQ(lines.size(), 1u);
@@ -2440,21 +2510,24 @@ TEST(Immutable, ADamagedSnapshotIsPassedOverAndRebuilt) {
   Journalled j;
   auto journal = j.journal();
   journal.snapshot_entries = 1;  // a snapshot after every entry
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   on_a.put_record_set("example.com", mail);
   on_a.put_record_set("example.com", ftp);
   ASSERT_EQ(j.agreed_serial(), 4u);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   const auto head_snapshot = plain.values("snapshot/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(head_snapshot.size(), 1u);
   ASSERT_EQ(plain.values("snapshot/example.com./00000000000000000003/", Zones::Bound{}).size(), 1u);
   plain.write_values({{head_snapshot.begin()->first, std::string("damaged")}});
   // A node that has built nothing builds 4 from 3's snapshot and entry 4.
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
   fresh.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
     fresh.converge();
@@ -2475,8 +2548,10 @@ TEST(Immutable, ADamagedSnapshotIsPassedOverAndRebuilt) {
 // damaged entry.
 TEST(Immutable, ADamagedEntryIsNeverServed) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2488,7 +2563,8 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   }));
   on_a.put_record_set("example.com", ftp);
   ASSERT_EQ(j.agreed_serial(), 4u);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   const auto entry = plain.values("journal/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(entry.size(), 1u);
@@ -2503,7 +2579,8 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   EXPECT_EQ(serial_of(served, "example.com."), 3u);
   EXPECT_EQ(ask(served, "mail.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_TRUE(ask(served, "ftp.example.com.", rr_type::a).answers.empty());
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   const auto lines = fresh.settle_pending();
   ASSERT_EQ(lines.size(), 1u);
@@ -2524,7 +2601,8 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
 // a node building afresh serves the head without the damaged entry.
 TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
@@ -2532,13 +2610,15 @@ TEST(Immutable, ANodeThatBuiltADamagedEntrySnapshotsPastIt) {
   on_a.put_record_set("example.com", ftp);
   ASSERT_EQ(j.agreed_serial(), 4u);
   ASSERT_EQ(j.served(on_a), 4u);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   const auto entry = plain.values("journal/example.com./00000000000000000004/", Zones::Bound{});
   ASSERT_EQ(entry.size(), 1u);
   plain.write_values({{entry.begin()->first, std::string("damaged")}});
   const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   EXPECT_TRUE(dagda::test::wait_until([&] {
     fresh.converge();
@@ -2570,7 +2650,8 @@ TEST(Zones, BuildsAVersionOfAZoneFromItsJournalForIxfr) {
   Journalled j;
   Journal journal = j.journal();
   journal.journal_depth = 2;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
   zones.open();
   zones.put_zone("example.com", example);                           // 1
   zones.put_record_set("example.com", www);                         // 2
@@ -2661,7 +2742,8 @@ TEST(Materialise, AJournalOffZoneKeepsItsStoredFormByteForByte) {
   cluster.start_all();
   dannan::test::SteppedWall wall{1700000000000};
   dannan::test::SteppedTime time;
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -2695,7 +2777,8 @@ TEST(Materialise, EncodesWhatASetResolvedToAndItsServiceHosts) {
 TEST(Materialise, WritesASetOnlyAfterTwoPassesAgreeAndTransfersServeIt) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -2729,8 +2812,10 @@ TEST(Materialise, WritesASetOnlyAfterTwoPassesAgreeAndTransfersServeIt) {
 TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCounted) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2767,8 +2852,10 @@ TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCoun
 TEST(Materialise, TwoNodesPassingAtOnceWriteOnce) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2789,7 +2876,8 @@ TEST(Materialise, TwoNodesPassingAtOnceWriteOnce) {
 TEST(Materialise, AnExpiredSetStaysInTransfersUntilAPassRemovesItWhichMovesTheSerial) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   const std::int64_t expires = (static_cast<std::int64_t>(j.wall.unix_ms()) + 1000) * 1000000;
@@ -2818,7 +2906,8 @@ TEST(Materialise, AnExpiredSetStaysInTransfersUntilAPassRemovesItWhichMovesTheSe
 TEST(Materialise, AWriteKeepsTheConflictOrderWithTheCnameLaterDecision122) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -2844,7 +2933,8 @@ TEST(Materialise, AWriteKeepsTheConflictOrderWithTheCnameLaterDecision122) {
 TEST(Materialise, AWriteKeepsTheConflictOrderWithTheBoundSetsLaterDecision122) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", RecordSet{"node.example.com.", "CNAME", 60, {"web.example.net."}});
@@ -2863,8 +2953,10 @@ TEST(Materialise, AWriteKeepsTheConflictOrderWithTheBoundSetsLaterDecision122) {
 TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2885,13 +2977,15 @@ TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
 // is refused by name, never passed over.
 TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
   Journalled j;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_a.put_zone("example.com", example);
   on_a.put_record_set("example.com", www);
   on_a.put_record_set("example.com", mail);
   ASSERT_EQ(j.agreed_serial(), 3u);
-  Zones plain(j.a.api());
+  manannan::daemon::DagdaStore plain_store(j.a.api());
+  Zones plain(plain_store);
   plain.open();
   const std::string at = "journal/example.com./00000000000000000003/";
   const auto entry = plain.values(at, Zones::Bound{});
@@ -2908,7 +3002,8 @@ TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
   plain.write_values({{at + digest + "/000000", body}});
   j.agreed.change(
       "zone-serial/example.com.", [&](const std::optional<std::string>&) { return std::optional<std::string>("3 " + digest); }, std::chrono::seconds(1));
-  Zones fresh(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.b.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   std::vector<std::string> lines;
   // A bounded wait for the entry to reach b through the cluster, not a timing.
@@ -2927,8 +3022,10 @@ TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
 TEST(Materialise, TheLoserOfARaceCountsNoWriteButAnUnknownOutcome) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones on_a(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones on_b(j.b.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
   on_b.open();
   on_a.put_zone("example.com", example);
@@ -2954,7 +3051,8 @@ TEST(Materialise, AnOutcomeNotKnownIsCountedAsSuchNeverAsAWrite) {
   const auto after = [](const std::function<void(manannan::test::FakeAgreedRegisters&)>& arm) {
     Journalled j;
     dannan::test::SteppedTime time;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     zones.put_zone("example.com", example);
     zones.put_record_set("example.com", bound);
@@ -2980,7 +3078,8 @@ TEST(Materialise, AnOutcomeNotKnownIsCountedAsSuchNeverAsAWrite) {
 TEST(Materialise, NothingIsWrittenWhileAMemberDoesNotAdvertiseTheJournal) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -2996,7 +3095,8 @@ TEST(Materialise, NothingIsWrittenWhileAMemberDoesNotAdvertiseTheJournal) {
 TEST(Materialise, SeveralSetsAreOneChange) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -3015,7 +3115,8 @@ namespace {
 
 // Removes example.com.'s journal entry at `serial` from what `api` holds.
 void drop_entry(dagda::Context& api, std::uint64_t serial) {
-  Zones plain(api);
+  manannan::daemon::DagdaStore store(api);
+  Zones plain(store);
   plain.open();
   std::string padded = std::to_string(serial);
   padded.insert(0, 20 - padded.size(), '0');
@@ -3035,8 +3136,10 @@ void drop_entry(dagda::Context& api, std::uint64_t serial) {
 TEST(Materialise, AWriteLandedUnseenAndBuiltOnIsCountedUnknownNeverNo) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-  Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore peer_store(j.a.api());
+  Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   peer.open();
   zones.put_zone("example.com", example);
@@ -3058,8 +3161,10 @@ TEST(Materialise, AWriteLandedUnseenAndBuiltOnIsCountedUnknownNeverNo) {
 TEST(Zones, AChangeLandedUnseenAndBuiltOnIsNeverAppliedAgain) {
   {
     Journalled j;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore peer_store(j.a.api());
+    Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     peer.open();
     zones.put_zone("example.com", example);
@@ -3072,8 +3177,10 @@ TEST(Zones, AChangeLandedUnseenAndBuiltOnIsNeverAppliedAgain) {
   }
   {
     Journalled j;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore peer_store(j.a.api());
+    Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     peer.open();
     j.agreed.rerun_next = true;
@@ -3092,8 +3199,10 @@ TEST(Materialise, AChangeWhoseLandingCannotBeReadIsCountedUnknown) {
   const auto after = [](const std::function<void(Journalled&, Zones&)>& between) {
     Journalled j;
     dannan::test::SteppedTime time;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore peer_store(j.a.api());
+    Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     peer.open();
     zones.put_zone("example.com", example);
@@ -3121,8 +3230,10 @@ TEST(Materialise, WhatIsKnownIsCountedWhenTheChangeThrows) {
   {
     Journalled j;
     dannan::test::SteppedTime time;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-    Zones remover(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore remover_store(j.a.api());
+    Zones remover(remover_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     remover.open();
     zones.put_zone("example.com", example);
@@ -3140,7 +3251,8 @@ TEST(Materialise, WhatIsKnownIsCountedWhenTheChangeThrows) {
   {
     Journalled j;
     dannan::test::SteppedTime time;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     zones.put_zone("example.com", example);
     zones.put_record_set("example.com", bound);
@@ -3159,7 +3271,8 @@ TEST(Materialise, WhatIsKnownIsCountedWhenTheChangeThrows) {
 // applied is passed over, the set staying gone, and counted.
 TEST(Zones, AKeepAppliedWhereItsRegisterIsGoneIsCounted) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -3190,8 +3303,10 @@ TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
   auto journal = j.journal();
   journal.snapshot_entries = 2;
   journal.snapshot_octets = 0;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
-  Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore peer_store(j.a.api());
+  Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
   zones.open();
   peer.open();
   zones.put_zone("example.com", example);
@@ -3227,7 +3342,8 @@ TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
 // walk reaches the seed, not an entry below it: never decided again.
 TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", ftp);
@@ -3237,10 +3353,11 @@ TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
   j.agreed.unknown_next = true;
   // Before it is read back, the agreed serial is lost and a node that never
   // served the zone reseeds it, past the newest chain, ours its head.
+  manannan::daemon::DagdaStore peer_store(j.b.api());
   std::unique_ptr<Zones> peer;
   j.agreed.before_read = [&] {
     j.agreed.lose();
-    peer = std::make_unique<Zones>(j.b.api(), std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{},
+    peer = std::make_unique<Zones>(peer_store, std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{},
                                    Zones::default_tries, j.journal());
     peer->open();
     peer->put_record_set("example.com", mail);
@@ -3264,7 +3381,8 @@ TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
 TEST(Materialise, AReadBackRefusedAfterAnOutcomeNotKnownIsCountedUnknown) {
   Journalled j;
   dannan::test::SteppedTime time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
@@ -3285,7 +3403,8 @@ TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
   dannan::test::SteppedTime time;
   auto journal = j.journal();
   journal.time = &time;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", ftp);
@@ -3317,7 +3436,8 @@ TEST(Materialise, EveryCallOfThePassIsBoundedByItsInterval) {
     dannan::test::SteppedTime time;
     auto journal = j.journal();
     journal.time = &time;
-    Zones zones(j.a.api(), std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
     zones.open();
     zones.put_zone("example.com", example);
     zones.put_record_set("example.com", bound);
@@ -3333,8 +3453,10 @@ TEST(Materialise, EveryCallOfThePassIsBoundedByItsInterval) {
     dannan::test::SteppedTime time;
     auto journal = j.journal();
     journal.time = &time;
-    Zones zones(j.a.api(), std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
-    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::minutes(5), {}, {}, Zones::default_tries, journal);
+    manannan::daemon::DagdaStore peer_store(j.a.api());
+    Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     peer.open();
     zones.put_zone("example.com", example);
@@ -3359,14 +3481,16 @@ TEST(Materialise, EveryCallOfThePassIsBoundedByItsInterval) {
 // state does not hold.
 TEST(Zones, AStampKeepingChangeSeededOnTheWholeZoneKeepsItsSets) {
   Journalled j;
-  Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
   zones.put_zone("example.com", example);
   zones.put_record_set("example.com", bound);
   const std::string key = "rrset/example.com./node.example.com./A";
   const std::string value = zones.values("rrset/", Zones::Bound{}).at(key);
   j.agreed.lose();
-  Zones fresh(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore fresh_store(j.a.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   fresh.open();
   fresh.change("example.com", "a kept set on a seeded zone", [&](const std::optional<StoredRegister>&, const Zones::Bound&) {
     manannan::daemon::ZoneChange change;
@@ -3386,8 +3510,10 @@ TEST(Materialise, AnOutcomeNotKnownWhoseReadingIsLostOrUnreadableIsNeverDecidedA
   const auto after = [](const std::function<void(Journalled&, Zones&, std::uint64_t)>& before_read) {
     Journalled j;
     dannan::test::SteppedTime time;
-    Zones zones(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
-    Zones peer(j.a.api(), std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    manannan::daemon::DagdaStore peer_store(j.a.api());
+    Zones peer(peer_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     zones.open();
     peer.open();
     zones.put_zone("example.com", example);

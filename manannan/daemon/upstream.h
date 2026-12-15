@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
+#include "manannan/daemon/store.h"
 #include "manannan/plugin.h"
 
 namespace manannan::daemon {
@@ -112,7 +113,7 @@ class Upstream {
   static constexpr const char* nodes_space = "manannan/nodes";
 
   // `sha256` keys the records (record_key) and must outlive this.
-  Upstream(dagda::Context& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  Upstream(Store& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
   ~Upstream();
   Upstream(const Upstream&) = delete;
   Upstream& operator=(const Upstream&) = delete;
@@ -153,7 +154,7 @@ class Upstream {
   // Every live register under a prefix of the upstream space: key and value.
   std::vector<std::pair<std::string, std::string>> list(const std::string& prefix);
 
-  dagda::Context& _store;
+  Store& _store;
   const dannan::crypto::Hash& _sha256;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _upstream{};

@@ -31,6 +31,7 @@
 #include "fixtures/clocks.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/updates.h"
 #include "manannan/dns/engine.h"
@@ -90,7 +91,8 @@ TEST(Updates, TakesAKeyOfItsOwnAlgorithmAndSignsWithItRfc8945Section6) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
@@ -135,7 +137,8 @@ TEST(Updates, AKeyForTransfersOnlyChangesNothingDecision108) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
   zones.put_zone("example.com", settings);
@@ -182,7 +185,8 @@ TEST(Updates, WritesASignedUpdateAndRefusesTheRest) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
@@ -284,7 +288,8 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
@@ -346,7 +351,8 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
@@ -379,7 +385,8 @@ TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
@@ -415,7 +422,8 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
@@ -488,7 +496,8 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string first(32, 'a'), second(32, 'b');
@@ -584,7 +593,8 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   bool every_member = false;
-  Zones zones(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, [&] { return every_member; });
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
@@ -633,7 +643,8 @@ TEST(Updates, AnUpdateToASignedZoneChangesNoDnssecTypes) {
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
   settings.dnssec = true;
@@ -694,7 +705,8 @@ TEST(Updates, ReadsAsManyRecordsAsAMessageHoldsAndNoMoreThanItIsToldRfc2136Secti
   auto& a = cluster.add("a", clock.node());
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   zones.put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
   const std::string node(32, 'a');
@@ -734,11 +746,13 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  Zones unopened(a.api());
+  manannan::daemon::DagdaStore unopened_store(a.api());
+  Zones unopened(unopened_store);
   EXPECT_THROW(read_update_keys(unopened, Zones::Bound{}), std::runtime_error);
   EXPECT_THROW(create_update_key(unopened, {"k.example.com.", "example.com.", "example.com.", 600, {}}), std::runtime_error);
 
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
   const std::string node(32, 'a');
   const manannan::test::SealingAdapters adapters;
@@ -770,8 +784,9 @@ class OvertakenUpdate : public ::testing::Test {
     auto& a = cluster.add("a", clock.node());
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
-    zones.emplace(a.api(), std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
-    other.emplace(a.api());
+    port.emplace(a.api());
+    zones.emplace(*port, std::chrono::seconds(30), [this](const std::string& line) { warnings.push_back(line); });
+    other.emplace(*port);
     zones->open();
     other->open();
     zones->create_zone("example.com", settings);
@@ -802,6 +817,7 @@ class OvertakenUpdate : public ::testing::Test {
   Clock clock;
   dagda::test::Cluster cluster;
   std::vector<std::string> warnings;
+  std::optional<manannan::daemon::DagdaStore> port;  // outlives both
   std::optional<Zones> zones, other;
 };
 

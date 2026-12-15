@@ -20,29 +20,29 @@ constexpr std::chrono::milliseconds converge_deadline{5000};
 
 }  // namespace
 
-AdminLog::AdminLog(dagda::Context& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
+AdminLog::AdminLog(Store& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
 
 void AdminLog::open() {
-  const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), _deadline);
+  const auto opened = _store.open(space, _deadline);
   if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
 }
 
 void AdminLog::append(const std::string& id, const std::string& value, std::int64_t now_ns) {
   const auto expires = now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(audit_retention).count();
-  const auto written = _store.registers().commit(
-      _space, {dagda::heads::RegisterOp::put(audit_prefix + id, dagda::store::Bytes(value.begin(), value.end()), {}, expires)}, _deadline);
+  const auto written =
+      _store.commit(_space, {dagda::heads::RegisterOp::put(audit_prefix + id, dagda::store::Bytes(value.begin(), value.end()), {}, expires)}, _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the change log: " + written.mutation.why);
 }
 
 std::vector<std::pair<std::string, std::string>> AdminLog::entries(const std::optional<std::string>& before, std::size_t limit) {
-  (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+  (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
   // Listed oldest first: the newest `limit` below `before` are the last kept.
   std::deque<std::pair<std::string, std::string>> kept;
   const std::size_t prefix = std::char_traits<char>::length(audit_prefix);
   dannan::sched::Cursor<std::string> from;
   while (limit > 0) {
-    const auto listed = _store.registers().list(_space, audit_prefix, from, page_operations, _deadline);
+    const auto listed = _store.list(_space, audit_prefix, from, page_operations, _deadline);
     if (!listed.finished) throw std::runtime_error("cannot read the change log: " + listed.why);
     for (const auto& [key, held] : listed.page.items) {
       std::string id = key.substr(prefix);
@@ -58,8 +58,8 @@ std::vector<std::pair<std::string, std::string>> AdminLog::entries(const std::op
 
 std::optional<std::string> AdminLog::get(const std::string& key) {
   for (bool converged : {false, true}) {
-    if (converged) (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
-    const auto held = _store.registers().get(_space, key, _deadline);
+    if (converged) (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+    const auto held = _store.get(_space, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read " + key + ": " + held.why);
     if (held.value) return std::string(held.value->value.begin(), held.value->value.end());
   }
@@ -69,13 +69,12 @@ std::optional<std::string> AdminLog::get(const std::string& key) {
 void AdminLog::put(const std::string& key, const std::string& value, std::int64_t expires_ns) {
   std::optional<std::int64_t> expiry;
   if (expires_ns != 0) expiry = expires_ns;
-  const auto written =
-      _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end()), {}, expiry)}, _deadline);
+  const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end()), {}, expiry)}, _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
 }
 
 void AdminLog::remove(const std::string& key) {
-  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::remove(key)}, _deadline);
+  const auto written = _store.commit(_space, {dagda::heads::RegisterOp::remove(key)}, _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot remove " + key + ": " + written.mutation.why);
 }
 

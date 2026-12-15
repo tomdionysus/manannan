@@ -25,6 +25,7 @@
 
 #include "dagda/lease/lease.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/frost/frost.h"
@@ -62,14 +63,15 @@ bool says(const std::vector<std::string>& lines, const std::string& text) {
 struct Member {
   std::string node;
   std::unique_ptr<Sealer> sealer;
+  std::unique_ptr<manannan::daemon::DagdaStore> store;  // outlives the threshold
   std::unique_ptr<Threshold> threshold;
 };
 
 // Node `id` on `on`, its sealer's custody filled with `fill`, its space open.
 Member member(const manannan::test::SealingAdapters& adapters, dagda::test::ClusterNode& on, const std::string& id, std::uint8_t fill,
               const manannan::daemon::ThresholdScheme& frost, dannan::crypto::Entropy& entropy) {
-  Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), nullptr};
-  m.threshold = std::make_unique<Threshold>(on.api(), id, *m.sealer, frost, entropy);
+  Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), std::make_unique<manannan::daemon::DagdaStore>(on.api()), nullptr};
+  m.threshold = std::make_unique<Threshold>(*m.store, id, *m.sealer, frost, entropy);
   m.threshold->open();
   m.threshold->publish_sealing_key();
   return m;
@@ -266,12 +268,14 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   });
 
   // Never opened: nothing can be read.
-  Threshold unopened(a.api(), node, sealing, frost, entropy);
+  manannan::daemon::DagdaStore unopened_store(a.api());
+  Threshold unopened(unopened_store, node, sealing, frost, entropy);
   EXPECT_THROW(unopened.sealers(), std::runtime_error);
   EXPECT_THROW(unopened.sealing_keys(), std::runtime_error);
   EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
 
-  Threshold threshold(a.api(), node, sealing, frost, entropy);
+  manannan::daemon::DagdaStore threshold_store(a.api());
+  Threshold threshold(threshold_store, node, sealing, frost, entropy);
   threshold.open();
   threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
@@ -365,7 +369,8 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   const std::string dealer(32, 'd');
   const manannan::test::SealingAdapters adapters;
   const auto sealer = adapters.hybrid(1);
-  Threshold threshold(a.api(), node, sealer, frost, entropy);
+  manannan::daemon::DagdaStore threshold_store(a.api());
+  Threshold threshold(threshold_store, node, sealer, frost, entropy);
   threshold.open();
   threshold.publish_sealing_key();
   Threshold::Wanted wanted;

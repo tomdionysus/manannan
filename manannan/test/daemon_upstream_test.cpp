@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dagda/test/fixtures/cluster.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/test/fixtures/crypto.h"
 
@@ -182,8 +183,10 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   ASSERT_TRUE(cluster.converged());
 
   const manannan::test::Sha256Ports ports;
-  Upstream on_a(a.api(), ports.sha256);
-  Upstream on_b(b.api(), ports.sha256);
+  manannan::daemon::DagdaStore on_a_store(a.api());
+  Upstream on_a(on_a_store, ports.sha256);
+  manannan::daemon::DagdaStore on_b_store(b.api());
+  Upstream on_b(on_b_store, ports.sha256);
   on_a.open();
   on_b.open();
   EXPECT_TRUE(on_a.targets().empty());
@@ -230,8 +233,10 @@ TEST(Upstream, ImportsEachNodesRecordsOnce) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const manannan::test::Sha256Ports ports;
-  Upstream on_a(a.api(), ports.sha256);
-  Upstream on_b(b.api(), ports.sha256);
+  manannan::daemon::DagdaStore on_a_store(a.api());
+  Upstream on_a(on_a_store, ports.sha256);
+  manannan::daemon::DagdaStore on_b_store(b.api());
+  Upstream on_b(on_b_store, ports.sha256);
   on_a.open();
   on_b.open();
 
@@ -274,7 +279,8 @@ TEST(Upstream, SaysWhatItCannotDo) {
   ASSERT_TRUE(cluster.converged());
   // Nothing is open yet: every call is refused with the store's reason.
   const manannan::test::Sha256Ports ports;
-  Upstream upstream(a.api(), ports.sha256);
+  manannan::daemon::DagdaStore upstream_store(a.api());
+  Upstream upstream(upstream_store, ports.sha256);
   boost::asio::io_context io;
   EXPECT_THROW(upstream.targets(), std::runtime_error);
   EXPECT_THROW(upstream.put(Target{"x", yaml("{}"), {}, {}}), std::runtime_error);
@@ -294,7 +300,8 @@ TEST(Upstream, ReadsEveryNodesAddressesPastOneThatCannotBeRead) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const manannan::test::Sha256Ports ports;
-  Upstream upstream(a.api(), ports.sha256);
+  manannan::daemon::DagdaStore upstream_store(a.api());
+  Upstream upstream(upstream_store, ports.sha256);
   upstream.open();
 
   // Upstream holds the space open on this node: the writes go to it by its id.

@@ -71,6 +71,7 @@
 #include <vector>
 
 #include "manannan/daemon/agreed_registers.h"
+#include "manannan/daemon/store.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/zone.h"
@@ -573,7 +574,7 @@ class Zones {
   // `journal`: what the changes are journalled with (none: they never are).
   // `deadline` (dns.change_deadline) bounds each store call, and a change's
   // wait from when it is asked (deadline_from).
-  explicit Zones(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
+  explicit Zones(Store& store, std::chrono::milliseconds deadline = std::chrono::seconds(30), std::function<void(const std::string&)> warn = {},
                  std::function<bool()> every_member_reads_wire = {}, int tries = default_tries, Journal journal = {});
   ~Zones();
   Zones(const Zones&) = delete;
@@ -843,7 +844,7 @@ class Zones {
   std::vector<StoredRegister> journal_from(const Bound& bound, const std::string& zone, const std::optional<std::string>& after,
                                            const std::function<bool(const std::string&)>& more);
 
-  dagda::Context& _store;
+  Store& _store;
   std::chrono::milliseconds _deadline;
   std::function<void(const std::string&)> _warn;
   int _tries;

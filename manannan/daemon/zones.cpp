@@ -1309,8 +1309,8 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
   return owed;
 }
 
-Zones::Zones(dagda::Context& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn,
-             std::function<bool()> every_member_reads_wire, int tries, Journal journal)
+Zones::Zones(Store& store, std::chrono::milliseconds deadline, std::function<void(const std::string&)> warn, std::function<bool()> every_member_reads_wire,
+             int tries, Journal journal)
     : _store(store),
       _deadline(deadline),
       _warn(std::move(warn)),
@@ -1322,11 +1322,11 @@ Zones::~Zones() { unwatch(); }
 
 void Zones::open() {
   const Bound bound;  // outside any change
-  const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), wait(bound));
+  const auto opened = _store.open(space, wait(bound));
   _space = opened.space;
   // This node's own head, decoded without asking a peer: what it held when it stopped. Dagda
   // refuses a second open of a space; one already open on this node is joined, as its head reads.
-  const auto read = _store.heads().read(_space, dagda::HeadRead::local, wait(bound));
+  const auto read = _store.read_head(_space, dagda::HeadRead::local, wait(bound));
   if (!opened.opened && !read.finished) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + space + ": " + read.why);  // LCOV_EXCL_LINE
 }
@@ -1372,7 +1372,7 @@ std::map<std::string, dagda::heads::Register> Zones::store_list(const Bound& bou
   std::map<std::string, dagda::heads::Register> found;
   dannan::sched::Cursor<std::string> from;
   while (true) {
-    const auto listed = _store.registers().list(_space, prefix, from, page_operations, wait(bound));
+    const auto listed = _store.list(_space, prefix, from, page_operations, wait(bound));
     if (!listed.finished) throw std::runtime_error(std::string("cannot read the zones: ") + listed.why);
     for (const auto& [key, held] : listed.page.items) found.insert_or_assign(key, held);
     if (listed.page.complete()) return found;
@@ -1488,7 +1488,7 @@ void Zones::converge() { converge(Bound{}); }
 void Zones::converge(const Bound& bound) {
   // The cluster's newest head when it can be had soon; otherwise what this
   // node holds, since answering from it beats not answering (spec 5.4).
-  (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(wait(bound), converge_deadline));
+  (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(wait(bound), converge_deadline));
 }
 
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
@@ -1683,7 +1683,7 @@ std::optional<dagda::heads::Register> Zones::held(const std::string& key, const 
     std::lock_guard lock(_served_mutex);
     if (_unbuilt.count(*zone) || _deciding.count(*zone)) return std::nullopt;
   }
-  auto read = _store.registers().get(_space, key, wait(bound));
+  auto read = _store.get(_space, key, wait(bound));
   if (!read.finished) throw std::runtime_error("cannot read " + key + ": " + read.why);
   return std::move(read.value);
 }
@@ -1696,7 +1696,7 @@ std::map<std::string, std::string> Zones::values(const std::string& prefix, cons
 
 void Zones::put_value(const std::string& key, const std::string& value) {
   const Bound bound;  // outside any change
-  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
+  const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
 }
 
@@ -1705,13 +1705,13 @@ void Zones::write_values(const std::map<std::string, std::optional<std::string>>
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& [key, value] : writes) ops.push_back(value ? dagda::heads::RegisterOp::put(key, bytes(*value)) : dagda::heads::RegisterOp::remove(key));
   if (ops.empty()) return;
-  const auto written = _store.registers().commit(_space, std::move(ops), wait(bound));
+  const auto written = _store.commit(_space, std::move(ops), wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + writes.begin()->first + ": " + written.mutation.why);
 }
 
 std::optional<std::string> Zones::rollover(const std::string& node) {
   const Bound bound;  // outside any change
-  const auto held = _store.registers().get(_space, "rollover/" + node, wait(bound));
+  const auto held = _store.get(_space, "rollover/" + node, wait(bound));
   if (!held.finished) throw std::runtime_error("cannot read this node's rollover: " + held.why);
   if (!held.value) return std::nullopt;
   return text(held.value->value);
@@ -1719,7 +1719,7 @@ std::optional<std::string> Zones::rollover(const std::string& node) {
 
 void Zones::save_rollover(const std::string& node, const std::string& state) {
   const Bound bound;  // outside any change
-  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put("rollover/" + node, bytes(state))}, wait(bound));
+  const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put("rollover/" + node, bytes(state))}, wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot save this node's rollover: " + written.mutation.why);
 }
 
@@ -1728,10 +1728,10 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
   const std::string key = key_prefix + node;
   std::string value;
   for (const auto& dnskey : dnskeys) value += (value.empty() ? "" : ",") + to_hex(dnskey);
-  const auto held = _store.registers().get(_space, key, wait(bound));
+  const auto held = _store.get(_space, key, wait(bound));
   if (!held.finished) throw std::runtime_error("cannot read this node's published key: " + held.why);
   if (held.value && text(held.value->value) == value) return;  // published already
-  const auto written = _store.registers().commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
+  const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
 }
 
@@ -1858,7 +1858,7 @@ std::size_t Zones::acknowledge(const std::string& node, const std::vector<std::s
   const auto expires = now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(batch_retention).count();
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& key : owed) ops.push_back(dagda::heads::RegisterOp::put(key, bytes("1"), {}, expires));
-  const auto written = _store.registers().commit(_space, std::move(ops), wait(bound));
+  const auto written = _store.commit(_space, std::move(ops), wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot acknowledge the change batches: " + written.mutation.why);
   return owed.size();
 }
@@ -1905,7 +1905,7 @@ bool Zones::commit_zone(const Bound& bound, const std::string& zone, const std::
     if (change.counted) change.ops.push_back(RegisterOp::put(serial_prefix + zone, bytes(std::to_string(serial_now(bound, zone) + 1))));
     change.ops.push_back(RegisterOp::put(key, change.settings ? bytes(encode_zone(*change.settings)) : read->value, {}, {}, expected));
   }
-  const auto written = _store.registers().commit(_space, std::move(change.ops), wait(bound));
+  const auto written = _store.commit(_space, std::move(change.ops), wait(bound));
   if (written.conflict) return false;
   // One that has not finished may land yet, so it is not tried again.
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
@@ -1993,7 +1993,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     }
     if (std::none_of(decided->ops.begin(), decided->ops.end(), inside)) {
       if (decided->ops.empty()) return true;
-      const auto written = _store.registers().commit(_space, std::move(decided->ops), wait(bound));
+      const auto written = _store.commit(_space, std::move(decided->ops), wait(bound));
       if (written.conflict) return false;
       if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
       made = Made::yes;
@@ -2059,7 +2059,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   for (std::size_t at = 0, part = 0; at < body.size(); at += entry_part_octets, ++part)
     parts.push_back(dagda::heads::RegisterOp::put(entry_prefix(zone, ours) + padded(part, 6), bytes(body.substr(at, entry_part_octets))));
   parts.push_back(dagda::heads::RegisterOp::put(journalled_prefix + zone, bytes("1")));
-  const auto written = _store.registers().commit(_space, std::move(parts), wait(bound));
+  const auto written = _store.commit(_space, std::move(parts), wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": its journal entry: " + written.mutation.why);
 
   // What follows the agreement here runs in the window of its own the change
@@ -2072,7 +2072,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     for (const auto& op : decided->ops)
       if (!inside(op)) outside.push_back(op);
     if (outside.empty()) return;
-    const auto committed = _store.registers().commit(_space, std::move(outside), wait(after));
+    const auto committed = _store.commit(_space, std::move(outside), wait(after));
     if (!committed.mutation.finished) throw std::runtime_error("cannot write " + what + ": what it writes outside the zone: " + committed.mutation.why);
   };
   // Agreed only while the agreed serial is still the entry it was decided at.
@@ -2294,7 +2294,7 @@ void Zones::settle_to(const Bound& bound, const std::string& zone, std::string h
     for (const auto& stored : journal_from(bound, zone, after, in_window))
       if (const auto name = entry_of_key(zone, stored.key); name && !kept.count(name->text())) sweep.push_back(dagda::heads::RegisterOp::remove(stored.key));
     if (!sweep.empty()) {
-      const auto swept = _store.registers().commit(_space, std::move(sweep), wait(bound));
+      const auto swept = _store.commit(_space, std::move(sweep), wait(bound));
       if (!swept.mutation.finished && _warn) _warn("cannot sweep the zone " + zone + "'s journal: " + swept.mutation.why);
     }
 
@@ -2500,7 +2500,7 @@ std::string Zones::write_snapshot(const Bound& bound, const std::string& zone, s
     for (const auto& [key, held] : store_list(bound, snapshot_key_prefix(zone, name)))
       if (!written_keys.count(key)) parts.push_back(dagda::heads::RegisterOp::remove(key));
   parts.push_back(dagda::heads::RegisterOp::put(snapshot_index_prefix + zone + "/" + padded(serial), bytes("1")));
-  const auto written = _store.registers().commit(_space, std::move(parts), wait(bound));
+  const auto written = _store.commit(_space, std::move(parts), wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + zone + "'s snapshot: " + written.mutation.why);
   if (rewrite) {
     std::lock_guard lock(_served_mutex);
@@ -2586,7 +2586,7 @@ void Zones::trim(const Bound& bound, const std::string& zone, const std::string&
   below(index_of);
   below(damage_prefix + zone + "/");
   if (removed.empty()) return;
-  const auto swept = _store.registers().commit(_space, std::move(removed), wait(bound));
+  const auto swept = _store.commit(_space, std::move(removed), wait(bound));
   if (!swept.mutation.finished && _warn) _warn("cannot trim the zone " + zone + "'s journal: " + swept.mutation.why);
 }
 
@@ -2609,8 +2609,7 @@ std::optional<std::string> Zones::entry_text(const Bound& bound, const std::stri
   if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest) {
     record_damage(zone, entry_prefix(zone, *named));
     // Told to the cluster, so a node that built through it snapshots past it.
-    const auto marked =
-        _store.registers().commit(_space, {dagda::heads::RegisterOp::put(damage_prefix + zone + "/" + padded(named->serial), bytes("1"))}, wait(bound));
+    const auto marked = _store.commit(_space, {dagda::heads::RegisterOp::put(damage_prefix + zone + "/" + padded(named->serial), bytes("1"))}, wait(bound));
     if (!marked.mutation.finished && _warn) _warn("cannot mark the zone " + zone + "'s damaged journal entry: " + marked.mutation.why);
     throw Damaged("the zone " + zone + "'s journal entry " + name + " does not match its digest");
   }
@@ -2624,7 +2623,7 @@ std::vector<StoredRegister> Zones::journal_from(const Bound& bound, const std::s
   dannan::sched::Cursor<std::string> from;
   if (after) from.after = prefix + *after;
   while (true) {
-    const auto listed = _store.registers().list(_space, prefix, from, page_operations, wait(bound));
+    const auto listed = _store.list(_space, prefix, from, page_operations, wait(bound));
     if (!listed.finished) throw std::runtime_error("cannot read the zone " + zone + "'s journal: " + listed.why);
     for (const auto& [key, held] : listed.page.items) {
       if (!more(key)) return found;
@@ -2805,13 +2804,13 @@ void Zones::materialise(const Bindings& bindings, dannan::contract::TimePoint no
 
 void Zones::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch();
-  const auto watching = _store.heads().watch(_space, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
+  const auto watching = _store.watch(_space, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
   if (!watching.watching) throw std::runtime_error("cannot follow the zones: " + watching.why);
   _watch = watching.token;
 }
 
 void Zones::unwatch() {
-  if (_watch) _store.heads().unwatch(_space, *_watch);
+  if (_watch) _store.unwatch(_space, *_watch);
   _watch.reset();
 }
 

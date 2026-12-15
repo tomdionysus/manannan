@@ -21,6 +21,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/admin/sessions.h"
 #include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/owed_writes.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/upstream.h"
@@ -81,10 +82,14 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   const manannan::daemon::HybridSealer sealer = adapters.hybrid(1);
 
   // The spaces open though nothing can be stamped, as a node starting again does.
-  manannan::daemon::Zones zones(a.api());
-  manannan::daemon::Threshold threshold(a.api(), node, sealer, frost, entropy);
-  manannan::daemon::Upstream upstream(a.api(), hashes.sha256);
-  manannan::daemon::AdminLog log(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  manannan::daemon::Zones zones(zones_store);
+  manannan::daemon::DagdaStore threshold_store(a.api());
+  manannan::daemon::Threshold threshold(threshold_store, node, sealer, frost, entropy);
+  manannan::daemon::DagdaStore upstream_store(a.api());
+  manannan::daemon::Upstream upstream(upstream_store, hashes.sha256);
+  manannan::daemon::DagdaStore log_store(a.api());
+  manannan::daemon::AdminLog log(log_store);
   a.context().hlc().set_out_of_bounds(true);
   zones.open();
   threshold.open();

@@ -329,7 +329,7 @@ bool KeySetFollowUp::after(const KeySets& now) {
 
 std::vector<std::string> KeySetFollowUp::unsettled() { return std::exchange(_unsettled, {}); }
 
-Threshold::Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
+Threshold::Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
                      std::chrono::milliseconds deadline)
     : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _deadline(deadline) {}
 
@@ -355,10 +355,10 @@ std::optional<ThresholdKey> Threshold::decode_key(const std::string& value) cons
 }
 
 void Threshold::open() {
-  const auto opened = _store.registers().open(space, dagda::Context::Registers::defaults(), _deadline);
+  const auto opened = _store.open(space, _deadline);
   if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
-  (void)_store.heads().read(_space, dagda::HeadRead::local, _deadline);
+  (void)_store.read_head(_space, dagda::HeadRead::local, _deadline);
 }
 
 void Threshold::publish_sealing_key() {
@@ -369,11 +369,11 @@ void Threshold::publish_sealing_key() {
 }
 
 std::map<std::string, Threshold::Stored> Threshold::read_all() {
-  (void)_store.heads().read(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+  (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
   std::map<std::string, Stored> found;
   dannan::sched::Cursor<std::string> from;
   while (true) {
-    const auto listed = _store.registers().list(_space, "", from, page_operations, _deadline);
+    const auto listed = _store.list(_space, "", from, page_operations, _deadline);
     if (!listed.finished) throw std::runtime_error("cannot read the keys: " + listed.why);
     for (const auto& [key, held] : listed.page.items) found[key] = Stored{text(held.value), held.version()};
     if (listed.page.complete()) return found;
@@ -382,7 +382,7 @@ std::map<std::string, Threshold::Stored> Threshold::read_all() {
 }
 
 void Threshold::write(std::vector<dagda::heads::RegisterOp> ops, const std::string& what) {
-  const auto written = _store.registers().commit(_space, std::move(ops), _deadline);
+  const auto written = _store.commit(_space, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
 }
 
@@ -517,13 +517,13 @@ Threshold::~Threshold() { unwatch(); }
 
 void Threshold::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch();
-  const auto watching = _store.heads().watch(_space, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
+  const auto watching = _store.watch(_space, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
   if (!watching.watching) throw std::runtime_error("cannot follow the keys: " + watching.why);
   _watch = watching.token;
 }
 
 void Threshold::unwatch() {
-  if (_watch) _store.heads().unwatch(_space, *_watch);
+  if (_watch) _store.unwatch(_space, *_watch);
   _watch.reset();
 }
 
@@ -599,8 +599,8 @@ std::optional<std::uint64_t> retired_epoch(const std::string& value) {
 bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes) {
   if (nodes.empty()) return false;
   // Dagda's fenced write: the lease still stands, the fence holds no later epoch, and the fence and the retirements go in one commit.
-  if (!_store.leases().standing(lease_scope, lease_name, mine).holds) return false;
-  const auto read = _store.registers().get_register(_space, fence_key, _deadline);
+  if (!_store.standing(lease_scope, lease_name, mine).holds) return false;
+  const auto read = _store.get_register(_space, fence_key, _deadline);
   if (!read.finished) return false;
   if (!dagda::lease::fence(fence_lease(read.value), mine.epoch).admitted) return false;
   const auto expect = read.value ? dagda::heads::RegisterExpect::at(read.value->version()) : dagda::heads::RegisterExpect::absent();
@@ -610,11 +610,11 @@ bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::s
     n["epoch"] = mine.epoch;
     ops.push_back(dagda::heads::RegisterOp::put("retired/" + node, bytes(emit(n))));
   }
-  return _store.registers().commit(_space, std::move(ops), _deadline).mutation.finished;
+  return _store.commit(_space, std::move(ops), _deadline).mutation.finished;
 }
 
 std::set<std::string> Threshold::retired() {
-  const auto lease = _store.leases().read(lease_scope, lease_name);
+  const auto lease = _store.read_lease(lease_scope, lease_name);
   std::set<std::string> nodes;
   for (const auto& [key, stored] : read_all()) {
     if (!key.starts_with("retired/")) continue;
@@ -632,7 +632,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     all = read_all();
   }
   // Nothing is acted on under an epoch lower than the coordinator lease's.
-  const auto lease = _store.leases().read(lease_scope, lease_name);
+  const auto lease = _store.read_lease(lease_scope, lease_name);
   const std::uint64_t floor = lease ? lease->epoch : 0;
   const auto value = [&](const std::string& key) -> const std::string* {
     const auto found = all.find(key);

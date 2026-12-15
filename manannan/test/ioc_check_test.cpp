@@ -7,7 +7,8 @@
 // Inversion of control, enforced. Outside the composition root
 // (manannan/daemon/node.cpp) and the adapters, nothing names a clock, the
 // environment, a thread, a process, a file write, a socket, a cryptographic
-// library, or a concrete adapter or sink: everything else takes the port.
+// library, Dagda's store, or a concrete adapter or sink: everything else
+// takes the port.
 // After Lugh's node_ioc_check_test.cpp. The daemon, its libraries and the
 // plugins are checked; the tests and fuzz targets are not the service.
 // Comments are not searched: a comment naming getenv is not a call.
@@ -101,6 +102,12 @@ std::vector<Pattern> patterns() {
        {"SteadyTimeSource", "SystemWallClock", "steady_time_source", "system_wall_clock", "ProcessEnvironment", "PosixFileSystem", "PosixLocalStoreFiles"},
        std::regex(R"(\b(?:SteadyTimeSource|SystemWallClock|steady_time_source|system_wall_clock|ProcessEnvironment|PosixFileSystem|PosixLocalStoreFiles)\b)"),
        "const auto& wall = dannan::contract::system_wall_clock();"},
+      // Dagda's store, reached past the Store port (Decision 125): its node,
+      // its context, the adapter over it, or the context's own calls.
+      {"Dagda store",
+       {"dagda::Context", "dagda::Node", "DagdaStore", ".registers()", ".heads()", ".leases()", "->registers()", "->heads()", "->leases()"},
+       std::regex(R"(\bdagda::(?:Context|Node)\b|\bDagdaStore\b|(?:\.|->)(?:registers|heads|leases)\(\))"),
+       "const auto opened = _store.registers().open(space, options, wait);"},
   };
 }
 
@@ -110,6 +117,7 @@ const std::set<std::string> kAdapters = {
     "manannan/daemon/node.cpp",  // the composition root
     "manannan/daemon/clock.h",   // SystemClock: the wall clock and its waits
     "manannan/daemon/clock.cpp",
+    "manannan/daemon/dagda_store.h",          // DagdaStore: Dagda's context, behind the Store port
     "manannan/daemon/forwarder_network.cpp",  // the recursor's sockets and their deadlines
     "manannan/daemon/sealing.h",              // HybridSealer and SodiumBoxSealer, behind the Sealer port
     "manannan/daemon/sealing.cpp",
@@ -193,6 +201,8 @@ TEST(IocCheck, OursAreNotTheirs) {
   EXPECT_FALSE(named(all, "file write").matches("std::ifstream in(path);"));
   EXPECT_FALSE(named(all, "concrete adapter").matches("const dannan::crypto::Hash& sha256;"));
   EXPECT_FALSE(named(all, "crypto library").matches("#include \"dannan/crypto/ports.h\""));
+  EXPECT_FALSE(named(all, "Dagda store").matches("const auto opened = _store.open(space, wait);"));
+  EXPECT_FALSE(named(all, "Dagda store").matches("dagda::RegisterRead get(const dagda::heads::SpaceId& space);"));
 }
 
 TEST(IocCheck, CommentsAreNotSearched) {

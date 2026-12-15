@@ -230,7 +230,7 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
   return document;
 }
 
-Upstream::Upstream(dagda::Context& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
+Upstream::Upstream(Store& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
     : _store(store), _sha256(sha256), _deadline(deadline) {}
 
 Upstream::~Upstream() {
@@ -239,9 +239,8 @@ Upstream::~Upstream() {
 }
 
 void Upstream::open() {
-  auto& registers = _store.registers();
   for (auto [name, space] : {std::pair{upstream_space, &_upstream}, std::pair{nodes_space, &_nodes}}) {
-    const auto opened = registers.open(name, dagda::Context::Registers::defaults(), _deadline);
+    const auto opened = _store.open(name, _deadline);
     if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + name + ": " + opened.why);
     *space = opened.space;
     converge(*space, name);
@@ -249,7 +248,7 @@ void Upstream::open() {
 }
 
 void Upstream::converge(const dagda::heads::SpaceId& space, const char* name) {
-  const auto read = _store.heads().read(space, dagda::HeadRead::converged, _deadline);
+  const auto read = _store.read_head(space, dagda::HeadRead::converged, _deadline);
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + name + ": " + read.why);
 }
 
@@ -258,7 +257,7 @@ std::vector<std::pair<std::string, std::string>> Upstream::list(const std::strin
   std::vector<std::pair<std::string, std::string>> found;
   dannan::sched::Cursor<std::string> from;
   while (true) {
-    const auto listed = _store.registers().list(_upstream, prefix, from, page_operations, _deadline);
+    const auto listed = _store.list(_upstream, prefix, from, page_operations, _deadline);
     if (!listed.finished) throw std::runtime_error(std::string("cannot read the upstream targets: ") + listed.why);
     for (const auto& [key, held] : listed.page.items) found.emplace_back(key, text(held.value));
     if (listed.page.complete()) return found;
@@ -297,7 +296,7 @@ void Upstream::put(const Target& target) {
   }
   for (const auto& [key, value] : list(record_prefix + target.plugin + "/"))
     if (!kept.contains(key)) ops.push_back(dagda::heads::RegisterOp::remove(key));
-  const auto written = _store.registers().commit(_upstream, std::move(ops), _deadline);
+  const auto written = _store.commit(_upstream, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot write the upstream target " + target.plugin + ": " + written.mutation.why);
 }
 
@@ -305,21 +304,20 @@ void Upstream::remove(const std::string& plugin) {
   converge(_upstream, upstream_space);
   std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(target_prefix + plugin)};
   for (const auto& [key, value] : list(record_prefix + plugin + "/")) ops.push_back(dagda::heads::RegisterOp::remove(key));
-  const auto written = _store.registers().commit(_upstream, std::move(ops), _deadline);
+  const auto written = _store.commit(_upstream, std::move(ops), _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
 }
 
 bool Upstream::imported(const std::string& node) {
   converge(_upstream, upstream_space);
-  const auto read = _store.registers().get(_upstream, imported_prefix + node, _deadline);
+  const auto read = _store.get(_upstream, imported_prefix + node, _deadline);
   if (!read.finished) throw std::runtime_error("cannot read whether this node has imported: " + read.why);
   return read.value.has_value();
 }
 
 std::vector<Imported> Upstream::import(const std::string& node, const std::vector<Target>& own) {
-  auto& registers = _store.registers();
   const auto read = [&](const std::string& key) {
-    auto held = registers.get(_upstream, key, _deadline);
+    auto held = _store.get(_upstream, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read the upstream targets: " + held.why);
     return held;
   };  // LCOV_EXCL_LINE: imported() fails first on a space that cannot be read
@@ -359,7 +357,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
       report.push_back(std::move(result));
     }
     ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
-    const auto written = registers.commit(_upstream, std::move(ops), _deadline);
+    const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return report;
     if (!written.conflict) throw std::runtime_error("cannot import this node's registries: " + written.mutation.why);
     // A key changed since it was read here: read again.
@@ -368,13 +366,13 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
 }
 
 void Upstream::record(const std::string& node, const NodeAddresses& addresses) {
-  const auto written = _store.registers().commit(_nodes, {dagda::heads::RegisterOp::put(node, bytes(encode_addresses(addresses)))}, _deadline);
+  const auto written = _store.commit(_nodes, {dagda::heads::RegisterOp::put(node, bytes(encode_addresses(addresses)))}, _deadline);
   if (!written.mutation.finished) throw std::runtime_error("cannot record the node's addresses: " + written.mutation.why);
 }
 
 std::optional<NodeAddresses> Upstream::addresses(const std::string& node) {
   converge(_nodes, nodes_space);
-  const auto read = _store.registers().get(_nodes, node, _deadline);
+  const auto read = _store.get(_nodes, node, _deadline);
   if (!read.finished) throw std::runtime_error("cannot read the node's addresses: " + read.why);
   if (!read.value) return std::nullopt;
   return decode_addresses(text(read.value->value));
@@ -382,11 +380,11 @@ std::optional<NodeAddresses> Upstream::addresses(const std::string& node) {
 
 std::map<std::string, NodeAddresses> Upstream::all_addresses() {
   // The cluster's newest when it comes within seconds; otherwise this node's own.
-  (void)_store.heads().read(_nodes, dagda::HeadRead::converged, std::min(_deadline, std::chrono::milliseconds(5000)));
+  (void)_store.read_head(_nodes, dagda::HeadRead::converged, std::min(_deadline, std::chrono::milliseconds(5000)));
   std::map<std::string, NodeAddresses> found;
   dannan::sched::Cursor<std::string> from;
   while (true) {
-    const auto listed = _store.registers().list(_nodes, "", from, page_operations, _deadline);
+    const auto listed = _store.list(_nodes, "", from, page_operations, _deadline);
     if (!listed.finished) throw std::runtime_error("cannot read the nodes' addresses: " + listed.why);
     for (const auto& [key, held] : listed.page.items) {
       try {
@@ -402,25 +400,25 @@ std::map<std::string, NodeAddresses> Upstream::all_addresses() {
 
 void Upstream::watch_nodes(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch_nodes();
-  const auto watching = _store.heads().watch(_nodes, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
+  const auto watching = _store.watch(_nodes, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
   if (!watching.watching) throw std::runtime_error("cannot follow the nodes' addresses: " + watching.why);
   _nodes_watch = watching.token;
 }
 
 void Upstream::unwatch_nodes() {
-  if (_nodes_watch) _store.heads().unwatch(_nodes, *_nodes_watch);
+  if (_nodes_watch) _store.unwatch(_nodes, *_nodes_watch);
   _nodes_watch.reset();
 }
 
 void Upstream::watch(boost::asio::any_io_executor executor, std::function<void()> moved) {
   unwatch();
-  const auto watching = _store.heads().watch(_upstream, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
+  const auto watching = _store.watch(_upstream, std::move(executor), [moved = std::move(moved)](dagda::heads::HeadMoved) { moved(); });
   if (!watching.watching) throw std::runtime_error("cannot follow the upstream targets: " + watching.why);
   _watch = watching.token;
 }
 
 void Upstream::unwatch() {
-  if (_watch) _store.heads().unwatch(_upstream, *_watch);
+  if (_watch) _store.unwatch(_upstream, *_watch);
   _watch.reset();
 }
 

@@ -69,6 +69,7 @@
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/clock.h"
 #include "manannan/daemon/config.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
@@ -78,6 +79,7 @@
 #include "manannan/daemon/rollover.h"
 #include "manannan/daemon/secret_files.h"
 #include "manannan/daemon/service.h"
+#include "manannan/daemon/store.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/transfers.h"
 #include "manannan/daemon/updates.h"
@@ -771,7 +773,9 @@ class Serving {
     _update_inis = update_key_inis(_config.document);
     if (_store) {
       _store->open_store();
-      _upstream = std::make_unique<Upstream>(_store->context(), _sha256);
+      // The store port, over this node's Dagda context: everything below reaches the store through it.
+      _port.emplace(_store->context());
+      _upstream = std::make_unique<Upstream>(*_port, _sha256);
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
@@ -1036,8 +1040,8 @@ class Serving {
     else
       _program.logger("manannan").warn("zone changes are not journalled: " + _journal_off);
     _zones = std::make_unique<Zones>(
-        _store->context(), _dns_settings.change_deadline, zone_warnings(),
-        [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); }, _dns_settings.change_tries, std::move(journal));
+        *_port, _dns_settings.change_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
+        _dns_settings.change_tries, std::move(journal));
     _zones->open();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
@@ -1063,7 +1067,7 @@ class Serving {
       _previous_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, _derive_v1(HybridSealer::custody_label));
       _box_sealer.emplace(BoxKeys::from_seed(_derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
       _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
-      _threshold = std::make_unique<Threshold>(_store->context(), _node_id, *_sealing, _frost, _entropy);
+      _threshold = std::make_unique<Threshold>(*_port, _node_id, *_sealing, _frost, _entropy);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       // Transfers out, whose TSIG keys are the zones' keys sealed alike.
@@ -1098,7 +1102,7 @@ class Serving {
     const auto log = _program.logger("manannan");
     // The zones the node loads: a space is opened once per node.
     Zones& zones = *_zones;
-    _admin_log = std::make_unique<AdminLog>(_store->context());
+    _admin_log = std::make_unique<AdminLog>(*_port);
     _admin_log->open();
     admin::NodeSources sources;
     sources.nodes = [this] { return admin_nodes(); };
@@ -1437,7 +1441,7 @@ class Serving {
     view.retired = _threshold->retired();
     Threshold::Wanted wanted = wanted_from(view);
     wanted.majority = nodes.partition().majority;
-    const auto lease = _store->context().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
+    const auto lease = _port->acquire_lease(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
     if (lease.lease && dannan::identity::to_string(lease.lease->holder) == _node_id &&
         (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken)) {
       wanted.coordinator_epoch = lease.lease->epoch;
@@ -1829,6 +1833,7 @@ class Serving {
   const dannan::crypto::Suite& _suite;
   DeriveV1 _derive_v1;
   dagda::Node* _store;
+  std::optional<DagdaStore> _port;  // over _store's context, once it is open
   // The system's random octets: signing's, the query and request IDs, the
   // cookie secret. Declared first, so it outlives everything drawing on it.
   dannan::crypto::openssl::SystemEntropy _entropy;

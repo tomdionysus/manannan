@@ -29,6 +29,7 @@
 #include "dannan/encoding/base.h"
 #include "fixtures/crypto.h"
 #include "fixtures/dns_zone.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/secret_files.h"
 #include "manannan/daemon/updates.h"
@@ -82,7 +83,8 @@ class Roll : public ::testing::Test {
     auto& store = cluster.add("a");
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
-    zones.emplace(store.api());
+    port.emplace(store.api());
+    zones.emplace(*port);
     zones->open();
     zones->put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
     UpdateKey made{name, "example.com.", "example.com.", 600, {}, "00112233"};
@@ -132,6 +134,7 @@ class Roll : public ::testing::Test {
   const HybridSealer sealer_a = adapters.hybrid(1), sealer_b = adapters.hybrid(2), sealer_c = adapters.hybrid(3);
   manannan::test::CountingEntropy entropy;
   dagda::test::Cluster cluster;
+  std::optional<manannan::daemon::DagdaStore> port;  // outlives the zones
   std::optional<Zones> zones;
   FakeFiles files;
 };

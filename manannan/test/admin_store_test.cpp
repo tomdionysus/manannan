@@ -23,6 +23,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/test/fixtures/crypto.h"
@@ -131,12 +132,15 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   bool every_member = false;
-  Zones on_a(a.api(), std::chrono::seconds(30), {}, [&] { return every_member; });
-  Zones on_b(b.api());
+  manannan::daemon::DagdaStore on_a_store(a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, [&] { return every_member; });
+  manannan::daemon::DagdaStore on_b_store(b.api());
+  Zones on_b(on_b_store);
   on_a.open();
   on_b.open();
   std::vector<NodeInfo> roster{serving_node(node_a), serving_node(node_b), NodeInfo{std::string(32, 'c')}};
-  AdminLog log(a.api());
+  manannan::daemon::DagdaStore log_store(a.api());
+  AdminLog log(log_store);
   log.open();
   std::vector<std::string> warnings;
   const manannan::test::Sha256Ports crypto;
@@ -267,9 +271,11 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
-  AdminLog log(a.api());
+  manannan::daemon::DagdaStore log_store(a.api());
+  AdminLog log(log_store);
   log.open();
   std::vector<NodeInfo> roster;
   std::vector<std::string> warnings;
@@ -322,9 +328,11 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
-  AdminLog log(a.api());
+  manannan::daemon::DagdaStore log_store(a.api());
+  AdminLog log(log_store);
   log.open();
   std::vector<NodeInfo> roster{serving_node(node_a)};
   std::vector<std::string> warnings;
@@ -403,7 +411,8 @@ TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {
   EXPECT_EQ(read_audit_entry("id", encode_audit_entry({"id", 5, "w", "a", "t", "d"})).detail, "d");
 
   // A log that cannot be written: the change stands, the node's log is told.
-  AdminLog unopened(a.api());
+  manannan::daemon::DagdaStore unopened_store(a.api());
+  AdminLog unopened(unopened_store);
   std::vector<NodeInfo> none;
 
   StoreBackend failing(zones, unopened, crypto.sha256, entropy, sources(none, warnings));
@@ -430,9 +439,11 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  Zones zones(a.api());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
   zones.open();
-  AdminLog log(a.api());
+  manannan::daemon::DagdaStore log_store(a.api());
+  AdminLog log(log_store);
   log.open();
   std::vector<NodeInfo> roster{serving_node(node_a)};
   std::vector<std::string> warnings;
@@ -452,8 +463,10 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   EXPECT_EQ(entries.back().id, "00000000000000000001-aaaaaaaa");
   EXPECT_TRUE(warnings.empty());
 
-  Zones unopened_zones(a.api());
-  AdminLog unopened_log(a.api());
+  manannan::daemon::DagdaStore unopened_zones_store(a.api());
+  Zones unopened_zones(unopened_zones_store);
+  manannan::daemon::DagdaStore unopened_log_store(a.api());
+  AdminLog unopened_log(unopened_log_store);
 
   StoreBackend failing(unopened_zones, unopened_log, crypto.sha256, entropy, sources(roster, warnings));
   EXPECT_THROW(failing.status(), std::runtime_error);

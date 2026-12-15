@@ -66,6 +66,7 @@
 #include "dagda/lease/lease.h"
 #include "dannan/crypto/ports.h"
 #include "manannan/daemon/sealing.h"
+#include "manannan/daemon/store.h"
 #include "manannan/daemon/threshold_scheme.h"
 #include "manannan/dns/dnssec.h"
 
@@ -106,7 +107,7 @@ class Threshold {
   // `sealer`: this node's, that seals the shares. `scheme`: the threshold
   // signature scheme the key is made and signed with. `entropy`: the
   // root's, for each signing request's ID. All three outlive this.
-  Threshold(dagda::Context& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
+  Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
             std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space; it writes nothing.
@@ -182,7 +183,7 @@ class Threshold {
   // twice or one has no public share.
   std::optional<ThresholdKey> decode_key(const std::string& value) const;
 
-  dagda::Context& _store;
+  Store& _store;
   std::string _node;
   const Sealer& _sealer;
   const ThresholdScheme& _scheme;

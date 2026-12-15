@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "manannan/daemon/store.h"
+
 namespace manannan::daemon {
 
 constexpr std::chrono::hours audit_retention{24 * 90};
@@ -27,7 +29,7 @@ class AdminLog {
  public:
   static constexpr const char* space = "manannan/admin";
 
-  explicit AdminLog(dagda::Context& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  explicit AdminLog(Store& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens or joins the space; it does not wait for the cluster. Every call
   // waits on the store and must not run on an io thread; each throws
@@ -50,7 +52,7 @@ class AdminLog {
   void remove(const std::string& key);
 
  private:
-  dagda::Context& _store;
+  Store& _store;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _space{};
 };
