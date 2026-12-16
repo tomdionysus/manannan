@@ -55,6 +55,12 @@ family"). Zones::apply_batch's batch_repairs (zones.cpp 1247, 1853) builds
 the snapshot with empty Bindings, so each binding reads as dangling. Fix
 in 0.6 with a forced test (pass the node's bindings, or skip the binding
 check in the repair comparison); then the three records become bound.
+Delegation: Tom changed both registrars' NS (2026-12-16); an hourly check
+of the .org and .com registries runs until both list dns1/dns2.tomcully.com.
+TSIG keys made (macnessa.acme.athenasip.com., inverbeg.acme.athenasip.com.,
+each limited to its own _acme-challenge name); ini files on each node
+(mode 600). Once delegated: back up the two athenasip.com renewal confs,
+switch to dns-rfc2136, dry run each. Route 53's zones stay meanwhile.
 Coordinator's ruling (2026-12-16): F3 FIRST, before S3's design, once Tom
 lifts the stop (he said stay stopped, 2026-12-16). Fix the cause: before
 and after snapshots built with the node's real Bindings; dangling bindings
