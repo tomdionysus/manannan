@@ -39,15 +39,29 @@ Manannan takes it by moving its admin routes onto admin::Api with the Tir
 Admin integration. The two-certificate listener, the auth port and the
 sanitized debs are WANTED; the rest is not needed.
 
-athenasip.org (Tom, 2026-12-16, with Anghammarad as its mail server on the
-nodes): the zone moves to the nodes now, unsigned on 0.5.5 (signed once
-0.6.0 is live: DS, then TLSA); NS dns1 and dns2.tomcully.com (outside the
-zone, kept by Route 53, no glue); RSA 2048 DKIM allowed as an outside
-system's need, beside Ed25519. Before the add: the hosted zone's full
-record list, and an apex A to replace CloudFront's alias (the site's new
-home is another session's). mail<x> names follow node addresses by RFC
-2136 with per-name TSIG keys (no built-in registry writes our own zones).
-The delegation change at the registrar is Tom's.
+athenasip.org and athenasip.com (Tom, 2026-12-16, Decision 129): BOTH
+zones ADDED on the live cluster through macnessa's admin API (backup of the
+zone list first: macnessa /root/manannan-zones-before-athenasip-20261216.json),
+copied from Route 53 (org Z000344324ZPMOQDHHLSF, com Z001253626K1LPXGVQH09,
+read with the node key; copies in $S/athenasip). Unsigned; SOA dns1.tomcully.com
+hostmaster.tomcully.com; NS dns1 and dns2.tomcully.com. Every name checked
+the same at both DNS nodes. org's apex: CloudFront's addresses as fixed A
+(Tom's choice; they had already moved once that day). STATIC for now
+because of DEFECT F3: macnessa.athenasip.org, athenasip.com's apex
+(macnessa) and inverbeg.athenasip.com. Delegation at the registrar is
+Tom's; the registries still keep Route 53's copies.
+DEFECT F3 (found live, 0.5.5 and the branch): the admin API refuses every
+record set bound to nodes ("binding ... dropped: no address of its
+family"). Zones::apply_batch's batch_repairs (zones.cpp 1247, 1853) builds
+the snapshot with empty Bindings, so each binding reads as dangling. Fix
+in 0.6 with a forced test (pass the node's bindings, or skip the binding
+check in the repair comparison); then the three records become bound.
+Then (on delegation): TSIG keys per node for _acme-challenge.athenasip.com
+(macnessa) and _acme-challenge.inverbeg.athenasip.com (inverbeg), inis
+like git.tomcully.com's (inverbeg's server 192.168.1.50), renewal confs to
+dns-rfc2136 (Tom's choice), backed up, with a dry run. Renewals near 31 Dec
+(macnessa) and 22 Jan (inverbeg), so delegation must come first. Mail:
+Anghammarad HELD by Tom; no mail records until it sends values.
 
 NEXT, in order (when Tom resumes):
 1. S3 (Decision 117: stored RRSIGs and denial signed at decide time,
@@ -562,8 +576,11 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Decisions
 
-129. athenasip.org on the nodes, unsigned now (Tom, 2026-12-16): NS
-    dns1/dns2.tomcully.com; RSA DKIM allowed as an outside system's need.
+129. athenasip.org and athenasip.com on the nodes, unsigned now (Tom,
+    2026-12-16): NS dns1/dns2.tomcully.com; org's apex as CloudFront's
+    addresses copied (no CNAME at an apex, RFC 1034 3.6.2); addresses that
+    follow nodes as node-bound sets (static until F3 is fixed); certbot to
+    rfc2136 with TSIG; RSA DKIM allowed as an outside system's need.
     Reason: "it's a good test" of the nodes as the domain's authority;
     out-of-zone NS so a moving home address never touches the registrar.
 
