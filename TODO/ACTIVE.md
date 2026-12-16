@@ -26,8 +26,7 @@ STOPPED on Tom's word (2026-12-15): nothing runs, no claims held. S2
 neptune (Ninja Release, tests on, warnings as errors); pins Dannan 01acfe9
 and Dagda c600382 unmoved; sync with rsync -rlc --no-times.
 
-Open questions: Decision 100's "gating Dannan 0.16.0" reads stale against
-Decision 83 (confirm with the coordinator); the offline KSK, kept or
+Open questions: the offline KSK, kept or
 descoped (Tom).
 
 Dannan 0.16.0 (asked 2026-12-15, answered): no Manannan release is held
@@ -56,6 +55,16 @@ family"). Zones::apply_batch's batch_repairs (zones.cpp 1247, 1853) builds
 the snapshot with empty Bindings, so each binding reads as dangling. Fix
 in 0.6 with a forced test (pass the node's bindings, or skip the binding
 check in the repair comparison); then the three records become bound.
+Coordinator's ruling (2026-12-16): F3 FIRST, before S3's design, once Tom
+lifts the stop (he said stay stopped, 2026-12-16). Fix the cause: before
+and after snapshots built with the node's real Bindings; dangling bindings
+NOT left out. Tests from the definition, red first: bound A and AAAA
+through apply_batch with the address known (accepted, no repair); the node
+lacking that family (refused, naming the binding); a binding that really
+dangles after the change (still refused). Staged as 0.5.5's: definitions
+and tests to the coordinator, red run, mend diff, gate, input-handling
+read. 0.6.0 or a 0.5.6 patch is Tom's call, asked with a recommendation.
+Then the three static records become bound, as their own reviewed change.
 Then (on delegation): TSIG keys per node for _acme-challenge.athenasip.com
 (macnessa) and _acme-challenge.inverbeg.athenasip.com (inverbeg), inis
 like git.tomcully.com's (inverbeg's server 192.168.1.50), renewal confs to
@@ -68,8 +77,7 @@ NEXT, in order (when Tom resumes):
    Decision 101): design to the coordinator first, as S2 was; then code,
    each test seen red once. Then S4 (refresh batches), delete signalling
    (RFC 8078), the offline KSK unless descoped, and the rest of Decision
-   117 (F, G, H, (g)). Dagda 0.8.6 moves to aa4fb07c3 (maintainer's yes):
-   repin once the coordinator sends the tagged id.
+   117 (F, G, H, (g)). Dagda 0.8.6 moves to 4972353ee (0.8.6, tagged, on apt): repin to it.
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
@@ -1236,7 +1244,8 @@ Numbers are kept; gaps are decisions finished or superseded (git history).
     AXFR cases kept; (4) the snapshot interval (N entries, M octets) and the
     journal floor (default Knot's 100 MiB) are settings; every other limit
     listed with Knot's or BIND's equivalent; no in-memory zone cap beyond
-    Knot's. Release gating unchanged: Dagda 0.9.0, Dannan 0.16.0.
+    Knot's. Release gating: Dagda 0.9.0 (the Dannan 0.16.0 gate SUPERSEDED by
+    Decision 83, 2026-12-16: nothing in a Manannan release needs 0.16).
     Reason: gating applied/ in Agreement leaves a zombie writer's late
     in-place write winning by stamp; only removing in-place mutation closes
     it.
