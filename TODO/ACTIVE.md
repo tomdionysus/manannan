@@ -39,6 +39,16 @@ Manannan takes it by moving its admin routes onto admin::Api with the Tir
 Admin integration. The two-certificate listener, the auth port and the
 sanitized debs are WANTED; the rest is not needed.
 
+athenasip.org (Tom, 2026-12-16, with Anghammarad as its mail server on the
+nodes): the zone moves to the nodes now, unsigned on 0.5.5 (signed once
+0.6.0 is live: DS, then TLSA); NS dns1 and dns2.tomcully.com (outside the
+zone, kept by Route 53, no glue); RSA 2048 DKIM allowed as an outside
+system's need, beside Ed25519. Before the add: the hosted zone's full
+record list, and an apex A to replace CloudFront's alias (the site's new
+home is another session's). mail<x> names follow node addresses by RFC
+2136 with per-name TSIG keys (no built-in registry writes our own zones).
+The delegation change at the registrar is Tom's.
+
 NEXT, in order (when Tom resumes):
 1. S3 (Decision 117: stored RRSIGs and denial signed at decide time,
    Decision 101): design to the coordinator first, as S2 was; then code,
@@ -551,6 +561,11 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
+
+129. athenasip.org on the nodes, unsigned now (Tom, 2026-12-16): NS
+    dns1/dns2.tomcully.com; RSA DKIM allowed as an outside system's need.
+    Reason: "it's a good test" of the nodes as the domain's authority;
+    out-of-zone NS so a moving home address never touches the registrar.
 
 - The "abandoned" register (0.5.5): holds the highest ceremony id
   abandoned; the next ceremony opens above it, and no ceremony opens in
