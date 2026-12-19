@@ -55,6 +55,19 @@ family"). Zones::apply_batch's batch_repairs (zones.cpp 1247, 1853) builds
 the snapshot with empty Bindings, so each binding reads as dangling. Fix
 in 0.6 with a forced test (pass the node's bindings, or skip the binding
 check in the repair comparison); then the three records become bound.
+corvus-ramaroja (Spain site, LAN 192.168.1.50, node d53ef7b63d5d, keeps
+ramaroja.macha.network) JOINED 2026-12-19 18:56Z on Tom's word: key from
+inverbeg (sha-equal), store -> store.alone, config.yaml.bak-pre-join-
+20261219T185438Z, listen 192.168.1.50:7449, advertise ramaroja.macha.network,
+bootstrap all three; replicas 4/4; all three log it inbound. Backups
+pre-ramaroja-join-20261219T185438Z on inverbeg, dunfaire, ramaroja (macnessa
+unreachable from Spain). Inbound 7449 NOT reachable: Tom to forward TCP 7449.
+athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
+but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
+public resolution breaks as caches expire. Tom to fix the registrar. The
+aws_route53 records for athenasip.com on macnessa and inverbeg now fail each
+cycle (NoSuchHostedZone): remove them, on Tom's go. .org is delegated to
+dns1/dns2.tomcully.com.
 Delegation: Tom changed both registrars' NS (2026-12-16); an hourly check
 of the .org and .com registries runs until both list dns1/dns2.tomcully.com.
 TSIG keys made (macnessa.acme.athenasip.com., inverbeg.acme.athenasip.com.,
