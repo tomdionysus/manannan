@@ -66,7 +66,11 @@ athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
 public resolution breaks as caches expire. Tom to fix the registrar. The
 aws_route53 records for athenasip.com on macnessa and inverbeg now fail each
-cycle (NoSuchHostedZone): remove them, on Tom's go. .org is delegated to
+cycle (NoSuchHostedZone). Tom said remove them (2026-12-19), but 0.5.5
+CANNOT: DEFECT F4, no way to remove a registry record once it is in the
+store (manannan/upstream; Upstream::remove is called by nothing; no admin
+route; config edits do not reach the store). Fix in 0.6 (an upstreams
+route in the admin API, record removal), then remove the two records. .org is delegated to
 dns1/dns2.tomcully.com.
 Delegation: Tom changed both registrars' NS (2026-12-16); an hourly check
 of the .org and .com registries runs until both list dns1/dns2.tomcully.com.
