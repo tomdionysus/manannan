@@ -70,7 +70,11 @@ cycle (NoSuchHostedZone). Tom said remove them (2026-12-19), but 0.5.5
 CANNOT: DEFECT F4, no way to remove a registry record once it is in the
 store (manannan/upstream; Upstream::remove is called by nothing; no admin
 route; config edits do not reach the store). Fix in 0.6 (an upstreams
-route in the admin API, record removal), then remove the two records. .org is delegated to
+route in the admin API, record removal), then remove the two records.
+Coordinator's ranking (2026-12-19): F4 right after F3, before S3's design,
+in 0.6.0, staged like F3, tests red first. The removal is a store write that
+reaches every replica (not a config edit); prove a removed record stays gone
+across a restart and a fresh join. No hand-editing the store meanwhile. .org is delegated to
 dns1/dns2.tomcully.com.
 Delegation: Tom changed both registrars' NS (2026-12-16); an hourly check
 of the .org and .com registries runs until both list dns1/dns2.tomcully.com.
