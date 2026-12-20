@@ -184,7 +184,24 @@ and forge, not merged). Red: all 11 F4 tests red against stubs. Gate:
 on the way: the pair fixture reached api() before start_all; a range-for
 over a temporary's [0]; the audit count ignored the fixture's zone; a
 restart faked by a second open. NEXT: F5 (an add route that clears a
-tombstone), then bind dns3 to ramaroja. Tom: registrar NS for
+tombstone), then bind dns3 to ramaroja.
+F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
+once per node id (imported/<node>), so a record added to a node's files
+after its first start never reaches the store, and nothing says so.
+1. Each start, the node's configured records not in the store are added
+   bound to it (one commit, as import does now); a tombstoned one is
+   skipped and logged; one bound to another node is a clash, logged. The
+   cluster's settings stand. A restart still brings back nothing removed.
+2. POST /api/v1/upstreams/{plugin}/records {node, record} (administrator,
+   cluster): plugin name and node id checked (32 lowercase hex, a member
+   in the roster); record a map with no secret key (the target's secrets
+   list), checked by the plugin's record parser (aws_route53: name,
+   hosted_zone_id, ttl, families) so a bad record never breaks the bound
+   node's build; no target for the plugin 404 no_registry; already bound
+   to that node 200 with its digest; bound to another 409 record_bound;
+   tombstoned: one commit clears the tombstone and puts the record, owed
+   or not. 201 {digest}. Audit upstreams.add.
+3. Then (0.6.0 live, Tom's yes): dns3.tomcully.com bound to ramaroja. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
