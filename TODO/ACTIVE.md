@@ -108,7 +108,40 @@ after its first start never reaches the store, and nothing says so.
    to that node 200 with its digest; bound to another 409 record_bound;
    tombstoned: one commit clears the tombstone and puts the record, owed
    or not. 201 {digest}. Audit upstreams.add.
-3. Then (0.6.0 live, Tom's yes): dns3.tomcully.com bound to ramaroja. Tom: registrar NS for
+3. Then (0.6.0 live, Tom's yes): dns3.tomcully.com bound to ramaroja.
+F5 INTERFACES (chosen 2026-12-20):
+- upstream.h: struct AddedRecord {std::string digest; bool added; bool
+  cleared;}; class NoRegistry : std::runtime_error; class RecordBound :
+  std::runtime_error {std::string holder;}; Upstream::add_record(plugin,
+  node, const YAML::Node& record) -> AddedRecord: invalid_argument for a
+  bad plugin ([a-z0-9_]{1,64}), node (32 lc hex), a record not a map, or
+  one holding a key of the target's secrets; NoRegistry when no target;
+  RecordBound when bound to another node; same node -> added=false; a
+  tombstone -> one commit removes it (expect its version) and puts the
+  record, cleared=true. Retry on conflict like remove_record.
+- import(): drop the once-per-node early return; still writes
+  imported/<node> (absent-or-kept; put without expect). Each start adds what
+  is missing. F4's restart test: second import returns added 0 and removed
+  {"{name: one}"}.
+- aws: void check_record(const YAML::Node& settings, const YAML::Node&
+  record) (settings without records/credentials; record parsed like an
+  entry, credentials not required). Refactor read_settings's entry parse.
+- routes: POST /api/v1/upstreams/{plugin}/records (administrator cluster),
+  body {node: string, record: object}; 400 invalid_record (names, body
+  shape); backend add_upstream_record(plugin, node, record as JSON text,
+  which is YAML) -> admin::AddedUpstream {digest, added, cleared}; throws
+  ApiError-mapped: NoRegistry 404 no_registry, RecordBound 409 record_bound,
+  invalid_argument 400 invalid_record. 201 {digest, cleared} when added,
+  200 {digest} when kept. Audit "upstreams.add" target plugin/digest detail
+  the record text. Route count 24 -> 25; openapi.json.
+- node.cpp: NodeSources.add_upstream_record: node must be in roster.all
+  (else invalid_argument "not a member"), aws::check_record(target settings,
+  record) for aws_route53, then Upstream::add_record. At start, import
+  logs each removed (skipped) record.
+Tests red first: UpstreamPair.AddsARecordAndClearsItsTombstone,
+Upstream import of a record added later (in ImportsEachNodesRecordsOnce's
+place or a new UpstreamPair test), Route53Settings check_record,
+AdminRoutes.UpstreamRecordsAreAdded, AdminStore forward. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
