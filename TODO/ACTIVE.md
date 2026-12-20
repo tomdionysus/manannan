@@ -110,7 +110,29 @@ wiring check caught a third construction, only in the test
 Zones.TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce (no bound or
 service sets), given an empty source; the one production construction
 (node.cpp's root) has the real Node::bindings(). Input read: a store failure in bindings() is 503, a refusal
-400 with the repair named. NEXT: F4, staged the same way. Tom: registrar NS for
+400 with the repair named. NEXT: F4, staged the same way.
+F4 DESIGN (code read 2026-12-20; to the coordinator before tests). Facts:
+upstream.cpp: records are "record/<plugin>/<sha256>" registers bound to a
+node; import() runs once per node id ("imported/<node>" mark), so a restart
+re-adds nothing, but a NEW node id importing a config that lists the record
+adds it again (the fresh-join hole). Upstream::remove(plugin) drops a whole
+target and is called by nothing. Plan:
+- Upstream::remove_record(plugin, digest): one commit removing the record
+  register and putting a tombstone "removed/<plugin>/<digest>" (no expiry);
+  NotFound when no such record. import() skips a record with a tombstone and
+  reports it (Imported gains `removed`, logged like clashes). targets()
+  ignores tombstones. F5's add route clears the tombstone.
+- Admin API: GET /upstreams (each target's records: digest, node, record
+  without secrets) and DELETE /upstreams/<plugin>/records/<digest> (CSRF,
+  audit note "upstreams.remove"; 404 unknown). Backend gains the two calls;
+  StoreBackend reaches Upstream through two NodeSources functions wired in
+  node.cpp's root (no Upstream in the admin layer).
+- Removing a record stops its node maintaining it; nothing is deleted at
+  the registry (Route 53) itself: docs/running.md says so.
+- Tests, red first: upstream test on a dagda::test::Cluster: a imports R,
+  remove_record(R), a reopened (restart) keeps it gone, fresh node b importing
+  the same R does not add it and reports it removed; unknown digest
+  NotFound. routes test with the fake backend: list, delete, 404, CSRF. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
