@@ -91,7 +91,33 @@ Tom (2026-12-20, via the coordinator): START F3, F4, F5 now, in order, red
 first; F3 covers service sets too (mail rests on it). No tag/bump/deploy.
 F3 and F4 DONE on feature/bound-set-repairs (401248f, e275861; pushed
 origin and forge; not merged into develop): records in COMPLETED.md.
-F5 IN PROGRESS (design below, sent to the coordinator; red tests next).
+F5 IN PROGRESS (design below, sent to the coordinator; no answer yet).
+F5 state (2026-12-20 ~19:15Z), uncommitted in ~/devroot/manannan:
+- Red tests written: Upstream.ImportsEachNodesNewRecordsAtEachStart (was
+  ImportsEachNodesRecordsOnce), UpstreamPair.RemovesARecordForGood restart
+  expectation (added 0, removed [one]), UpstreamPair.AddsARecordAndClearsItsTombstone,
+  Route53Record.IsCheckedWithoutCredentials, AdminRoutes.UpstreamRecordsAreAdded,
+  AdminRoutes route count 25, AdminStore forward of add_upstream_record.
+- Red build running on jupiter (claim "main", 2 cores, until 20:25Z) in
+  /root/mn-s2/manannan/build (ninja; deps in /root/mn-s2/prefix); the
+  remote aws_route53.cpp is the stub copy ($S/aws_route53.red.cpp). Log
+  /root/mn-s2/f5-red-build.log; then run the suite once to f5-red.log.
+- Green code already written locally (not yet on the Pi): aws read_entry +
+  check_record; Upstream::add_record, NoRegistry, RecordBound, import per
+  start (marked mark kept, empty ops return); route add_upstream_record;
+  StoreBackend forward. STILL TO DO: node.cpp (sources.add_upstream_record:
+  node in roster.all else invalid_argument "not a member"; aws_route53 ->
+  aws::check_record; map NoRegistry -> no_registry, RecordBound -> bound;
+  import_once -> import at each start, log removed), openapi.json POST
+  route, docs (running.md registries section: adding; configuration.md if
+  it says import once), then green run, gate, commit, coordinator.
+- Incident: an rsync to jupiter targeted /root/mn-s2/ (not .../manannan/)
+  and copied the Mac's stray build-release; I then deleted jupiter's
+  /root/mn-s2 thinking it new: it held the F3/F4 build and logs. Restored by
+  copying neptune's identical /root/mn-s2 (193 MB, 17:49 F4 tree). Gate
+  counts were already in the plan. Sync to <Pi>:/root/mn-s2/manannan/ with
+  --exclude '/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md.
+  10.44.100.x is unreachable now: use the LAN addresses.
 F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
 once per node id (imported/<node>), so a record added to a node's files
 after its first start never reaches the store, and nothing says so.
