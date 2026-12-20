@@ -138,8 +138,12 @@ Tests red first: fake registry no longer holds it; failure owed then retried
 to success; bound node lost -> another completes; absent settles; restart and
 fresh join keep it gone; aws_route53 remove vs fake responses (delete, no set,
 no zone, failure); routes (list, delete, 404, CSRF).
-OPEN (asked the coordinator): does "absent" settle the debt? Without it the
-athenasip.com records can never settle. Tom: registrar NS for
+Coordinator (2026-12-20): absent settles (a delete is idempotent; evidence
+kept). Guard: delete only when the registry holds what the tombstone says we
+maintained (name, type, values); a different set there is left untouched and
+the debt settles as "differs" with the registry's set as evidence, shown in
+GET /upstreams. Test: a differing set at the fake registry is untouched and
+reported. So remove() returns removed | absent | differs. NEXT: red tests. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
