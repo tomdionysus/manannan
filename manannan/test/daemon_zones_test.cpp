@@ -3287,7 +3287,15 @@ TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
   const auto before = *on_a.served_serial("example.com");
   ASSERT_TRUE(serves(on_b, before, j.wall));
   on_b.materialise(bound_to(7, j.wall), time.now(), interval);
-  j.agreed.before_change = [&] { on_a.remove_record_set("example.com", "node.example.com.", "A"); };
+  // A second reader on b waits for a's removal to reach b's store, so b's
+  // decision finds the register gone whatever the replication's pace.
+  manannan::daemon::DagdaStore probe_store(j.b.api());
+  Zones probe(probe_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  probe.open();
+  j.agreed.before_change = [&] {
+    on_a.remove_record_set("example.com", "node.example.com.", "A");
+    EXPECT_TRUE(serves(probe, before + 1, j.wall));
+  };
   on_b.materialise(bound_to(7, j.wall), time.now(), interval);
   EXPECT_EQ(on_b.materialised_writes(), 0u);
   EXPECT_EQ(on_b.materialised_absent(), 1u);
