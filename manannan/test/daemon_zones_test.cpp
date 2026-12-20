@@ -4406,3 +4406,46 @@ TEST(Zones, ASignedZoneOfTheLargestShapeSeedsInOneSmallEntry) {
   EXPECT_LT(seed, 64u * 1024u);
   EXPECT_LT(seed * 1000, manannan::daemon::journal_entry_max);
 }
+
+// A seed that keeps failing leaves no more than its last attempt: each new
+// attempt clears the parts of an earlier one, which could never land (its
+// first part, written last, is missing).
+TEST(Zones, ASeedFailingTwiceLeavesOnlyItsLastAttempt) {
+  Journalled j;
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Journal small = j.journal();
+  small.entry_octets = 512;
+  manannan::daemon::DagdaStore seeding_store(j.a.api());
+  int lost_at = 2;
+  JournalCommits lost(seeding_store, [&](int commit) {
+    if (commit == lost_at) throw std::runtime_error("lost between the seed's parts");
+  });
+  Zones seeding(lost, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
+  seeding.open();
+  const auto before = Journalled::entries(on_a);
+  const auto dropped_now = [&] {
+    std::set<std::string> dropped;
+    for (const auto& entry : Journalled::entries(on_a))
+      if (!before.count(entry)) dropped.insert(entry);
+    return dropped;
+  };
+  EXPECT_THROW(seeding.put_record_set("example.com", mail), std::runtime_error);
+  const auto first = dropped_now();
+  EXPECT_EQ(first.size(), 1u);
+  // Lost again, at the second part of the next attempt, with no change between.
+  lost_at = lost.commits + 2;
+  EXPECT_THROW(seeding.put_record_set("example.com", ftp), std::runtime_error);
+  const auto second = dropped_now();
+  EXPECT_EQ(second.size(), 1u);
+  for (const auto& entry : first) EXPECT_FALSE(second.count(entry)) << entry;
+  // Nothing of either is served.
+  const auto snapshot = on_a.load();
+  EXPECT_EQ(serial_of(snapshot, "example.com."), 2u);
+  EXPECT_TRUE(ask(snapshot, "mail.example.com.", rr_type::a).answers.empty());
+  EXPECT_TRUE(ask(snapshot, "ftp.example.com.", rr_type::a).answers.empty());
+}
