@@ -20,7 +20,12 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-STOPPED on Tom's word (2026-12-15): nothing runs, no claims held. S2
+NOW (2026-12-20): F5 of 0.6.0 (see "F5 DESIGN" below): red tests, red run,
+mend, gate, commit on feature/bound-set-repairs; then the 0.6.0 work held
+(S3, S4, the Dagda repin, the full matrix). No tag, bump or deploy without
+Tom's fresh yes; nothing into the live athenasip.org zone without it.
+Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
+The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
 (Decision 127) is DONE and ACCEPTED at 9f6ccc1 on feature/key-state
 (pushed; record in COMPLETED.md). Builds: /root/mn-s2 on saturn and
 neptune (Ninja Release, tests on, warnings as errors); pins Dannan 01acfe9
