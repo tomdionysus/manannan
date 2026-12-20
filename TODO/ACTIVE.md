@@ -41,12 +41,14 @@ with nsupdate (add/delete ok, outside REFUSED). Owed: the
 <id12>.mx key when Anghammarad sends the id12. A roll must rewrite these
 inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
 (subtree + types) as BIND's update-policy can; fix in 0.6.x.
-IN HAND (S3 red tests): stubs in zones.h/zones.cpp (StoredSignature,
-signature_key, encode/decode_stored_signature, rrset_digest,
-stored_sigs_advert, journal_entry_max, EntryTooLarge, Journal.signing/
-stored_sigs/entry_octets, Snapshot.signed_at_build, the two Zones
-counters), tests appended to daemon_zones_test.cpp per "S3 RED TESTS PLAN";
-next: build and run once on a claimed Pi, counts to the coordinator.
+S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
+appended to daemon_zones_test.cpp; whole suite on jupiter: 651 run, 639
+passed, the 12 new ones FAILED on assertions (two fixture faults fixed and
+those tests run once more, red for the right reason). Ruling taken in the
+tests: Journal.entry_octets bounds each commit too, so a seed past it is
+written in parts of at most it, one commit each, the zone switching at the
+last. NEXT: counts to the coordinator; implement S3 to green (one suite
+run), then S4, then the 0.6.0 full matrix.
 Builds: /root/mn-s2 on jupiter (prefix-574, build-574; Dannan 01acfe9,
 Dagda 574fbe1f2); saturn is down; neptune holds an older tree. Sync with
 rsync -rlc --no-times. S2 (Decision 127) DONE, record in COMPLETED.md.
