@@ -41,12 +41,15 @@ with nsupdate (add/delete ok, outside REFUSED). Owed: the
 <id12>.mx key when Anghammarad sends the id12. A roll must rewrite these
 inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
 (subtree + types) as BIND's update-policy can; fix in 0.6.x.
-Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
-The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
-(Decision 127) is DONE and ACCEPTED at 9f6ccc1 on feature/key-state
-(pushed; record in COMPLETED.md). Builds: /root/mn-s2 on saturn and
-neptune (Ninja Release, tests on, warnings as errors); pins Dannan 01acfe9
-and Dagda c600382 unmoved; sync with rsync -rlc --no-times.
+IN HAND (S3 red tests): stubs in zones.h/zones.cpp (StoredSignature,
+signature_key, encode/decode_stored_signature, rrset_digest,
+stored_sigs_advert, journal_entry_max, EntryTooLarge, Journal.signing/
+stored_sigs/entry_octets, Snapshot.signed_at_build, the two Zones
+counters), tests appended to daemon_zones_test.cpp per "S3 RED TESTS PLAN";
+next: build and run once on a claimed Pi, counts to the coordinator.
+Builds: /root/mn-s2 on jupiter (prefix-574, build-574; Dannan 01acfe9,
+Dagda 574fbe1f2); saturn is down; neptune holds an older tree. Sync with
+rsync -rlc --no-times. S2 (Decision 127) DONE, record in COMPLETED.md.
 
 Open questions: the offline KSK, kept or
 descoped (Tom).
