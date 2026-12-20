@@ -115,6 +115,40 @@ minor-release matrix: the node.cpp add_upstream_record lambda has no
 whole-daemon test. Sync to <Pi>:/root/mn-s2/manannan/ with --exclude
 '/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md;
 10.44.100.x unreachable, use the LAN addresses.
+S3 BOUND (ACCEPTED 2026-12-20): store limits 64 KiB a value, 4096 refs, a
+commit record 256 MiB; entry parts 60000 octets raw (entry_part_octets),
+the body hex-encodes registers, so ~128 MiB of entry text. Live zones,
+COMPUTED not run: largest seed ~12.4 KB (athenasip.org, 6 sets), largest
+change ~3.7 KB; after mail ~25 KB. A seed past the bound is STAGED: parts
+as a staged version, the zone switches only when the last part commits, a
+partial seed is never served, a lost writer leaves the old zone, resumed
+or dropped. Any other change past it: refused with a reason, counted.
+S3 RED TESTS PLAN (append to manannan/test/daemon_zones_test.cpp, reusing
+its helpers: example, Journalled (line ~1737), threshold_signed,
+ask_signed, signed_by, ReadingThen store wrapper ~1297; agreed.before_change
+/ lose() force reseeds). Stub API in zones.h (bodies do nothing, so red):
+- constexpr stored_sigs_advert = "manannan/stored-sigs";
+- Journal: std::function<SigningKeys()> signing; std::function<bool()>
+  stored_sigs; std::uint64_t entry_octets = journal_entry_max (128 MiB).
+- class EntryTooLarge : std::runtime_error; Zones::entries_refused_too_large().
+- Snapshot::signed_at_build: map reason -> count ("none stored", "digest",
+  "key", "expiring").
+- Zones::signed_ixfr_fallbacks(); ZoneVersion of a signed journalled zone
+  fixed=true with its sig/ and denial/ registers.
+Tests: decide stores sig/ (RRSIG alg 15, tag, digest) for SOA and sets put,
+denial/ for changed owners; the build serves the stored RRSIG byte for byte
+and counts 0; re-signs at build per reason, counted; ZSK kept in DNSKEY while
+a stored sig names it; nothing stored while a member lacks the advert; a
+decide retried after a lost round signs again, only the committed entry's
+sigs served; internal catalog build-signed; signed IXFR from stored sigs,
+else AXFR counted; bound: measure a change's entry (sum of its journal part
+values) on one fixture, then at that bound written, bound-1 refused,
+counted, serial unchanged; staged seed (bound small + lose()): reader on b
+during the seed serves the old serial; a store wrapper throwing on the 2nd
+journal-part commit leaves the old zone on a and b, the next change
+completes; a fixture shaped like athenasip.org (CNAME 65-octet target,
+3 SRV, A x4, A x1; documentation addresses) asserts its signed seed entry
+size (RecordProperty) under 16 KiB.
 S3 DESIGN (ACCEPTED by the coordinator 2026-12-20). Answers: (a) internal
 catalog stays build-time signed; (b) refresh margin a quarter of the window,
 the longest stored-signature life in the docs; (c) signed IXFR in S3.
