@@ -36,9 +36,12 @@ package is on macnessa), then the coordinator's review of the batch. MX last,
 only once macnessa answers on 25 and the web works through HAProxy.
 MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
 ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
-inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600; asked
-Anghammarad: one key per challenge subtree (a key has one subtree, no type
-limit). DEFECT (capability principle): a key cannot hold several grants
+inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600. MADE
+2026-12-20: keys macnessa.acme.{mail,admin.mail,mta-sts}.athenasip.org,
+each on its _acme-challenge subtree, lifetime 3600, sealed to 3; checked
+with nsupdate (add/delete ok, outside REFUSED). Owed: the
+<id12>.mx key when Anghammarad sends the id12. A roll must rewrite these
+inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
 (subtree + types) as BIND's update-policy can; fix in 0.6.x.
 Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
 The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
