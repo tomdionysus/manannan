@@ -20,8 +20,14 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE on feature/bound-set-repairs; then the 0.6.0 work held
-(S3, S4, the Dagda repin, the full matrix). No tag, bump or deploy without
+NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE and ACCEPTED (coordinator) on
+feature/bound-set-repairs. IN PROGRESS: (1) Dagda repin to develop
+574fbe1f2 (holds 0.8.6 and c600382, on Dannan 0.15; the coordinator's
+4972353ee was the 0.8.6 tag on Dannan 0.14, withdrawn), Dannan stays
+01acfe9; tools/siblings.sh edited, one suite owed on a claimed Pi (prefix
+rebuilt by siblings.sh). (2) S3: design ACCEPTED (below) with a bound to
+add; then red tests, counts to the coordinator; then the 0.6.0 work held
+(S4, the full matrix). No tag, bump or deploy without
 Tom's fresh yes; nothing into the live athenasip.org zone without it.
 Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
 The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
@@ -97,7 +103,16 @@ minor-release matrix: the node.cpp add_upstream_record lambda has no
 whole-daemon test. Sync to <Pi>:/root/mn-s2/manannan/ with --exclude
 '/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md;
 10.44.100.x unreachable, use the LAN addresses.
-S3 DESIGN (draft, sent to the coordinator 2026-12-20; no code before its answer).
+S3 DESIGN (ACCEPTED by the coordinator 2026-12-20). Answers: (a) internal
+catalog stays build-time signed; (b) refresh margin a quarter of the window,
+the longest stored-signature life in the docs; (c) signed IXFR in S3.
+ADDED: the entry bound. A decide writes a sig/ per set put plus denial/
+changes in one journal entry: measure the largest entry the six live zones
+give, name the bound (Dannan transaction parts, 64 KiB per value, refs per
+register); a change past it is refused with why and counted, or split by
+design, never truncated; a test at the bound and one past it. CONFIRM: the
+ZSK is Ed25519 (no RSA); a decide retried after a lost round signs again,
+and only the committed entry's signatures are served.
 Decision 117 S3: stored RRSIGs and denial, signed when a change is decided.
 Today each node signs its catalog at build with its own ZSK (sign_zone), so
 two nodes serve different RRSIGs for one serial, and signed IXFR stays AXFR.
