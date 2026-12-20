@@ -178,11 +178,21 @@ uncommitted):
   no longer upserts the record); active from roster.active; remover builds
   make_registry(plugin, document_for(one, _node_id, _config.document)) and
   calls remove(records()[0], maintained by families).
-Written so far: route53 tests (RemovesOnlyTheSetItMaintained,
-RemovesEachFamilyItKeeps, Registry.ThatCannotDeleteSaysSo). Still to write:
-upstream tests (remove/tombstone/restart/fresh join; settle failure-retry,
-bound-node active skip; lost node settles absent/differs/removed; not-open
-throws), routes test, memory backend, store backend test; then stubs, red. Tom: registrar NS for
+STATE (18:10Z): all red tests written (route53 x3, UpstreamPair x3 +
+EncodesATombstoneAndBack + SaysWhatItCannotDo additions, AdminRoutes.
+UpstreamRecordsAreListedAndRemoved + count 24, AdminStore.
+UpstreamsAreTheStoresRegistryRecords) with stubs; the red tree was copied
+from neptune to jupiter /root/mn-s2 (prefix + manannan, same path) and the
+red run is going there on 2 claimed cores (logs /root/mn-s2/f4-red*.log).
+The Mac tree already holds most of the mend (uncommitted): route53
+find_record_set + remove + fetch(), fuzz entry, Upstream tombstones/records/
+removals/remove_record/settle + import skip, routes list_upstreams and
+remove_upstream_record. Still to mend: openapi.json (both routes, x-role),
+store_backend upstreams_of + forwards, node.cpp wiring (NodeSources
+functions; settle in the service's on_cycle with roster active ids and a
+Remover via make_registry/document_for), docs/running.md and
+docs/PLUGINS.md (remove()). Then green on jupiter or neptune, the gate,
+an input-handling read, commit, send counts to the coordinator. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
