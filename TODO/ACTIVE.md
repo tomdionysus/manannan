@@ -56,7 +56,50 @@ WRITTEN LAST (in the commit that completes it); an entry above the agreed
 serial without part 0 can never land, and each new seed attempt removes
 such entries for its zone first, so at most one dropped seed is kept;
 only its OWN node's (Decision 131), test TwoSeedsAtOnceNeverServeATornEntry.
-All three additions pushed (26bb90d), not yet run. NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
+All three additions pushed (26bb90d), not yet run (14 S3 tests in all, at
+the end of daemon_zones_test.cpp from line ~3915). S3 IMPL DESIGN (worked
+out, no code yet; files: dns/dnssec.h+cpp, daemon/zones.h+cpp):
+ A. dns::ZoneSigning gets two trailing hooks: stored(RRset)->optional rrsig
+    (reuse instead of signing) and signed_now(RRset, rrsig); sign_zone's
+    sign() lambda calls them. Given RRSIGs (DNSKEY/CDS/CDNSKEY) stay covered.
+ B. zones.cpp: sig_prefix "sig/", denial_prefix "denial/"; zone_of_key
+    (line ~1379) maps both to the origin (like set_prefix). signature_key =
+    sig/<origin>/<view>/<owner>/<TYPE>; denial key denial/<origin>/<view>/
+    <owner> holds a StoredSignature too (digest of the NSEC/NSEC3 RRset; tell
+    the coordinator: record itself not stored, it is rebuilt). encode = "tag
+    digest hexrrsig"; decode throws runtime_error. rrset_digest = sha256 hex
+    of owner lowered wire, type, class, ttl, sorted canonical_rdata (each
+    with length). Type mnemonic: dns::type_to_text (zone_file.h).
+ C. build_snapshot gets a 4th param std::map<std::string,
+    std::optional<std::string>>* signatures = nullptr (view "" public:
+    key -> made value, nullopt = reused). In add_set (line ~1133) pass the
+    hooks for the PUBLIC records only (internal stays build-signed, not
+    counted): reuse when digest equal, tag in key_state->dnskeys tags, and
+    (exp - now) > (exp - inc)/4 with now = bindings.now_ns; else count
+    signed_at_build["none stored"|"digest"|"key"|"expiring"].
+ D. journal_change (~2023-2076): bool ordinary = base && !reseed. Before
+    entry_body: state copy = ordinary ? base->registers : (whole ? {} :
+    registers [hoist]); apply_in_memory(zone, copy, EntryName{serial,64
+    zeros}, entry_body(prev, change)); sign_change(): only with
+    Journal.signing, stored_sigs(), wall, zone dnssec, keys.zone_signing;
+    window shifted to [now-3600, now-3600+len]; registers = copy +
+    serial/applied + list(key_prefix) + list(view_prefix); bindings now_ns
+    = wall; build_snapshot(..., &sigs); puts for made, removes for this
+    zone's view-"" sig/denial registers absent from sigs. Append to the
+    change's ops, then the real body.
+ E. Bound: body > entry_octets: ordinary -> ++_entries_refused_too_large,
+    throw EntryTooLarge, nothing written; seed -> parts of min(60000,
+    entry_octets), k = entry_octets/p per commit, groups after the first
+    written first, group with part 0 + journalled marker LAST. After a
+    seed's first commit: learn own node id from the node of a part just
+    written (journal_from), remove entries != ours with no part 0 whose
+    parts are all that node's.
+ F. entry_text (~2617): no part 0 (first key not ending /000000) -> nullopt.
+ G. version (~1420): fixed = unsigned or holds sig/<zone>/ registers;
+    signed and unfixed -> ++_signed_ixfr_fallbacks.
+ H. publish_keys (~1722): keep old published keys whose tag a sig/ or
+    denial/ register names (list(bound, "sig/")+"denial/").
+NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
 EntryTooLarge for non-seeds, staged parts for seeds; signing at decide;
 build reuse with signed_at_build; IXFR fixed; publish_keys keeps a key a
 sig/ names), then one suite run to green (13 tests), then S4.
