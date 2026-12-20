@@ -661,6 +661,13 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Decisions
 
+130. A batch is checked against live bindings, and the source is required
+   (coordinator, 2026-12-20, F3). batch_repairs and Zones::apply_batch take
+   Bindings with no default, and StoreBackend refuses a NodeSources without a
+   bindings source. Reason: an empty default is the defect's own shape; a
+   forgotten argument or wiring must fail at compile or start, never bring
+   back silent refusals.
+
 129. athenasip.org and athenasip.com on the nodes, unsigned now (Tom,
     2026-12-16): NS dns1/dns2.tomcully.com; org's apex as CloudFront's
     addresses copied (no CNAME at an apex, RFC 1034 3.6.2); addresses that
