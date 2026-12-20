@@ -62,6 +62,11 @@ inverbeg (sha-equal), store -> store.alone, config.yaml.bak-pre-join-
 bootstrap all three; replicas 4/4; all three log it inbound. Backups
 pre-ramaroja-join-20261219T185438Z on inverbeg, dunfaire, ramaroja (macnessa
 unreachable from Spain). Inbound 7449 NOT reachable: Tom to forward TCP 7449.
+macnessa from away: only through the Mac's WireGuard tunnel to the lab LAN
+(ssh root@10.44.1.50); its public address has no ssh forward.
+ramaroja.acme.git.tomcully.com TSIG key made 2026-12-20 on Tom's yes (only
+_acme-challenge.git.tomcully.com); ini on ramaroja, server 78.149.248.154.
+ramaroja's git.tomcully.com record waits for F3 (Tom: bound, not static).
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
 public resolution breaks as caches expire. Tom to fix the registrar. The
