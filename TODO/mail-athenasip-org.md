@@ -4,7 +4,20 @@ Tom (2026-12-20, through the coordinator): every node serves mail, sends and
 receives, serves the web client at mail.athenasip.org and the admin interface
 at admin.mail.athenasip.org; no special nodes or roles; nodes join and leave
 freely. Anghammarad is the server. Nothing here goes into the live zone
-without Tom's yes. Names in angle brackets are to be agreed with Anghammarad.
+without Tom's yes.
+
+Agreed with Anghammarad (2026-12-20): the single MX on a service set; adverts
+anghammarad.smtp (25), anghammarad.web and anghammarad.admin (443), health
+ready/degraded while taking mail, draining once it stops; DKIM `<id12>-e` and
+`<id12>-r` per node (a rotated key gets a suffix, `<id12>-e2`), p= values
+printed by the node and published by us for now, RFC 2136 from the node
+later; SPF `mx -all` (gains a relay if sending needs one); reports to
+dmarc@ and tlsrpt@athenasip.org; DMARC p=none first; MTA-STS in testing mode
+before DANE, mta-sts.athenasip.org on the anghammarad.web set; TLSA 3 1 1
+with each node keeping its SMTP key. Ports now: 25 and 443 (465, 587, 993
+not yet). OPEN, Tom's: the per-node host name, `<id12>`.mx.athenasip.org
+or his earlier "mail<x>.athenasip.org"; the HELO, certificate and TLSA
+follow it.
 
 ## The principle
 
@@ -26,17 +39,17 @@ dunfaire 6eeacbf8053a, ramaroja d53ef7b63d5d).
 | Owner | Type | Value | Kind |
 | --- | --- | --- | --- |
 | athenasip.org. | MX | 10 mx.athenasip.org. | static, written once |
-| mx.athenasip.org. | A (and AAAA) | every healthy node advertising `<anghammarad.smtp>` | service set |
+| mx.athenasip.org. | A (and AAAA) | every healthy node advertising `anghammarad.smtp` | service set |
 | `<id12>`.mx.athenasip.org. | A (and AAAA) | that node's own address | node-bound set, one per node, written at its setup |
-| mail.athenasip.org. | A (and AAAA) | every healthy node advertising `<anghammarad.web>` | service set |
-| admin.mail.athenasip.org. | A (and AAAA) | every healthy node advertising `<anghammarad.admin>` | service set |
+| mail.athenasip.org. | A (and AAAA) | every healthy node advertising `anghammarad.web` | service set |
+| admin.mail.athenasip.org. | A (and AAAA) | every healthy node advertising `anghammarad.admin` | service set |
 | athenasip.org. | TXT | "v=spf1 mx -all" | static |
 | `<id12>`-e._domainkey.athenasip.org. | TXT | "v=DKIM1; k=ed25519; p=..." | per node, written once |
 | `<id12>`-r._domainkey.athenasip.org. | TXT | "v=DKIM1; k=rsa; p=..." | per node, written once (RSA: Decision 129, an outside system's need) |
-| _dmarc.athenasip.org. | TXT | "v=DMARC1; p=none; rua=mailto:`<dmarc@athenasip.org>`; adkim=s; aspf=s" | static; p=quarantine once reports show every node passing |
-| _smtp._tls.athenasip.org. | TXT | "v=TLSRPTv1; rua=mailto:`<tlsrpt@athenasip.org>`" | static |
-| _mta-sts.athenasip.org. | TXT | "v=STSv1; id=`<policy id>`" | static, if MTA-STS is wanted before DANE |
-| mta-sts.athenasip.org. | A (and AAAA) | as mail.athenasip.org (same advert or its own) | service set, if MTA-STS |
+| _dmarc.athenasip.org. | TXT | "v=DMARC1; p=none; rua=mailto:dmarc@athenasip.org; adkim=s; aspf=s" | static; p=quarantine once reports show every node passing |
+| _smtp._tls.athenasip.org. | TXT | "v=TLSRPTv1; rua=mailto:tlsrpt@athenasip.org" | static |
+| _mta-sts.athenasip.org. | TXT | "v=STSv1; id=`<policy id>`" | static; id changes only with the policy |
+| mta-sts.athenasip.org. | A (and AAAA) | every healthy node advertising anghammarad.web | service set; policy in testing mode |
 | _25._tcp.`<id12>`.mx.athenasip.org. | TLSA | 3 1 1 `<sha256 of the node's SMTP key>` | per node, only once the zone is signed (0.6.0) |
 
 Why one MX target and not one MX per node: a sender tries every address of
@@ -93,7 +106,7 @@ writes; a lost node's TLSA lingers harmlessly with its unused name.
 
 ## Outside DNS, for Tom
 
-- Inbound 25 (and 465/587, 443 for the web client) forwarded at each site.
+- Inbound 25 and 443 forwarded at each site (465/587 once submission is wired).
 - Home lines: many ISPs block outbound 25 and their addresses sit on
   residential blocklists (Spamhaus PBL), and the reverse DNS (PTR) of each
   address is the ISP's. Large receivers reject mail from an address without
