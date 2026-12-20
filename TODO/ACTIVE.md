@@ -47,8 +47,18 @@ passed, the 12 new ones FAILED on assertions (two fixture faults fixed and
 those tests run once more, red for the right reason). Ruling taken in the
 tests: Journal.entry_octets bounds each commit too, so a seed past it is
 written in parts of at most it, one commit each, the zone switching at the
-last. NEXT: counts to the coordinator; implement S3 to green (one suite
-run), then S4, then the 0.6.0 full matrix.
+last. Counts sent; ACCEPTED (coordinator). Ruling ACCEPTED: entry_octets bounds
+each commit. Added on the coordinator's ask (local commits on the branch,
+not yet run): test 11 asserts the dropped seed's entry is swept by settle
+after the next change (settle's existing sweep clears it; no age sweep);
+new test ASeedFailingTwiceLeavesOnlyItsLastAttempt: a seed's PART 0 IS
+WRITTEN LAST (in the commit that completes it); an entry above the agreed
+serial without part 0 can never land, and each new seed attempt removes
+such entries for its zone first, so at most one dropped seed is kept.
+NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
+EntryTooLarge for non-seeds, staged parts for seeds; signing at decide;
+build reuse with signed_at_build; IXFR fixed; publish_keys keeps a key a
+sig/ names), then one suite run to green (13 tests), then S4.
 Builds: /root/mn-s2 on jupiter (prefix-574, build-574; Dannan 01acfe9,
 Dagda 574fbe1f2); saturn is down; neptune holds an older tree. Sync with
 rsync -rlc --no-times. S2 (Decision 127) DONE, record in COMPLETED.md.
