@@ -65,6 +65,16 @@ struct Upstreams {
   std::vector<UpstreamRecord> records;
   std::vector<UpstreamRemoval> removed;
 };
+// What adding a record did: written (and whether a removal was cleared),
+// kept (the node already keeps it), no registry of the plugin in the store,
+// or bound to `holder`, another node.
+struct AddedUpstream {
+  enum class Outcome : std::uint8_t { added, kept, no_registry, bound };
+  Outcome outcome = Outcome::added;
+  std::string digest;
+  std::string holder;
+  bool cleared = false;
+};
 
 // What the routes read and write. The daemon's runs over Zones and the admin
 // space; the tests' is in memory. Each call may block. A refusal of what was
@@ -128,6 +138,10 @@ class Backend {
   // Removes a record for good, its deletion at the registry owed; false when
   // there is no such record.
   virtual bool remove_upstream_record(const std::string& plugin, const std::string& digest) = 0;
+  // Adds a record, given as JSON text, to the registry `plugin`, bound to the
+  // node `node`; a record the node's check refuses throws
+  // std::invalid_argument naming why.
+  virtual AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) = 0;
 };
 
 struct Route {

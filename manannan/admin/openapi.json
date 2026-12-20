@@ -291,6 +291,85 @@
         }
       }
     },
+    "/upstreams/{plugin}/records": {
+      "parameters": [
+        {
+          "name": "plugin",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,64}$"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Add a record to a registry in the store, bound to a node; a removal of it is cleared",
+        "x-role": "administrator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["node", "record"],
+                "properties": {
+                  "node": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "record": {
+                    "type": "object",
+                    "description": "An entry as the registry's 'records' takes it, without secrets"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "That node keeps the record already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["digest"],
+                  "properties": {
+                    "digest": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Added; cleared says whether a removal of it was cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["digest", "cleared"],
+                  "properties": {
+                    "digest": {
+                      "type": "string"
+                    },
+                    "cleared": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/upstreams/{plugin}/records/{digest}": {
       "parameters": [
         {"name": "plugin", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}},

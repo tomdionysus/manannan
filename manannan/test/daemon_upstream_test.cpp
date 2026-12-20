@@ -227,7 +227,9 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   on_a.unwatch();
 }
 
-TEST(Upstream, ImportsEachNodesRecordsOnce) {
+// F5: each start adds the records a node's files gained since, so a record
+// added after the first start reaches the store.
+TEST(Upstream, ImportsEachNodesNewRecordsAtEachStart) {
   dagda::test::Cluster cluster;
   auto& a = cluster.add("a");
   auto& b = cluster.add("b");
@@ -250,11 +252,23 @@ TEST(Upstream, ImportsEachNodesRecordsOnce) {
   EXPECT_EQ(founded[0].added, 2u);
   EXPECT_TRUE(founded[0].clashes.empty());
   EXPECT_TRUE(on_a.imported(node_a));
-  // Once only: a second import is nothing.
-  EXPECT_TRUE(on_a.import(node_a, {from_a}).empty());
+  // A restart with the same files adds nothing; one whose files gained "four" adds it.
+  const auto again = on_a.import(node_a, {from_a});
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_EQ(again[0].added, 0u);
+  EXPECT_TRUE(again[0].clashes.empty());
+  const Target grown{
+      "aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}, {node_a, yaml("{name: four}")}}, {"credentials"}};
+  const auto later = on_a.import(node_a, {grown});
+  ASSERT_EQ(later.size(), 1u);
+  EXPECT_EQ(later[0].added, 1u);
+  EXPECT_TRUE(on_a.imported(node_a));
 
   // b joins: its record "two" is a's already, "three" is new; the cluster's settings stand; the secrets add up.
-  ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.imported(node_a); })) << "b never held a's import";
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    const auto seen = on_b.targets();
+    return seen.size() == 1 && seen[0].records.size() == 3;
+  })) << "b never held a's records";
   const Target from_b{"aws_route53", yaml("{ttl: 300}"), {{node_b, yaml("{name: two}")}, {node_b, yaml("{name: three}")}}, {"token"}};
   const auto joined = on_b.import(node_b, {from_b});
   ASSERT_EQ(joined.size(), 1u);
@@ -267,10 +281,10 @@ TEST(Upstream, ImportsEachNodesRecordsOnce) {
   ASSERT_EQ(targets.size(), 1u);
   EXPECT_EQ(text(targets[0].settings["ttl"]), "60");
   EXPECT_EQ(targets[0].secrets, (std::vector<std::string>{"credentials", "token"}));
-  ASSERT_EQ(targets[0].records.size(), 3u);
+  ASSERT_EQ(targets[0].records.size(), 4u);
   std::map<std::string, std::string> bound;
   for (const auto& record : targets[0].records) bound[text(record.record["name"])] = record.node;
-  EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_a}, {"two", node_a}, {"three", node_b}}));
+  EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_a}, {"two", node_a}, {"three", node_b}, {"four", node_a}}));
 }
 
 TEST(Upstream, SaysWhatItCannotDo) {
@@ -399,9 +413,11 @@ TEST_F(UpstreamPair, RemovesARecordForGood) {
   EXPECT_TRUE(removed[0].owed);
   EXPECT_EQ(removed[0].outcome, "");
 
-  // A restart: the store holds that the node imported, so its files bring nothing back.
-  EXPECT_TRUE(on_a.imported(node_a));
-  EXPECT_TRUE(on_a.import(node_a, {from_a}).empty());
+  // A restart whose files still list it does not bring it back, and says so.
+  const auto again = on_a.import(node_a, {from_a});
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_EQ(again[0].added, 0u);
+  EXPECT_EQ(again[0].removed, std::vector<std::string>{"{name: one}"});
   EXPECT_EQ(on_a.targets()[0].records.size(), 1u);
 
   // A fresh node whose files list the removed record does not bring it back, and says so.
@@ -502,6 +518,55 @@ TEST_F(UpstreamPair, AnotherNodeSettlesForALostOne) {
   }
   EXPECT_EQ(settled, (std::map<std::string, std::pair<std::string, std::string>>{
                          {"one", {"absent", "NoSuchHostedZone"}}, {"two", {"differs", "A two. 198.51.100.7"}}, {"three", {"removed", "deleted A three."}}}));
+}
+
+// F5: a record added through the store, bound to a node; one removed is
+// added again by clearing its tombstone; one bound elsewhere, a registry not
+// in the store, a bad name or a record carrying a secret is refused.
+TEST_F(UpstreamPair, AddsARecordAndClearsItsTombstone) {
+  using manannan::daemon::NoRegistry;
+  using manannan::daemon::RecordBound;
+  ASSERT_EQ(on_a.import(node_a, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}}}).at(0).added, 1u);
+  const auto one = digest_of("aws_route53", yaml("{name: one}"));
+
+  // New, bound to b.
+  const auto added = on_a.add_record("aws_route53", node_b, yaml("{name: two}"));
+  EXPECT_EQ(added.digest, digest_of("aws_route53", yaml("{name: two}")));
+  EXPECT_TRUE(added.added);
+  EXPECT_FALSE(added.cleared);
+  // Again, to the same node: kept, nothing written.
+  const auto kept = on_a.add_record("aws_route53", node_b, yaml("{name: two}"));
+  EXPECT_EQ(kept.digest, added.digest);
+  EXPECT_FALSE(kept.added);
+  // Bound to another node: refused, naming it.
+  try {
+    (void)on_a.add_record("aws_route53", node_b, yaml("{name: one}"));
+    ADD_FAILURE() << "a record bound to a was rebound";
+  } catch (const RecordBound& bound) {
+    EXPECT_EQ(bound.holder, node_a);
+  }
+  EXPECT_THROW(on_a.add_record("cloudflare_dns", node_b, yaml("{name: one}")), NoRegistry);
+  EXPECT_THROW(on_a.add_record("Bad/Name", node_b, yaml("{name: x}")), std::invalid_argument);
+  EXPECT_THROW(on_a.add_record("aws_route53", "not-a-node", yaml("{name: x}")), std::invalid_argument);
+  EXPECT_THROW(on_a.add_record("aws_route53", node_b, yaml("[x]")), std::invalid_argument);
+  EXPECT_THROW(on_a.add_record("aws_route53", node_b, yaml("{name: x, credentials: {access_key_id: k}}")), std::invalid_argument);
+
+  // Removed, then added again: the tombstone goes, owed or not, and b holds it.
+  ASSERT_TRUE(on_a.remove_record("aws_route53", one));
+  ASSERT_EQ(on_a.removals().size(), 1u);
+  const auto back = on_a.add_record("aws_route53", node_b, yaml("{name: one}"));
+  EXPECT_EQ(back.digest, one);
+  EXPECT_TRUE(back.added);
+  EXPECT_TRUE(back.cleared);
+  EXPECT_TRUE(on_a.removals().empty());
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    const auto seen = on_b.targets();
+    return seen.size() == 1 && seen[0].records.size() == 2 && on_b.removals().empty();
+  })) << "b never held the records added";
+  const auto seen = on_b.targets();
+  std::map<std::string, std::string> bound;
+  for (const auto& record : seen[0].records) bound[text(record.record["name"])] = record.node;
+  EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_b}, {"two", node_b}}));
 }
 
 TEST(Upstream, EncodesATombstoneAndBack) {

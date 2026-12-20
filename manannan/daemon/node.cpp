@@ -794,7 +794,7 @@ class Serving {
     if (_upstream) {
       _upstream->watch(_program.io().get_executor(), [wake = _wake] { wake->reconfigure(); });
       // A configuration that cannot be read refuses the start; a store that will not take it yet does not.
-      _start_writes.make("the configuration's registries cannot be put in the store", [this, own = own_targets()] { import_once(own); });
+      _start_writes.make("the configuration's registries cannot be put in the store", [this, own = own_targets()] { import_at_start(own); });
     }
     build();
     // The update thread, started once the store and its keys are set up: until
@@ -1154,6 +1154,33 @@ class Serving {
     sources.remove_upstream_record = [this](const std::string& plugin, const std::string& digest) {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
       return _upstream->remove_record(plugin, digest);
+    };
+    sources.add_upstream_record = [this](const std::string& plugin, const std::string& node, const std::string& text) {
+      if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
+      YAML::Node record;
+      try {
+        record = YAML::Load(text);
+      } catch (const YAML::Exception& error) {                                // LCOV_EXCL_LINE: the route gives JSON, which is YAML
+        throw std::invalid_argument(std::string("record: ") + error.what());  // LCOV_EXCL_LINE
+      }
+      bool member = false;
+      for (const auto& one : _program.context().nodes().snapshot().all) member = member || dannan::identity::to_string(one.id) == node;
+      if (!member) throw std::invalid_argument("node " + node + " is not a member of the cluster");
+      if (plugin == "aws_route53") {
+        try {
+          aws::check_record(record);
+        } catch (const std::runtime_error& refused) {
+          throw std::invalid_argument(refused.what());
+        }
+      }
+      try {
+        const auto added = _upstream->add_record(plugin, node, record);
+        return admin::AddedUpstream{added.added ? admin::AddedUpstream::Outcome::added : admin::AddedUpstream::Outcome::kept, added.digest, "", added.cleared};
+      } catch (const NoRegistry&) {
+        return admin::AddedUpstream{admin::AddedUpstream::Outcome::no_registry, "", "", false};
+      } catch (const RecordBound& bound) {
+        return admin::AddedUpstream{admin::AddedUpstream::Outcome::bound, "", bound.holder, false};
+      }
     };
     const auto warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     sources.warn = warn;
@@ -1867,16 +1894,18 @@ class Serving {
     return own;
   }
 
-  // Once per node, founding the cluster's targets or joining them: they go
-  // into the store, and after that the configuration's blocks only lend
-  // their secrets.
-  void import_once(const std::vector<Target>& own) {
+  // At each start, founding the cluster's targets or joining them: what the
+  // configuration lists and the store lacks goes in, bound to this node; a
+  // record removed for good stays out. The blocks otherwise only lend their
+  // secrets.
+  void import_at_start(const std::vector<Target>& own) {
     const auto log = _program.logger("manannan");
-    if (_upstream->imported(_node_id)) return;
     for (const auto& result : _upstream->import(_node_id, own)) {
-      log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
+      if (result.added > 0) log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
       for (const auto& [record, holder] : result.clashes)
         log.warn("record " + record + " of " + result.plugin + " is bound to node " + holder + " already, so it is not imported");
+      for (const auto& record : result.removed)
+        log.info("record " + record + " of " + result.plugin + " was removed for good, so it is not imported: remove it from the configuration");
     }
   }
 

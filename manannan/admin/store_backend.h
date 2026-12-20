@@ -80,6 +80,8 @@ struct NodeSources {
   // and a record removed for good (daemon::Upstream::remove_record).
   std::function<Upstreams()> upstreams;
   std::function<bool(const std::string& plugin, const std::string& digest)> remove_upstream_record;
+  // A record added (daemon::Upstream::add_record, after the node's checks).
+  std::function<AddedUpstream(const std::string& plugin, const std::string& node, const std::string& record)> add_upstream_record;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -136,6 +138,7 @@ class StoreBackend : public Backend {
   void abort_roll(const std::string& origin, const std::string& name) override;
   daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
   Upstreams upstreams() override;
+  AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override;
   bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 
  private:

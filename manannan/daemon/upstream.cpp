@@ -323,7 +323,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
     return held;
   };  // LCOV_EXCL_LINE: imported() fails first on a space that cannot be read
   for (int attempt = 0; attempt < import_attempts; ++attempt) {
-    if (imported(node)) return {};
+    const bool marked = imported(node);
     std::vector<dagda::heads::RegisterOp> ops;
     std::vector<Imported> report;
     for (const auto& mine : own) {
@@ -362,7 +362,8 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
       }
       report.push_back(std::move(result));
     }
-    ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
+    if (!marked) ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
+    if (ops.empty()) return report;
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return report;
     if (!written.conflict) throw std::runtime_error("cannot import this node's registries: " + written.mutation.why);
@@ -437,12 +438,21 @@ std::vector<Tombstone> Upstream::removals() {
   return found;
 }
 
-bool Upstream::remove_record(const std::string& plugin, const std::string& digest) {
+namespace {
+bool hex_of(const std::string& text, std::size_t size) {
+  return text.size() == size && std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+void check_plugin(const std::string& plugin) {
   const auto plugin_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; };
-  const auto hex_char = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
   if (plugin.empty() || plugin.size() > 64 || !std::all_of(plugin.begin(), plugin.end(), plugin_char))
     throw std::invalid_argument("a registry's name is lowercase letters, digits and underscores");
-  if (digest.size() != 64 || !std::all_of(digest.begin(), digest.end(), hex_char)) throw std::invalid_argument("a record's digest is 64 lowercase hex digits");
+}
+}  // namespace
+
+bool Upstream::remove_record(const std::string& plugin, const std::string& digest) {
+  check_plugin(plugin);
+  if (!hex_of(digest, 64)) throw std::invalid_argument("a record's digest is 64 lowercase hex digits");
   const auto key = record_prefix + plugin + "/" + digest;
   for (int attempt = 0; attempt < import_attempts; ++attempt) {
     converge(_upstream, upstream_space);
@@ -460,6 +470,41 @@ bool Upstream::remove_record(const std::string& plugin, const std::string& diges
     // The record changed since it was read here: read again.
   }
   throw std::runtime_error("cannot remove the upstream record: it kept changing");  // LCOV_EXCL_LINE
+}
+
+AddedRecord Upstream::add_record(const std::string& plugin, const std::string& node, const YAML::Node& record) {
+  check_plugin(plugin);
+  if (!hex_of(node, 32)) throw std::invalid_argument("a node is named by its 32-digit lowercase hex id");
+  if (!record.IsMap()) throw std::invalid_argument("record must be a mapping");
+  const auto key = record_key(_sha256, plugin, record);
+  const auto digest = key.substr(key.rfind('/') + 1);
+  const auto removal = removed_prefix + plugin + "/" + digest;
+  const auto read = [&](const std::string& at) {
+    auto held = _store.get(_upstream, at, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the upstream record: " + held.why);
+    return held;
+  };
+  for (int attempt = 0; attempt < import_attempts; ++attempt) {
+    converge(_upstream, upstream_space);
+    const auto target = read(target_prefix + plugin);
+    if (!target.value) throw NoRegistry("no registry " + plugin + " in the store");
+    for (const auto& secret : decode_target(plugin, text(target.value->value)).secrets)
+      if (record[secret]) throw std::invalid_argument("record: " + secret + " is set in each node's configuration, not through the store");
+    if (const auto held = read(key); held.value) {
+      const auto holder = decode_record(text(held.value->value)).node;
+      if (holder == node) return {digest, false, false};
+      throw RecordBound("the record is bound to the node " + holder, holder);
+    }
+    const auto tombstone = read(removal);
+    std::vector<dagda::heads::RegisterOp> ops;
+    ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_record({node, YAML::Clone(record)})), {}, {}, dagda::heads::RegisterExpect::absent()));
+    if (tombstone.value) ops.push_back(dagda::heads::RegisterOp::remove(removal, dagda::heads::RegisterExpect::at(tombstone.value->version())));
+    const auto written = _store.commit(_upstream, std::move(ops), _deadline);
+    if (written.mutation.finished) return {digest, true, tombstone.value.has_value()};
+    if (!written.conflict) throw std::runtime_error("cannot add the upstream record: " + written.mutation.why);
+    // The record or its removal changed since it was read here: read again.
+  }
+  throw std::runtime_error("cannot add the upstream record: it kept changing");  // LCOV_EXCL_LINE
 }
 
 std::size_t Upstream::settle(const std::string& node, const std::set<std::string>& active, const Remover& remover) {

@@ -485,4 +485,28 @@ TEST(Registry, ThatCannotDeleteSaysSo) {
   EXPECT_THROW((void)bare.remove("r", {}), std::logic_error);
 }
 
+// F5: a record added through the admin API is checked as an entry of
+// 'records' is, without credentials (the store keeps none).
+TEST(Route53Record, IsCheckedWithoutCredentials) {
+  const auto check = [](const std::string& entry) -> std::string {
+    try {
+      manannan::aws::check_record(YAML::Load(entry));
+    } catch (const std::runtime_error& failure) {
+      return failure.what();
+    }
+    return {};
+  };
+  EXPECT_EQ(check("{name: dns3.example.com, hosted_zone_id: Z1}"), "");
+  EXPECT_EQ(check("{name: dns3.example.com., hosted_zone_id: /hostedzone/Z1, ttl: 300, families: [ipv4, ipv6]}"), "");
+  EXPECT_EQ(check("[x]"), "record must be a mapping");
+  EXPECT_EQ(check("{hosted_zone_id: Z1}"), "record: 'name' is required");
+  EXPECT_EQ(check("{name: '.', hosted_zone_id: Z1}"), "record: 'name' is empty");
+  EXPECT_EQ(check("{name: a.example.com}"), "record: 'hosted_zone_id' is required");
+  EXPECT_EQ(check("{name: a.example.com, hosted_zone_id: Z1, ttl: 0}"), "record: 'ttl' must be a positive number of seconds");
+  EXPECT_EQ(check("{name: a.example.com, hosted_zone_id: Z1, families: [ipv5]}"), "record: unknown family 'ipv5' (ipv4 or ipv6)");
+  EXPECT_EQ(check("{name: a.example.com, hosted_zone_id: Z1, colour: red}"), "record: unknown setting 'colour'");
+  EXPECT_EQ(check("{name: a.example.com, hosted_zone_id: Z1, credentials: {access_key_id: k}}"),
+            "record: credentials are set in each node's configuration, not through the store");
+}
+
 }  // namespace

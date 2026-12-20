@@ -153,6 +153,24 @@ class MemoryBackend : public admin::Backend {
     return true;
   }
 
+  // A record in `registries` is added; one holding credentials is refused as
+  // the node's check would; one removed is cleared.
+  admin::AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    if (record.find("credentials") != std::string::npos)
+      throw std::invalid_argument("record: credentials are set in each node's configuration, not through the store");
+    if (!registries.contains(plugin)) return {admin::AddedUpstream::Outcome::no_registry, "", "", false};
+    const auto digest = std::string(64, record.size() % 2 ? 'e' : 'f');
+    for (const auto& held : registry.records)
+      if (held.plugin == plugin && held.record == record)
+        return held.node == node ? admin::AddedUpstream{admin::AddedUpstream::Outcome::kept, held.digest, "", false}
+                                 : admin::AddedUpstream{admin::AddedUpstream::Outcome::bound, held.digest, held.node, false};
+    const auto before = registry.removed.size();
+    std::erase_if(registry.removed, [&](const auto& r) { return r.plugin == plugin && r.record == record; });
+    registry.records.push_back({plugin, digest, node, record});
+    return {admin::AddedUpstream::Outcome::added, digest, "", registry.removed.size() != before};
+  }
+
   // Writes a zone's settings as they are given, with no condition.
   void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {
     if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
@@ -170,6 +188,7 @@ class MemoryBackend : public admin::Backend {
 
   std::map<std::string, daemon::UpdateKey> keys;
   admin::Upstreams registry;
+  std::set<std::string> registries{"aws_route53"};
   std::map<std::string, daemon::RollReport> rolls;
   std::vector<std::string> roll_calls;
   std::optional<std::string> roll_refusal;

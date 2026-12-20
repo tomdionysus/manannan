@@ -1021,6 +1021,67 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   EXPECT_EQ(call("GET", "/api/v1/upstreams").status, 503);
 }
 
+// F5: a record added to a registry in the store by an administrator, bound to
+// a node, recorded; added again it is kept; one bound to another node, a
+// registry not in the store and a record the node refuses are told apart.
+TEST_F(AdminRoutes, UpstreamRecordsAreAdded) {
+  const std::string pattern = "/api/v1/upstreams/{plugin}/records";
+  const std::string node(32, 'c');
+  const std::string other(32, 'd');
+  const std::string record = R"({"name":"dns3.example.com","hosted_zone_id":"Z1"})";
+  const auto body = [&](const std::string& to, const std::string& what) { return R"({"node":")" + to + R"(","record":)" + what + "}"; };
+  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const auto logged = backend.log.size();  // the fixture's zone
+
+  EXPECT_EQ(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record), std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "Bad/One"}}, body(node, record))), "invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body("nothex", record))), "invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, "[1]"))), "invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, R"({"node":")" + node + R"("})")), "invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record).substr(0, body(node, record).size() - 1) + R"(,"x":1})")),
+            "invalid_record");
+  // The node's check refuses it (here: credentials), naming why.
+  const auto refused = call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, R"({"name":"a.example.com","credentials":{}})"));
+  EXPECT_EQ(code(refused), "invalid_record");
+  EXPECT_EQ(refused.body.at("error").at("message").as_string(), "record: credentials are set in each node's configuration, not through the store");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "cloudflare_dns"}}, body(node, record))), "no_registry");
+  EXPECT_EQ(backend.log.size(), logged);
+
+  const auto added = call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record));
+  ASSERT_EQ(added.status, 201);
+  const auto digest = std::string(added.body.at("digest").as_string());
+  EXPECT_EQ(digest.size(), 64u);
+  EXPECT_EQ(added.body.at("cleared").as_bool(), false);
+  ASSERT_EQ(backend.registry.records.size(), 1u);
+  EXPECT_EQ(backend.registry.records[0].node, node);
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "upstreams.add");
+  EXPECT_EQ(backend.log.back().target, "aws_route53/" + digest);
+  EXPECT_EQ(backend.log.back().detail, record);
+
+  // Again, to the same node: kept, nothing recorded.
+  const auto kept = call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record));
+  EXPECT_EQ(kept.status, 200);
+  EXPECT_EQ(kept.body.at("digest").as_string(), digest);
+  EXPECT_EQ(backend.log.size(), logged + 1);
+  // To another node: refused, naming the node that keeps it.
+  const auto bound = call("POST", pattern, {{"plugin", "aws_route53"}}, body(other, record));
+  EXPECT_EQ(code(bound), "record_bound");
+  EXPECT_EQ(bound.body.at("error").at("message").as_string(), "the record is bound to the node " + node);
+
+  // Removed, then added again: its removal is cleared.
+  ASSERT_EQ(call("DELETE", "/api/v1/upstreams/{plugin}/records/{digest}", {{"plugin", "aws_route53"}, {"digest", digest}}).status, 204);
+  const auto back = call("POST", pattern, {{"plugin", "aws_route53"}}, body(other, record));
+  ASSERT_EQ(back.status, 201);
+  EXPECT_EQ(back.body.at("cleared").as_bool(), true);
+  EXPECT_TRUE(backend.registry.removed.empty());
+  ASSERT_EQ(backend.registry.records.size(), 1u);
+  EXPECT_EQ(backend.registry.records[0].node, other);
+
+  backend.unreachable = true;
+  EXPECT_EQ(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record)).status, 503);
+}
+
 TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
   std::ifstream in(MANANNAN_TEST_OPENAPI);
   ASSERT_TRUE(in) << MANANNAN_TEST_OPENAPI;
@@ -1049,7 +1110,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 24u);
+  EXPECT_EQ(seen.size(), 25u);
 }
 
 }  // namespace

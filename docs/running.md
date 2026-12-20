@@ -161,9 +161,9 @@ that is still there to avoid any of this.
 ## The registries in the store
 
 With the store open, the registries move into it, shared by every node of
-the cluster. Once, at its first start with custody, a node puts its
-configuration's registries in the store, each record bound to itself, and
-says so:
+the cluster. At each start with custody, a node puts what its
+configuration's registries list and the store lacks in the store, each
+record bound to itself, and says so:
 
 ```
 put 1 records of aws_route53 in the store, bound to this node
@@ -177,8 +177,9 @@ store: two nodes adding records at once both keep theirs, and should two
 add the same record before either has heard of the other's, it is bound
 to the later and the other node lets it go.
 
-From then on the node keeps the records the store binds to it, and only
-those: an address is written upstream only by the node that observed it.
+A record added to the configuration later reaches the store at the node's
+next start. From then on the node keeps the records the store binds to it,
+and only those: an address is written upstream only by the node that observed it.
 The configuration's block for a registry in the store only lends the node
 its secrets (`secrets.yaml` and any per-record credentials); the rest of it
 may be removed. Whenever the registries in the store change, every node
@@ -210,6 +211,18 @@ listing's `removed` shows each tombstone with `owed`, and its `outcome`:
 `failed`, with the registry's answer as `evidence`; a failed deletion is
 tried again each cycle. Removing the record from the node's configuration
 too keeps the configuration honest, but the tombstone alone is enough.
+
+`POST /api/v1/upstreams/{plugin}/records`, with the body
+`{"node": "<node id>", "record": {...}}`, adds a record to a registry already
+in the store, bound to that node, which must be a member. The record is an
+entry as the registry's `records` takes it, without secrets: the node keeps
+it with its own credential. It is checked as the configuration's entries are
+and refused (400 `invalid_record`) if it is not one. The answer is 201 with
+its `digest`, and `cleared` true when it had been removed for good: adding
+it again clears its tombstone. A record the node already keeps answers 200;
+one bound to another node 409 `record_bound`, naming that node; a registry
+not in the store 404 `no_registry`. Moving a record to another node is a
+removal then an addition.
 
 `manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
 node's (`cluster.*`, `log.*`, `node.*`).

@@ -395,4 +395,8 @@ Upstreams StoreBackend::upstreams() { return _sources.upstreams(); }
 
 bool StoreBackend::remove_upstream_record(const std::string& plugin, const std::string& digest) { return _sources.remove_upstream_record(plugin, digest); }
 
+AddedUpstream StoreBackend::add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) {
+  return _sources.add_upstream_record(plugin, node, record);
+}
+
 }  // namespace manannan::admin

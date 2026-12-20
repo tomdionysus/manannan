@@ -31,6 +31,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,6 +87,27 @@ std::string encode_tombstone(const Tombstone& tombstone);
 Tombstone decode_tombstone(const std::string& plugin, const std::string& digest, const std::string& text);
 
 // What a node observed of its own addresses.
+// What add_record did: the record's digest, whether it was written (false
+// when the node already kept it), and whether a tombstone was cleared.
+struct AddedRecord {
+  std::string digest;
+  bool added = false;
+  bool cleared = false;
+};
+
+// No target of the plugin is in the store.
+class NoRegistry : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// The record is bound to another node already: `holder`.
+class RecordBound : public std::runtime_error {
+ public:
+  RecordBound(const std::string& what, std::string bound_to) : std::runtime_error(what), holder(std::move(bound_to)) {}
+  std::string holder;
+};
+
 struct NodeAddresses {
   std::string ipv4;
   std::string ipv6;
@@ -153,12 +175,16 @@ class Upstream {
   // reported. A plugin new to the store brings its settings; one already
   // there keeps the cluster's, and gains any secret key it lacked. The
   // registers and the node's mark are one commit, conditional on what was
-  // read, made again if any changed meanwhile. A node that has imported
-  // already imports nothing.
+  // read, made again if any changed meanwhile. It runs at each start, so a
+  // record a node's files gained since is added; one removed for good is
+  // skipped and reported.
   std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
   std::vector<ListedRecord> records();
   std::vector<Tombstone> removals();
   bool remove_record(const std::string& plugin, const std::string& digest);
+  // A record put in the store bound to `node`, clearing its tombstone if it
+  // was removed (owed or not), in one commit.
+  AddedRecord add_record(const std::string& plugin, const std::string& node, const YAML::Node& record);
   using Remover = std::function<Removal(const Target& one, const NodeAddresses& maintained)>;
   std::size_t settle(const std::string& node, const std::set<std::string>& active, const Remover& remover);
   void record(const std::string& node, const NodeAddresses& addresses);

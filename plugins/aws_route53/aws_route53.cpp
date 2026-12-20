@@ -158,7 +158,29 @@ std::string change_payload(const char* action, const std::string& fqdn, const st
 
 const char* verb_name(dannan::http::Verb method) { return method == dannan::http::Verb::post ? "POST" : "GET"; }
 
+// An entry of 'records' but its credentials: its name, zone, TTL and families.
+Record read_entry(const YAML::Node& entry, const std::string& where, unsigned default_ttl, const std::vector<AddressFamily>& default_families) {
+  if (!entry.IsMap()) throw std::runtime_error(where + " must be a mapping");
+  check_keys(entry, where, {"name", "hosted_zone_id", "ttl", "credentials", "families"});
+  Record record;
+  record.name = lowercase(scalar(entry, "name", where, true));
+  while (record.name.ends_with('.')) record.name.pop_back();
+  if (record.name.empty()) throw std::runtime_error(where + ": 'name' is empty");
+  record.fqdn = record.name + ".";
+  record.zone = scalar(entry, "hosted_zone_id", where, true);
+  if (record.zone.starts_with("/hostedzone/")) record.zone.erase(0, 12);
+  if (record.zone.empty()) throw std::runtime_error(where + ": 'hosted_zone_id' is empty");
+  record.ttl = read_ttl(entry, default_ttl, where);
+  record.families = read_families(entry, default_families, where);
+  return record;
+}
+
 }  // namespace
+
+void check_record(const YAML::Node& entry) {
+  if (entry.IsMap() && entry["credentials"]) throw std::runtime_error("record: credentials are set in each node's configuration, not through the store");
+  (void)read_entry(entry, "record", 60, {AddressFamily::ipv4});
+}
 
 Settings read_settings(const YAML::Node& block, const dannan::config::Environment& environment) {
   const std::string where = "registry.aws_route53";
@@ -194,19 +216,7 @@ Settings read_settings(const YAML::Node& block, const dannan::config::Environmen
   for (std::size_t index = 0; index < records.size(); ++index) {
     const auto entry = records[index];
     const auto entry_where = where + ".records[" + std::to_string(index) + "]";
-    if (!entry.IsMap()) throw std::runtime_error(entry_where + " must be a mapping");
-    check_keys(entry, entry_where, {"name", "hosted_zone_id", "ttl", "credentials", "families"});
-
-    Record record;
-    record.name = lowercase(scalar(entry, "name", entry_where, true));
-    while (record.name.ends_with('.')) record.name.pop_back();
-    if (record.name.empty()) throw std::runtime_error(entry_where + ": 'name' is empty");
-    record.fqdn = record.name + ".";
-    record.zone = scalar(entry, "hosted_zone_id", entry_where, true);
-    if (record.zone.starts_with("/hostedzone/")) record.zone.erase(0, 12);
-    if (record.zone.empty()) throw std::runtime_error(entry_where + ": 'hosted_zone_id' is empty");
-    record.ttl = read_ttl(entry, default_ttl, entry_where);
-    record.families = read_families(entry, default_families, entry_where);
+    auto record = read_entry(entry, entry_where, default_ttl, default_families);
     if (entry["credentials"]) {
       record.credentials = read_credentials(entry["credentials"], entry_where, environment, false);
       if (!complete(record.credentials)) throw std::runtime_error(entry_where + ": credentials need access_key_id and secret_access_key");

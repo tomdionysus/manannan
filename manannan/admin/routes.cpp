@@ -359,6 +359,42 @@ Reply remove_upstream_record(const Call& call, Backend& backend) {
   return {204, nullptr};
 }
 
+// A record added to a registry in the store, bound to a node: 201 when
+// written (a removal of it cleared), 200 when that node keeps it already.
+Reply add_upstream_record(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto& plugin = call.parameters.at("plugin");
+  const auto plugin_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; };
+  if (plugin.empty() || plugin.size() > 64 || !std::all_of(plugin.begin(), plugin.end(), plugin_char))
+    throw ApiError(400, "invalid_record", "a registry is named by lowercase letters, digits and underscores");
+  const auto* body = body_of(call).if_object();
+  const auto refuse = [](const std::string& why) { return ApiError(400, "invalid_record", why); };
+  if (!body || body->size() != 2 || !body->contains("node") || !body->contains("record")) throw refuse("the body is {\"node\": id, \"record\": {...}}");
+  const auto* node = body->at("node").if_string();
+  const auto hex_char = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  if (!node || node->size() != 32 || !std::all_of(node->begin(), node->end(), hex_char)) throw refuse("node is a 32-digit lowercase hex id");
+  if (!body->at("record").is_object()) throw refuse("record must be an object");
+  const auto record = boost::json::serialize(body->at("record"));
+  AddedUpstream added;
+  try {
+    added = backend.add_upstream_record(plugin, std::string(*node), record);
+  } catch (const std::invalid_argument& refused) {
+    throw refuse(refused.what());
+  }
+  switch (added.outcome) {
+    case AddedUpstream::Outcome::no_registry:
+      throw ApiError(404, "no_registry", "no registry " + plugin + " in the store");
+    case AddedUpstream::Outcome::bound:
+      throw ApiError(409, "record_bound", "the record is bound to the node " + added.holder);
+    case AddedUpstream::Outcome::kept:
+      return {200, json::object{{"digest", added.digest}}};
+    case AddedUpstream::Outcome::added:
+      break;
+  }
+  note(call, backend, "upstreams.add", plugin + "/" + added.digest, record);
+  return {201, json::object{{"digest", added.digest}, {"cleared", added.cleared}}};
+}
+
 // The route's {name}, a key of the zone `origin`: 404 for any other.
 daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const std::string& origin) {
   const auto& asked = call.parameters.at("name");
@@ -592,6 +628,7 @@ std::vector<Route> make_routes() {
       {"GET", root + "/audit", read_cluster_need, list_audit},
       {"GET", root + "/upstreams", read_cluster_need, list_upstreams},
       {"DELETE", root + "/upstreams/{plugin}/records/{digest}", {Role::administrator, Scope::cluster}, remove_upstream_record},
+      {"POST", root + "/upstreams/{plugin}/records", {Role::administrator, Scope::cluster}, add_upstream_record},
   };
 }
 

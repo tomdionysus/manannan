@@ -53,6 +53,11 @@ struct Settings {
 // Throws std::runtime_error for a setting that cannot be used.
 Settings read_settings(const YAML::Node& block, const dannan::config::Environment& environment);
 
+// One entry of 'records', alone, as the admin API adds it: the keys an entry
+// takes but credentials, which the store never holds. Throws
+// std::runtime_error naming the setting at fault.
+void check_record(const YAML::Node& entry);
+
 // Its settings, described.
 SettingsSchema schema();
 

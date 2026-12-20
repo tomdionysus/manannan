@@ -537,6 +537,19 @@ TEST(AdminStore, UpstreamsAreTheStoresRegistryRecords) {
   EXPECT_TRUE(backend.remove_upstream_record("aws_route53", one));
   EXPECT_FALSE(backend.remove_upstream_record("aws_route53", old));
   EXPECT_EQ(asked.size(), 2u);
+
+  // F5: an addition goes to the node as it is, and comes back as it answers.
+  std::vector<std::string> added;
+  from_node.add_upstream_record = [&](const std::string& plugin, const std::string& node, const std::string& record) {
+    added.push_back(plugin + " " + node + " " + record);
+    return AddedUpstream{AddedUpstream::Outcome::added, one, "", true};
+  };
+  StoreBackend adding(zones, log, crypto.sha256, entropy, from_node);
+  const auto answer = adding.add_upstream_record("aws_route53", node_b, R"({"name":"x"})");
+  EXPECT_EQ(answer.outcome, AddedUpstream::Outcome::added);
+  EXPECT_EQ(answer.digest, one);
+  EXPECT_TRUE(answer.cleared);
+  EXPECT_EQ(added, std::vector<std::string>{"aws_route53 " + node_b + R"( {"name":"x"})"});
 }
 
 }  // namespace
