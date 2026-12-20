@@ -96,9 +96,18 @@ bound A and AAAA, address known (accepted); node lacking the family
 (refused, naming the binding); dangling after the change (refused); service
 A set with an active advertising member (accepted); service set with no
 member (refused, as the zone would drop it). Staging: definitions and tests
-to the coordinator, red run on a claimed Pi, mend, gate. Tests and stubs
-written (batch_repairs' Bindings parameter, NodeSources::bindings), sent to
-the coordinator; red run next. Tom: registrar NS for
+to the coordinator, red run on a claimed Pi, mend, gate.
+F3 DONE on feature/bound-set-repairs 401248f (pushed origin and forge), not
+yet in develop. Red (neptune, one run): 625 passed, 2 failed, exactly
+Zones.BatchRepairsCheckBoundAndServiceSetsAgainstTheNodes and
+AdminStore.ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync; separately
+AdminStore.UpdateKeysInTheStore alone on the stubbed tree, red ("throws
+nothing": StoreBackend without a bindings source). The inactive-member service
+case is a guard, not red-first (today refuses every service set); coordinator
+accepted it as such. Green: 627 of 627, one run, release build. The new
+wiring check caught a third construction (reseed test, NodeSources{}), given
+an empty source. Input read: a store failure in bindings() is 503, a refusal
+400 with the repair named. NEXT: F4, staged the same way. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
