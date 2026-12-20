@@ -15,9 +15,8 @@ later; SPF `mx -all` (gains a relay if sending needs one); reports to
 dmarc@ and tlsrpt@athenasip.org; DMARC p=none first; MTA-STS in testing mode
 before DANE, mta-sts.athenasip.org on the anghammarad.web set; TLSA 3 1 1
 with each node keeping its SMTP key. Ports now: 25 and 443 (465, 587, 993
-not yet). OPEN, Tom's: the per-node host name, `<id12>`.mx.athenasip.org
-or his earlier "mail<x>.athenasip.org"; the HELO, certificate and TLSA
-follow it.
+not yet). Tom (2026-12-20, to Anghammarad): each node's host name is
+`<id12>`.mx.athenasip.org; the HELO, certificate and TLSA follow it.
 
 ## The principle
 

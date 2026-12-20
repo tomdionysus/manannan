@@ -81,8 +81,9 @@ dns3 also added to the four Route 53 delegations in tomcully.com
 (_acme-challenge, _acme-challenge.cv, _acme-challenge.www, git); a trace
 resolves through dns3. Tom (2026-12-20): F3, F4, F5 go into 0.6.0, in that
 order, each red first; no 0.5.6; dns3's A stays static until then (update it
-by hand if ramaroja's IPv4 changes; F5 then binds it to ramaroja). The stop
-stands otherwise. Tom: TCP 7449 forward at ramaroja; registrar NS for
+by hand if ramaroja's IPv4 changes; F5 then binds it to ramaroja).
+Tom (2026-12-20, via the coordinator): START F3, F4, F5 now, in order, red
+first; F3 covers service sets too (mail rests on it). No tag/bump/deploy. Tom: TCP 7449 forward at ramaroja; registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
