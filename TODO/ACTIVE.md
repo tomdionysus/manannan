@@ -96,7 +96,9 @@ bound A and AAAA, address known (accepted); node lacking the family
 (refused, naming the binding); dangling after the change (refused); service
 A set with an active advertising member (accepted); service set with no
 member (refused, as the zone would drop it). Staging: definitions and tests
-to the coordinator, red run on a claimed Pi, mend, gate. Tom: TCP 7449 forward at ramaroja; registrar NS for
+to the coordinator, red run on a claimed Pi, mend, gate. Tests and stubs
+written (batch_repairs' Bindings parameter, NodeSources::bindings), sent to
+the coordinator; red run next. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
