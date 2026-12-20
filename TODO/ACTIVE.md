@@ -178,21 +178,13 @@ uncommitted):
   no longer upserts the record); active from roster.active; remover builds
   make_registry(plugin, document_for(one, _node_id, _config.document)) and
   calls remove(records()[0], maintained by families).
-STATE (18:10Z): all red tests written (route53 x3, UpstreamPair x3 +
-EncodesATombstoneAndBack + SaysWhatItCannotDo additions, AdminRoutes.
-UpstreamRecordsAreListedAndRemoved + count 24, AdminStore.
-UpstreamsAreTheStoresRegistryRecords) with stubs; the red tree was copied
-from neptune to jupiter /root/mn-s2 (prefix + manannan, same path) and the
-red run is going there on 2 claimed cores (logs /root/mn-s2/f4-red*.log).
-The Mac tree already holds most of the mend (uncommitted): route53
-find_record_set + remove + fetch(), fuzz entry, Upstream tombstones/records/
-removals/remove_record/settle + import skip, routes list_upstreams and
-remove_upstream_record. Still to mend: openapi.json (both routes, x-role),
-store_backend upstreams_of + forwards, node.cpp wiring (NodeSources
-functions; settle in the service's on_cycle with roster active ids and a
-Remover via make_registry/document_for), docs/running.md and
-docs/PLUGINS.md (remove()). Then green on jupiter or neptune, the gate,
-an input-handling read, commit, send counts to the coordinator. Tom: registrar NS for
+DONE: F4 committed e275861 on feature/bound-set-repairs (pushed origin
+and forge, not merged). Red: all 11 F4 tests red against stubs. Gate:
+636 of 636, one run, corvus-jupiter, no warnings. Test-only defects found
+on the way: the pair fixture reached api() before start_all; a range-for
+over a temporary's [0]; the audit count ignored the fixture's zone; a
+restart faked by a second open. NEXT: F5 (an add route that clears a
+tombstone), then bind dns3 to ramaroja. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
