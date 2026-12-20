@@ -21,11 +21,9 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE and ACCEPTED (coordinator) on
-feature/bound-set-repairs. IN PROGRESS: (1) Dagda repin to develop
-574fbe1f2 (holds 0.8.6 and c600382, on Dannan 0.15; the coordinator's
-4972353ee was the 0.8.6 tag on Dannan 0.14, withdrawn), Dannan stays
-01acfe9; tools/siblings.sh edited, one suite owed on a claimed Pi (prefix
-rebuilt by siblings.sh). (2) S3: design ACCEPTED (below) with a bound to
+feature/bound-set-repairs. Dagda repin to develop 574fbe1f2 DONE
+(6801849; Dannan 01acfe9; 639/639, 0 warnings, jupiter, prefix-574 and
+build-574 in /root/mn-s2). IN PROGRESS: S3: design ACCEPTED (below) with a bound to
 add; then red tests, counts to the coordinator; then the 0.6.0 work held
 (S4, the full matrix). No tag, bump or deploy without
 Tom's fresh yes. athenasip.org mail records: Tom's go GIVEN directly
