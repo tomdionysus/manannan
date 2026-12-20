@@ -97,6 +97,66 @@ minor-release matrix: the node.cpp add_upstream_record lambda has no
 whole-daemon test. Sync to <Pi>:/root/mn-s2/manannan/ with --exclude
 '/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md;
 10.44.100.x unreachable, use the LAN addresses.
+S3 DESIGN (draft, sent to the coordinator 2026-12-20; no code before its answer).
+Decision 117 S3: stored RRSIGs and denial, signed when a change is decided.
+Today each node signs its catalog at build with its own ZSK (sign_zone), so
+two nodes serve different RRSIGs for one serial, and signed IXFR stays AXFR.
+S2 put every member's ZSK in the DNSKEY set (keystate/<zone>, KSK-signed).
+1. Scope: journalled signed zones only. Journal-off signed zones keep build-
+   time signing and AXFR (the listed gap, unchanged). DNSKEY, CDS, CDNSKEY keep
+   the KSK's RRSIG from keystate/, as S2 made them.
+2. Registers, in manannan/zones, in the change's own entry:
+   - "sig/<origin>/<view>/<owner>/<TYPE>": the RRSIG RDATA by the deciding
+     node's ZSK, the key tag, and the SHA-256 of the covered RRset's
+     canonical form (RFC 4034 6.3: owner, type, class, TTL, sorted RDATA).
+   - "denial/<origin>/<view>/<owner>": the NSEC, or the NSEC3 at the hashed
+     owner, with its RRSIG and the same digest. NSEC3PARAM is signed as a set.
+   <view> is "" for the default public catalog and the view's name for each
+   outside view (a view's definition is in the serial already).
+3. Deciding: in Zones::change's decide function for a signed journalled
+   zone, with the content the entry yields at its serial: sign the SOA at the
+   new serial, every set the ops put (the materialiser's included), and the
+   denial records whose type bitmap or next name changed (an owner added or
+   gone: it and its predecessor; NSEC3: empty non-terminals too). A set
+   removed loses its sig/ register in the same entry. Each view the change
+   touches gets its own. The ops go in the same entry, so one serial names
+   one content with its signatures on every node.
+4. Serving: the build takes a stored RRSIG when its digest matches the set
+   being served, its key tag is in the zone's DNSKEY set, and it is more than
+   the refresh margin from expiry. Otherwise the node signs that set itself,
+   as now, and counts it (zones.signed_at_build, by reason: missing,
+   digest, key, expiring). So answers stay valid while stored signatures are
+   missing or old (before S4's refresh, on a zone just turned on), and a live
+   bound answer that differs from the stored resolution (queries stay live,
+   Decision 121) is signed by the node.
+5. Keys: a change from a node whose ZSK is not in the content's DNSKEY set is
+   refused, retryable (Decision 117, already ruled). A ZSK leaves the DNSKEY
+   set only when no stored sig/ or denial/ register names its tag: the
+   keystate writer checks it. Refresh (S4) re-signs a retiring key's sets
+   first. Until S4 the build's fallback (4) covers expiry.
+6. Transfers: AXFR and IXFR from the stored registers at the served serial,
+   with sig/ and denial/. A signed journalled zone's version is fixed once
+   every set at that serial has a valid stored signature, so signed IXFR
+   comes in S3. Otherwise it stays AXFR, counted.
+7. Window: inception at decide minus 1 h; expiration at decide plus
+   dnssec.signature_validity (the existing window). The docs give the most a
+   stored signature lasts and what refreshes it (S4).
+8. Wire: the new registers are read only by builds that advertise
+   "manannan/stored-sigs"; written only while every member says it (like the
+   journal advert). Without it, build-time signing as now.
+Tests (each red once, time stepped): a change stores a sig per set and the
+SOA's; two nodes serve byte-identical RRSIG and denial at one serial; adding
+and removing a name changes exactly its denial and its predecessor's (NSEC
+and NSEC3, an empty non-terminal); a digest mismatch, an unknown tag, an
+expiring sig fall back to build-time signing and are counted by reason; a
+ZSK is not dropped from DNSKEY while a stored sig names it; a change from a
+node whose ZSK is not in the set is refused, retryable; signed IXFR carries
+the sigs; a member without the advert keeps build-time signing; a view gets
+its own denial; journal-off byte identity holds.
+Questions: (a) the internal catalog (internal networks): kept build-time
+signed, as it is never transferred? Proposed yes. (b) The minimum refresh
+margin before S4: 1/4 of the window? (c) Signed IXFR in S3 as in 6, or held
+for S4?
 F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
 once per node id (imported/<node>), so a record added to a node's files
 after its first start never reaches the store, and nothing says so.
