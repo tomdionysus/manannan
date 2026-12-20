@@ -143,7 +143,46 @@ kept). Guard: delete only when the registry holds what the tombstone says we
 maintained (name, type, values); a different set there is left untouched and
 the debt settles as "differs" with the registry's set as evidence, shown in
 GET /upstreams. Test: a differing set at the fake registry is untouched and
-reported. So remove() returns removed | absent | differs. NEXT: red tests. Tom: registrar NS for
+reported. So remove() returns removed | absent | differs.
+F4 INTERFACES (chosen 2026-12-20, tests being written on feature/bound-set-repairs,
+uncommitted):
+- plugin.h: struct Removal {enum class Outcome:uint8_t{removed,absent,differs};
+  Outcome outcome; std::string answer;}; RegistryPlugin::remove(record,
+  const std::map<AddressFamily,std::string>& maintained) default throws
+  std::logic_error. aws_route53 per family: GET list; zone 404
+  NoSuchHostedZone or no set -> absent; set == exactly {maintained} -> POST
+  DELETE with the set's own TTL; else differs (answer names the set). Any
+  family differs -> differs; else removed if any removed; else absent.
+  Needs find_record_set (ttl + all values) in route53_response (+ fuzz).
+- upstream.h: ListedRecord{plugin,digest,BoundRecord bound}; Tombstone{plugin,
+  digest,node,YAML record,bool owed=true,outcome ("", removed, absent,
+  differs, failed),evidence}; encode/decode_tombstone; Upstream::records(),
+  removals(), bool remove_record(plugin,digest) (invalid_argument for a bad
+  plugin [a-z0-9_]+ or digest 64 lc hex; false when none), Remover =
+  function<Removal(const Target& one /*bound to the settling node*/, const
+  NodeAddresses& maintained)>; size_t settle(node, const std::set<string>&
+  active, const Remover&): acts when tomb.node==node or tomb.node not in
+  active; success -> owed=false; failure -> owed, outcome failed, evidence
+  what(), rewritten only if the evidence changed. Imported gains removed
+  (flow text). Key "removed/<plugin>/<digest>".
+- routes: GET /api/v1/upstreams (read_only cluster) {records:[{plugin,digest,
+  node,record}], removed:[{plugin,digest,node,record,owed,outcome,evidence}]};
+  DELETE /api/v1/upstreams/{plugin}/records/{digest} (administrator cluster),
+  bad name 400 invalid_record, unknown 404 no_record, 204, audit
+  "upstreams.remove". Route count 22 -> 24; openapi.json gains both. CSRF is
+  the mount's for every change (no per-route code). Backend: Upstreams
+  upstreams(); bool remove_upstream_record(plugin,digest); admin structs
+  UpstreamRecord, UpstreamRemoval, Upstreams in routes.h. StoreBackend via
+  NodeSources functions (listing, remove_record) wired in node.cpp.
+- node.cpp: settle in the service's on_cycle (after a rebuild the bound node
+  no longer upserts the record); active from roster.active; remover builds
+  make_registry(plugin, document_for(one, _node_id, _config.document)) and
+  calls remove(records()[0], maintained by families).
+Written so far: route53 tests (RemovesOnlyTheSetItMaintained,
+RemovesEachFamilyItKeeps, Registry.ThatCannotDeleteSaysSo). Still to write:
+upstream tests (remove/tombstone/restart/fresh join; settle failure-retry,
+bound-node active skip; lost node settles absent/differs/removed; not-open
+throws), routes test, memory backend, store backend test; then stubs, red. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
