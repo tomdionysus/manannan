@@ -35,6 +35,11 @@ DKIM <id12>-e/-r. Waits on Anghammarad's values (after the per-node DKIM
 package is on macnessa), then the coordinator's review of the batch. MX last,
 only once macnessa answers on 25 and the web works through HAProxy.
 MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
+ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
+inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600; asked
+Anghammarad: one key per challenge subtree (a key has one subtree, no type
+limit). DEFECT (capability principle): a key cannot hold several grants
+(subtree + types) as BIND's update-policy can; fix in 0.6.x.
 Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
 The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
 (Decision 127) is DONE and ACCEPTED at 9f6ccc1 on feature/key-state
