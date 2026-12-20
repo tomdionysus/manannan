@@ -68,16 +68,24 @@ ramaroja.acme.git.tomcully.com TSIG key made 2026-12-20 on Tom's yes (only
 _acme-challenge.git.tomcully.com); ini on ramaroja, server 78.149.248.154.
 ramaroja's git.tomcully.com record waits for F3 (Tom: bound, not static).
 Ilmarinen's certbot issued git.tomcully.com on ramaroja with that key.
-IN PROGRESS (2026-12-20): Tom asked "Set up dns3.tomcully.com at ramaroja".
-Facts: tomcully.com is Route 53 (dns1 kept by macnessa's registry; dns2
-31.108.8.20). DEFECT F5 (sibling of F4): a registry record added to a
-node's config after its import never reaches the store (document_for takes
-records only from the store; import runs once per node), so dns3 cannot be
-kept by ramaroja's registry in 0.5.5. dns.listen on ramaroja makes it a
-key holder in 0.5.5 (Threshold on serving nodes): re-share to three. Needs
-the Spanish router to forward UDP+TCP 53 and TCP 7449 (7449 still closed).
-Asking Tom: record now static or wait for F4/F5's route; which zones' NS
-gain dns3.
+dns3 at ramaroja (2026-12-20, Tom: "Fix it all now, including the defect";
+"Serve and add to NS now"): ramaroja serves DNS on 192.168.1.50:53 (config
+backup config.yaml.bak-pre-dns-*, tarball /root/manannan-backup-pre-dns-*);
+key-signing ceremony 3 ran, ramaroja holds a share. Router forwards 22/53/
+80/443 work from outside at 79.117.35.241 (not CGNAT: I was wrong); 7449
+still times out from inverbeg. Answers match dns1/dns2 for every zone, UDP
+and TCP. dns3.tomcully.com A 79.117.35.241 TTL 60 created STATIC in Route 53
+(backup of the rrsets: macnessa /root/tomcully-rrsets-pre-dns3-20261220.xml).
+dns3 added to the NS of all six served zones (PATCH /zones/<zone> "ns").
+NEXT: (1) add dns3 to the four Route 53 delegations in tomcully.com
+(_acme-challenge, _acme-challenge.cv, _acme-challenge.www, git) with
+/root/r53.sh; (2) DEFECT F5 (a registry record added to config after a
+node's import never reaches the store; document_for reads only the store)
+and F4 (no removal route): admin route over upstream records writing the
+store, red-first tests, 0.5.6 from the 0.5.5 tag; then dns3 becomes bound to
+ramaroja so its changing IPv4 is kept; until then the static A goes stale
+when the address changes. (3) Tom: TCP 7449 forward at ramaroja; registrar
+NS for athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
 public resolution breaks as caches expire. Tom to fix the registrar. The
