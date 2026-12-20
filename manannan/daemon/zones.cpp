@@ -1245,9 +1245,9 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
 }
 
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
-                                       const std::vector<SetKey>& removes) {
+                                       const std::vector<SetKey>& removes, const Bindings& bindings) {
   const std::string zone = key_name(origin);
-  const auto before = build_snapshot(registers).repairs;
+  const auto before = build_snapshot(registers, bindings).repairs;
   // The batch's writes are later than everything here, as a commit's would be.
   std::uint64_t stamp = 0;
   for (const auto& stored : registers) stamp = std::max(stamp, stored.stamp);
@@ -1275,7 +1275,7 @@ std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, co
   std::vector<StoredRegister> changed;
   for (auto& [key, stored] : after) changed.push_back(std::move(stored));
   std::vector<std::string> fresh;
-  for (auto& repair : build_snapshot(std::move(changed)).repairs)
+  for (auto& repair : build_snapshot(std::move(changed), bindings).repairs)
     if (std::find(before.begin(), before.end(), repair) == before.end()) fresh.push_back(std::move(repair));
   return fresh;
 }
@@ -1831,7 +1831,7 @@ std::optional<ZoneState> Zones::zone(const std::string& origin) {
   return state;
 }
 
-void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
+void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes, const Bindings& bindings,
                         const std::optional<BatchRecord>& record, std::int64_t now_ns, std::optional<std::uint64_t> read) {
   const std::string zone = key_name(origin);
   // What it writes is the same whatever the zone holds; whether it may be written is not.
@@ -1850,7 +1850,7 @@ void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>&
     std::vector<StoredRegister> registers{*held};
     for (auto& stored : list(bound, set_prefix + zone + "/")) registers.push_back(std::move(stored));
     for (auto& stored : list(bound, view_prefix)) registers.push_back(std::move(stored));
-    const auto repairs = batch_repairs(std::move(registers), origin, puts, removes);
+    const auto repairs = batch_repairs(std::move(registers), origin, puts, removes, bindings);
     if (!repairs.empty()) throw std::invalid_argument("the zone would need a repair: " + repairs.front());
     return std::optional(ZoneChange{.ops = ops});
   });

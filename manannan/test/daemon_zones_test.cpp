@@ -284,7 +284,7 @@ TEST(Zones, RaisesTheSerialAtEveryChangeAlikeOnEveryNode) {
   };
   for (int i = 1; i <= 5; ++i) raises([&] { on_a.put_record_set("example.com", {"www.example.com", "A", 60, {"192.0.2." + std::to_string(i)}}); });
   raises([&] { on_a.remove_record_set("example.com", "www.example.com", "A"); });
-  raises([&] { on_a.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.9"}}}, {}); });
+  raises([&] { on_a.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.9"}}}, {}, {}); });
   raises([&] { on_a.put_zone("example.com", example); });
 
   // The last serial far ahead of the clock: each change is still one past it.
@@ -1412,7 +1412,7 @@ TEST_F(OvertakenChange, TellsAZoneMadeAgainFromTheOneRead) {
   other->create_zone("example.com", example);
   EXPECT_THROW(zones->put_zone("example.com", example, read), manannan::daemon::ZoneChanged);
   EXPECT_THROW(zones->remove_zone("example.com", read), manannan::daemon::ZoneChanged);
-  EXPECT_THROW(zones->apply_batch("example.com", {}, {}, std::nullopt, 0, read), manannan::daemon::ZoneChanged);
+  EXPECT_THROW(zones->apply_batch("example.com", {}, {}, {}, std::nullopt, 0, read), manannan::daemon::ZoneChanged);
   EXPECT_TRUE(zones->zone("example.com"));
 }
 
@@ -1467,20 +1467,66 @@ TEST(Zones, BatchRepairsNameOnlyWhatTheBatchWouldBreak) {
   // A repair the zone needs already is not the batch's.
   registers.push_back({"rrset/example.com./bad.example.com./A", "not: [a, set", stamp_at(50), std::string(32, 'a')});
 
-  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"mail.example.com", "a", 60, {"192.0.2.25"}}}, {}).empty());
-  EXPECT_TRUE(batch_repairs(registers, "example.com", {}, {SetKey{"WWW.example.com", "a"}}).empty());
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"mail.example.com", "a", 60, {"192.0.2.25"}}}, {}, {}).empty());
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {}, {SetKey{"WWW.example.com", "a"}}, {}).empty());
   // A CNAME beside the A: the A would lose to the later change.
-  const auto cname = batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {});
+  const auto cname = batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {}, {});
   ASSERT_EQ(cname.size(), 1u);
   EXPECT_NE(cname.front().find("CNAME"), std::string::npos);
   // Replacing the A by the CNAME in one batch keeps the zone whole.
-  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {SetKey{"www.example.com", "A"}}).empty());
+  EXPECT_TRUE(batch_repairs(registers, "example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}}, {SetKey{"www.example.com", "A"}}, {}).empty());
   // A set changed twice, a set the zone cannot hold, and the apex NS.
-  EXPECT_THROW(batch_repairs(registers, "example.com", {www}, {SetKey{"www.example.com", "A"}}), std::invalid_argument);
-  EXPECT_THROW(batch_repairs(registers, "example.com", {{"www.example.org", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
-  EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}).size(), 1u);
+  EXPECT_THROW(batch_repairs(registers, "example.com", {www}, {SetKey{"www.example.com", "A"}}, {}), std::invalid_argument);
+  EXPECT_THROW(batch_repairs(registers, "example.com", {{"www.example.org", "A", 60, {"192.0.2.1"}}}, {}, {}), std::invalid_argument);
+  EXPECT_EQ(batch_repairs(registers, "example.com", {{"example.com", "NS", 60, {"ns9.example.net."}}}, {}, {}).size(), 1u);
   // With no zone register, every set is dropped.
-  EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}).empty());
+  EXPECT_FALSE(batch_repairs({}, "example.com", {www}, {}, {}).empty());
+}
+
+// A batch's sets bound to nodes or to a service are checked against the
+// nodes as this node knows them (Bindings), as the zone would answer: held
+// when every binding has an address of its family and the service a member;
+// refused, naming what would be dropped, when not.
+TEST(Zones, BatchRepairsCheckBoundAndServiceSetsAgainstTheNodes) {
+  using manannan::daemon::batch_repairs;
+  using manannan::daemon::Bindings;
+  using manannan::daemon::ServiceBinding;
+  const std::string both(32, '1');
+  const std::string four(32, '2');
+  const std::string unknown(32, '3');
+  const std::int64_t now = 1700000000LL * 1000000000LL;
+  Bindings bindings;
+  bindings.now_ns = now;
+  bindings.nodes[both] = {"192.0.2.1", "2001:db8::1", now, true, true, {{"anghammarad.smtp", ""}}, 0};
+  bindings.nodes[four] = {"192.0.2.2", "", now, true, true};
+  const std::vector<StoredRegister> registers{zone_register("example.com.", example, stamp_at(100))};
+  const auto repairs = [&](const RecordSet& set) { return batch_repairs(registers, "example.com", {set}, {}, bindings); };
+
+  // A and AAAA bound to a node with both addresses: held.
+  EXPECT_TRUE(repairs({"mx1.example.com.", "A", 60, {}, {both}}).empty());
+  EXPECT_TRUE(repairs({"mx1.example.com.", "AAAA", 60, {}, {both}}).empty());
+  // AAAA bound to a node with IPv6 and one without: refused, naming the
+  // binding without alone; the other keeps its binding.
+  const auto lacking = repairs({"mx2.example.com.", "AAAA", 60, {}, {both, four}});
+  ASSERT_FALSE(lacking.empty());
+  EXPECT_TRUE(mentions(lacking, "its binding to node " + four + " dropped: no address of its family"));
+  EXPECT_FALSE(mentions(lacking, "node " + both));
+  // A bound to a known node and one no one knows: refused, naming the unknown one alone.
+  const auto dangling = repairs({"mx3.example.com.", "A", 60, {}, {both, unknown}});
+  EXPECT_TRUE(mentions(dangling, "its binding to node " + unknown + " dropped"));
+  EXPECT_FALSE(mentions(dangling, "node " + both));
+  // A service's A set with a member offering it: held.
+  RecordSet smtp{"mx.example.com.", "A", 60, {}};
+  smtp.service = ServiceBinding{"anghammarad.smtp"};
+  EXPECT_TRUE(repairs(smtp).empty());
+  // A service no node offers: refused, as the zone would drop it.
+  RecordSet web{"mail.example.com.", "A", 60, {}};
+  web.service = ServiceBinding{"anghammarad.web"};
+  EXPECT_TRUE(mentions(repairs(web), "no node offers the service"));
+  // A service whose only member carrying the advert is no longer active: refused.
+  bindings.nodes[four].adverts["anghammarad.web"] = "";
+  bindings.nodes[four].active = false;
+  EXPECT_TRUE(mentions(repairs(web), "no node offers the service"));
 }
 
 // A meta or query type (OPT, TKEY, TSIG, IXFR, AXFR, MAILB, MAILA, ANY)
@@ -1492,7 +1538,7 @@ TEST(Zones, AMetaTypeByItsMnemonicIsRefusedAsByItsNumber) {
   // What a batch writing one set of `type` comes to: held, the repair it needs, or refused.
   const auto outcome = [&](const std::string& type) -> std::string {
     try {
-      const auto repairs = batch_repairs(registers, "example.com", {{"m.example.com", type, 60, {"\\# 1 00"}}}, {});
+      const auto repairs = batch_repairs(registers, "example.com", {{"m.example.com", type, 60, {"\\# 1 00"}}}, {}, {});
       return repairs.empty() ? "held" : "repair: " + repairs.front();
     } catch (const std::invalid_argument& error) {
       return std::string("refused: ") + error.what();
@@ -1539,7 +1585,7 @@ TEST(Zones, ATypeNamedSinceKeepsTheKeyItWasStoredUnder) {
   EXPECT_EQ(decode_record_set("t.example.com.", "TYPE52", encode_record_set({"t.example.com.", "TYPE52", 60, {"\\# 1 00"}})).type, "TLSA");
 
   // Replaced by its mnemonic, in any case: the same key.
-  EXPECT_NO_THROW(zones.apply_batch("example.com", {{"t.example.com.", "tlsa", 120, {"\\# 1 ab"}}}, {}));
+  EXPECT_NO_THROW(zones.apply_batch("example.com", {{"t.example.com.", "tlsa", 120, {"\\# 1 ab"}}}, {}, {}));
   std::vector<std::string> keys;
   for (const auto& [key, value] : zones.values("rrset/example.com./", Zones::Bound{})) keys.push_back(key);
   EXPECT_EQ(keys, std::vector<std::string>{legacy});
@@ -1584,7 +1630,7 @@ TEST(Zones, WritesWireFormOnlyWhenEveryMemberReadsIt) {
   zones.put_zone("example.com", example);
   const RecordSet large{"big.example.com.", "TXT", 60, {escaped_txt(250)}};
   EXPECT_THROW(zones.put_record_set("example.com", large), RecordSetTooLarge);
-  EXPECT_THROW(zones.apply_batch("example.com", {large}, {}), RecordSetTooLarge);
+  EXPECT_THROW(zones.apply_batch("example.com", {large}, {}, {}), RecordSetTooLarge);
   EXPECT_TRUE(zones.zone("example.com")->sets.empty());
   every_member = true;
   zones.put_record_set("example.com", large);
@@ -1611,7 +1657,7 @@ TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
   zones.open();
 
   EXPECT_FALSE(zones.zone("example.com"));
-  EXPECT_THROW(zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}}, {}), std::invalid_argument);
+  EXPECT_THROW(zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}}, {}, {}), std::invalid_argument);
   zones.put_zone("example.com", example);
   // A zone whose name begins with another's is not read as it.
   zones.put_zone("example.com.au", ZoneSettings{"ns1.example.net.", "h.example.net.", 1, 1, 1, 1, 1, {"ns1.example.net."}});
@@ -1621,7 +1667,7 @@ TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
   EXPECT_EQ(empty->settings, example);
   EXPECT_TRUE(empty->sets.empty());
 
-  zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}, {"mail.example.com", "A", 60, {"192.0.2.25"}}}, {});
+  zones.apply_batch("example.com", {{"www.example.com", "A", 60, {"192.0.2.1"}}, {"mail.example.com", "A", 60, {"192.0.2.25"}}}, {}, {});
   const auto two = zones.zone("example.com");
   ASSERT_EQ(two->sets.size(), 2u);
   EXPECT_EQ(two->sets[0].set.owner, "mail.example.com.");
@@ -1630,13 +1676,13 @@ TEST(Zones, ReadsAZoneAndWritesABatchWhole) {
   EXPECT_GE(two->stamp, two->sets[0].stamp);
 
   // Refused whole: nothing of it is written.
-  EXPECT_THROW(zones.apply_batch("example.com", {{"ftp.example.com", "A", 60, {"192.0.2.2"}}, {"www.example.com", "CNAME", 60, {"web.example.net."}}}, {}),
+  EXPECT_THROW(zones.apply_batch("example.com", {{"ftp.example.com", "A", 60, {"192.0.2.2"}}, {"www.example.com", "CNAME", 60, {"web.example.net."}}}, {}, {}),
                std::invalid_argument);
   EXPECT_EQ(zones.zone("example.com")->sets.size(), 2u);
   EXPECT_EQ(zones.zone("example.com")->stamp, two->stamp);
 
   zones.apply_batch("example.com", {{"www.example.com", "CNAME", 60, {"web.example.net."}}},
-                    {manannan::daemon::SetKey{"www.example.com", "A"}, manannan::daemon::SetKey{"mail.example.com", "A"}});
+                    {manannan::daemon::SetKey{"www.example.com", "A"}, manannan::daemon::SetKey{"mail.example.com", "A"}}, {});
   const auto last = zones.zone("example.com");
   ASSERT_EQ(last->sets.size(), 1u);
   EXPECT_EQ(last->sets[0].set.type, "CNAME");
@@ -1749,7 +1795,7 @@ TEST(Zones, JournalsEachChangeUnderAnAgreedSerial) {
   EXPECT_EQ(j.agreed_serial(), 1u);
   EXPECT_EQ(j.served(zones), 1u);
   zones.put_record_set("example.com", www);
-  zones.apply_batch("example.com", {mail}, {});
+  zones.apply_batch("example.com", {mail}, {}, {});
   EXPECT_EQ(j.agreed_serial(), 3u);
   EXPECT_EQ(j.served(zones), 3u);
   EXPECT_EQ(ask(zones.load(), "mail.example.com.", rr_type::a).answers.size(), 1u);
@@ -2102,7 +2148,9 @@ TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
   manannan::daemon::AdminLog log(log_store);
   log.open();
   manannan::test::CountingEntropy entropy;
-  manannan::admin::StoreBackend backend(on_b, log, j.hashes.sha256, entropy, manannan::admin::NodeSources{});
+  manannan::admin::NodeSources sources;
+  sources.bindings = [] { return manannan::daemon::Bindings{}; };
+  manannan::admin::StoreBackend backend(on_b, log, j.hashes.sha256, entropy, std::move(sources));
   std::vector<std::string> refused;
   bool answered = false;
   // Kept past the hook, so a write held until the decision ends is waited
@@ -2546,7 +2594,7 @@ TEST(Immutable, TheServedZoneIsBuiltFromTheSnapshotAndTheChain) {
   const auto counted = plain.values("serial/", Zones::Bound{});
   // The first journalled change snapshots the zone as served, and chains to it.
   j.every_member = true;
-  on_a.apply_batch("example.com", {mail}, {});
+  on_a.apply_batch("example.com", {mail}, {}, {});
   EXPECT_EQ(j.served(on_a), before + 1);
   EXPECT_EQ(plain.values("snapshot/example.com./" + std::string(20 - std::to_string(before).size(), '0') + std::to_string(before) + "/", Zones::Bound{}).size(),
             1u);

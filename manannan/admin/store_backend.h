@@ -31,6 +31,7 @@
 #include "manannan/admin/routes.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/threshold.h"
+#include "manannan/daemon/zones.h"
 
 namespace manannan::admin {
 
@@ -54,6 +55,9 @@ struct NodeSources {
   // The nodes the roster knows, with their addresses; a node serves when its
   // roster record carries daemon::serves_advert.
   std::function<std::vector<NodeInfo>()> nodes;
+  // The nodes as this node knows them now, for checking a batch's sets bound
+  // to nodes or a service as the zone would answer them.
+  std::function<daemon::Bindings()> bindings;
   // The answering node, its version and the last build's repairs; the
   // backend fills in the nodes and the number of zones.
   std::function<ClusterStatus()> status;

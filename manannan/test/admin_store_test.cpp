@@ -56,6 +56,13 @@ NodeSources sources(std::vector<NodeInfo>& roster, std::vector<std::string>& war
   out.status = [] { return ClusterStatus{node_a, "0.5.0", {}, 0, {"a repair"}}; };
   out.key = [] { return std::nullopt; };
   out.signed_set = [](const std::string&) { return std::nullopt; };
+  // node_a has recorded an IPv4 address, for the sets bound to it.
+  out.bindings = [] {
+    manannan::daemon::Bindings bindings;
+    bindings.now_ns = now_ns();
+    bindings.nodes[node_a] = {"192.0.2.10", "", now_ns(), true, true};
+    return bindings;
+  };
   out.warn = [&warnings](const std::string& line) { warnings.push_back(line); };
   return out;
 }
@@ -202,6 +209,12 @@ TEST(AdminStore, ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync) {
     EXPECT_EQ(error.code(), "too_large");
   }
   EXPECT_FALSE(backend.batch("example.com", large.id));
+
+  // A set bound to a node whose address this node knows is taken, checked
+  // against the node's bindings and not an empty view of the nodes.
+  const RecordSet bound{"mx1.example.com.", "A", 60, {}, {node_a}};
+  auto binding = batch_of(backend, {{Action::create, bound}});
+  EXPECT_NO_THROW(backend.submit(binding, {{bound}, {}}, stamp()));
   // A set whose text passes the store's bound is written in wire form once
   // every member reads it, and refused before; one past it even so is
   // refused; nothing refused is written.
@@ -298,6 +311,10 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   const manannan::test::Sha256Ports crypto;
   manannan::test::CountingEntropy entropy;
 
+  // A node side with no bindings source is refused at wiring, not served with empty bindings.
+  auto unbound = node_side;
+  unbound.bindings = nullptr;
+  EXPECT_THROW(StoreBackend(zones, log, crypto.sha256, entropy, std::move(unbound)), std::invalid_argument);
   StoreBackend backend(zones, log, crypto.sha256, entropy, std::move(node_side));
 
   EXPECT_EQ(backend.sealing_keys().at(node_a), sealing);

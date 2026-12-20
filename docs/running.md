@@ -347,6 +347,11 @@ nodes' health: ready and degraded nodes are in, draining and not-ready ones
 out, and the not-ready answer only when nothing healthy is left. Nothing
 appears unless a zone holds such a record set.
 
+A change through the admin API that writes a set bound to nodes or to a
+service is checked against the nodes as the node answering it knows them:
+it is refused, naming what would be dropped, while a bound node has no
+address of the set's family or no active node offers the service.
+
 ## Views
 
 A view answers one name differently to a network: it names the networks

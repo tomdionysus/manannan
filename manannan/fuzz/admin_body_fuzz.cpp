@@ -46,7 +46,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const auto request = read_change_request(*value, 64);
     const auto resolved = resolve(sets, request.changes);
     const std::vector<manannan::daemon::StoredRegister> registers{{"zone/f.test.", manannan::daemon::encode_zone(zone), 1, std::string(32, 'a')}};
-    (void)manannan::daemon::batch_repairs(registers, "f.test", resolved.puts, resolved.removes);
+    (void)manannan::daemon::batch_repairs(registers, "f.test", resolved.puts, resolved.removes, {});
   });
   return 0;
 }

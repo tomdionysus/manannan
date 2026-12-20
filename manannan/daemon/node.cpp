@@ -1106,6 +1106,7 @@ class Serving {
     _admin_log->open();
     admin::NodeSources sources;
     sources.nodes = [this] { return admin_nodes(); };
+    sources.bindings = [this] { return bindings(); };
     sources.status = [this] {
       admin::ClusterStatus status;
       status.node = _node_id;

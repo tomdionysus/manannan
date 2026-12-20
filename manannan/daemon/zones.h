@@ -454,9 +454,11 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
 
 // What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
 // with `puts` written and `removes` removed, later than every register, that
-// it does not need now. An empty answer: the batch keeps the zone whole.
+// it does not need now, the sets bound to nodes or a service built with
+// `bindings`, the nodes as this node knows them. An empty answer: the batch
+// keeps the zone whole.
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
-                                       const std::vector<SetKey>& removes);
+                                       const std::vector<SetKey>& removes, const Bindings& bindings);
 
 // A change batch's record (spec 11.1) is the register "batch/<origin>/<id>",
 // written in the batch's own commit and kept for `batch_retention`; what it
@@ -726,8 +728,8 @@ class Zones {
   // the batch's record when there is one (expiring `batch_retention` after
   // `now_ns`), or refused whole: std::invalid_argument when a set cannot be
   // stored or the zone would need a repair it does not need now
-  // (batch_repairs).
-  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes,
+  // (batch_repairs, with `bindings`, the nodes as this node knows them).
+  void apply_batch(const std::string& origin, const std::vector<RecordSet>& puts, const std::vector<SetKey>& removes, const Bindings& bindings,
                    const std::optional<BatchRecord>& record = std::nullopt, std::int64_t now_ns = 0, std::optional<std::uint64_t> read = std::nullopt);
   // A batch's record and its acknowledgements, by key; empty when there is no
   // such batch (or it has expired).

@@ -208,7 +208,9 @@ AuditEntry read_audit_entry(const std::string& id, const std::string& value) {
 
 StoreBackend::StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, dannan::crypto::Entropy& entropy,
                            NodeSources sources)
-    : _zones(zones), _log(log), _sha256(sha256), _entropy(entropy), _sources(std::move(sources)) {}
+    : _zones(zones), _log(log), _sha256(sha256), _entropy(entropy), _sources(std::move(sources)) {
+  if (!_sources.bindings) throw std::invalid_argument("the admin backend is given no bindings source");
+}
 
 std::vector<std::string> StoreBackend::origins() { return _zones.origins(); }
 
@@ -240,7 +242,8 @@ void StoreBackend::submit(const Batch& batch, const Resolved& resolved, std::uin
     throw ApiError(400, "too_large",
                    "the change batch's record would be " + std::to_string(record.size()) + " bytes, past " + std::to_string(most_batch_record) + ": split it");
   try {
-    _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns, read);
+    _zones.apply_batch(batch.zone, resolved.puts, resolved.removes, _sources.bindings(), daemon::BatchRecord{batch.id, std::move(record)}, batch.submitted_ns,
+                       read);
   } catch (const daemon::RecordSetTooLarge& error) {
     throw ApiError(400, "too_large", error.what());
   }
