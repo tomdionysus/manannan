@@ -77,15 +77,13 @@ still times out from inverbeg. Answers match dns1/dns2 for every zone, UDP
 and TCP. dns3.tomcully.com A 79.117.35.241 TTL 60 created STATIC in Route 53
 (backup of the rrsets: macnessa /root/tomcully-rrsets-pre-dns3-20261220.xml).
 dns3 added to the NS of all six served zones (PATCH /zones/<zone> "ns").
-NEXT: (1) add dns3 to the four Route 53 delegations in tomcully.com
-(_acme-challenge, _acme-challenge.cv, _acme-challenge.www, git) with
-/root/r53.sh; (2) DEFECT F5 (a registry record added to config after a
-node's import never reaches the store; document_for reads only the store)
-and F4 (no removal route): admin route over upstream records writing the
-store, red-first tests, 0.5.6 from the 0.5.5 tag; then dns3 becomes bound to
-ramaroja so its changing IPv4 is kept; until then the static A goes stale
-when the address changes. (3) Tom: TCP 7449 forward at ramaroja; registrar
-NS for athenasip.org/.com to add dns3.
+dns3 also added to the four Route 53 delegations in tomcully.com
+(_acme-challenge, _acme-challenge.cv, _acme-challenge.www, git); a trace
+resolves through dns3. Tom (2026-12-20): F3, F4, F5 go into 0.6.0, in that
+order, each red first; no 0.5.6; dns3's A stays static until then (update it
+by hand if ramaroja's IPv4 changes; F5 then binds it to ramaroja). The stop
+stands otherwise. Tom: TCP 7449 forward at ramaroja; registrar NS for
+athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
 public resolution breaks as caches expire. Tom to fix the registrar. The
