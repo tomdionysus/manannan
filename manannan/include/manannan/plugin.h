@@ -33,6 +33,15 @@ class SourcePlugin {
   virtual std::string get_ipv6_value() { return {}; }
 };
 
+// What a registry did when told a record is no longer kept: deleted it,
+// found nothing there, or found it holding something other than the address
+// the node kept, and left it. `answer` is what the registry said.
+struct Removal {
+  enum class Outcome : std::uint8_t { removed = 1, absent = 2, differs = 3 };
+  Outcome outcome = Outcome::absent;
+  std::string answer;
+};
+
 // A registry manages one or more records, each named by an identifier that is
 // unique within the registry (for DNS registries, the record name). The
 // service reconciles every record, and every address family of it,
@@ -59,6 +68,13 @@ class RegistryPlugin {
   virtual void set_address(const std::string& record, AddressFamily family, const std::string& value) {
     if (family != AddressFamily::ipv4) throw std::logic_error("this registry keeps no IPv6 addresses");
     set_value(record, value);
+  }
+  // Deletes the record at the registry where it holds what `maintained` says
+  // of each family the record keeps (the address the node kept), and only then.
+  virtual Removal remove(const std::string& record, const std::map<AddressFamily, std::string>& maintained) {
+    (void)record;
+    (void)maintained;
+    throw std::logic_error("this registry cannot delete records");
   }
 };
 

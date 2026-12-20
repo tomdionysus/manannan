@@ -378,4 +378,21 @@ daemon::RollReport StoreBackend::roll_report(const std::string& name, std::uint6
   return daemon::roll_report(_zones, name, _sources.retired(), now, _sources.roll_settings);
 }
 
+Upstreams upstreams_of(const std::vector<daemon::ListedRecord>& records, const std::vector<daemon::Tombstone>& removals) {
+  const auto flow = [](const YAML::Node& node) {
+    YAML::Emitter out;
+    out << YAML::Flow << node;
+    return std::string(out.c_str());
+  };
+  Upstreams shown;
+  for (const auto& record : records) shown.records.push_back({record.plugin, record.digest, record.bound.node, flow(record.bound.record)});
+  for (const auto& removal : removals)
+    shown.removed.push_back({removal.plugin, removal.digest, removal.node, flow(removal.record), removal.owed, removal.outcome, removal.evidence});
+  return shown;
+}
+
+Upstreams StoreBackend::upstreams() { return _sources.upstreams(); }
+
+bool StoreBackend::remove_upstream_record(const std::string& plugin, const std::string& digest) { return _sources.remove_upstream_record(plugin, digest); }
+
 }  // namespace manannan::admin

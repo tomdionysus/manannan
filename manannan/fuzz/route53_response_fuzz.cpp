@@ -17,6 +17,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   if (size > manannan::aws::max_response_bytes) return 0;
   const std::string input(reinterpret_cast<const char*>(data), size);
   (void)manannan::aws::find_a_record(input, "a.example.com.");
+  (void)manannan::aws::find_record_set(input, "a.example.com.", "AAAA");
   (void)manannan::aws::decode_dns_name(input);
   (void)manannan::aws::xml_unescape(input);
   return 0;

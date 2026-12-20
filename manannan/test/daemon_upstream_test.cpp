@@ -14,6 +14,7 @@
 #include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -290,6 +291,10 @@ TEST(Upstream, SaysWhatItCannotDo) {
   EXPECT_THROW(upstream.imported(node_a), std::runtime_error);
   EXPECT_THROW(upstream.import(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.watch(io.get_executor(), [] {}), std::runtime_error);
+  EXPECT_THROW(upstream.records(), std::runtime_error);
+  EXPECT_THROW(upstream.removals(), std::runtime_error);
+  EXPECT_THROW(upstream.remove_record("x", std::string(64, '0')), std::runtime_error);
+  EXPECT_THROW(upstream.settle(node_a, {}, [](const Target&, const manannan::daemon::NodeAddresses&) { return manannan::Removal{}; }), std::runtime_error);
 }
 
 // More nodes than fit a page, and one whose addresses cannot be read, which
@@ -323,6 +328,195 @@ TEST(Upstream, ReadsEveryNodesAddressesPastOneThatCannotBeRead) {
   EXPECT_EQ(all.size(), 300u);
   EXPECT_EQ(all.count("bad"), 0u);
   EXPECT_EQ(all.at("n1299").ipv4, "192.0.2.1");
+}
+
+// A record's digest: its key's last part.
+std::string digest_of(const std::string& plugin, const YAML::Node& record) {
+  const manannan::test::Sha256Ports ports;
+  const auto key = manannan::daemon::record_key(ports.sha256, plugin, record);
+  return key.substr(key.rfind('/') + 1);
+}
+
+// Two nodes on loopback, started before anything reaches their API.
+struct StartedPair {
+  StartedPair() { cluster.start_all(); }
+  dagda::test::Cluster cluster;
+  dagda::test::ClusterNode& a = cluster.add("a");
+  dagda::test::ClusterNode& b = cluster.add("b");
+};
+
+// The two nodes, each with its Upstream open.
+class UpstreamPair : public ::testing::Test, protected StartedPair {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(cluster.converged());
+    on_a.open();
+    on_b.open();
+  }
+  manannan::test::Sha256Ports ports;
+  manannan::daemon::DagdaStore a_store{a.api()};
+  manannan::daemon::DagdaStore b_store{b.api()};
+  Upstream on_a{a_store, ports.sha256};
+  Upstream on_b{b_store, ports.sha256};
+};
+
+// F4: a record removed through the store is gone on every node and stays
+// gone: a restart's import and a fresh node's import do not bring it back.
+TEST_F(UpstreamPair, RemovesARecordForGood) {
+  const Target from_a{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
+  ASSERT_EQ(on_a.import(node_a, {from_a}).at(0).added, 2u);
+  const auto one = digest_of("aws_route53", yaml("{name: one}"));
+  const auto listed = on_a.records();
+  ASSERT_EQ(listed.size(), 2u);
+  std::set<std::string> digests;
+  for (const auto& record : listed) {
+    EXPECT_EQ(record.plugin, "aws_route53");
+    EXPECT_EQ(record.bound.node, node_a);
+    digests.insert(record.digest);
+  }
+  EXPECT_TRUE(digests.contains(one));
+
+  // Names that are not a plugin's or a digest are refused; one not there is nothing.
+  EXPECT_THROW(on_a.remove_record("aws_route53", "nothex"), std::invalid_argument);
+  EXPECT_THROW(on_a.remove_record("aws_route53", std::string(64, 'A')), std::invalid_argument);
+  EXPECT_THROW(on_a.remove_record("../x", one), std::invalid_argument);
+  EXPECT_FALSE(on_a.remove_record("aws_route53", std::string(64, '0')));
+  EXPECT_TRUE(on_a.remove_record("aws_route53", one));
+  EXPECT_FALSE(on_a.remove_record("aws_route53", one));
+
+  // Gone on b too, and owed at the registry.
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    const auto targets = on_b.targets();
+    return targets.size() == 1 && targets[0].records.size() == 1;
+  })) << "b never lost the record";
+  EXPECT_EQ(text(on_b.targets()[0].records[0].record["name"]), "two");
+  const auto removed = on_b.removals();
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed[0].plugin, "aws_route53");
+  EXPECT_EQ(removed[0].digest, one);
+  EXPECT_EQ(removed[0].node, node_a);
+  EXPECT_EQ(text(removed[0].record["name"]), "one");
+  EXPECT_TRUE(removed[0].owed);
+  EXPECT_EQ(removed[0].outcome, "");
+
+  // A restart: the store holds that the node imported, so its files bring nothing back.
+  EXPECT_TRUE(on_a.imported(node_a));
+  EXPECT_TRUE(on_a.import(node_a, {from_a}).empty());
+  EXPECT_EQ(on_a.targets()[0].records.size(), 1u);
+
+  // A fresh node whose files list the removed record does not bring it back, and says so.
+  const Target from_b{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: one}")}, {node_b, yaml("{name: three}")}}, {"credentials"}};
+  const auto joined = on_b.import(node_b, {from_b});
+  ASSERT_EQ(joined.size(), 1u);
+  EXPECT_EQ(joined[0].added, 1u);
+  EXPECT_EQ(joined[0].removed, std::vector<std::string>{"{name: one}"});
+  std::set<std::string> names;
+  const auto after = on_b.targets();
+  ASSERT_EQ(after.size(), 1u);
+  for (const auto& record : after[0].records) names.insert(text(record.record["name"]));
+  EXPECT_EQ(names, (std::set<std::string>{"two", "three"}));
+}
+
+// F4: the deletion at the registry is owed until the registry answers; a
+// failure is kept as evidence and tried again; the bound node does it while
+// it is active, and no other node does.
+TEST_F(UpstreamPair, OwesTheDeletionUntilTheRegistryAnswers) {
+  using manannan::daemon::NodeAddresses;
+  ASSERT_EQ(on_a.import(node_a, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}}}).at(0).added, 1u);
+  on_a.record(node_a, {"192.0.2.1", "2001:db8::1", 5});
+  ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
+
+  int calls = 0;
+  std::vector<manannan::Removal> answers;
+  Target given;
+  NodeAddresses kept;
+  const auto remover = [&](const Target& one, const NodeAddresses& maintained) {
+    ++calls;
+    given = one;
+    kept = maintained;
+    if (answers.empty()) throw std::runtime_error("Route 53 returned HTTP 400: Throttling");
+    return answers.front();
+  };
+
+  // A failure: still owed, with the failure as evidence.
+  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(given.plugin, "aws_route53");
+  EXPECT_EQ(text(given.settings["ttl"]), "60");
+  ASSERT_EQ(given.records.size(), 1u);
+  EXPECT_EQ(given.records[0].node, node_a);
+  EXPECT_EQ(text(given.records[0].record["name"]), "one");
+  EXPECT_EQ(kept.ipv4, "192.0.2.1");
+  EXPECT_EQ(kept.ipv6, "2001:db8::1");
+  auto removed = on_a.removals();
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_TRUE(removed[0].owed);
+  EXPECT_EQ(removed[0].outcome, "failed");
+  EXPECT_EQ(removed[0].evidence, "Route 53 returned HTTP 400: Throttling");
+
+  // The bound node is active: no other node acts for it.
+  ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.removals().size() == 1 && on_b.removals()[0].outcome == "failed"; }));
+  EXPECT_EQ(on_b.settle(node_b, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(calls, 1);
+
+  // Tried again, it settles, with the registry's answer.
+  answers.push_back({manannan::Removal::Outcome::removed, "deleted A one. 192.0.2.1"});
+  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 1u);
+  EXPECT_EQ(calls, 2);
+  removed = on_a.removals();
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_FALSE(removed[0].owed);
+  EXPECT_EQ(removed[0].outcome, "removed");
+  EXPECT_EQ(removed[0].evidence, "deleted A one. 192.0.2.1");
+  // Settled is settled.
+  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(calls, 2);
+}
+
+// F4: a node gone from the roster cannot settle its own; another node does,
+// as its own record. A set not at the registry settles, and so does one
+// that differs, which is left there and told.
+TEST_F(UpstreamPair, AnotherNodeSettlesForALostOne) {
+  using manannan::daemon::NodeAddresses;
+  using Outcome = manannan::Removal::Outcome;
+  const Target from_a{
+      "aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}, {node_a, yaml("{name: three}")}}, {"credentials"}};
+  ASSERT_EQ(on_a.import(node_a, {from_a}).at(0).added, 3u);
+  for (const char* name : {"one", "two", "three"})
+    ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml(std::string("{name: ") + name + "}"))));
+  ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.removals().size() == 3; }));
+
+  const std::map<std::string, manannan::Removal> registry{
+      {"one", {Outcome::absent, "NoSuchHostedZone"}}, {"two", {Outcome::differs, "A two. 198.51.100.7"}}, {"three", {Outcome::removed, "deleted A three."}}};
+  std::set<std::string> bound_to;
+  const auto remover = [&](const Target& one, const NodeAddresses&) {
+    bound_to.insert(one.records.at(0).node);
+    return registry.at(text(one.records.at(0).record["name"]));
+  };
+  EXPECT_EQ(on_b.settle(node_b, {node_b}, remover), 3u);
+  EXPECT_EQ(bound_to, std::set<std::string>{node_b});
+  std::map<std::string, std::pair<std::string, std::string>> settled;
+  for (const auto& removed : on_b.removals()) {
+    EXPECT_FALSE(removed.owed);
+    settled[text(removed.record["name"])] = {removed.outcome, removed.evidence};
+  }
+  EXPECT_EQ(settled, (std::map<std::string, std::pair<std::string, std::string>>{
+                         {"one", {"absent", "NoSuchHostedZone"}}, {"two", {"differs", "A two. 198.51.100.7"}}, {"three", {"removed", "deleted A three."}}}));
+}
+
+TEST(Upstream, EncodesATombstoneAndBack) {
+  using manannan::daemon::Tombstone;
+  const Tombstone tomb{"aws_route53", std::string(64, 'c'), node_a, yaml("{name: one}"), false, "differs", "A one. 198.51.100.7"};
+  const auto back = manannan::daemon::decode_tombstone("aws_route53", std::string(64, 'c'), manannan::daemon::encode_tombstone(tomb));
+  EXPECT_EQ(back.plugin, "aws_route53");
+  EXPECT_EQ(back.digest, std::string(64, 'c'));
+  EXPECT_EQ(back.node, node_a);
+  EXPECT_EQ(text(back.record["name"]), "one");
+  EXPECT_FALSE(back.owed);
+  EXPECT_EQ(back.outcome, "differs");
+  EXPECT_EQ(back.evidence, "A one. 198.51.100.7");
+  for (const char* value : {"[unclosed", "- a list", "{record: r}", "{node: [1], record: r}", "{node: n}", "{node: n, record: r, owed: maybe}"})
+    EXPECT_THROW(manannan::daemon::decode_tombstone("x", "d", value), std::runtime_error) << value;
 }
 
 }  // namespace

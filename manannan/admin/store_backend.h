@@ -31,6 +31,7 @@
 #include "manannan/admin/routes.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/threshold.h"
+#include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 
 namespace manannan::admin {
@@ -75,10 +76,17 @@ struct NodeSources {
   // The nodes the threshold has retired, and the roll's settings.
   std::function<std::set<std::string>()> retired;
   daemon::RollSettings roll_settings{};
+  // The registry's records and removals as the API shows them (upstreams_of),
+  // and a record removed for good (daemon::Upstream::remove_record).
+  std::function<Upstreams()> upstreams;
+  std::function<bool(const std::string& plugin, const std::string& digest)> remove_upstream_record;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
 };
+
+// The registry's records and removals as the API shows them.
+Upstreams upstreams_of(const std::vector<daemon::ListedRecord>& records, const std::vector<daemon::Tombstone>& removals);
 
 // A batch's record, as stored, and read back. read_batch_record throws
 // std::runtime_error for a value that is not one.
@@ -127,6 +135,8 @@ class StoreBackend : public Backend {
   void commit_roll(const std::string& origin, const std::string& name) override;
   void abort_roll(const std::string& origin, const std::string& name) override;
   daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
+  Upstreams upstreams() override;
+  bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 
  private:
   // Throws daemon::ReseedPending while another caller decides a reseed of

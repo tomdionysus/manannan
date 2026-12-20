@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace manannan::aws {
 
@@ -23,6 +24,14 @@ inline constexpr std::size_t max_response_bytes = 1 << 20;
 // The value of the first record set of `type` ("A", "AAAA") named fqdn
 // (lower case, with its trailing dot), or nothing when there is none.
 std::optional<std::string> find_record(const std::string& response, const std::string& fqdn, const std::string& type);
+// The first record set of `type` named fqdn whole: its TTL (none when it
+// carries no TTL that reads as one, as an alias set does) and every value in
+// order; nothing when there is no such set.
+struct RecordSet {
+  std::optional<unsigned> ttl;
+  std::vector<std::string> values;
+};
+std::optional<RecordSet> find_record_set(const std::string& response, const std::string& fqdn, const std::string& type);
 // find_record for type A.
 std::optional<std::string> find_a_record(const std::string& response, const std::string& fqdn);
 

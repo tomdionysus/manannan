@@ -195,6 +195,22 @@ node's configuration, as before.
 Each node also records in the store the addresses it last observed, and
 when.
 
+`GET /api/v1/upstreams` lists the records in the store, each with its
+plugin, its digest (the name it is kept under) and the node it is bound to.
+`DELETE /api/v1/upstreams/{plugin}/records/{digest}` removes one for good:
+the store keeps a tombstone in its place, so no node imports it again from
+its configuration (the import says it skipped it), and the deletion at the
+registry is owed. The node it was bound to deletes it there at its next
+cycle, once its service no longer keeps it; if that node has left the
+cluster, any node does, with its own credential and the addresses the lost
+node last observed. The registry's record is deleted only while it still
+holds those addresses; one holding anything else is left as it is. The
+listing's `removed` shows each tombstone with `owed`, and its `outcome`:
+`removed`, `absent` (nothing was there), `differs` (left as it was) or
+`failed`, with the registry's answer as `evidence`; a failed deletion is
+tried again each cycle. Removing the record from the node's configuration
+too keeps the configuration honest, but the tombstone alone is enough.
+
 `manannan --help` lists every setting: Manannan's own (`manannan.*`) and the
 node's (`cluster.*`, `log.*`, `node.*`).
 

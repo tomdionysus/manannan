@@ -81,9 +81,20 @@ class AwsRoute53 final : public RegistryPlugin {
   std::vector<AddressFamily> families(const std::string& name) const override;
   std::string get_address(const std::string& name, AddressFamily family) override;
   void set_address(const std::string& name, AddressFamily family, const std::string& value) override;
+  // Per family the record keeps: a set holding exactly the maintained value
+  // is deleted as Route 53 holds it (its TTL and value); no set, or no hosted
+  // zone, is absent; any other set is left and told. differs if any family
+  // differs, else removed if any was deleted, else absent.
+  Removal remove(const std::string& name, const std::map<AddressFamily, std::string>& maintained) override;
 
  private:
+  struct Answer {
+    unsigned status = 0;
+    std::string body;
+  };
   const Record& lookup(const std::string& name) const;
+  // The exchange whatever its status; request() throws for one not 2xx.
+  Answer fetch(const Record& record, dannan::http::Verb method, const std::string& path, const std::string& query, const std::string& payload);
   std::string request(const Record& record, dannan::http::Verb method, const std::string& path, const std::string& query, const std::string& payload);
 
   Settings _settings;

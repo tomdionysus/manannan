@@ -139,6 +139,19 @@ class MemoryBackend : public admin::Backend {
     const auto found = rolls.find(name);
     return found == rolls.end() ? daemon::RollReport{} : found->second;
   }
+  admin::Upstreams upstreams() override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    return registry;
+  }
+  // A removed record leaves its removal owed.
+  bool remove_upstream_record(const std::string& plugin, const std::string& digest) override {
+    meanwhile();
+    const auto found = std::find_if(registry.records.begin(), registry.records.end(), [&](const auto& r) { return r.plugin == plugin && r.digest == digest; });
+    if (found == registry.records.end()) return false;
+    registry.removed.push_back({found->plugin, found->digest, found->node, found->record, true, "", ""});
+    registry.records.erase(found);
+    return true;
+  }
 
   // Writes a zone's settings as they are given, with no condition.
   void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {
@@ -156,6 +169,7 @@ class MemoryBackend : public admin::Backend {
   }
 
   std::map<std::string, daemon::UpdateKey> keys;
+  admin::Upstreams registry;
   std::map<std::string, daemon::RollReport> rolls;
   std::vector<std::string> roll_calls;
   std::optional<std::string> roll_refusal;

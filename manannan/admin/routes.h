@@ -44,6 +44,28 @@ struct Reply {
   std::string location{};  // a created resource's path, or ""
 };
 
+// A registry record in the store, and one removed with where its deletion
+// at the registry stands; each record as one line of YAML flow.
+struct UpstreamRecord {
+  std::string plugin;
+  std::string digest;
+  std::string node;
+  std::string record;
+};
+struct UpstreamRemoval {
+  std::string plugin;
+  std::string digest;
+  std::string node;
+  std::string record;
+  bool owed = true;
+  std::string outcome;
+  std::string evidence;
+};
+struct Upstreams {
+  std::vector<UpstreamRecord> records;
+  std::vector<UpstreamRemoval> removed;
+};
+
 // What the routes read and write. The daemon's runs over Zones and the admin
 // space; the tests' is in memory. Each call may block. A refusal of what was
 // asked throws std::invalid_argument (400), a zone that is not there
@@ -101,6 +123,11 @@ class Backend {
   // Where the key's roll stands at `now` (unix seconds), retired nodes not
   // waited for.
   virtual daemon::RollReport roll_report(const std::string& name, std::uint64_t now) = 0;
+  // The registry records in the store and those removed (daemon::Upstream).
+  virtual Upstreams upstreams() = 0;
+  // Removes a record for good, its deletion at the registry owed; false when
+  // there is no such record.
+  virtual bool remove_upstream_record(const std::string& plugin, const std::string& digest) = 0;
 };
 
 struct Route {

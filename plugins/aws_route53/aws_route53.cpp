@@ -145,6 +145,17 @@ const char* record_type(AddressFamily family) { return family == AddressFamily::
 
 std::string rrset_path(const Record& record) { return "/2013-04-01/hostedzone/" + record.zone + "/rrset"; }
 
+// A ChangeResourceRecordSets request of one change.
+std::string change_payload(const char* action, const std::string& fqdn, const std::string& type, unsigned ttl, const std::vector<std::string>& values) {
+  std::string records;
+  for (const auto& value : values) records += "<ResourceRecord><Value>" + xml_escape(value) + "</Value></ResourceRecord>";
+  return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>") +
+         "<ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\">"
+         "<ChangeBatch><Changes><Change><Action>" +
+         action + "</Action><ResourceRecordSet><Name>" + xml_escape(fqdn) + "</Name><Type>" + type + "</Type><TTL>" + std::to_string(ttl) +
+         "</TTL><ResourceRecords>" + records + "</ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>";
+}
+
 const char* verb_name(dannan::http::Verb method) { return method == dannan::http::Verb::post ? "POST" : "GET"; }
 
 }  // namespace
@@ -257,15 +268,44 @@ void AwsRoute53::set_address(const std::string& name, AddressFamily family, cons
   const auto& record = lookup(name);
   const std::string type = record_type(family);
   _logger->debug("setting " + type + " record " + record.fqdn + " to " + value);
-  const auto payload = std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>") +
-                       "<ChangeResourceRecordSetsRequest xmlns=\"https://route53.amazonaws.com/doc/2013-04-01/\">"
-                       "<ChangeBatch><Changes><Change><Action>UPSERT</Action><ResourceRecordSet><Name>" +
-                       xml_escape(record.fqdn) + "</Name><Type>" + type + "</Type><TTL>" + std::to_string(record.ttl) +
-                       "</TTL><ResourceRecords><ResourceRecord><Value>" + xml_escape(value) +
-                       "</Value></ResourceRecord></ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch>"
-                       "</ChangeResourceRecordSetsRequest>";
-  (void)request(record, dannan::http::Verb::post, rrset_path(record) + "/", "", payload);
+  (void)request(record, dannan::http::Verb::post, rrset_path(record) + "/", "", change_payload("UPSERT", record.fqdn, type, record.ttl, {value}));
   _logger->debug("Route 53 accepted the update for " + record.name);
+}
+
+Removal AwsRoute53::remove(const std::string& name, const std::map<AddressFamily, std::string>& maintained) {
+  const auto& record = lookup(name);
+  bool removed = false;
+  bool differs = false;
+  std::string answer;
+  const auto tell = [&answer](const std::string& line) { answer += (answer.empty() ? "" : "; ") + line; };
+  for (const auto family : record.families) {
+    const std::string type = record_type(family);
+    const auto query = "maxitems=1&name=" + url_encode(record.fqdn) + "&type=" + type;
+    const auto read = fetch(record, dannan::http::Verb::get, rrset_path(record), query, "");
+    if (read.status == 404 && read.body.find("<Code>NoSuchHostedZone</Code>") != std::string::npos) {
+      tell("no hosted zone " + record.zone + ": NoSuchHostedZone");
+      continue;
+    }
+    if (read.status < 200 || read.status >= 300) throw std::runtime_error("Route 53 returned HTTP " + std::to_string(read.status) + ": " + read.body);
+    const auto set = find_record_set(read.body, record.fqdn, type);
+    if (!set) {
+      tell("no " + type + " " + record.fqdn);
+      continue;
+    }
+    std::string held;
+    for (const auto& value : set->values) held += " " + value;
+    const auto kept = maintained.find(family);
+    if (kept == maintained.end() || kept->second.empty() || set->values != std::vector<std::string>{kept->second} || !set->ttl) {
+      differs = true;
+      tell(type + " " + record.fqdn + " holds" + held + ", left as it is");
+      continue;
+    }
+    (void)request(record, dannan::http::Verb::post, rrset_path(record) + "/", "", change_payload("DELETE", record.fqdn, type, *set->ttl, set->values));
+    removed = true;
+    tell("deleted " + type + " " + record.fqdn + held);
+  }
+  _logger->info("removal of " + record.name + " at Route 53: " + answer);
+  return {differs ? Removal::Outcome::differs : removed ? Removal::Outcome::removed : Removal::Outcome::absent, answer};
 }
 
 const Record& AwsRoute53::lookup(const std::string& name) const {
@@ -276,6 +316,13 @@ const Record& AwsRoute53::lookup(const std::string& name) const {
 
 std::string AwsRoute53::request(const Record& record, dannan::http::Verb method, const std::string& path, const std::string& query,
                                 const std::string& payload) {
+  auto answer = fetch(record, method, path, query, payload);
+  if (answer.status < 200 || answer.status >= 300) throw std::runtime_error("Route 53 returned HTTP " + std::to_string(answer.status) + ": " + answer.body);
+  return std::move(answer.body);
+}
+
+AwsRoute53::Answer AwsRoute53::fetch(const Record& record, dannan::http::Verb method, const std::string& path, const std::string& query,
+                                     const std::string& payload) {
   const auto base = _settings.scheme + "://" + _settings.host + path;
   _logger->debug(std::string(verb_name(method)) + " " + base);
   const std::chrono::system_clock::time_point now{std::chrono::milliseconds(_wall.unix_ms())};
@@ -294,11 +341,8 @@ std::string AwsRoute53::request(const Record& record, dannan::http::Verb method,
 
   const auto answer = exchange(_http, _executor, std::move(outgoing), _settings.timeout);
   if (!answer.ok()) throw std::runtime_error("Route 53 request failed: " + answer.message);
-  const auto& response = answer.value.body;
-  if (response.size() > max_response_bytes) throw std::runtime_error("Route 53 answer longer than " + std::to_string(max_response_bytes) + " bytes");
-  if (answer.value.status < 200 || answer.value.status >= 300)
-    throw std::runtime_error("Route 53 returned HTTP " + std::to_string(answer.value.status) + ": " + response);
-  return response;
+  if (answer.value.body.size() > max_response_bytes) throw std::runtime_error("Route 53 answer longer than " + std::to_string(max_response_bytes) + " bytes");
+  return {static_cast<unsigned>(answer.value.status), answer.value.body};
 }
 
 }  // namespace manannan::aws

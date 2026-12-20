@@ -277,6 +277,33 @@
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
+    },
+    "/upstreams": {
+      "get": {
+        "summary": "The registry records in the store, and those removed with where each deletion at the registry stands",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The records and the removals", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "records": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string", "description": "the record as one line of YAML flow"}}}},
+            "removed": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string"}, "owed": {"type": "boolean"}, "outcome": {"type": "string", "enum": ["", "removed", "absent", "differs", "failed"]}, "evidence": {"type": "string"}}}}
+          }}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/upstreams/{plugin}/records/{digest}": {
+      "parameters": [
+        {"name": "plugin", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}},
+        {"name": "digest", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+      ],
+      "delete": {
+        "summary": "Remove a record for good; a node deletes it at the registry where it still holds the address the node kept",
+        "x-role": "administrator",
+        "responses": {
+          "204": {"description": "Removed, its deletion at the registry owed"},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
     }
   },
   "components": {

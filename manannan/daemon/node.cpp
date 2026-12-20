@@ -1147,6 +1147,14 @@ class Serving {
     };
     sources.retired = [this] { return _threshold ? _threshold->retired() : std::set<std::string>{}; };
     sources.roll_settings = _roll_settings;
+    sources.upstreams = [this] {
+      if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
+      return admin::upstreams_of(_upstream->records(), _upstream->removals());
+    };
+    sources.remove_upstream_record = [this](const std::string& plugin, const std::string& digest) {
+      if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
+      return _upstream->remove_record(plugin, digest);
+    };
     const auto warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     sources.warn = warn;
     _admin_backend = std::make_unique<admin::StoreBackend>(zones, *_admin_log, _sha256, _entropy, std::move(sources));
@@ -1781,10 +1789,13 @@ class Serving {
       if (_upstream) continue;
       if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
     }
+    _kept_records.clear();
     if (_upstream) {
       const auto targets = _upstream->targets();
       log.info("the upstream targets in the store: " + std::to_string(targets.size()));
       for (const auto& target : targets) {
+        for (const auto& record : target.records)
+          if (record.node == _node_id) _kept_records.insert(record_key(_sha256, target.plugin, record.record));
         const auto bound = std::count_if(target.records.begin(), target.records.end(), [&](const BoundRecord& record) { return record.node == _node_id; });
         if (bound == 0) {
           log.info("no record of " + target.plugin + " is bound to this node");
@@ -1804,6 +1815,7 @@ class Serving {
       if (_dns)
         for (const auto& client : _dns->take_refused_clients())
           _program.logger("manannan").warn("DNS connections over TCP from " + client + " were closed past dns.tcp_connections or dns.tcp_per_client");
+      settle_removals();
       readiness.set("manannan.service", dannan::status::Health::ready, {}, valid_for);
     });
     // What this node sees of its own addresses, for the cluster.
@@ -1812,6 +1824,34 @@ class Serving {
         const auto now = wall_ns();
         _upstream->record(_node_id, {ipv4, ipv6, now});
       });
+  }
+
+  // Each removed record's deletion at its registry, owed by this node: its
+  // own while it is a member, and any of a node no longer active. One this
+  // node's running service still keeps waits for the rebuild that drops it,
+  // so the service does not write it back.
+  void settle_removals() {
+    if (!_upstream) return;
+    std::set<std::string> active;
+    for (const auto& record : _program.context().nodes().snapshot().active) active.insert(dannan::identity::to_string(record.id));
+    const auto remover = [this](const Target& one, const NodeAddresses& maintained) {
+      const auto& bound = one.records.at(0);
+      if (_kept_records.contains(record_key(_sha256, one.plugin, bound.record)))
+        throw std::runtime_error("this node's service still keeps the record: it is deleted once the service is built again");
+      const auto registry = make_registry(one.plugin, document_for(one, _node_id, _config.document));
+      const auto names = registry->records();
+      if (names.size() != 1) throw std::runtime_error("the removed record is not one record of " + one.plugin);
+      std::map<manannan::AddressFamily, std::string> kept;
+      if (!maintained.ipv4.empty()) kept[manannan::AddressFamily::ipv4] = maintained.ipv4;
+      if (!maintained.ipv6.empty()) kept[manannan::AddressFamily::ipv6] = maintained.ipv6;
+      return registry->remove(names.front(), kept);
+    };
+    try {
+      if (const auto settled = _upstream->settle(_node_id, active, remover))
+        _program.logger("manannan").info("settled " + std::to_string(settled) + " removed records at their registries");
+    } catch (const std::exception& error) {
+      _program.logger("manannan").warn("cannot settle the removed records: " + std::string(error.what()));
+    }
   }
 
   // The configuration's registries as targets, each record bound to this
@@ -2012,6 +2052,8 @@ class Serving {
   std::unique_ptr<ClientRequester> _route53_http;
   std::unique_ptr<SourcePlugin> _source;
   std::vector<std::unique_ptr<RegistryPlugin>> _registries;
+  // The record keys of the records the running service keeps (on the loop's thread).
+  std::set<std::string> _kept_records;
   SystemClock _clock;
   std::shared_ptr<Wake> _wake = std::make_shared<Wake>();
   std::unique_ptr<Service> _service;

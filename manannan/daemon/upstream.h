@@ -30,6 +30,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,7 +62,28 @@ struct Imported {
   std::string plugin;
   std::size_t added = 0;
   std::vector<std::pair<std::string, std::string>> clashes;
+  std::vector<std::string> removed;
 };
+
+// A record as the store holds it: its plugin, its digest and its binding.
+struct ListedRecord {
+  std::string plugin;
+  std::string digest;
+  BoundRecord bound;
+};
+
+// A record removed for good, "removed/<plugin>/<digest>".
+struct Tombstone {
+  std::string plugin;
+  std::string digest;
+  std::string node;
+  YAML::Node record;
+  bool owed = true;
+  std::string outcome;
+  std::string evidence;
+};
+std::string encode_tombstone(const Tombstone& tombstone);
+Tombstone decode_tombstone(const std::string& plugin, const std::string& digest, const std::string& text);
 
 // What a node observed of its own addresses.
 struct NodeAddresses {
@@ -134,6 +156,11 @@ class Upstream {
   // read, made again if any changed meanwhile. A node that has imported
   // already imports nothing.
   std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
+  std::vector<ListedRecord> records();
+  std::vector<Tombstone> removals();
+  bool remove_record(const std::string& plugin, const std::string& digest);
+  using Remover = std::function<Removal(const Target& one, const NodeAddresses& maintained)>;
+  std::size_t settle(const std::string& node, const std::set<std::string>& active, const Remover& remover);
   void record(const std::string& node, const NodeAddresses& addresses);
   std::optional<NodeAddresses> addresses(const std::string& node);
   // Every node's addresses, by node id, from this node's replica.

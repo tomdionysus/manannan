@@ -392,4 +392,97 @@ TEST(Route53Response, FindsTheRecordSetOfTheType) {
   EXPECT_FALSE(manannan::aws::find_record(body, "a.example.com.", "TXT"));
 }
 
+// A removed record deleted at Route 53 (F4): only a set that holds exactly
+// what this node maintained, as Route 53 holds it (its TTL with it); a set
+// not there, or a zone not there, is absent; another set is left alone.
+std::string record_set_of(const std::string& name, const std::string& type, unsigned ttl, const std::vector<std::string>& values) {
+  std::string out = "<ResourceRecordSet><Name>" + name + "</Name><Type>" + type + "</Type><TTL>" + std::to_string(ttl) + "</TTL><ResourceRecords>";
+  for (const auto& value : values) out += "<ResourceRecord><Value>" + value + "</Value></ResourceRecord>";
+  return out + "</ResourceRecords></ResourceRecordSet>";
+}
+
+TEST_F(Route53Requests, RemovesOnlyTheSetItMaintained) {
+  using Outcome = manannan::Removal::Outcome;
+  const std::map<manannan::AddressFamily, std::string> maintained{{manannan::AddressFamily::ipv4, "192.0.2.1"}};
+  auto& plugin = registry();
+
+  // The set as it was kept: deleted as Route 53 holds it, with its own TTL.
+  list_body = record_set_of("a.example.com.", "A", 120, {"192.0.2.1"});
+  const auto removed = plugin.remove("a.example.com", maintained);
+  EXPECT_EQ(removed.outcome, Outcome::removed);
+  auto requests = http.requests();
+  ASSERT_EQ(requests.size(), 2u);
+  EXPECT_TRUE(requests[0].url.ends_with("?maxitems=1&name=a.example.com.&type=A"));
+  EXPECT_EQ(requests[1].method, dannan::http::Verb::post);
+  EXPECT_EQ(requests[1].url, "https://route53.test/2013-04-01/hostedzone/Z1/rrset/");
+  EXPECT_TRUE(contains(requests[1].body,
+                       "<Action>DELETE</Action><ResourceRecordSet><Name>a.example.com.</Name><Type>A</Type><TTL>120</TTL>"
+                       "<ResourceRecords><ResourceRecord><Value>192.0.2.1</Value></ResourceRecord></ResourceRecords>"))
+      << requests[1].body;
+  EXPECT_TRUE(contains(removed.answer, "192.0.2.1")) << removed.answer;
+
+  // Another value, or more than the one kept, is someone else's: left alone and told.
+  for (const auto& values : {std::vector<std::string>{"198.51.100.7"}, std::vector<std::string>{"192.0.2.1", "198.51.100.7"}}) {
+    list_body = record_set_of("a.example.com.", "A", 60, values);
+    const auto before = http.requests().size();
+    const auto differs = plugin.remove("a.example.com", maintained);
+    EXPECT_EQ(differs.outcome, Outcome::differs);
+    EXPECT_TRUE(contains(differs.answer, "198.51.100.7")) << differs.answer;
+    EXPECT_EQ(http.requests().size(), before + 1) << "a differing set must not be deleted";
+  }
+  // Nothing kept in that family matches nothing.
+  list_body = record_set_of("a.example.com.", "A", 60, {"192.0.2.1"});
+  EXPECT_EQ(plugin.remove("a.example.com", {}).outcome, Outcome::differs);
+
+  // No such set: absent, nothing sent.
+  list_body = record_set_of("b.example.com.", "A", 60, {"192.0.2.1"});
+  auto before = http.requests().size();
+  EXPECT_EQ(plugin.remove("a.example.com", maintained).outcome, Outcome::absent);
+  EXPECT_EQ(http.requests().size(), before + 1);
+
+  // No such zone: absent too, with Route 53's answer.
+  status = 404;
+  list_body =
+      "<ErrorResponse><Error><Type>Sender</Type><Code>NoSuchHostedZone</Code><Message>No hosted zone found with ID: Z1</Message></Error></ErrorResponse>";
+  const auto gone = plugin.remove("a.example.com", maintained);
+  EXPECT_EQ(gone.outcome, Outcome::absent);
+  EXPECT_TRUE(contains(gone.answer, "NoSuchHostedZone")) << gone.answer;
+
+  // Anything else is a failure: the deletion is still owed.
+  status = 500;
+  list_body = "<ErrorResponse>InternalFailure</ErrorResponse>";
+  EXPECT_THROW((void)plugin.remove("a.example.com", maintained), std::runtime_error);
+  status = 200;
+  EXPECT_THROW((void)plugin.remove("b.example.com", maintained), std::runtime_error);
+}
+
+TEST_F(Route53Requests, RemovesEachFamilyItKeeps) {
+  using Outcome = manannan::Removal::Outcome;
+  auto& plugin = registry("    families: [ipv4, ipv6]\n");
+  list_body = record_set_of("a.example.com.", "A", 300, {"192.0.2.1"}) + record_set_of("a.example.com.", "AAAA", 300, {"2001:db8::1"});
+  const auto removed = plugin.remove("a.example.com", {{manannan::AddressFamily::ipv4, "192.0.2.1"}, {manannan::AddressFamily::ipv6, "2001:db8::1"}});
+  EXPECT_EQ(removed.outcome, Outcome::removed);
+  const auto requests = http.requests();
+  ASSERT_EQ(requests.size(), 4u);
+  EXPECT_TRUE(contains(requests[1].body, "<Action>DELETE</Action>") && contains(requests[1].body, "<Type>A</Type>"));
+  EXPECT_TRUE(contains(requests[3].body, "<Action>DELETE</Action>") && contains(requests[3].body, "<Type>AAAA</Type>"));
+  // One family someone else's: that one is left, the other deleted, and the whole told as differing.
+  list_body = record_set_of("a.example.com.", "A", 300, {"192.0.2.1"}) + record_set_of("a.example.com.", "AAAA", 300, {"2001:db8::9"});
+  const auto mixed = plugin.remove("a.example.com", {{manannan::AddressFamily::ipv4, "192.0.2.1"}, {manannan::AddressFamily::ipv6, "2001:db8::1"}});
+  EXPECT_EQ(mixed.outcome, Outcome::differs);
+  EXPECT_TRUE(contains(mixed.answer, "2001:db8::9")) << mixed.answer;
+  EXPECT_EQ(http.requests().size(), 7u);
+}
+
+// A registry that does not say how to delete cannot: the deletion stays owed.
+TEST(Registry, ThatCannotDeleteSaysSo) {
+  class Bare final : public manannan::RegistryPlugin {
+   public:
+    std::vector<std::string> records() const override { return {"r"}; }
+    std::string get_value(const std::string&) override { return {}; }
+    void set_value(const std::string&, const std::string&) override {}
+  } bare;
+  EXPECT_THROW((void)bare.remove("r", {}), std::logic_error);
+}
+
 }  // namespace

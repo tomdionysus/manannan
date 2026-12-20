@@ -36,6 +36,9 @@ class RegistryPlugin {
   virtual std::vector<AddressFamily> families(const std::string& record) const;
   virtual std::string get_address(const std::string& record, AddressFamily family);
   virtual void set_address(const std::string& record, AddressFamily family, const std::string& value);
+  // Optional: deletes a record no longer kept, where it still holds the
+  // address the node kept in each family; throws by default.
+  virtual Removal remove(const std::string& record, const std::map<AddressFamily, std::string>& maintained);
 };
 
 class RegistrarPlugin {
@@ -99,6 +102,15 @@ a fake `Requester` (`manannan/test/fixtures/requester.h`).
 - In the store, a registry's records are bound to nodes, and each node
   passes the plugin only the records bound to it, so `records()` may list
   fewer records than the cluster keeps.
+- A record removed through the admin API is deleted at its registry by
+  `remove()`: the plugin deletes it only where every family the record keeps
+  holds exactly the address in `maintained`, and answers `removed`;
+  `absent` when nothing is there; and `differs`, deleting nothing, when
+  something else is (a family with no address in `maintained` holds
+  something the node never wrote). A registry that cannot delete keeps the default,
+  which throws, and the removal stays owed. `aws_route53` deletes the record
+  set with its own TTL and values, so Route 53 refuses the change if the set
+  moved in between.
 - On each cycle Manannan calls the source once, and asks it for an IPv6
   address when some record keeps AAAA or, with the store open, to record
   the node's addresses. It then reads every record of

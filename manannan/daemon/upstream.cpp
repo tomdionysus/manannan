@@ -21,6 +21,7 @@ namespace {
 constexpr const char* target_prefix = "target/";
 constexpr const char* imported_prefix = "imported/";
 constexpr const char* record_prefix = "record/";
+constexpr const char* removed_prefix = "removed/";
 // Imports made again because the targets changed under them, at most.
 constexpr int import_attempts = 8;
 // Keys visited per page of a list.
@@ -343,9 +344,14 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
         if (added)
           ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_target(target)), {}, {}, dagda::heads::RegisterExpect::at(there.value->version())));
       }
-      Imported result{mine.plugin, 0, {}};
+      Imported result{mine.plugin, 0, {}, {}};
       for (const auto& record : mine.records) {
         const auto record_at = record_key(_sha256, mine.plugin, record.record);
+        // A record removed for good stays removed, whatever a node's files say.
+        if (read(removed_prefix + record_at.substr(std::char_traits<char>::length(record_prefix))).value) {
+          result.removed.push_back(flow(record.record));
+          continue;
+        }
         const auto held = read(record_at);
         if (!held.value) {
           ops.push_back(dagda::heads::RegisterOp::put(record_at, bytes(encode_record({node, record.record})), {}, {}, dagda::heads::RegisterExpect::absent()));
@@ -363,6 +369,139 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
     // A key changed since it was read here: read again.
   }
   throw std::runtime_error("cannot import this node's registries: the upstream targets kept changing");  // LCOV_EXCL_LINE
+}
+
+std::string encode_tombstone(const Tombstone& tombstone) {
+  YAML::Node document(YAML::NodeType::Map);
+  document["node"] = tombstone.node;
+  document["record"] = YAML::Clone(tombstone.record);
+  document["owed"] = tombstone.owed;
+  document["outcome"] = tombstone.outcome;
+  document["evidence"] = tombstone.evidence;
+  return emit(document);
+}
+
+Tombstone decode_tombstone(const std::string& plugin, const std::string& digest, const std::string& text) {
+  const auto what = "the removal of " + plugin + "/" + digest;
+  const auto document = parse(what, text);
+  if (!document.IsMap() || !document["node"] || !document["node"].IsScalar() || !document["record"])
+    throw std::runtime_error(what + " is not a map of node and record");
+  Tombstone tombstone{plugin, digest, document["node"].as<std::string>(), YAML::Clone(document["record"]), true, {}, {}};
+  try {
+    if (const auto owed = document["owed"]) tombstone.owed = owed.as<bool>();
+    if (const auto outcome = document["outcome"]) tombstone.outcome = outcome.as<std::string>();
+    if (const auto evidence = document["evidence"]) tombstone.evidence = evidence.as<std::string>();
+  } catch (const YAML::Exception& error) {
+    throw std::runtime_error(what + ": " + error.what());
+  }
+  return tombstone;
+}
+
+namespace {
+// A record's plugin and digest from its key's rest, "<plugin>/<digest>".
+std::pair<std::string, std::string> named(const std::string& rest) {
+  const auto slash = rest.find('/');
+  return {rest.substr(0, slash), slash == std::string::npos ? std::string() : rest.substr(slash + 1)};
+}
+
+const char* outcome_name(Removal::Outcome outcome) {
+  switch (outcome) {
+    case Removal::Outcome::removed:
+      return "removed";
+    case Removal::Outcome::differs:
+      return "differs";
+    case Removal::Outcome::absent:
+      break;
+  }
+  return "absent";
+}
+}  // namespace
+
+std::vector<ListedRecord> Upstream::records() {
+  converge(_upstream, upstream_space);
+  std::vector<ListedRecord> found;
+  for (const auto& [key, value] : list(record_prefix)) {
+    auto [plugin, digest] = named(key.substr(std::char_traits<char>::length(record_prefix)));
+    found.push_back({std::move(plugin), std::move(digest), decode_record(value)});
+  }
+  return found;
+}
+
+std::vector<Tombstone> Upstream::removals() {
+  converge(_upstream, upstream_space);
+  std::vector<Tombstone> found;
+  for (const auto& [key, value] : list(removed_prefix)) {
+    const auto [plugin, digest] = named(key.substr(std::char_traits<char>::length(removed_prefix)));
+    found.push_back(decode_tombstone(plugin, digest, value));
+  }
+  return found;
+}
+
+bool Upstream::remove_record(const std::string& plugin, const std::string& digest) {
+  const auto plugin_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; };
+  const auto hex_char = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  if (plugin.empty() || plugin.size() > 64 || !std::all_of(plugin.begin(), plugin.end(), plugin_char))
+    throw std::invalid_argument("a registry's name is lowercase letters, digits and underscores");
+  if (digest.size() != 64 || !std::all_of(digest.begin(), digest.end(), hex_char)) throw std::invalid_argument("a record's digest is 64 lowercase hex digits");
+  const auto key = record_prefix + plugin + "/" + digest;
+  for (int attempt = 0; attempt < import_attempts; ++attempt) {
+    converge(_upstream, upstream_space);
+    const auto held = _store.get(_upstream, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the upstream record: " + held.why);
+    if (!held.value) return false;
+    const auto bound = decode_record(text(held.value->value));
+    std::vector<dagda::heads::RegisterOp> ops;
+    ops.push_back(dagda::heads::RegisterOp::remove(key, dagda::heads::RegisterExpect::at(held.value->version())));
+    ops.push_back(dagda::heads::RegisterOp::put(removed_prefix + plugin + "/" + digest,
+                                                bytes(encode_tombstone({plugin, digest, bound.node, bound.record, true, {}, {}}))));
+    const auto written = _store.commit(_upstream, std::move(ops), _deadline);
+    if (written.mutation.finished) return true;
+    if (!written.conflict) throw std::runtime_error("cannot remove the upstream record: " + written.mutation.why);
+    // The record changed since it was read here: read again.
+  }
+  throw std::runtime_error("cannot remove the upstream record: it kept changing");  // LCOV_EXCL_LINE
+}
+
+std::size_t Upstream::settle(const std::string& node, const std::set<std::string>& active, const Remover& remover) {
+  std::size_t settled = 0;
+  std::map<std::string, Target> targets;
+  for (auto& target : this->targets()) targets.emplace(target.plugin, std::move(target));
+  for (const auto& [key, value] : list(removed_prefix)) {
+    const auto [plugin, digest] = named(key.substr(std::char_traits<char>::length(removed_prefix)));
+    const auto listed = decode_tombstone(plugin, digest, value);
+    // The bound node settles its own while it is a member; any node one that is gone.
+    if (!listed.owed || (listed.node != node && active.contains(listed.node))) continue;
+    const auto held = _store.get(_upstream, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the removal of " + plugin + "/" + digest + ": " + held.why);
+    if (!held.value) continue;  // LCOV_EXCL_LINE: a removal is never removed
+    auto tombstone = decode_tombstone(plugin, digest, text(held.value->value));
+    if (!tombstone.owed) continue;  // LCOV_EXCL_LINE: settled by another node between the list and the read
+    const auto found = targets.find(plugin);
+    Target one{plugin, YAML::Node(YAML::NodeType::Map), {}, {}};
+    if (found != targets.end()) one = {plugin, found->second.settings, {}, found->second.secrets};
+    one.records.push_back({node, tombstone.record});
+    const auto maintained = addresses(tombstone.node).value_or(NodeAddresses{});
+    bool done = false;
+    try {
+      const auto answer = remover(one, maintained);
+      tombstone.owed = false;
+      tombstone.outcome = outcome_name(answer.outcome);
+      tombstone.evidence = answer.answer;
+      done = true;
+    } catch (const std::exception& error) {
+      if (tombstone.outcome == "failed" && tombstone.evidence == error.what()) continue;
+      tombstone.outcome = "failed";
+      tombstone.evidence = error.what();
+    }
+    const auto written = _store.commit(
+        _upstream, {dagda::heads::RegisterOp::put(key, bytes(encode_tombstone(tombstone)), {}, {}, dagda::heads::RegisterExpect::at(held.value->version()))},
+        _deadline);
+    // Another node's word since: theirs stands.
+    if (!written.mutation.finished && !written.conflict)
+      throw std::runtime_error("cannot record the removal of " + plugin + "/" + digest + ": " + written.mutation.why);
+    if (written.mutation.finished && done) ++settled;
+  }
+  return settled;
 }
 
 void Upstream::record(const std::string& node, const NodeAddresses& addresses) {

@@ -24,6 +24,7 @@
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/dagda_store.h"
+#include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/test/fixtures/crypto.h"
@@ -488,6 +489,54 @@ TEST(AdminStore, ReadsTheChangeLogAcrossPagesAndSaysWhatItCannotRead) {
   StoreBackend failing(unopened_zones, unopened_log, crypto.sha256, entropy, sources(roster, warnings));
   EXPECT_THROW(failing.status(), std::runtime_error);
   EXPECT_THROW(failing.audit(std::nullopt, 1), std::runtime_error);
+}
+
+// F4: the registry's records and removals as the API shows them: each record
+// as one line of YAML flow, never a secret (the store holds none there), and
+// the backend asks the node for them and for a removal.
+TEST(AdminStore, UpstreamsAreTheStoresRegistryRecords) {
+  const std::string one(64, 'a');
+  const std::string old(64, 'b');
+  const std::vector<manannan::daemon::ListedRecord> records{{"aws_route53", one, {node_a, YAML::Load("{name: one.example.com, type: A}")}}};
+  const std::vector<manannan::daemon::Tombstone> removals{
+      {"aws_route53", old, node_b, YAML::Load("{name: old.example.com}"), false, "differs", "A old. 198.51.100.7"}};
+  const auto shown = upstreams_of(records, removals);
+  ASSERT_EQ(shown.records.size(), 1u);
+  EXPECT_EQ(shown.records[0].plugin, "aws_route53");
+  EXPECT_EQ(shown.records[0].digest, one);
+  EXPECT_EQ(shown.records[0].node, node_a);
+  EXPECT_EQ(shown.records[0].record, "{name: one.example.com, type: A}");
+  ASSERT_EQ(shown.removed.size(), 1u);
+  EXPECT_EQ(shown.removed[0].digest, old);
+  EXPECT_EQ(shown.removed[0].node, node_b);
+  EXPECT_EQ(shown.removed[0].record, "{name: old.example.com}");
+  EXPECT_FALSE(shown.removed[0].owed);
+  EXPECT_EQ(shown.removed[0].outcome, "differs");
+  EXPECT_EQ(shown.removed[0].evidence, "A old. 198.51.100.7");
+
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  manannan::daemon::DagdaStore store(a.api());
+  Zones zones(store);
+  manannan::daemon::DagdaStore log_store(a.api());
+  AdminLog log(log_store);
+  const manannan::test::Sha256Ports crypto;
+  manannan::test::CountingEntropy entropy;
+  std::vector<NodeInfo> roster;
+  std::vector<std::string> warnings;
+  auto from_node = sources(roster, warnings);
+  std::vector<std::pair<std::string, std::string>> asked;
+  from_node.upstreams = [&] { return shown; };
+  from_node.remove_upstream_record = [&](const std::string& plugin, const std::string& digest) {
+    asked.emplace_back(plugin, digest);
+    return digest == one;
+  };
+  StoreBackend backend(zones, log, crypto.sha256, entropy, from_node);
+  EXPECT_EQ(backend.upstreams().records.size(), 1u);
+  EXPECT_TRUE(backend.remove_upstream_record("aws_route53", one));
+  EXPECT_FALSE(backend.remove_upstream_record("aws_route53", old));
+  EXPECT_EQ(asked.size(), 2u);
 }
 
 }  // namespace

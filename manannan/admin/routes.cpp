@@ -321,6 +321,44 @@ Reply list_audit(const Call& call, Backend& backend) {
   return {200, std::move(body)};
 }
 
+// The registry records in the store and those removed, with where each
+// removal's deletion at the registry stands (F4).
+Reply list_upstreams(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto held = backend.upstreams();
+  json::array records;
+  for (const auto& record : held.records)
+    records.emplace_back(json::object{{"plugin", record.plugin}, {"digest", record.digest}, {"node", record.node}, {"record", record.record}});
+  json::array removed;
+  for (const auto& one : held.removed)
+    removed.emplace_back(json::object{{"plugin", one.plugin},
+                                      {"digest", one.digest},
+                                      {"node", one.node},
+                                      {"record", one.record},
+                                      {"owed", one.owed},
+                                      {"outcome", one.outcome},
+                                      {"evidence", one.evidence}});
+  return {200, json::object{{"records", std::move(records)}, {"removed", std::move(removed)}}};
+}
+
+// A record removed for good: gone from every node's registry, its deletion
+// at the registry owed until a node settles it.
+Reply remove_upstream_record(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto& plugin = call.parameters.at("plugin");
+  const auto& digest = call.parameters.at("digest");
+  const auto plugin_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; };
+  const auto hex_char = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  if (plugin.empty() || plugin.size() > 64 || !std::all_of(plugin.begin(), plugin.end(), plugin_char) || digest.size() != 64 ||
+      !std::all_of(digest.begin(), digest.end(), hex_char))
+    throw ApiError(400, "invalid_record", "a record is named by its registry (lowercase letters, digits, underscores) and its 64-digit lowercase hex digest");
+  const auto held = backend.upstreams();
+  const auto found = std::find_if(held.records.begin(), held.records.end(), [&](const auto& r) { return r.plugin == plugin && r.digest == digest; });
+  if (found == held.records.end() || !backend.remove_upstream_record(plugin, digest)) throw ApiError(404, "no_record", "no record " + plugin + "/" + digest);
+  note(call, backend, "upstreams.remove", plugin + "/" + digest, found->record);
+  return {204, nullptr};
+}
+
 // The route's {name}, a key of the zone `origin`: 404 for any other.
 daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const std::string& origin) {
   const auto& asked = call.parameters.at("name");
@@ -552,6 +590,8 @@ std::vector<Route> make_routes() {
       {"GET", root + "/nodes", read_cluster_need, list_nodes},
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
+      {"GET", root + "/upstreams", read_cluster_need, list_upstreams},
+      {"DELETE", root + "/upstreams/{plugin}/records/{digest}", {Role::administrator, Scope::cluster}, remove_upstream_record},
   };
 }
 

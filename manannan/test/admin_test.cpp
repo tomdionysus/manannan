@@ -972,6 +972,55 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
 
 // The OpenAPI document names exactly the route table's paths and methods,
 // each with the role the route needs (spec 11.2).
+// F4: the registry records in the store, listed without secrets with the
+// removals and where each stands at the registry; one removed by an
+// administrator, recorded; a name that is not one refused; one not there 404.
+TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
+  const std::string one(64, 'a');
+  const std::string old(64, 'b');
+  const std::string node(32, 'c');
+  backend.registry.records.push_back({"aws_route53", one, node, "{name: one.example.com, hosted_zone_id: Z1}"});
+  backend.registry.removed.push_back({"aws_route53", old, node, "{name: old.example.com, hosted_zone_id: Z1}", true, "failed", "Throttling"});
+
+  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const auto listed = call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, reader);
+  ASSERT_EQ(listed.status, 200);
+  const auto& records = listed.body.at("records").as_array();
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_EQ(records[0].at("plugin").as_string(), "aws_route53");
+  EXPECT_EQ(records[0].at("digest").as_string(), one);
+  EXPECT_EQ(records[0].at("node").as_string(), node);
+  EXPECT_EQ(records[0].at("record").as_string(), "{name: one.example.com, hosted_zone_id: Z1}");
+  const auto& removed = listed.body.at("removed").as_array();
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed[0].at("digest").as_string(), old);
+  EXPECT_EQ(removed[0].at("owed").as_bool(), true);
+  EXPECT_EQ(removed[0].at("outcome").as_string(), "failed");
+  EXPECT_EQ(removed[0].at("evidence").as_string(), "Throttling");
+  EXPECT_EQ(call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}}).status, 400);
+
+  const std::string pattern = "/api/v1/upstreams/{plugin}/records/{digest}";
+  const auto logged = backend.log.size();  // the fixture's zone
+  EXPECT_EQ(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", one}}, std::nullopt, std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", "nothex"}})), "invalid_record");
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "Bad/One"}, {"digest", one}})), "invalid_record");
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", std::string(64, '0')}})), "no_record");
+  EXPECT_EQ(backend.log.size(), logged);
+
+  const auto gone = call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", one}});
+  EXPECT_EQ(gone.status, 204);
+  EXPECT_TRUE(backend.registry.records.empty());
+  ASSERT_EQ(backend.registry.removed.size(), 2u);
+  EXPECT_TRUE(backend.registry.removed[1].owed);
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "upstreams.remove");
+  EXPECT_EQ(backend.log.back().target, "aws_route53/" + one);
+  EXPECT_EQ(backend.log.back().detail, "{name: one.example.com, hosted_zone_id: Z1}");
+
+  backend.unreachable = true;
+  EXPECT_EQ(call("GET", "/api/v1/upstreams").status, 503);
+}
+
 TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
   std::ifstream in(MANANNAN_TEST_OPENAPI);
   ASSERT_TRUE(in) << MANANNAN_TEST_OPENAPI;
@@ -1000,7 +1049,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 22u);
+  EXPECT_EQ(seen.size(), 24u);
 }
 
 }  // namespace
