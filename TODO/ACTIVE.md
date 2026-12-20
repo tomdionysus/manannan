@@ -104,9 +104,12 @@ AdminStore.ABatchIsPendingUntilEveryServingNodeHoldsItThenInSync; separately
 AdminStore.UpdateKeysInTheStore alone on the stubbed tree, red ("throws
 nothing": StoreBackend without a bindings source). The inactive-member service
 case is a guard, not red-first (today refuses every service set); coordinator
-accepted it as such. Green: 627 of 627, one run, release build. The new
-wiring check caught a third construction (reseed test, NodeSources{}), given
-an empty source. Input read: a store failure in bindings() is 503, a refusal
+accepted it as such. Green: 627 of 627, one run, release build: 626 before
+F3, 627 after (one new test). Coordinator accepted F3 on that gate. The new
+wiring check caught a third construction, only in the test
+Zones.TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce (no bound or
+service sets), given an empty source; the one production construction
+(node.cpp's root) has the real Node::bindings(). Input read: a store failure in bindings() is 503, a refusal
 400 with the repair named. NEXT: F4, staged the same way. Tom: registrar NS for
 athenasip.org/.com to add dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
