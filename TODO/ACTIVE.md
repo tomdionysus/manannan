@@ -67,6 +67,17 @@ macnessa from away: only through the Mac's WireGuard tunnel to the lab LAN
 ramaroja.acme.git.tomcully.com TSIG key made 2026-12-20 on Tom's yes (only
 _acme-challenge.git.tomcully.com); ini on ramaroja, server 78.149.248.154.
 ramaroja's git.tomcully.com record waits for F3 (Tom: bound, not static).
+Ilmarinen's certbot issued git.tomcully.com on ramaroja with that key.
+IN PROGRESS (2026-12-20): Tom asked "Set up dns3.tomcully.com at ramaroja".
+Facts: tomcully.com is Route 53 (dns1 kept by macnessa's registry; dns2
+31.108.8.20). DEFECT F5 (sibling of F4): a registry record added to a
+node's config after its import never reaches the store (document_for takes
+records only from the store; import runs once per node), so dns3 cannot be
+kept by ramaroja's registry in 0.5.5. dns.listen on ramaroja makes it a
+key holder in 0.5.5 (Threshold on serving nodes): re-share to three. Needs
+the Spanish router to forward UDP+TCP 53 and TCP 7449 (7449 still closed).
+Asking Tom: record now static or wait for F4/F5's route; which zones' NS
+gain dns3.
 athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
 but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
 public resolution breaks as caches expire. Tom to fix the registrar. The
