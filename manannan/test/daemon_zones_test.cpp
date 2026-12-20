@@ -4449,3 +4449,60 @@ TEST(Zones, ASeedFailingTwiceLeavesOnlyItsLastAttempt) {
   EXPECT_TRUE(ask(snapshot, "mail.example.com.", rr_type::a).answers.empty());
   EXPECT_TRUE(ask(snapshot, "ftp.example.com.", rr_type::a).answers.empty());
 }
+
+// Two nodes seeding the zone at once: neither clears the other's parts (an
+// attempt clears only its own node's), so whichever is agreed is served
+// whole, and the other is decided again after it; never a torn entry.
+TEST(Zones, TwoSeedsAtOnceNeverServeATornEntry) {
+  Journalled j;
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  j.agreed.lose();
+  Journal small = j.journal();
+  small.entry_octets = 512;
+  // b's whole seed runs between a's first and second part.
+  manannan::daemon::DagdaStore b_store(j.b.api());
+  Zones on_b(b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
+  on_b.open();
+  std::set<std::string> a_parts_before;
+  std::set<std::string> a_parts_after;
+  const auto journal_keys = [&] {
+    std::set<std::string> keys;
+    for (const auto& [key, value] : on_a.values("journal/example.com./", Zones::Bound{})) keys.insert(key);
+    return keys;
+  };
+  manannan::daemon::DagdaStore seeding_store(j.a.api());
+  JournalCommits interleaved(seeding_store, [&](int commit) {
+    if (commit != 2) return;
+    a_parts_before = journal_keys();
+    EXPECT_TRUE(dagda::test::wait_until([&] {
+      on_b.converge();
+      return !Journalled::entries(on_b).empty();
+    }));
+    on_b.put_record_set("example.com", ftp);
+    on_a.converge();
+    a_parts_after = journal_keys();
+  });
+  Zones seeding(interleaved, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
+  seeding.open();
+  seeding.put_record_set("example.com", mail);
+  EXPECT_GT(interleaved.commits, 2);
+  // a's first part survived b's seed.
+  ASSERT_FALSE(a_parts_before.empty());
+  for (const auto& key : a_parts_before) EXPECT_TRUE(a_parts_after.count(key)) << key;
+  // Both changes are served, whole, at the agreed serial, on both nodes.
+  for (Zones* zones : {&on_a, &on_b}) {
+    EXPECT_TRUE(dagda::test::wait_until([&] {
+      zones->converge();
+      zones->settle("example.com");
+      return !ask(zones->load(), "mail.example.com.", rr_type::a).answers.empty();
+    }));
+    const auto snapshot = zones->load();
+    EXPECT_EQ(serial_of(snapshot, "example.com."), j.agreed_serial());
+    for (const auto* name : {"www.example.com.", "mail.example.com.", "ftp.example.com."})
+      EXPECT_EQ(ask(snapshot, name, rr_type::a).answers.size(), 1u) << name;
+  }
+}

@@ -50,6 +50,12 @@ constexpr const char* snapshot_magic = "manannan-snapshot 1";
 // A journal entry's parts are each well within the store's bound on a value.
 constexpr std::size_t entry_part_octets = 60000;
 constexpr const char* entry_magic = "manannan-journal 1";
+// S3: a signed journalled zone's stored signatures, each in a register of
+// its own, written in the entry of the change that signed it:
+// sig/<origin>/<view>/<owner>/<TYPE>, and denial/<origin>/<view>/<owner> for
+// the NSEC or NSEC3 record at an owner.
+constexpr const char* sig_prefix = "sig/";
+constexpr const char* denial_prefix = "denial/";
 
 std::string to_hex(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -638,11 +644,49 @@ Entry parse_entry(const std::string& body) {
 
 }  // namespace
 
-// S3: stubs until the stored signatures are built (red tests first).
-std::string signature_key(const std::string&, const std::string&, const std::string&, const std::string&) { return {}; }
-std::string encode_stored_signature(const StoredSignature&) { return {}; }
-StoredSignature decode_stored_signature(const std::string&) { return {}; }
-std::string rrset_digest(const dns::RRset&, const dannan::crypto::Hash&) { return {}; }
+std::string signature_key(const std::string& origin, const std::string& view, const std::string& owner, const std::string& type) {
+  return sig_prefix + origin + "/" + view + "/" + owner + "/" + type;
+}
+
+std::string encode_stored_signature(const StoredSignature& signature) {
+  return std::to_string(signature.key_tag) + " " + signature.digest + " " + to_hex(signature.rrsig);
+}
+
+StoredSignature decode_stored_signature(const std::string& text) {
+  const auto first = text.find(' ');
+  const auto second = first == std::string::npos ? std::string::npos : text.find(' ', first + 1);
+  if (second == std::string::npos) throw std::runtime_error("not a stored signature: " + text);
+  StoredSignature signature;
+  const std::string tag = text.substr(0, first);
+  unsigned long value = 0;
+  const auto parsed = std::from_chars(tag.data(), tag.data() + tag.size(), value);
+  if (parsed.ec != std::errc() || parsed.ptr != tag.data() + tag.size() || value > 0xffff) throw std::runtime_error("not a stored signature's key tag: " + tag);
+  signature.key_tag = static_cast<std::uint16_t>(value);
+  signature.digest = text.substr(first + 1, second - first - 1);
+  const auto rrsig = from_hex(text.substr(second + 1));
+  if (signature.digest.size() != 64 || !from_hex(signature.digest) || !rrsig || rrsig->empty()) throw std::runtime_error("not a stored signature: " + text);
+  signature.rrsig = *rrsig;
+  return signature;
+}
+
+std::string rrset_digest(const dns::RRset& rrset, const dannan::crypto::Hash& sha256) {
+  // As the set is signed (RFC 4034 6.2, 6.3): the owner lowered, each RDATA
+  // in canonical form, sorted, once; with the type, class and TTL.
+  std::vector<std::uint8_t> data = rrset.owner.lowered().wire();
+  const auto put = [&](std::uint32_t value, int octets) {
+    for (int shift = (octets - 1) * 8; shift >= 0; shift -= 8) data.push_back(static_cast<std::uint8_t>(value >> shift));
+  };
+  put(rrset.type, 2);
+  put(rrset.klass, 2);
+  put(rrset.ttl, 4);
+  std::set<std::vector<std::uint8_t>> canonical;
+  for (const auto& rdata : rrset.rdatas) canonical.insert(dns::canonical_rdata(rrset.type, rdata));
+  for (const auto& rdata : canonical) {
+    put(static_cast<std::uint32_t>(rdata.size()), 2);
+    data.insert(data.end(), rdata.begin(), rdata.end());
+  }
+  return to_hex(sha256.digest(data));
+}
 
 std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key) {
   return dns::dnskey_rdata(dns::dnskey_zone_key, dns::algorithm_ed25519, key.public_key());
@@ -1379,8 +1423,11 @@ std::map<std::string, dagda::heads::Register> Zones::store_list(const Bound& bou
 std::optional<std::string> Zones::zone_of_key(const std::string& key) {
   for (const char* prefix : {zone_prefix, serial_prefix, applied_prefix, keystate_prefix})
     if (key.starts_with(prefix)) return key.substr(std::char_traits<char>::length(prefix));
-  if (!key.starts_with(set_prefix)) return std::nullopt;
-  const std::string rest = key.substr(std::char_traits<char>::length(set_prefix));
+  const char* holder = nullptr;
+  for (const char* prefix : {set_prefix, sig_prefix, denial_prefix})
+    if (key.starts_with(prefix)) holder = prefix;
+  if (!holder) return std::nullopt;
+  const std::string rest = key.substr(std::char_traits<char>::length(holder));
   const auto slash = rest.find('/');
   if (slash == std::string::npos) return std::nullopt;
   return rest.substr(0, slash);

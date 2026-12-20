@@ -17,6 +17,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -135,6 +136,11 @@ struct ZoneSigning {
   // SHA-1, for NSEC3 denial alone (Decision 40); sign_zone throws
   // std::invalid_argument for NSEC3 without it.
   const dannan::crypto::Hash* nsec3_sha1 = nullptr;
+  // An RRSIG to serve over an RRset in place of signing it (a signature
+  // stored as the change was decided), or none to sign it; and each RRSIG
+  // signed here, as made. RRSIGs already in the records are never offered.
+  std::function<std::optional<std::vector<std::uint8_t>>(const RRset&)> stored{};
+  std::function<void(const RRset&, const std::vector<std::uint8_t>&)> signed_now{};
 };
 
 // The zone's records, signed: an RRSIG by `key` (tag `tag`) over every

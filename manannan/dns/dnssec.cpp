@@ -365,7 +365,14 @@ std::vector<Record> sign_zone(const Name& origin, const std::vector<Record>& rec
   };
   auto sign = [&](const RRset& rrset) {
     if (covered(signed_sets, rrset.owner, rrset.type)) return;
-    out.push_back(Record{rrset.owner, rr_type::rrsig, rrset.klass, rrset.ttl, sign_rrset(rrset, key, tag, origin, signing.window)});
+    if (signing.stored)
+      if (auto kept = signing.stored(rrset)) {
+        out.push_back(Record{rrset.owner, rr_type::rrsig, rrset.klass, rrset.ttl, std::move(*kept)});
+        return;
+      }
+    auto made = sign_rrset(rrset, key, tag, origin, signing.window);
+    if (signing.signed_now) signing.signed_now(rrset, made);
+    out.push_back(Record{rrset.owner, rr_type::rrsig, rrset.klass, rrset.ttl, std::move(made)});
   };
   // Whether an owner carries RRSIGs once signed, for its bitmap.
   auto signs_at = [&](const Name& name) {
