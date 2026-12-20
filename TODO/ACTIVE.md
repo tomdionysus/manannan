@@ -119,7 +119,7 @@ Then (on delegation): TSIG keys per node for _acme-challenge.athenasip.com
 like git.tomcully.com's (inverbeg's server 192.168.1.50), renewal confs to
 dns-rfc2136 (Tom's choice), backed up, with a dry run. Renewals near 31 Dec
 (macnessa) and 22 Jan (inverbeg), so delegation must come first. Mail:
-Anghammarad HELD by Tom; no mail records until it sends values.
+Anghammarad: mail DNS written out in TODO/mail-athenasip-org.md (not published; names to agree with Anghammarad).
 
 NEXT, in order (when Tom resumes):
 1. S3 (Decision 117: stored RRSIGs and denial signed at decide time,
