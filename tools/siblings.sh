@@ -22,11 +22,11 @@
 
 set -eu
 
-# Dannan 0.15.0's tag, and until Dagda 0.9.0 is tagged, Dagda's develop on it (wrap/2, and the
-# cluster fixture's agreement genesis for tests on a real Agreement). Dagda 0.9.0 stays on
-# Dannan 0.15; nothing moves to Dannan 0.16 before the Dagda cut after 0.9.0.
+# Dannan 0.15.0's tag, and until Dagda 0.9.0 is tagged, Dagda's develop on it (wrap/2, the
+# cluster fixture's agreement genesis for tests on a real Agreement, and 0.8.6's fixes merged).
+# Dagda 0.9.0 stays on Dannan 0.15; nothing moves to Dannan 0.16 before the Dagda cut after 0.9.0.
 DANNAN_PIN=01acfe945d7682e0819b8fe4efa1889137ed6262
-DAGDA_PIN=c60038235354040025fc9b80c1c13361a3a10eeb
+DAGDA_PIN=574fbe1f2f77e6857b7f8337156924981561122d
 
 if [ $# -lt 1 ]; then
   echo "usage: tools/siblings.sh <prefix> [cmake arguments]" >&2
