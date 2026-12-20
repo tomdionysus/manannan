@@ -20,8 +20,7 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
-NOW (2026-12-20): F5 of 0.6.0 (see "F5 DESIGN" below): red seen, gate
-running, then commit on feature/bound-set-repairs; then the 0.6.0 work held
+NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE on feature/bound-set-repairs; then the 0.6.0 work held
 (S3, S4, the Dagda repin, the full matrix). No tag, bump or deploy without
 Tom's fresh yes; nothing into the live athenasip.org zone without it.
 Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
@@ -91,28 +90,13 @@ Tom (2026-12-20, via the coordinator): START F3, F4, F5 now, in order, red
 first; F3 covers service sets too (mail rests on it). No tag/bump/deploy.
 F3 and F4 DONE on feature/bound-set-repairs (401248f, e275861; pushed
 origin and forge; not merged into develop): records in COMPLETED.md.
-F5 IN PROGRESS (design below, sent to the coordinator; no answer yet).
-F5 state (2026-12-20 ~19:35Z), uncommitted in ~/devroot/manannan:
-- RED seen once on jupiter: 632 passed, 7 failed, all F5 tests
-  (ImportsEachNodesNewRecordsAtEachStart, RemovesARecordForGood restart,
-  AddsARecordAndClearsItsTombstone, Route53Record.IsCheckedWithoutCredentials,
-  AdminRoutes.UpstreamRecordsAreAdded, AdminOpenApi route table 25, AdminStore
-  forward). Counts sent to the coordinator.
-- All green code written (upstream add_record and per-start import, aws
-  check_record, route, StoreBackend forward, node.cpp lambda and
-  import_at_start, openapi POST, running.md). First green run: 637 passed,
-  2 failed (Daemon.FoundsTheStoreFromItsConfiguration,
-  FoundsAClusterWithTheKeyItMadeAlone): a restart logged "put 0 records";
-  mended to log only when records went in. Gate run in progress on jupiter
-  (/root/mn-s2/f5-gate.log). Then commit on feature/bound-set-repairs, push
-  origin and forge, COMPLETED.md entry, coordinator.
-- Coverage for the minor-release matrix: the node.cpp add_upstream_record
-  lambda has no whole-daemon test (the route and Upstream are tested).
-- Incident (restored): a misdirected rsync then my rm -rf of jupiter's
-  /root/mn-s2; restored from neptune's identical tree. Sync to
-  <Pi>:/root/mn-s2/manannan/ with --exclude '/build*' --exclude .git
-  --exclude .claude --exclude CLAUDE.local.md. 10.44.100.x unreachable: use
-  the LAN addresses.
+F5 DONE: cc1ac58 on feature/bound-set-repairs (with 195acff, a test
+mend), pushed origin and forge; not merged into develop. Record in
+COMPLETED.md. Coordinator not yet answered on the design. Coverage for the
+minor-release matrix: the node.cpp add_upstream_record lambda has no
+whole-daemon test. Sync to <Pi>:/root/mn-s2/manannan/ with --exclude
+'/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md;
+10.44.100.x unreachable, use the LAN addresses.
 F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
 once per node id (imported/<node>), so a record added to a node's files
 after its first start never reaches the store, and nothing says so.

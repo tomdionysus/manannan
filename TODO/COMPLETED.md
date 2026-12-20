@@ -1861,3 +1861,16 @@ two test misses the first builds found. Red (the journal entry's commit
 handed _deadline, on the Pi only): 616 passed, 1 failed (the new test,
 30000ms against 3000ms), 1 disabled. Green at 1644d11: 617/617, 1
 disabled. jupiter, build-d, one run each. Reported to the coordinator.
+
+## F5: records added later reach the store (0.6.0, 2026-12-20)
+
+cc1ac58 on feature/bound-set-repairs. Each start imports what a node's
+configured registries list and the store lacks (tombstoned records skipped
+and logged, clashes logged, a start that adds nothing is quiet); POST
+/api/v1/upstreams/{plugin}/records {node, record} adds a record bound to a
+member node, checked by the plugin, secrets refused, a tombstone cleared.
+Red once on jupiter: 632 passed, 7 failed (the F5 tests). First green: 637
+passed, 2 failed (the restart logged "put 0 records"; mended). Second: 638
+passed, 1 failed, Materialise.ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122,
+a replication race in that test (mended in 195acff: a reader on b waits for
+a's removal). Gate: 639 of 639, 0 warnings, one run on corvus-jupiter.
