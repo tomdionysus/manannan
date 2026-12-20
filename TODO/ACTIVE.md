@@ -54,8 +54,9 @@ after the next change (settle's existing sweep clears it; no age sweep);
 new test ASeedFailingTwiceLeavesOnlyItsLastAttempt: a seed's PART 0 IS
 WRITTEN LAST (in the commit that completes it); an entry above the agreed
 serial without part 0 can never land, and each new seed attempt removes
-such entries for its zone first, so at most one dropped seed is kept.
-NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
+such entries for its zone first, so at most one dropped seed is kept;
+only its OWN node's (Decision 131), test TwoSeedsAtOnceNeverServeATornEntry.
+All three additions pushed (26bb90d), not yet run. NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
 EntryTooLarge for non-seeds, staged parts for seeds; signing at decide;
 build reuse with signed_at_build; IXFR fixed; publish_keys keeps a key a
 sig/ names), then one suite run to green (13 tests), then S4.
@@ -832,6 +833,21 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
+
+131. S3 bounds and staged seeds (coordinator accepted, 2026-12-20).
+   Journal.entry_octets (journal_entry_max 128 MiB) bounds every journal
+   entry and every commit. An ordinary change past it is refused
+   (EntryTooLarge, counted, nothing written). A seed past it is written in
+   parts of at most entry_octets, one commit each, part 0 last: an entry
+   without part 0 can never land, so a partial seed is never served and a
+   lost writer leaves the old zone. A new seed attempt first removes its own
+   node's incomplete entries for the zone above the agreed serial (a node's
+   attempts are serialised by _serial_mutex, taken before journal_change),
+   never another node's, so two seeds at once cannot tear each other; at
+   most one incomplete seed per node per zone remains, and settle's
+   existing sweep removes it once an agreed serial passes it. Reason: a
+   bound that store commits (256 MiB, hex entries) can always meet, no
+   special writer, and no store growth from a writer that keeps dying.
 
 130. A batch is checked against live bindings, and the source is required
    (coordinator, 2026-12-20, F3). batch_repairs and Zones::apply_batch take
