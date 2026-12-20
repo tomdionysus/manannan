@@ -160,6 +160,27 @@ struct SigningKeys {
   dns::SignatureWindow key_set_window{};
 };
 
+// A signature a journalled signed zone's entry stores (S3), the value of
+// "sig/<origin>/<view>/<owner>/<TYPE>": the RRSIG RDATA the deciding node's
+// zone-signing key made, that key's tag, and the SHA-256 of the RRset it
+// covers in canonical form (rrset_digest), lowercase hex. The build serves it
+// while the digest is the served RRset's, the tag is in the DNSKEY set and it
+// lasts past a quarter of the window; otherwise it signs the set itself.
+// "denial/<origin>/<view>/<owner>" holds an owner's NSEC or NSEC3 record the
+// same way, its RDATA beside its signature.
+struct StoredSignature {
+  std::uint16_t key_tag = 0;
+  std::string digest;
+  std::vector<std::uint8_t> rrsig;
+
+  bool operator==(const StoredSignature&) const = default;
+};
+std::string signature_key(const std::string& origin, const std::string& view, const std::string& owner, const std::string& type);
+std::string encode_stored_signature(const StoredSignature& signature);
+// Throws std::runtime_error for a value that is not one.
+StoredSignature decode_stored_signature(const std::string& text);
+std::string rrset_digest(const dns::RRset& rrset, const dannan::crypto::Hash& sha256);
+
 // The DNSKEY RDATA a node's zone-signing key publishes, and the
 // key-signing key's.
 std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key);
@@ -278,6 +299,11 @@ struct Snapshot {
   std::vector<std::string> nsec3_zones{};
   // The zones signed, each with Ed25519: a use of "dnssec.sign" apiece.
   std::vector<std::string> signed_zones{};
+  // The RRsets of journalled signed zones signed at the build rather than
+  // served from a stored signature (S3), by reason: "none stored", "digest"
+  // (the set is not the one signed), "key" (its key is not in the DNSKEY set)
+  // and "expiring" (within a quarter of the window of its expiration).
+  std::map<std::string, std::uint64_t> signed_at_build{};
   // Each zone that asks for DNSSEC, and every published zone-signing key:
   // the DNSKEY set the key-signing key is to sign.
   std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;
@@ -478,6 +504,20 @@ bool every_member_reads_wire(const std::map<std::string, std::map<std::string, s
 // journal and serves the applied serial. Changes are journalled only while
 // every member, live or not, says it.
 constexpr const char* journal_advert = "manannan/journal";
+// Every node from 0.6 advertises `stored_sigs_advert` ("1"): it reads the
+// signatures a journalled signed zone's entries store (S3). They are written
+// only while every member, live or not, says it.
+constexpr const char* stored_sigs_advert = "manannan/stored-sigs";
+// The bound on one journal entry's text, in octets: the store takes one commit
+// of at most 256 MiB, and an entry's registers are written in hex.
+constexpr std::uint64_t journal_entry_max = 128ull << 20;
+// A change whose journal entry would pass Journal::entry_octets: refused, with
+// nothing written, and counted (Zones::entries_refused_too_large). A seed past
+// it is not refused: it is written in parts, as a staged version.
+class EntryTooLarge : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
 // Whether every member's roster record holds `advert` as "1"; false for none.
 bool every_member_advertises(const std::map<std::string, std::map<std::string, std::string>>& adverts, const char* advert);
 
@@ -511,6 +551,14 @@ struct Journal {
   // reseed as long as it is decided.
   const dannan::contract::TimeSource* time = nullptr;
   boost::asio::any_io_executor executor{};
+  // The keys this node signs with now, and whether every member reads stored
+  // signatures (stored_sigs_advert). With both, a signed zone's change is
+  // signed as it is decided, in its own entry (S3): the SOA, the sets put and
+  // the denial records it changes. Without them, the build signs everything.
+  std::function<SigningKeys()> signing{};
+  std::function<bool()> stored_sigs{};
+  // The bound on one entry (journal_entry_max by default).
+  std::uint64_t entry_octets = journal_entry_max;
 };
 // A version of a zone, for IXFR (Decision 109): its registers as they stood
 // at one serial (zone/, rrset/ of the zone, serial/ and applied/), and
@@ -660,6 +708,12 @@ class Zones {
   // The stamp-keeping puts (Decision 122) applied where their register was
   // gone, so passed over: each time an entry holding one is applied here.
   std::uint64_t keeps_absent() const { return _keeps_absent.load(); }
+  // The changes refused because their journal entry would pass the bound
+  // (Journal::entry_octets), each once (EntryTooLarge).
+  std::uint64_t entries_refused_too_large() const { return _entries_refused_too_large.load(); }
+  // The versions of a signed journalled zone asked for IXFR that could not be
+  // built from stored signatures, so answered with AXFR.
+  std::uint64_t signed_ixfr_fallbacks() const { return _signed_ixfr_fallbacks.load(); }
   // How many times a snapshot served held a zone's key-set signature due, and
   // how many held one run out: once per zone per load served (Decision 118).
   std::uint64_t key_set_signatures_due() const { return _key_set_signatures_due.load(); }
@@ -938,6 +992,8 @@ class Zones {
   std::atomic<std::uint64_t> _materialised_absent{0};
   std::atomic<std::uint64_t> _materialise_failures{0};
   std::atomic<std::uint64_t> _keeps_absent{0};
+  std::atomic<std::uint64_t> _entries_refused_too_large{0};
+  std::atomic<std::uint64_t> _signed_ixfr_fallbacks{0};
   // How long a store or agreement call waits: the constructor's deadline,
   // and no later than `bound`'s, in the journal's time; at least a millisecond.
   std::chrono::milliseconds wait(const Bound& bound) const;

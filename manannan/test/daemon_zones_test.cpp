@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3907,4 +3908,491 @@ TEST(Materialise, AnOutcomeNotKnownWhoseReadingIsLostOrUnreadableIsNeverDecidedA
               drop_entry(j.a.api(), ours);
             }),
             unknown);
+}
+
+// S3: a journalled signed zone's changes are signed as they are decided, in
+// their own entry; the build serves those signatures and signs only what it
+// cannot serve from them, counted by reason; and one entry is bounded.
+
+namespace {
+
+using manannan::daemon::StoredSignature;
+
+constexpr std::uint32_t decided_at = 1700000000;  // Journalled's wall, in seconds
+
+// A Journalled whose zone example.com. is signed (Decision 127's key state,
+// signed by `group` for the threshold key), and whose changes sign with
+// `zone_signing` while `stored` says every member reads stored signatures.
+struct SignedJournalled : Journalled {
+  manannan::test::DnssecAdapters dnssec;
+  std::shared_ptr<const manannan::dns::Ed25519Key> zone_signing =
+      std::make_shared<const manannan::dns::Ed25519Key>(manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer));
+  manannan::dns::Ed25519Key group = manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer);
+  ThresholdSigned signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  bool stored = true;
+  std::uint64_t entry_octets = manannan::daemon::journal_entry_max;
+  Journal signed_journal() {
+    Journal out = journal();
+    out.signing = [this] { return signed_set.keys; };
+    out.stored_sigs = [this] { return stored; };
+    out.entry_octets = entry_octets;
+    return out;
+  }
+  // The zone made, signed, with its key state.
+  void make(Zones& zones) {
+    ZoneSettings settings = example;
+    settings.dnssec = true;
+    zones.put_zone("example.com", settings);
+    auto state = signed_set.state;
+    state.epoch = 1;
+    state.round = 1;
+    EXPECT_EQ(zones.put_key_state("example.com.", state), manannan::daemon::Made::yes);
+  }
+  manannan::daemon::Bindings now() const {
+    manannan::daemon::Bindings bindings;
+    bindings.now_ns = std::int64_t{decided_at} * 1000000000;
+    return bindings;
+  }
+  Snapshot load(Zones& zones) { return zones.load(now(), signed_set.keys); }
+  std::vector<std::uint8_t> dnskey() const { return manannan::daemon::zone_signing_dnskey(*zone_signing); }
+  static std::uint64_t at_build(const Snapshot& snapshot) {
+    std::uint64_t total = 0;
+    for (const auto& [reason, count] : snapshot.signed_at_build) total += count;
+    return total;
+  }
+};
+
+// The answer's RRSIG RDATA over `type`.
+std::vector<std::uint8_t> rrsig_over(const std::vector<manannan::dns::Record>& section, std::uint16_t type) {
+  for (const auto& r : section)
+    if (r.type == rr_type::rrsig && manannan::dns::parse_rrsig(r.rdata)->type_covered == type) return r.rdata;
+  return {};
+}
+
+// The RRset of `type` in `section`.
+manannan::dns::RRset rrset_in(const std::vector<manannan::dns::Record>& section, std::uint16_t type) {
+  manannan::dns::RRset rrset;
+  for (const auto& r : section)
+    if (r.type == type) {
+      rrset = {r.name, r.type, r.klass, r.ttl, rrset.rdatas};
+      rrset.rdatas.push_back(r.rdata);
+    }
+  return rrset;
+}
+
+// The octets of the journal entry at `serial`: the sum of its parts' values.
+std::uint64_t entry_size(Zones& zones, std::uint64_t serial) {
+  std::string padded = std::to_string(serial);
+  padded.insert(0, 20 - padded.size(), '0');
+  std::uint64_t total = 0;
+  for (const auto& [key, value] : zones.values("journal/example.com./" + padded + "/", Zones::Bound{})) total += value.size();
+  return total;
+}
+
+// A store that runs `before` ahead of each commit that writes a journal part,
+// with its count from 1; it may throw, as a node lost mid-commit.
+class JournalCommits final : public manannan::daemon::Store {
+ public:
+  JournalCommits(Store& store, std::function<void(int)> before) : _store(store), _before(std::move(before)) {}
+
+  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
+  dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
+    if (std::any_of(ops.begin(), ops.end(), [](const auto& op) { return op.kind == dagda::heads::RegisterOp::Kind::put && op.key.starts_with("journal/"); }))
+      _before(++commits);
+    return _store.commit(space, std::move(ops), wait);
+  }
+  dagda::RegisterRead get(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    return _store.get(space, key, wait);
+  }
+  dagda::RegisterRead get_register(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    return _store.get_register(space, key, wait);
+  }
+  dagda::RegisterList list(const dagda::heads::SpaceId& space, const std::string& prefix, dannan::sched::Cursor<std::string> from, std::size_t operations,
+                           std::chrono::milliseconds wait) override {
+    return _store.list(space, prefix, std::move(from), operations, wait);
+  }
+  dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
+    return _store.read_head(space, how, wait);
+  }
+  dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
+                         std::function<void(dagda::heads::HeadMoved)> notice) override {
+    return _store.watch(space, std::move(executor), std::move(notice));
+  }
+  void unwatch(const dagda::heads::SpaceId& space, std::uint64_t token) override { _store.unwatch(space, token); }
+  dagda::lease::Acquisition acquire_lease(const std::string& scope, const std::string& name, std::chrono::milliseconds wait) override {
+    return _store.acquire_lease(scope, name, wait);
+  }
+  std::optional<dagda::lease::Lease> read_lease(const std::string& scope, const std::string& name) const override { return _store.read_lease(scope, name); }
+  dagda::lease::Standing standing(const std::string& scope, const std::string& name, const dagda::lease::Lease& mine) const override {
+    return _store.standing(scope, name, mine);
+  }
+
+  int commits = 0;
+
+ private:
+  Store& _store;
+  std::function<void(int)> _before;
+};
+
+}  // namespace
+
+TEST(Zones, AStoredSignatureHasARegisterOfItsOwnAndReadsBackAsWritten) {
+  const manannan::test::DnssecAdapters dnssec;
+  EXPECT_EQ(manannan::daemon::signature_key("example.com.", "", "www.example.com.", "A"), "sig/example.com.//www.example.com./A");
+  EXPECT_EQ(manannan::daemon::signature_key("example.com.", "office", "www.example.com.", "TYPE65"), "sig/example.com./office/www.example.com./TYPE65");
+  const StoredSignature signature{4711, std::string(64, 'c'), {1, 2, 3, 250}};
+  EXPECT_EQ(manannan::daemon::decode_stored_signature(manannan::daemon::encode_stored_signature(signature)), signature);
+  EXPECT_THROW(manannan::daemon::decode_stored_signature("not a signature"), std::runtime_error);
+  // The digest is of the set in canonical form: 64 hex digits, whatever the
+  // records' order, another for other records.
+  const auto www_name = *manannan::dns::Name::from_text("www.example.com.");
+  const manannan::dns::RRset one{www_name, rr_type::a, manannan::dns::rr_class::in, 60, {{192, 0, 2, 1}, {192, 0, 2, 2}}};
+  const manannan::dns::RRset reordered{www_name, rr_type::a, manannan::dns::rr_class::in, 60, {{192, 0, 2, 2}, {192, 0, 2, 1}}};
+  const manannan::dns::RRset other{www_name, rr_type::a, manannan::dns::rr_class::in, 60, {{192, 0, 2, 3}}};
+  const auto digest = manannan::daemon::rrset_digest(one, dnssec.sha256);
+  EXPECT_EQ(digest.size(), 64u);
+  EXPECT_EQ(manannan::daemon::rrset_digest(reordered, dnssec.sha256), digest);
+  EXPECT_NE(manannan::daemon::rrset_digest(other, dnssec.sha256), digest);
+}
+
+TEST(Zones, ADecidedChangeStoresTheSignaturesOfWhatItChanges) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  const auto snapshot = j.load(zones);
+  const auto answers = ask_signed(snapshot, "www.example.com.", rr_type::a).answers;
+  // The set and the SOA, each by this node's zone-signing key (Ed25519, from
+  // an hour before the decision), over the set as served.
+  for (const auto& [owner, type, mnemonic] :
+       std::vector<std::tuple<std::string, std::uint16_t, std::string>>{{"www.example.com.", rr_type::a, "A"}, {"example.com.", rr_type::soa, "SOA"}}) {
+    const auto held = zones.values(manannan::daemon::signature_key("example.com.", "", owner, mnemonic), Zones::Bound{});
+    ASSERT_EQ(held.size(), 1u) << owner << " " << mnemonic;
+    const auto stored = manannan::daemon::decode_stored_signature(held.begin()->second);
+    const auto rrsig = manannan::dns::parse_rrsig(stored.rrsig);
+    ASSERT_TRUE(rrsig);
+    EXPECT_EQ(rrsig->algorithm, manannan::dns::algorithm_ed25519);
+    EXPECT_EQ(rrsig->key_tag, manannan::dns::key_tag(j.dnskey()));
+    EXPECT_EQ(stored.key_tag, rrsig->key_tag);
+    EXPECT_EQ(rrsig->inception, decided_at - 3600);
+    EXPECT_GT(rrsig->expiration, decided_at);
+    const auto served = rrset_in(type == rr_type::a ? answers : ask_signed(snapshot, owner, type).answers, type);
+    EXPECT_EQ(stored.digest, manannan::daemon::rrset_digest(served, j.dnssec.sha256));
+    EXPECT_TRUE(manannan::dns::verify_rrsig(served, stored.rrsig, j.dnskey(), j.dnssec.ed25519));
+  }
+  // The denial record of the owner it changed.
+  EXPECT_EQ(zones.values("denial/example.com.//www.example.com.", Zones::Bound{}).size(), 1u);
+}
+
+TEST(Zones, TheBuildServesTheStoredSignaturesAndSignsNothingItself) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  const auto snapshot = j.load(zones);
+  EXPECT_EQ(snapshot.signed_zones, std::vector<std::string>{"example.com."});
+  const auto held = zones.values(manannan::daemon::signature_key("example.com.", "", "www.example.com.", "A"), Zones::Bound{});
+  ASSERT_EQ(held.size(), 1u);
+  EXPECT_EQ(rrsig_over(ask_signed(snapshot, "www.example.com.", rr_type::a).answers, rr_type::a),
+            manannan::daemon::decode_stored_signature(held.begin()->second).rrsig);
+  EXPECT_EQ(SignedJournalled::at_build(snapshot), 0u);
+}
+
+TEST(Zones, TheBuildSignsWhatNoStoredSignatureCoversAndSaysWhy) {
+  using manannan::dns::Ed25519Key;
+  const manannan::test::DnssecAdapters dnssec;
+  const auto zone_signing = std::make_shared<const Ed25519Key>(Ed25519Key::generate(dnssec.ed25519_signer));
+  const Ed25519Key group = Ed25519Key::generate(dnssec.ed25519_signer);
+  const Ed25519Key gone = Ed25519Key::generate(dnssec.ed25519_signer);  // a key no longer in the DNSKEY set
+  const auto signed_set = threshold_signed(dnssec, zone_signing, group, 0xffffffffu);
+  const auto dnskey = manannan::daemon::zone_signing_dnskey(*zone_signing);
+  const auto origin = *manannan::dns::Name::from_text("example.com.");
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  std::vector<StoredRegister> registers{zone_register("example.com.", settings, stamp_at(1))};
+  // One owner for each reason: none stored, another set signed, a key not in
+  // the DNSKEY set, and a signature with less than a quarter of its window left.
+  const auto sign = [&](const std::string& owner, std::vector<std::uint8_t> address, const Ed25519Key& key, manannan::dns::SignatureWindow window) {
+    const manannan::dns::RRset set{*manannan::dns::Name::from_text(owner), rr_type::a, manannan::dns::rr_class::in, 60, {std::move(address)}};
+    const auto tag = manannan::dns::key_tag(manannan::daemon::zone_signing_dnskey(key));
+    return StoredRegister{manannan::daemon::signature_key("example.com.", "", owner, "A"),
+                          manannan::daemon::encode_stored_signature(
+                              {tag, manannan::daemon::rrset_digest(set, dnssec.sha256), manannan::dns::sign_rrset(set, key, tag, origin, window)}),
+                          stamp_at(2), std::string(32, 'a')};
+  };
+  const manannan::dns::SignatureWindow lasting{key_set_now - 3600, key_set_now + 30 * 86400};
+  const manannan::dns::SignatureWindow ending{key_set_now - 29 * 86400, key_set_now + 86400};
+  for (const auto& name : {"none", "digest", "key", "expiring"})
+    registers.push_back(set_register("example.com.", {std::string(name) + ".example.com.", "A", 60, {"192.0.2.1"}}, stamp_at(2)));
+  registers.push_back(sign("digest.example.com.", {192, 0, 2, 99}, *zone_signing, lasting));
+  registers.push_back(sign("key.example.com.", {192, 0, 2, 1}, gone, lasting));
+  registers.push_back(sign("expiring.example.com.", {192, 0, 2, 1}, *zone_signing, ending));
+  const auto snapshot = build_snapshot(with_key_state(registers, signed_set), at_key_set_now(), signed_set.keys);
+  EXPECT_TRUE(snapshot.repairs.empty()) << snapshot.repairs.front();
+  EXPECT_EQ(snapshot.signed_at_build.count("digest") ? snapshot.signed_at_build.at("digest") : 0u, 1u);
+  EXPECT_EQ(snapshot.signed_at_build.count("key") ? snapshot.signed_at_build.at("key") : 0u, 1u);
+  EXPECT_EQ(snapshot.signed_at_build.count("expiring") ? snapshot.signed_at_build.at("expiring") : 0u, 1u);
+  EXPECT_GE(snapshot.signed_at_build.count("none stored") ? snapshot.signed_at_build.at("none stored") : 0u, 1u);
+  // Each is served signed by this node's key, valid over what is served.
+  for (const auto& name : {"none", "digest", "key", "expiring"}) {
+    const auto answers = ask_signed(snapshot, std::string(name) + ".example.com.", rr_type::a).answers;
+    EXPECT_TRUE(signed_by(answers, rr_type::a, dnskey, dnssec.ed25519)) << name;
+    EXPECT_EQ(manannan::dns::parse_rrsig(rrsig_over(answers, rr_type::a))->expiration, signed_set.keys.window.expiration) << name;
+  }
+}
+
+TEST(Zones, AZoneSigningKeyStaysInTheDnskeySetWhileAStoredSignatureNamesIt) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.publish_keys("a", {j.dnskey()});
+  zones.put_record_set("example.com", www);
+  // The key rolled: the next is published in its place, yet the old one's
+  // signatures are still served, so it stays published beside it.
+  const auto next = manannan::dns::Ed25519Key::generate(j.dnssec.ed25519_signer);
+  zones.publish_keys("a", {manannan::daemon::zone_signing_dnskey(next)});
+  std::multiset<std::string> published;
+  for (const auto& [key, value] : zones.values("dnskey/", Zones::Bound{}))
+    for (std::size_t at = 0; at <= value.size();) {
+      const auto comma = std::min(value.find(',', at), value.size());
+      published.insert(value.substr(at, comma - at));
+      at = comma + 1;
+    }
+  EXPECT_EQ(published.count(hex_of(j.dnskey())), 1u);
+  EXPECT_EQ(published.count(hex_of(manannan::daemon::zone_signing_dnskey(next))), 1u);
+}
+
+TEST(Zones, NothingIsStoredWhileAMemberCannotReadStoredSignatures) {
+  SignedJournalled j;
+  j.stored = false;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  EXPECT_TRUE(zones.values("sig/", Zones::Bound{}).empty());
+  EXPECT_TRUE(zones.values("denial/", Zones::Bound{}).empty());
+  const auto snapshot = j.load(zones);
+  EXPECT_TRUE(signed_by(ask_signed(snapshot, "www.example.com.", rr_type::a).answers, rr_type::a, j.dnskey(), j.dnssec.ed25519));
+  EXPECT_GE(snapshot.signed_at_build.count("none stored") ? snapshot.signed_at_build.at("none stored") : 0u, 2u);
+}
+
+TEST(Zones, ADecisionTakenAgainSignsAgainAndOnlyTheCommittedSignaturesAreServed) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore first_store(j.a.api());
+  Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  manannan::daemon::DagdaStore second_store(j.a.api());
+  Zones second(second_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  first.open();
+  second.open();
+  j.make(first);
+  // First's change is overtaken by second's, and decided again under the next serial.
+  j.agreed.before_change = [&] { second.put_record_set("example.com", mail); };
+  first.put_record_set("example.com", www);
+  const auto snapshot = j.load(first);
+  const auto served = rrset_in(ask_signed(snapshot, "example.com.", rr_type::soa).answers, rr_type::soa);
+  const auto held = first.values(manannan::daemon::signature_key("example.com.", "", "example.com.", "SOA"), Zones::Bound{});
+  ASSERT_EQ(held.size(), 1u);
+  const auto stored = manannan::daemon::decode_stored_signature(held.begin()->second);
+  // The SOA's stored signature is over the serial the retried decision took.
+  EXPECT_EQ(stored.digest, manannan::daemon::rrset_digest(served, j.dnssec.sha256));
+  EXPECT_EQ(rrsig_over(ask_signed(snapshot, "example.com.", rr_type::soa).answers, rr_type::soa), stored.rrsig);
+  EXPECT_EQ(SignedJournalled::at_build(snapshot), 0u);
+}
+
+TEST(Zones, ASignedJournalledZoneDiffsFromStoredSignatures) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  zones.put_record_set("example.com", mail);
+  const auto from = j.served(zones) - 1;
+  const auto version = zones.version("example.com", from);
+  ASSERT_TRUE(version);
+  // Signed from what the entries store, a version names its content alone.
+  EXPECT_TRUE(version->fixed);
+  EXPECT_TRUE(std::any_of(version->registers.begin(), version->registers.end(), [](const auto& r) { return r.key.starts_with("sig/example.com./"); }));
+  EXPECT_EQ(zones.signed_ixfr_fallbacks(), 0u);
+  // Without them (a member could not read them), AXFR, counted.
+  SignedJournalled k;
+  k.stored = false;
+  manannan::daemon::DagdaStore other_store(k.a.api());
+  Zones other(other_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, k.signed_journal());
+  other.open();
+  k.make(other);
+  other.put_record_set("example.com", www);
+  other.put_record_set("example.com", mail);
+  const auto unfixed = other.version("example.com", k.served(other) - 1);
+  EXPECT_TRUE(!unfixed || !unfixed->fixed);
+  EXPECT_EQ(other.signed_ixfr_fallbacks(), 1u);
+}
+
+TEST(Zones, AChangeAtTheEntryBoundIsWrittenAndOnePastItRefused) {
+  // The entry www's change makes, measured.
+  std::uint64_t size = 0;
+  {
+    Journalled j;
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+    zones.open();
+    zones.put_zone("example.com", example);
+    zones.put_record_set("example.com", www);
+    size = entry_size(zones, 2);
+    ASSERT_GT(size, 0u);
+  }
+  for (const auto bound : {size, size - 1}) {
+    Journalled j;
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Journal journal = j.journal();
+    journal.entry_octets = bound;
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+    zones.open();
+    zones.put_zone("example.com", example);
+    if (bound == size) {
+      zones.put_record_set("example.com", www);
+      EXPECT_EQ(j.served(zones), 2u);
+      EXPECT_EQ(zones.entries_refused_too_large(), 0u);
+    } else {
+      EXPECT_THROW(zones.put_record_set("example.com", www), manannan::daemon::EntryTooLarge);
+      EXPECT_EQ(zones.entries_refused_too_large(), 1u);
+      EXPECT_EQ(j.served(zones), 1u);
+      EXPECT_EQ(j.agreed_serial(), 1u);
+      EXPECT_EQ(Journalled::entries(zones).size(), 1u);
+    }
+  }
+}
+
+TEST(Zones, ASeedPastTheBoundIsServedWholeOrNotAtAll) {
+  Journalled j;
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  // b builds and serves it too, at 2 (Decision 100).
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.settle("example.com");
+    return !ask(on_b.load(), "example.com.", rr_type::soa).answers.empty();
+  }));
+  EXPECT_EQ(j.served(on_b), 2u);
+  // The agreed serial lost: the next change seeds the whole zone, written in
+  // parts of a bound far below it, one commit each.
+  j.agreed.lose();
+  Journal small = j.journal();
+  small.entry_octets = 512;
+  // A reader on b while the seed is part written serves the zone as it was.
+  std::optional<std::uint32_t> read_meanwhile;
+  bool mail_meanwhile = true;
+  manannan::daemon::DagdaStore seeding_store(j.a.api());
+  JournalCommits reading(seeding_store, [&](int commit) {
+    if (commit != 2) return;
+    on_b.converge();
+    on_b.settle("example.com");
+    const auto snapshot = on_b.load();
+    read_meanwhile = serial_of(snapshot, "example.com.");
+    mail_meanwhile = !ask(snapshot, "mail.example.com.", rr_type::a).answers.empty();
+  });
+  Zones seeding(reading, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
+  seeding.open();
+  seeding.put_record_set("example.com", mail);
+  EXPECT_GT(reading.commits, 2);
+  EXPECT_EQ(read_meanwhile, std::optional<std::uint32_t>{2u});
+  EXPECT_FALSE(mail_meanwhile);
+  EXPECT_EQ(j.served(seeding), j.agreed_serial());
+  EXPECT_EQ(ask(seeding.load(), "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(seeding.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+TEST(Zones, ASeedLostBetweenItsPartsLeavesTheZoneAsItWas) {
+  Journalled j;
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  on_a.put_record_set("example.com", www);
+  // b builds and serves it too, at 2 (Decision 100).
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    on_b.settle("example.com");
+    return !ask(on_b.load(), "example.com.", rr_type::soa).answers.empty();
+  }));
+  EXPECT_EQ(j.served(on_b), 2u);
+  j.agreed.lose();
+  Journal small = j.journal();
+  small.entry_octets = 512;
+  manannan::daemon::DagdaStore seeding_store(j.a.api());
+  // The node writing the seed is lost at its second part.
+  JournalCommits lost(seeding_store, [](int commit) {
+    if (commit == 2) throw std::runtime_error("lost between the seed's parts");
+  });
+  Zones seeding(lost, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
+  seeding.open();
+  EXPECT_THROW(seeding.put_record_set("example.com", mail), std::runtime_error);
+  EXPECT_EQ(lost.commits, 2);
+  // Neither node serves any of it.
+  for (Zones* zones : {&on_a, &on_b}) {
+    zones->converge();
+    zones->settle("example.com");
+    const auto snapshot = zones->load();
+    EXPECT_EQ(serial_of(snapshot, "example.com."), 2u);
+    EXPECT_TRUE(ask(snapshot, "mail.example.com.", rr_type::a).answers.empty());
+    EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  }
+  // The next change is served whole.
+  on_a.put_record_set("example.com", ftp);
+  const auto snapshot = on_a.load();
+  EXPECT_EQ(serial_of(snapshot, "example.com."), j.agreed_serial());
+  EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(snapshot, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+// A zone shaped as the largest one served (a CNAME, three SRV sets, the apex
+// A set of four and one host's A; documentation addresses), signed, with the
+// mail records it is to take: its seed entry, stored signatures in it, is
+// measured and kept far below the bound.
+TEST(Zones, ASignedZoneOfTheLargestShapeSeedsInOneSmallEntry) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  const std::vector<RecordSet> sets{
+      {"_" + std::string(32, 'a') + ".example.com.", "CNAME", 300, {std::string(32, 'b') + "." + std::string(32, 'c') + ".acm-validations.example.net."}},
+      {"_sip._udp.example.com.", "SRV", 300, {"10 10 5060 host.example.com."}},
+      {"_sip._tcp.example.com.", "SRV", 300, {"10 10 5060 host.example.com."}},
+      {"_sips._tcp.example.com.", "SRV", 300, {"10 10 5061 host.example.com."}},
+      {"example.com.", "A", 300, {"192.0.2.1", "192.0.2.2", "198.51.100.3", "203.0.113.4"}},
+      {"host.example.com.", "A", 300, {"192.0.2.1"}},
+      {"mx.example.com.", "A", 300, {"192.0.2.1"}},
+      {"mail.example.com.", "A", 300, {"192.0.2.1"}},
+      {"admin.mail.example.com.", "A", 300, {"192.0.2.1"}},
+      {"example.com.", "MX", 300, {"10 mx.example.com."}},
+      {"example.com.", "TXT", 300, {"\"v=spf1 mx -all\""}},
+      {"_dmarc.example.com.", "TXT", 300, {"\"v=DMARC1; p=none; rua=mailto:dmarc@example.com\""}},
+      {"_smtp._tls.example.com.", "TXT", 300, {"\"v=TLSRPTv1; rua=mailto:tlsrpt@example.com\""}},
+      {"e.mail._domainkey.example.com.", "TXT", 300, {"\"v=DKIM1; k=ed25519; p=" + std::string(44, 'A') + "\""}},
+      {"r.mail._domainkey.example.com.", "TXT", 300, {"\"v=DKIM1; k=rsa; p=" + std::string(230, 'A') + "\" \"" + std::string(162, 'A') + "\""}},
+  };
+  zones.apply_batch("example.com", sets, {}, {});
+  // A seed of the whole zone, as a lost agreed serial forces.
+  j.agreed.lose();
+  zones.put_record_set("example.com", www);
+  const auto seed = entry_size(zones, j.agreed_serial());
+  ::testing::Test::RecordProperty("signed_seed_entry_octets", std::to_string(seed));
+  EXPECT_FALSE(zones.values("sig/example.com./", Zones::Bound{}).empty());
+  EXPECT_LT(seed, 64u * 1024u);
+  EXPECT_LT(seed * 1000, manannan::daemon::journal_entry_max);
 }

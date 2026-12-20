@@ -638,6 +638,12 @@ Entry parse_entry(const std::string& body) {
 
 }  // namespace
 
+// S3: stubs until the stored signatures are built (red tests first).
+std::string signature_key(const std::string&, const std::string&, const std::string&, const std::string&) { return {}; }
+std::string encode_stored_signature(const StoredSignature&) { return {}; }
+StoredSignature decode_stored_signature(const std::string&) { return {}; }
+std::string rrset_digest(const dns::RRset&, const dannan::crypto::Hash&) { return {}; }
+
 std::vector<std::uint8_t> zone_signing_dnskey(const dns::Ed25519Key& key) {
   return dns::dnskey_rdata(dns::dnskey_zone_key, dns::algorithm_ed25519, key.public_key());
 }
