@@ -28,7 +28,13 @@ feature/bound-set-repairs. IN PROGRESS: (1) Dagda repin to develop
 rebuilt by siblings.sh). (2) S3: design ACCEPTED (below) with a bound to
 add; then red tests, counts to the coordinator; then the 0.6.0 work held
 (S4, the full matrix). No tag, bump or deploy without
-Tom's fresh yes; nothing into the live athenasip.org zone without it.
+Tom's fresh yes. athenasip.org mail records: Tom's go GIVEN directly
+(2026-12-20) for one admin-API batch on macnessa: A for mx., mail.,
+admin.mail., mta-sts., <id12>.mx to macnessa; SPF, DMARC p=none, TLS-RPT,
+DKIM <id12>-e/-r. Waits on Anghammarad's values (after the per-node DKIM
+package is on macnessa), then the coordinator's review of the batch. MX last,
+only once macnessa answers on 25 and the web works through HAProxy.
+MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
 Builds: /root/mn-s2 on jupiter (current, F4 green) and neptune (older).
 The 2026-12-15 stop is lifted (Tom via the coordinator, 2026-12-20). S2
 (Decision 127) is DONE and ACCEPTED at 9f6ccc1 on feature/key-state
