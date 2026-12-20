@@ -4340,7 +4340,13 @@ TEST(Zones, ASeedLostBetweenItsPartsLeavesTheZoneAsItWas) {
   });
   Zones seeding(lost, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
   seeding.open();
+  const auto before = Journalled::entries(on_a);
   EXPECT_THROW(seeding.put_record_set("example.com", mail), std::runtime_error);
+  // The parts it wrote: an entry of its own, never agreed.
+  std::set<std::string> dropped;
+  for (const auto& entry : Journalled::entries(on_a))
+    if (!before.count(entry)) dropped.insert(entry);
+  EXPECT_EQ(dropped.size(), 1u);
   EXPECT_EQ(lost.commits, 2);
   // Neither node serves any of it.
   for (Zones* zones : {&on_a, &on_b}) {
@@ -4357,6 +4363,10 @@ TEST(Zones, ASeedLostBetweenItsPartsLeavesTheZoneAsItWas) {
   EXPECT_EQ(serial_of(snapshot, "example.com."), j.agreed_serial());
   EXPECT_EQ(ask(snapshot, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(snapshot, "ftp.example.com.", rr_type::a).answers.size(), 1u);
+  // The dropped seed's parts are swept once the agreed serial passes them, as
+  // every entry no serial names is: none is left in the store.
+  on_a.settle("example.com");
+  for (const auto& entry : Journalled::entries(on_a)) EXPECT_FALSE(dropped.count(entry)) << entry;
 }
 
 // A zone shaped as the largest one served (a CNAME, three SRV sets, the apex
