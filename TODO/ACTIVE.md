@@ -21,8 +21,9 @@ author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
 RESUME (2026-12-21): next is S3 parts C to H (design below), then one
-whole-suite run to green, counts to the coordinator, then S4 and the 0.6.0
-matrix. Branch head d3389f7 (A and B in, uncalled). Open with others:
+whole-suite run to green, counts to the coordinator; then R1 (Decision
+132: retirement operator-only, red test first: a cut-off node never
+retires; admin API retire; docs), then S4 and the 0.6.0 matrix. Branch head d3389f7 (A and B in, uncalled). Open with others:
 Dagda to say whether taking a lease needs a store quorum (gates whether
 Dannan 0.15's false-majority gossip window can retire a key holder,
 threshold.cpp:724; answered to the coordinator 2026-12-21: the other uses of
@@ -893,6 +894,22 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
 ## Decisions
+
+132. No automatic retirement for good of a key holder (Tom, asked directly,
+     2026-12-21; amends Decision 67). 0.6.0 still reports holders gone, but
+     never retires one by itself; an operator retires through the admin API.
+     Reason: Dagda showed that a node cut off by a split can take or keep
+     the threshold lease. Acquiring needs a majority of the ACTIVE list,
+     holding needs nobody, and the fence is the receiver's alone. Dannan
+     0.15's gossip can also list a dead node active, so a true minority
+     passes partition().majority and the lease together. Retirement's fence
+     (threshold.cpp:591-606) checks only the writer's replica; the roster
+     removal (node.cpp:1513-1516, AgreedRoster::retire) is unfenced. Both
+     sides of a split could retire each other. A red test proves a cut-off
+     node never retires. Automatic retirement may come back on a Dannan
+     Agreement register, or on explicit answers from more than half of the
+     agreed roster. Live 0.5.5 is not exposed: its key has two holders, and
+     a retirement needs two present reporters.
 
 131. S3 bounds and staged seeds (coordinator accepted, 2026-12-20).
    Journal.entry_octets (journal_entry_max 128 MiB) bounds every journal
