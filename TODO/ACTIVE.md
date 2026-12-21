@@ -56,7 +56,7 @@ WRITTEN LAST (in the commit that completes it); an entry above the agreed
 serial without part 0 can never land, and each new seed attempt removes
 such entries for its zone first, so at most one dropped seed is kept;
 only its OWN node's (Decision 131), test TwoSeedsAtOnceNeverServeATornEntry.
-All three additions pushed (26bb90d), not yet run (14 S3 tests in all, at
+All three additions pushed; head d3389f7 (2026-12-21: 26bb90d amended with S3 parts A and B on Tom's go, force-with-lease to origin and forge). The two seed filters ran once on jupiter: 2 run, 2 FAILED on assertions, red for the right reason; counts sent to the coordinator. NEXT: S3 parts C to H, then one whole-suite run to green, then S4, then the 0.6.0 matrix. Previously these were not yet run (14 S3 tests in all, at
 the end of daemon_zones_test.cpp from line ~3915). S3 IMPL DESIGN (worked
 out, no code yet; files: dns/dnssec.h+cpp, daemon/zones.h+cpp):
  A. dns::ZoneSigning gets two trailing hooks: stored(RRset)->optional rrsig
