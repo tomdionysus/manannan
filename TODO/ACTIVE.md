@@ -20,6 +20,18 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
+RESUME (2026-12-21): next is S3 parts C to H (design below), then one
+whole-suite run to green, counts to the coordinator, then S4 and the 0.6.0
+matrix. Branch head d3389f7 (A and B in, uncalled). Open with others:
+Dagda to say whether taking a lease needs a store quorum (gates whether
+Dannan 0.15's false-majority gossip window can retire a key holder,
+threshold.cpp:724; answered to the coordinator 2026-12-21: the other uses of
+partition()/active are harmless or serving-only, node-bound and service
+sets, none of which is live; dead_after 30 s and stale_after 30 min,
+defaults, on all three nodes; 0.5.5 is on Dannan 0.14.2). Mail:
+athenasip.org batch 1 and MX written; MTA-STS and admin.mail/mta-sts A wait
+on Anghammarad.
+
 NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE and ACCEPTED (coordinator) on
 feature/bound-set-repairs. Dagda repin to develop 574fbe1f2 DONE
 (6801849; Dannan 01acfe9; 639/639, 0 warnings, jupiter, prefix-574 and
