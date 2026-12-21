@@ -32,7 +32,9 @@ admin.mail., mta-sts., <id12>.mx to macnessa; SPF, DMARC p=none, TLS-RPT,
 DKIM <id12>-e/-r. WRITTEN 2026-12-21 (coordinator-reviewed, batch
 4f06fe31492bf1f01bfd68f49cd8f2e1): A mx, d0fb940a6284.mx, mail; DKIM
 d0fb940a6284-e/-r; SPF at the apex and the mx host; DMARC; TLS-RPT; TTL 300;
-verified on dns1-3. admin.mail and mta-sts A not asked for yet. MX last,
+verified on dns1-3. MX 10 mx WRITTEN 2026-12-21 (batch e7749b36...,
+Tom confirmed 25 open to me directly; LAN timeout is hairpin), verified on
+dns1-3. admin.mail and mta-sts A not asked for yet; MTA-STS on Anghammarad's word. MX last,
 only once macnessa answers on 25 and the web works through HAProxy.
 MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
 ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
