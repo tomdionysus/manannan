@@ -66,6 +66,12 @@ with nsupdate (add/delete ok, outside REFUSED). The mx key MADE
 ini /root/athenasip.org-rfc2136-d0fb940a6284.mx.ini; tested the same way. A roll must rewrite these
 inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
 (subtree + types) as BIND's update-policy can; fix in 0.6.x.
+admin.mail.athenasip.org A SERVED 2026-12-21 (batch e1a2c001, INSYNC).
+MTA-STS, Tom's go GIVEN directly 2026-12-21, both waiting on Anghammarad's
+word: (a) a separate ACME key per node on _acme-challenge.mx.athenasip.org
+(macnessa first; fold into one key per node at the multi-grant fix);
+(b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
+"v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
 S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
 appended to daemon_zones_test.cpp; whole suite on jupiter: 651 run, 639
 passed, the 12 new ones FAILED on assertions (two fixture faults fixed and
