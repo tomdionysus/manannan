@@ -910,6 +910,14 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
      Agreement register, or on explicit answers from more than half of the
      agreed roster. Live 0.5.5 is not exposed: its key has two holders, and
      a retirement needs two present reporters.
+     Dagda (2026-12-21, 0.7.0/0.8.6 read): a heads commit finishes on a node
+     cut off alone (space.cpp accept_locally), and on heal one CAS put wins
+     whole by (stamp, node), silently; so a CAS register is no decision
+     across a split. R1 must therefore not make the operator's retire a
+     plain CAS write either: the admin call succeeds only with explicit
+     answers for that retirement from more than half of the agreed roster
+     (answers received, never the active list), or on an Agreement
+     register; otherwise it is refused with the reason.
 
 131. S3 bounds and staged seeds (coordinator accepted, 2026-12-20).
    Journal.entry_octets (journal_entry_max 128 MiB) bounds every journal
