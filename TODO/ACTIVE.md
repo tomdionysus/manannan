@@ -37,8 +37,9 @@ ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
 inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600. MADE
 2026-12-20: keys macnessa.acme.{mail,admin.mail,mta-sts}.athenasip.org,
 each on its _acme-challenge subtree, lifetime 3600, sealed to 3; checked
-with nsupdate (add/delete ok, outside REFUSED). Owed: the
-<id12>.mx key when Anghammarad sends the id12. A roll must rewrite these
+with nsupdate (add/delete ok, outside REFUSED). The mx key MADE
+2026-12-21: id12 d0fb940a6284, key macnessa.acme.d0fb940a6284.mx.athenasip.org,
+ini /root/athenasip.org-rfc2136-d0fb940a6284.mx.ini; tested the same way. A roll must rewrite these
 inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
 (subtree + types) as BIND's update-policy can; fix in 0.6.x.
 S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
