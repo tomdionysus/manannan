@@ -20,6 +20,13 @@ host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
 author-chain check passed (coordinator accepted). Tom declined running
 keycheck on the live nodes; he approved it on copies.
 
+DANNAN 0.16 REPIN (after 0.6.0; 0.6.0 stays on Dannan 0.15.0): wire 4,
+not mixable with 0.15. Message types and memory owners are registered by
+name, numbered by a SHA-256 prefix; first_user_type and the fixed owner
+ranges are gone; Budget test doubles must implement add_owner. Read
+Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
+left-then-joined for a peer heard again; node.cpp:1089 already handles it.
+
 RESUME (2026-12-21): next is S3 parts C to H (design below), then one
 whole-suite run to green, counts to the coordinator; then R1 (Decision
 132: retirement operator-only, red test first: a cut-off node never
