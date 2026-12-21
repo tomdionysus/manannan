@@ -70,6 +70,9 @@ admin.mail.athenasip.org A SERVED 2026-12-21 (batch e1a2c001, INSYNC).
 MTA-STS, Tom's go GIVEN directly 2026-12-21, both waiting on Anghammarad's
 word: (a) a separate ACME key per node on _acme-challenge.mx.athenasip.org
 (macnessa first; fold into one key per node at the multi-grant fix);
+MADE 2026-12-21 on macnessa: macnessa.acme.mx.athenasip.org, ini
+/root/athenasip.org-rfc2136-mx.ini; tested (two values, delete by value,
+outside REFUSED). Anghammarad shows its certbot hook before first issue.
 (b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
 "v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
 S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
