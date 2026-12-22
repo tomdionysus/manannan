@@ -1919,5 +1919,6 @@ verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
 No automatic retirement (Decision 132); the operator's retire ask,
 answered by the holders and counted against the holders recorded with it
 (Decisions 134, 136); a ceremony's close keeps an absent node's share
-(Decision 133). 87ba34f, 4114fab. Gate: Laws.* and the admin retire test
-on neptune, 22 of 22; the whole suite is still owed with the last C tests.
+(Decision 133). 87ba34f, 4114fab, df11c10. Gate: the whole suite once on
+neptune, 662 of 662, 0 warnings; each new test seen red once (old code or a
+guard break).
