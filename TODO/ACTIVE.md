@@ -30,7 +30,22 @@ left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
 (via the coordinator). In progress: S3 parts C to H (design below; branch
 feature/bound-set-repairs at d3389f7 holds the red tests and parts A and B;
-the 14 S3 tests begin at daemon_zones_test.cpp ~3912). Then one whole-suite
+the 14 S3 tests begin at daemon_zones_test.cpp ~3912). PROGRESS: C and D
+written, not yet built (commit after d3389f7 on the branch): build_snapshot
+4th param + stored/signed_now hooks (public counted/stored, internal reads);
+Zones::sign_change (zones.h by apply_in_memory) called in journal_change
+before entry_body, over `start` (base registers, or the seed's). Known gap:
+sign_change builds with empty Bindings, so node-bound sets are signed at
+build. NEXT: E (in journal_change after body: ordinary change past
+entry_octets -> ++_entries_refused_too_large, throw EntryTooLarge; seed
+(else branch) written in parts of min(entry_part_octets, entry_octets), one
+commit each, last part first, part 0 + journalled marker last; after the
+first commit list journal_of(zone), learn own node from the part just
+written, remove own entries lacking part 000000 other than this one); F
+(entry_text ~2655: nullopt without part 0); G (version: fixed also when
+signed and every changed set's sig is stored; else ++signed_ixfr_fallbacks);
+H (publish_keys: keep old keys whose tag a sig/ or denial/ names);
+write_snapshot (~2775) commit size vs entry_octets to check. Then one whole-suite
 run to green, counts to the coordinator; then R1 (Decision 132:
 retirement operator-only, red test first: a cut-off node never retires;
 the admin retire needs explicit answers from more than half of the agreed
