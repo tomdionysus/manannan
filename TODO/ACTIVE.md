@@ -238,6 +238,42 @@ Questions: (a) the internal catalog (internal networks): kept build-time
 signed, as it is never transferred? Proposed yes. (b) The minimum refresh
 margin before S4: 1/4 of the window? (c) Signed IXFR in S3 as in 6, or held
 for S4?
+S4 DESIGN (sent to the coordinator 2026-12-22). Cause read: S3 replaces a
+stored RRSIG only inside a change (sign_change re-signs what the build marks
+missing, digest, key or expiring). A zone nobody changes keeps its decide-time
+signatures until a quarter of the 14-day window is left, then every node signs
+at build, each with its own ZSK: answers stay valid, but nodes differ and the
+serial does not move, which Decision 101 forbids.
+1. Refresh point: a stored RRSIG is due when half its window is left (7 days
+   of 14), well before the build's quarter fallback. Due too, first in order:
+   one whose key tag is a ZSK leaving the DNSKEY set (Decision 117: a ZSK
+   leaves only when no stored sig names it).
+2. A refresh is an ordinary journal change with no record ops: Zones::change
+   with a decide that re-signs the due sets (sign_change with the refresh
+   point in place of the quarter), moves the serial, is counted
+   (zones.refreshed, sets) and logged once per entry. Signed IXFR carries it.
+3. Batches: at most dnssec_refresh_batch sets per entry (512) and under the
+   entry bound; due sets in order (leaving key, then soonest expiry, then
+   key). A batch re-signed together expires together, so a zone signed in one
+   change is spread over later passes by the bound alone.
+4. Who: every node that serves the zone signed and advertises stored-sigs
+   checks on each materialise pass (materialise_interval) and proposes when
+   any set is due, after a stagger of hash(node id, zone) mod the interval.
+   No node is special: the first agreed wins, the others' decides go stale
+   and are declined, and re-checked find nothing due. A node away proposes
+   nothing; any one node present suffices.
+5. Unchanged: journal-off signed zones (build-time signing, the listed gap),
+   the internal catalog (build-time), the threshold DNSKEY signature (S2's
+   own refresh point).
+Tests (each red once, stepped clock): a quiet zone past half its window gets
+one refresh entry, serial moved, every due sig re-signed, nothing else
+changed; nothing due, no entry; a leaving ZSK's sets go first and the ZSK
+then leaves DNSKEY; a batch bound of 2 over 5 due sets takes three passes;
+two nodes both due make one agreed refresh, the other declined; byte-identical
+RRSIGs on two nodes after it; signed IXFR across a refresh; a node without
+the advert proposes none.
+Questions: (a) half the window as the refresh point? (b) 512 sets per entry?
+(c) the stagger, or let every node race (declines are cheap)?
 F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
 once per node id (imported/<node>), so a record added to a node's files
 after its first start never reaches the store, and nothing says so.
