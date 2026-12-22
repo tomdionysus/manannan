@@ -34,10 +34,16 @@ and AdminRoutes.AHoldersRetirementIsAskedAndRead, 22 run, 22 passed after
 C. Reds seen: ACutOffNodeNeverRetires (old code), AnAskLapsesWhenTheKeyMoves
 (generation check broken once), AnAbsentNodesShareIsKeptAtClose (old close
 code). NEXT, in order:
-1. The two owed C tests: a split where both sides open one ceremony id is
-   refused and reopened, no ksk written; a kept old-generation share is
-   refused in a round and in a dealing (guard-break red: my_share's
-   generation check).
+1. DONE, not yet committed: the two owed C tests,
+   TwoSidesCeremoniesOfOneIdMakeNoKey (red: close's public-share match
+   removed) and AKeptPastShareNeitherSignsNorDeals (red: my_share's
+   generation check removed). First whole-suite run: 658 of 662; fixed
+   by reading: route count 27; the admin daemon test lived 3 s and a slow
+   sign-in outlasted it (now 600 s, SIGTERM after its asks); two older
+   retirement tests expected c's share erased while away (Decision 133
+   keeps it; c removes it when heard). Note: registers().get on another
+   node's replica did not show a fresh sign/ register; the test steps c
+   instead.
 2. Whole suite once on neptune, then counts to the coordinator, with the
    gap: with two holders an ask can never pass (needed 2, the target never
    answers), and a third member cannot join while the gone holder is
