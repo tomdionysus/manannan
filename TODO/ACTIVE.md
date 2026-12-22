@@ -933,6 +933,39 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   "Delete all ten", 2026-12-10, for the first ten); Manannan asks him before
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
+## R1 IMPL DESIGN (sent to the coordinator 2026-12-22)
+
+A. No automatic retirement: step() still writes gone/<self> reports and
+   shows them, but never calls retire() from them. Red first:
+   Laws.ACutOffNodeNeverRetires (a cut off, lease kept, b listed active,
+   b's pre-cut report naming c in a's replica: today c is retired).
+B. Operator retire, on answers: POST /nodes/{node}/retire writes
+   retire-asked/<node> = {id: <random 128 bits>}. Each node's step answers
+   for itself, retire-answer/<id>/<self> = yes, only when the target is in
+   its own gone set (unheard for dnssec.retire_after) and is not itself. The
+   coordinator, under its lease (fence as now), retires the target only when
+   yes answers to that id come from more than half of the agreed roster's
+   holders, each register written by the node it names (the register's
+   writer, not its key, as sweep_own_seeds reads it); present/active is not
+   consulted. Answers name the ask's id, so none from an earlier ask or
+   from before a cut counts; a side of a split holds at most half the
+   holders, so at most one side can retire, and an even split none. The
+   ask, its answers and the reports are removed when the retirement is
+   written, or when the target is heard again (the ask lifted, said so).
+   GET /nodes/{node}/retire (and /nodes) shows the ask: who answered yes,
+   who has not, how many are needed; POST answers 202 (asked), 409 with the
+   reason when the node is no holder, is this node, or an ask stands.
+   The tests that relied on automatic retirement (AGoneHolderIsRetired...,
+   NoNodeHoldsAPastGenerationsShare, ARetiredNodeRejoins...,
+   ARetiredNodeRemovesItsOwnOldShare, MajoritySideRetiresOnlyTheOther,
+   WithoutTheMajority..., OneNodesView..., EvenSplit...) ask first and keep
+   their laws.
+C. Decision 133: close keeps an absent node's held/; a share of an older
+   generation never counts in a round or a dealing. With the three other
+   owed tests, each red first.
+D. Docs: running.md's retirement passage, configuration.md's
+   dnssec.retire_after (reports only, and the answer window), openapi.
+
 ## Decisions
 
 133. A ceremony's close keeps the share of a node absent at the close
