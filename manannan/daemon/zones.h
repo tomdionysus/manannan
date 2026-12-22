@@ -166,8 +166,8 @@ struct SigningKeys {
 // covers in canonical form (rrset_digest), lowercase hex. The build serves it
 // while the digest is the served RRset's, the tag is in the DNSKEY set and it
 // lasts past a quarter of the window; otherwise it signs the set itself.
-// "denial/<origin>/<view>/<owner>" holds an owner's NSEC or NSEC3 record the
-// same way, its RDATA beside its signature.
+// "denial/<origin>/<view>/<owner>" holds an owner's NSEC or NSEC3 record's
+// signature the same way, its digest standing for the record.
 struct StoredSignature {
   std::uint16_t key_tag = 0;
   std::string digest;
@@ -360,7 +360,13 @@ struct Snapshot {
 // them, and everything else signed by this node's zone-signing key. Without
 // them it is served unsigned, and the repair says why. Its DNSKEY set to be
 // signed (Snapshot::key_sets) is every "dnskey/<node>" register's key.
-Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {});
+//
+// A signed zone's public RRsets are served with their stored signatures
+// (StoredSignature) where those hold, and signed here otherwise, counted in
+// Snapshot::signed_at_build. With `signatures`, each public set's key is
+// entered: with the signature made here, or none for one served as stored.
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings = {}, const SigningKeys& keys = {},
+                        std::map<std::string, std::optional<std::string>>* signatures = nullptr);
 
 // A record set as a removal names it: its owner, type and view.
 struct SetKey {
@@ -892,6 +898,12 @@ class Zones {
   // zone's own keys, stamped with its serial; nothing is written. Returns
   // how many stamp-keeping puts found their register gone, passed over.
   static std::size_t apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body);
+  // S3: with Journal::signing and every member reading stored signatures, a
+  // signed zone's change, applied to `start` at `serial`, is signed as every
+  // node builds it: the signatures made go into `change` as puts, and those of
+  // sets it no longer has as removes. Unsigned here, nothing is added.
+  void sign_change(const Bound& bound, const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& start,
+                   const std::optional<std::string>& prev, ZoneChange& change);
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
   // To the change deciding it (`bound.deciding`), a zone not served whose
@@ -902,7 +914,8 @@ class Zones {
   // This node's served state of `zone`, if it has built one.
   std::optional<Served> served(const std::string& zone) const;
   // The zone a register of a zone served from memory belongs to: zone/<z>,
-  // serial/<z>, applied/<z> and rrset/<z>/...; none for any other key.
+  // serial/<z>, applied/<z>, keystate/<z>, rrset/<z>/..., sig/<z>/... and
+  // denial/<z>/...; none for any other key.
   static std::optional<std::string> zone_of_key(const std::string& key);
   // The registers under journal/<zone>/ after `after` (none: from the
   // start), in key order, while `more` says so of each key.

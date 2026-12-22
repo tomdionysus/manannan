@@ -924,9 +924,25 @@ std::string utc_text(std::uint32_t seconds) {
 }
 }  // namespace
 
-Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings, const SigningKeys& keys) {
+namespace {
+
+// An owner as a key names it: lowered, its own '/' escaped (key_name).
+std::string owner_text(const dns::Name& owner) {
+  std::string out;
+  for (const char c : owner.lowered().to_text()) out += c == '/' ? std::string("\\047") : std::string(1, c);
+  return out;
+}
+
+}  // namespace
+
+Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& bindings, const SigningKeys& keys,
+                        std::map<std::string, std::optional<std::string>>* signatures) {
   std::sort(registers.begin(), registers.end(), [](const StoredRegister& a, const StoredRegister& b) { return a.key < b.key; });
   Snapshot snapshot;
+  // S3: the stored signatures, and the denial records', by key.
+  std::map<std::string, std::string> stored_signatures;
+  for (const auto& stored : registers)
+    if (stored.key.starts_with(sig_prefix) || stored.key.starts_with(denial_prefix)) stored_signatures.emplace(stored.key, stored.value);
   // The views defined, each by the networks it answers; "" is the default, for everyone else.
   std::map<std::string, std::pair<std::shared_ptr<dns::Catalog>, std::shared_ptr<dns::Catalog>>> view_catalogs;
   std::map<std::string, std::vector<std::string>> view_networks;
@@ -1174,7 +1190,53 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         // signed before the CDS and CDNSKEY were has none for them: those
         // two are signed by this node's key until it is signed again.
         const auto key_records = key_set_records(*origin, key_state->dnskeys, *keys.sha256);
-        const auto add_set = [&](std::vector<dns::Record> records) {
+        const auto zsk = zone_signing_dnskey(*keys.zone_signing);
+        // S3: a set's stored signature is served while it is over the set
+        // as served, by a key in the DNSKEY set, and lasts past a quarter of
+        // its window; otherwise the set is signed here, counted by why. The
+        // CDS and CDNSKEY sets are the key-signing key's, never stored.
+        std::set<std::uint16_t> tags;
+        for (const auto& dnskey : key_state->dnskeys) tags.insert(dns::key_tag(dnskey));
+        const std::int64_t now = bindings.now_ns / 1000000000;
+        const auto signature_of = [&](const dns::RRset& rrset) -> std::optional<std::string> {
+          if (rrset.type == dns::rr_type::cds || rrset.type == dns::rr_type::cdnskey) return std::nullopt;
+          if (rrset.type == dns::rr_type::nsec || rrset.type == dns::rr_type::nsec3)
+            return denial_prefix + origin_key + "/" + view + "/" + owner_text(rrset.owner);
+          return signature_key(origin_key, view, owner_text(rrset.owner), store_type(rrset.type));
+        };
+        std::string why;
+        bool counting = false;
+        const auto stored = [&](const dns::RRset& rrset) -> std::optional<std::vector<std::uint8_t>> {
+          const auto key = signature_of(rrset);
+          if (!key) return std::nullopt;
+          why = "none stored";
+          const auto held = stored_signatures.find(*key);
+          if (held == stored_signatures.end()) return std::nullopt;
+          StoredSignature signature;
+          try {
+            signature = decode_stored_signature(held->second);
+          } catch (const std::exception&) {
+            return std::nullopt;
+          }
+          const auto rrsig = dns::parse_rrsig(signature.rrsig);
+          if (!rrsig) return std::nullopt;
+          if (rrsig->type_covered != rrset.type || signature.digest != rrset_digest(rrset, *keys.sha256)) {
+            why = "digest";
+            return std::nullopt;
+          }
+          if (rrsig->key_tag != signature.key_tag || !tags.count(signature.key_tag)) {
+            why = "key";
+            return std::nullopt;
+          }
+          const std::int64_t expiration = rrsig->expiration;
+          if ((expiration - now) * 4 <= expiration - std::int64_t{rrsig->inception}) {
+            why = "expiring";
+            return std::nullopt;
+          }
+          if (signatures && counting) signatures->insert_or_assign(*key, std::nullopt);  // kept as stored
+          return signature.rrsig;
+        };
+        const auto add_set = [&](std::vector<dns::Record> records, bool counted) {
           const auto add = [&](std::uint16_t type, const std::vector<std::vector<std::uint8_t>>& rdatas, const std::vector<std::uint8_t>& rrsig) {
             for (const auto& rdata : rdatas) records.push_back(dns::Record{*origin, type, dns::rr_class::in, settings.ttl, rdata});
             if (!rdatas.empty() && !rrsig.empty()) records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
@@ -1182,12 +1244,22 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           add(dns::rr_type::dnskey, key_records.dnskey, key_state->rrsig);
           add(dns::rr_type::cdnskey, key_records.cdnskey, key_state->cdnskey_rrsig);
           add(dns::rr_type::cds, key_records.cds, key_state->cds_rrsig);
-          const auto zsk = zone_signing_dnskey(*keys.zone_signing);
-          return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk),
-                                dns::ZoneSigning{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1});
+          dns::ZoneSigning signing{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1};
+          signing.stored = stored;
+          counting = counted;
+          // The public catalog's signatures alone are counted and stored: the
+          // internal one reads them where its sets are the same.
+          if (counted)
+            signing.signed_now = [&](const dns::RRset& rrset, const std::vector<std::uint8_t>& made) {
+              const auto key = signature_of(rrset);
+              if (!key) return;
+              ++snapshot.signed_at_build[why];
+              if (signatures) signatures->insert_or_assign(*key, encode_stored_signature({dns::key_tag(zsk), rrset_digest(rrset, *keys.sha256), made}));
+            };
+          return dns::sign_zone(*origin, records, *keys.zone_signing, dns::key_tag(zsk), signing);
         };
-        all = add_set(std::move(all));
-        public_records = add_set(std::move(public_records));
+        all = add_set(std::move(all), false);
+        public_records = add_set(std::move(public_records), true);
       }
       try {
         auto internal_zone = std::make_shared<const dns::Zone>(*origin, all, keys.nsec3_sha1);
@@ -1984,6 +2056,42 @@ std::uint64_t Zones::past_journal(const Bound& bound, const std::string& zone, s
   return highest + 1;
 }
 
+void Zones::sign_change(const Bound& bound, const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& start,
+                        const std::optional<std::string>& prev, ZoneChange& change) {
+  if (!_journal.signing || !_journal.stored_sigs || !_journal.wall || !_journal.stored_sigs()) return;
+  SigningKeys keys = _journal.signing();
+  if (!keys.zone_signing || !keys.sha256) return;
+  // The zone as the entry leaves it, at the serial it takes, built as every
+  // node builds it, signed from now by the wall: an hour back, for clocks
+  // behind, over the window the build signs for.
+  Served next;
+  next.registers = start;
+  apply_in_memory(zone, next, EntryName{serial, std::string(64, '0')}.text(), entry_body(prev, change));
+  const std::int64_t now_ns = static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000;
+  std::vector<StoredRegister> registers;
+  for (const auto& [key, held] : next.registers)
+    if (!held.expires_ns || *held.expires_ns > now_ns)
+      registers.push_back(StoredRegister{key, text(held.value), held.stamp, dannan::identity::to_string(held.node)});
+  registers.push_back(StoredRegister{serial_prefix + zone, std::to_string(next.serial), next.serial, {}});
+  registers.push_back(StoredRegister{applied_prefix + zone, next.applied, next.serial, {}});
+  for (auto& view : list(bound, view_prefix)) registers.push_back(std::move(view));
+  const auto inception = static_cast<std::uint32_t>(now_ns / 1000000000 - 3600);
+  keys.window = dns::SignatureWindow{inception, inception + (keys.window.expiration - keys.window.inception)};
+  Bindings bindings;
+  bindings.now_ns = now_ns;
+  std::map<std::string, std::optional<std::string>> signatures;
+  const auto built = build_snapshot(std::move(registers), bindings, keys, &signatures);
+  // Not signed here (unsigned, or this node's key not in its DNSKEY set):
+  // what is stored is left as it is.
+  if (std::find(built.signed_zones.begin(), built.signed_zones.end(), zone) == built.signed_zones.end()) return;
+  using dagda::heads::RegisterOp;
+  for (const auto& [key, held] : next.registers)
+    if ((key.starts_with(sig_prefix + zone + "/") || key.starts_with(denial_prefix + zone + "/")) && !signatures.count(key))
+      change.ops.push_back(RegisterOp::remove(key));
+  for (const auto& [key, made] : signatures)
+    if (made) change.ops.push_back(RegisterOp::put(key, bytes(*made)));
+}
+
 bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made) {
   made = Made::no;
   // Decided from the zone as this node serves it, at the entry it has
@@ -2066,10 +2174,12 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   EntryName ours;
   std::optional<std::string> prev;
   std::optional<std::string> expected;
-  std::optional<ZoneChange> whole;  // seeded on a state never proven: the change on the whole zone
+  std::optional<ZoneChange> whole;                      // seeded on a state never proven: the change on the whole zone
+  std::map<std::string, dagda::heads::Register> start;  // the zone the entry is applied to
   if (base && !reseed) {
     ours.serial = base->serial + 1;
     prev = expected = base->applied;
+    start = base->registers;
   } else {
     // Seeded: on the zone as this node serves it, or the newest chain it can
     // build, or else the zone as the store held it before it was journalled;
@@ -2112,8 +2222,10 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
       whole->keep_stamp.clear();
     } else if (!registers.empty()) {
       prev = write_snapshot(bound, zone, at, registers, std::nullopt);
+      start = std::move(registers);
     }
   }
+  sign_change(bound, zone, ours.serial, start, prev, whole ? *whole : *decided);
   const std::string body = entry_body(prev, whole ? *whole : *decided);
   ours.digest = to_hex(_journal.sha256->digest(bytes(body)));
   std::vector<dagda::heads::RegisterOp> parts;
