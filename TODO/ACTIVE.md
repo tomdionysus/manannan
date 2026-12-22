@@ -34,21 +34,20 @@ and AdminRoutes.AHoldersRetirementIsAskedAndRead, 22 run, 22 passed after
 C. Reds seen: ACutOffNodeNeverRetires (old code), AnAskLapsesWhenTheKeyMoves
 (generation check broken once), AnAbsentNodesShareIsKeptAtClose (old close
 code). NEXT, in order:
-1. DONE, not yet committed: the two owed C tests,
-   TwoSidesCeremoniesOfOneIdMakeNoKey (red: close's public-share match
-   removed) and AKeptPastShareNeitherSignsNorDeals (red: my_share's
-   generation check removed). First whole-suite run: 658 of 662; fixed
-   by reading: route count 27; the admin daemon test lived 3 s and a slow
-   sign-in outlasted it (now 600 s, SIGTERM after its asks); two older
-   retirement tests expected c's share erased while away (Decision 133
-   keeps it; c removes it when heard). Note: registers().get on another
-   node's replica did not show a fresh sign/ register; the test steps c
-   instead.
-2. Whole suite once on neptune, then counts to the coordinator, with the
-   gap: with two holders an ask can never pass (needed 2, the target never
-   answers), and a third member cannot join while the gone holder is
-   absent (the re-share waits for every member): should Decision 132's
-   roster rule apply there?
+1. R1 GREEN: whole suite once on neptune, 662 of 662, 0 warnings (the
+   owed C tests and four fixes in; commit "R1 C: the owed tests ...").
+   Counts sent to the coordinator with the two-holder gap (an ask can
+   never pass with two holders; a third cannot join while the gone holder
+   is absent): should Decision 132's roster rule apply there? Waiting.
+2. OPEN DEFECT, read next: Daemon.ServesTheAdminApiOnlyWhereItIsToldTo
+   sends SIGTERM once its asks are answered, yet the daemon runs out
+   --node-seconds (606 s at 600, 36.6 s at 30; now bounded at 30). Other
+   tests' SIGTERM stops them at once; this is the only one with
+   --admin-listen. Read Dannan's run_node_program drain/stop and
+   Serving::stop with the admin http::Server and listeners: if a node
+   serving the admin API ignores or stalls on SIGTERM, systemctl stop
+   waits for its kill. Production restarts on 0.5.5 did stop; check
+   their journal timing before suspecting it is live.
 3. S4, then the 0.6.0 matrix. The 0.6.0 upgrade is a one-way whole-cluster
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
