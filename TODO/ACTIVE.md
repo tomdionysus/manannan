@@ -39,15 +39,9 @@ code). NEXT, in order:
    Counts sent to the coordinator with the two-holder gap (an ask can
    never pass with two holders; a third cannot join while the gone holder
    is absent): should Decision 132's roster rule apply there? Waiting.
-2. OPEN DEFECT, read next: Daemon.ServesTheAdminApiOnlyWhereItIsToldTo
-   sends SIGTERM once its asks are answered, yet the daemon runs out
-   --node-seconds (606 s at 600, 36.6 s at 30; now bounded at 30). Other
-   tests' SIGTERM stops them at once; this is the only one with
-   --admin-listen. Read Dannan's run_node_program drain/stop and
-   Serving::stop with the admin http::Server and listeners: if a node
-   serving the admin API ignores or stalls on SIGTERM, systemctl stop
-   waits for its kill. Production restarts on 0.5.5 did stop; check
-   their journal timing before suspecting it is live.
+2. DONE: the admin test's slow stop was the test's own (its second run
+   reused --node-seconds and was never sent SIGTERM); now stopped at its
+   reload, 6.6 s. No daemon defect.
 3. S4, then the 0.6.0 matrix. The 0.6.0 upgrade is a one-way whole-cluster
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
