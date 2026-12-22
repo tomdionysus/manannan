@@ -27,10 +27,17 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-21): next is S3 parts C to H (design below), then one
-whole-suite run to green, counts to the coordinator; then R1 (Decision
-132: retirement operator-only, red test first: a cut-off node never
-retires; admin API retire; docs), then S4 and the 0.6.0 matrix. Branch head d3389f7 (A and B in, uncalled). Open with others:
+RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
+(via the coordinator). In progress: S3 parts C to H (design below; branch
+feature/bound-set-repairs at d3389f7 holds the red tests and parts A and B;
+the 14 S3 tests begin at daemon_zones_test.cpp ~3912). Then one whole-suite
+run to green, counts to the coordinator; then R1 (Decision 132:
+retirement operator-only, red test first: a cut-off node never retires;
+the admin retire needs explicit answers from more than half of the agreed
+roster or an Agreement register; docs); also review threshold.cpp's other
+CAS registers (fence, ceremony, deal) for anything irreversible and tell
+the coordinator; then S4 and the 0.6.0 matrix. DNS writes: staged admin
+API batches, checked on all three servers; deploys only on Tom's word. Branch head d3389f7 (A and B in, uncalled). Open with others:
 Dagda to say whether taking a lease needs a store quorum (gates whether
 Dannan 0.15's false-majority gossip window can retire a key holder,
 threshold.cpp:724; answered to the coordinator 2026-12-21: the other uses of
@@ -74,7 +81,9 @@ MADE 2026-12-21 on macnessa: macnessa.acme.mx.athenasip.org, ini
 /root/athenasip.org-rfc2136-mx.ini; tested (two values, delete by value,
 outside REFUSED). Hook reviewed (two changes taken); certificate for
 d0fb940a6284.mx + mx.athenasip.org issued 2026-12-22 and served on port 25,
-verified; renewal by the same hooks. Left: mta-sts A, then _mta-sts TXT.
+verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
+78.149.248.154 (batch a2b1bec6), then _mta-sts TXT "v=STSv1; id=5ed530e4027b6123b611e00c5ebff7fb"
+(batch 4f2059eb), both aa on dns1-3; a new policy body needs a new id.
 (b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
 "v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
 S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
