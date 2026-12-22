@@ -27,40 +27,44 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-22, R1 in progress): S3 is green and in COMPLETED. R1 design
-approved (R1 IMPL DESIGN below; Decision 134). Done locally, uncommitted on
-feature/bound-set-repairs: red test Laws.ACutOffNodeNeverRetires
-(daemon_threshold_test.cpp, before EvenSplitRetiresNobody), synced to
-neptune, NOT yet seen red (a queue wait for 2 neptune cores was running:
-claim-board wait, job "R1 red test"); part A in threshold.cpp step() (the
-automatic retiring removed, reports kept; `standing` is kept for B), NOT
-synced: see the red first on the synced tree, then sync A. Part B's Threshold half is written locally
-(ask_retire, retire_asks, answers in step, the coordinator's count, lift
-and clearing; tests converted, new reds AnEarlierAsksAnswersDoNotCount,
-AnAskIsLiftedWhenHeardOrPastItsTime, AnAskIsRefusedWithItsReason,
-WithoutAnAskNobodyIsRetired), not yet built. Red seen: ACutOffNodeNeverRetires
-failed on the old code. Design of part B:
-Threshold::ask_retire(node, expires) -> RetireAsk{node,id,expires,
-answered,waiting,needed}, retire_asks(), RetireRefused{code: no_key,
-not_a_holder, this_node, asked}; registers retire-asked/<node> =
-{id: hex of 16 entropy octets, expires} and retire-answer/<id>/<node> =
-yes; every node answers for itself when the target is in its gone set and
-is not itself; the coordinator, under its lease, lifts an ask expired
-(wanted.now > expires) or whose target is not absent, removes answers
-naming no standing ask, and retires on yes answers from more than half of
-the KEY's holders (key()->holders: the shares a retirement re-shares, and
-stable while a holder is away), each counted only when
-to_string(stored.version.node) is the node it names; never wanted.majority
-or present. Laws fixture: name members by
-dannan::identity::to_string(nodes[i]->id()) so writer ids match. Convert
-the auto-retire Laws tests to ask first; new reds: an earlier ask's
-answers do not count, an even split retires nothing, an ask expires, an
-ask is lifted when the target is heard. Admin: POST and GET
-/nodes/{node}/retire (administrator, cluster), NodeSources gets
-ask_retire and retire_asks, the memory backend fixture, openapi, node.cpp
-wiring (now from its clock, expires = now + dnssec.retire_after). Then C
-(Decision 133 and the other owed tests), D (docs), then S4, then the 0.6.0
-matrix. Earlier S3 notes follow for reference.
+RESUME (2026-12-22, R1 in progress): S3 green (COMPLETED). R1 parts A, B
+and D are WRITTEN on feature/bound-set-repairs (commit "R1 A, B, D", not
+yet built); red seen for ACutOffNodeNeverRetires (old code). Synced to
+neptune; a queue wait for 2 neptune cores runs (claim-board wait, job
+"R1 part B build and the threshold and admin tests"). NEXT, in order:
+1. On cores: `nice -n 19 ninja -C build-574 -j2`, then once
+   `--gtest_filter='Laws.*:AdminRoutes.AHoldersRetirementIsAskedAndRead'`
+   (new tests were red by construction against old code: they call
+   ask_retire, which did not exist; AnAskLapsesWhenTheKeyMoves needs a
+   guard-break red: drop the generation check once). Release cores.
+2. Part C (Decision 133): at the close (threshold.cpp ~967, the loop that
+   removes held/ and gone/ of non-holders) keep held/<node> when the node
+   is in wanted.absent; the node removes its own when heard (~1198). Test
+   AnAbsentNodesShareIsKeptAtClose: start(4), key on {a,b,c}, holders move
+   to {a,b,d} with c absent, held(0,c) still there (red on old code); then
+   c rejoins in a re-share to {a,b,c,d} and the key signs with c among
+   its t. Owed too: a split where both sides open one ceremony id is
+   refused and reopened, no ksk written; a kept old share refused in a
+   round and a dealing (guard-break red: my_share's generation check).
+   Record the close rule in docs/running.md (re-share passage ~680).
+3. Whole suite once on neptune, commit, push, counts to the coordinator.
+   Tell it: with two holders an ask can never pass (needed 2, the target
+   never answers), and a third member cannot join while the gone holder is
+   absent (re-share waits for every member): ask whether the roster rule
+   of Decision 132 should apply there.
+Then S4, then the 0.6.0 matrix. No tag, bump or deploy without Tom.
+R1 B as built: registers retire-asked/<node> = {id (16 entropy octets,
+hex), expires, generation, holders} and retire-answer/<id>/<node> = yes.
+Each node answers yes for itself when the target is in its gone set and is
+not itself. The coordinator, under its lease: lifts an ask unreadable,
+retired, past expires (wanted.now), heard (not absent), or whose key
+generation moved (ask again); waits below needed; else retire(). needed =
+recorded holders/2 + 1, the target counted and never answering; an answer
+counts only when to_string(version.node) is its node. Stale answers are
+removed. Admin: POST (administrator, 202) and GET (read_only)
+/api/v1/nodes/{node}/retire; RetireRefused -> 409 with its code;
+node.cpp: expires = now + 2 x dnssec.retire_after; openapi RetireAsk.
+Docs: running.md and configuration.md rewritten for the ask.
 RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
 (via the coordinator). In progress: S3 parts C to H, ALL WRITTEN, NOT YET BUILT (branch
 feature/bound-set-repairs: 9312e12 C and D, c1e7f31 E to H; the 14 S3 tests
@@ -1008,6 +1012,14 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+136. An ask counts against the holder set and generation it recorded
+    (coordinator, 2026-12-22, accepting key()->holders as the denominator):
+    if the key moves to a new generation before the count completes, the
+    ask lapses and is asked again; old yeses never count against a new set.
+    The target counts in the denominator and never answers. An ask stands
+    for twice dnssec.retire_after (mine: asked as a holder goes away, it
+    still leaves a window to count once the holder is gone).
 
 135. Dagda's versions moved (Tom's choices, relayed by the coordinator,
     2026-12-22): 0.9.0 is DurableStore alone on Dannan 0.15.0; the v20
