@@ -34,7 +34,12 @@ feature/bound-set-repairs: red test Laws.ACutOffNodeNeverRetires
 neptune, NOT yet seen red (a queue wait for 2 neptune cores was running:
 claim-board wait, job "R1 red test"); part A in threshold.cpp step() (the
 automatic retiring removed, reports kept; `standing` is kept for B), NOT
-synced: see the red first on the synced tree, then sync A. NEXT, part B:
+synced: see the red first on the synced tree, then sync A. Part B's Threshold half is written locally
+(ask_retire, retire_asks, answers in step, the coordinator's count, lift
+and clearing; tests converted, new reds AnEarlierAsksAnswersDoNotCount,
+AnAskIsLiftedWhenHeardOrPastItsTime, AnAskIsRefusedWithItsReason,
+WithoutAnAskNobodyIsRetired), not yet built. Red seen: ACutOffNodeNeverRetires
+failed on the old code. Design of part B:
 Threshold::ask_retire(node, expires) -> RetireAsk{node,id,expires,
 answered,waiting,needed}, retire_asks(), RetireRefused{code: no_key,
 not_a_holder, this_node, asked}; registers retire-asked/<node> =
@@ -827,6 +832,10 @@ Facts the adoption rests on:
   classical.peer, and AWS's ClientTls adds the three rsa_* algorithms.
 - Dannan's OpenSSL floor is 3.5. Its packages and Dagda's match any patch of
   one minor: CMake asks 0.15.0 and 0.9.0, debian/control the same ranges.
+- Dagda 0.9.0 is DurableStore alone on Dannan 0.15.0 (Decision 135): it
+  serves the AcceptorStore and journal-on, and carries wrap/2, P0 stage 1
+  and owed-alone, none one-way. Its constructor and options come from
+  Dagda after its rebase.
 - Dagda 0.9.0 keeps its node-local ledgers under derive_local_v1 and the v1
   storage key, so Decision 46's bridge stays through 0.9.0. The store's
   WrapSuite verifier (node.cpp, Ed25519 now) comes from the Suite.
@@ -996,6 +1005,12 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+135. Dagda's versions moved (Tom's choices, relayed by the coordinator,
+    2026-12-22): 0.9.0 is DurableStore alone on Dannan 0.15.0; the v20
+    layout and P0 stages 2 to 4 are 0.10.0, which is one-way. Wherever this
+    plan says 0.9.0 for v20 or the P0, read 0.10.0. Reason: the one-way
+    steps are kept out of the release 0.6.0 pins.
 
 134. The operator's retire is asynchronous (coordinator ruling,
      2026-12-22, its reading of Decision 132). POST answers 202, and the
