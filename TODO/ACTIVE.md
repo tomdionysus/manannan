@@ -922,6 +922,19 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
 
 ## Decisions
 
+133. A ceremony's close keeps the share of a node absent at the close
+     (coordinator ruling, 2026-12-22; with R1). Its held/ register stays
+     until the node is heard again and is no holder (threshold.cpp ~1083,
+     its own removal). Reason: no share is erased by the cluster about a
+     node that cannot answer; a holder displaced while away (Decision 73's
+     serving order) would otherwise lose its share by the cluster alone.
+     Conditions: a kept old-generation share never counts toward a signing
+     round or a re-share dealing of a newer generation (test, red first);
+     recorded in the docs that describe the close. Owed with R1, each red
+     first through a seam, run once: a cut-off node never retires; a split
+     where both sides open one ceremony id is refused and reopened, no ksk
+     written; the absent node's share kept at close; a kept old share
+     refused in a round and a dealing.
 132. No automatic retirement for good of a key holder (Tom, asked directly,
      2026-12-21; amends Decision 67). 0.6.0 still reports holders gone, but
      never retires one by itself; an operator retires through the admin API.
