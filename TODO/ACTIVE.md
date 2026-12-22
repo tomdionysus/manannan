@@ -39,8 +39,16 @@ after the first commit. F: entry_text nullopt without part 0. G: a signed
 version fixed when the SOA's sig/ register is held, else
 ++signed_ixfr_fallbacks. H: publish_keys keeps old keys a sig/ or denial/
 register names. Known gap: sign_change builds with empty Bindings, so
-node-bound sets are signed at build. NEXT: build on a claimed Pi (build-574,
--j2 nice 19), whole suite once; check
+node-bound sets are signed at build. FIRST RUN (2026-12-22, neptune build-574, prefix-574 copied from
+jupiter; one shadow error fixed first): 648 of 653 passed, 5 failed, all
+S3: ADecidedChangeStores..., ADecisionTakenAgain..., TheBuildServes...
+(sign_change's window: inception + (exp - inc) wraps uint32 when the keys'
+window is {1, 0xffffffff}; clamp in 64 bits), the same test's denial
+register (NSEC3: the RRset owner is the hash; the design keys denial/ by
+the owner it denies, so map hash to owner), ASeedPastTheBound... (commits
+== 2, wants > 2: read why), TwoSeedsAtOnce... (4495: a's parts gone after
+b: the sweep or LWW; read why). NEXT: fix by reading, rebuild, whole suite
+once; check
 write_snapshot (~2775) commit size vs entry_octets to check. Then one whole-suite
 run to green, counts to the coordinator; then R1 (Decision 132:
 retirement operator-only, red test first: a cut-off node never retires;
