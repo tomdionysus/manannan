@@ -1203,7 +1203,10 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
       off = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
       ::kill(child, SIGHUP);
     }
-    if (!reloaded && contains(so_far, "reload: retrying every record now")) reloaded = true;
+    if (!reloaded && contains(so_far, "reload: retrying every record now")) {
+      reloaded = true;
+      ::kill(child, SIGTERM);
+    }
   });
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
