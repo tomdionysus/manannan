@@ -27,181 +27,47 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-22, R1 in progress): S3 green (COMPLETED). R1 parts A, B
-and D are WRITTEN on feature/bound-set-repairs (commit "R1 A, B, D", not
-yet built); red seen for ACutOffNodeNeverRetires (old code). Synced to
-neptune; a queue wait for 2 neptune cores runs (claim-board wait, job
-"R1 part B build and the threshold and admin tests"). NEXT, in order:
-1. On cores: `nice -n 19 ninja -C build-574 -j2`, then once
-   `--gtest_filter='Laws.*:AdminRoutes.AHoldersRetirementIsAskedAndRead'`
-   (new tests were red by construction against old code: they call
-   ask_retire, which did not exist; AnAskLapsesWhenTheKeyMoves needs a
-   guard-break red: drop the generation check once). Release cores.
-2. Part C (Decision 133): at the close (threshold.cpp ~967, the loop that
-   removes held/ and gone/ of non-holders) keep held/<node> when the node
-   is in wanted.absent; the node removes its own when heard (~1198). Test
-   AnAbsentNodesShareIsKeptAtClose: start(4), key on {a,b,c}, holders move
-   to {a,b,d} with c absent, held(0,c) still there (red on old code); then
-   c rejoins in a re-share to {a,b,c,d} and the key signs with c among
-   its t. Owed too: a split where both sides open one ceremony id is
-   refused and reopened, no ksk written; a kept old share refused in a
-   round and a dealing (guard-break red: my_share's generation check).
-   Record the close rule in docs/running.md (re-share passage ~680).
-3. Whole suite once on neptune, commit, push, counts to the coordinator.
-   Tell it: with two holders an ask can never pass (needed 2, the target
-   never answers), and a third member cannot join while the gone holder is
-   absent (re-share waits for every member): ask whether the roster rule
-   of Decision 132 should apply there.
-Then S4, then the 0.6.0 matrix. No tag, bump or deploy without Tom.
-R1 B as built: registers retire-asked/<node> = {id (16 entropy octets,
-hex), expires, generation, holders} and retire-answer/<id>/<node> = yes.
-Each node answers yes for itself when the target is in its gone set and is
-not itself. The coordinator, under its lease: lifts an ask unreadable,
-retired, past expires (wanted.now), heard (not absent), or whose key
-generation moved (ask again); waits below needed; else retire(). needed =
-recorded holders/2 + 1, the target counted and never answering; an answer
-counts only when to_string(version.node) is its node. Stale answers are
-removed. Admin: POST (administrator, 202) and GET (read_only)
-/api/v1/nodes/{node}/retire; RetireRefused -> 409 with its code;
-node.cpp: expires = now + 2 x dnssec.retire_after; openapi RetireAsk.
-Docs: running.md and configuration.md rewritten for the ask.
-RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
-(via the coordinator). In progress: S3 parts C to H, ALL WRITTEN, NOT YET BUILT (branch
-feature/bound-set-repairs: 9312e12 C and D, c1e7f31 E to H; the 14 S3 tests
-begin at daemon_zones_test.cpp ~3912). C: build_snapshot 4th param, stored
-signatures served, public catalog counted. D: Zones::sign_change in
-journal_change before entry_body. E: an ordinary entry past entry_octets
-refused (EntryTooLarge, counted); a seed in parts of min(entry_part_octets,
-entry_octets), last first, part 0 with journalled/ last; sweep_own_seeds
-after the first commit. F: entry_text nullopt without part 0. G: a signed
-version fixed when the SOA's sig/ register is held, else
-++signed_ixfr_fallbacks. H: publish_keys keeps old keys a sig/ or denial/
-register names. Known gap: sign_change builds with empty Bindings, so
-node-bound sets are signed at build. FIRST RUN (2026-12-22, neptune build-574, prefix-574 copied from
-jupiter; one shadow error fixed first): 648 of 653 passed, 5 failed, all
-S3: ADecidedChangeStores..., ADecisionTakenAgain..., TheBuildServes...
-(sign_change's window: inception + (exp - inc) wraps uint32 when the keys'
-window is {1, 0xffffffff}; clamp in 64 bits), the same test's denial
-register (NSEC3: the RRset owner is the hash; the design keys denial/ by
-the owner it denies, so map hash to owner), ASeedPastTheBound... (commits
-== 2, wants > 2), TwoSeedsAtOnce... (4495). FIXES (read, not rerun;
-uncommitted, synced to neptune, waiting for cores): window summed in 64
-bits and clamped; NSEC3 RRsets' denial/ registers named by the name they
-hash (build_snapshot maps hash to name per view); settle's sweep keeps an
-entry without part 0 (another node's seed in flight: removing its parts
-lets its part 0 land on missing ones; its node's next seed or trim clears
-it, Decision 131); TwoSeeds now checks only a's own seed parts (it held
-entries 1 and 2, which b's settle sweeps off the chain by design); the
-seed-bound test's zone makes two 512-octet parts, so commits >= 2 (its
-read runs before part 0, the moment that matters). S3 GREEN (45f1a5c, neptune build-574, one
-whole-suite run 653 of 653; counts sent to the coordinator). NEXT:
-R1 (Decision 132: retirement operator-only, red test first: a cut-off node
-never retires; Decision 133 keep-absent with its two conditions; the four
-owed tests; docs/running.md on the close). Threshold register review:
-DONE, accepted by the coordinator. Then S4 and the 0.6.0 matrix. DNS writes: staged admin
-API batches, checked on all three servers; deploys only on Tom's word. Branch head d3389f7 (A and B in, uncalled). Open with others:
-Dagda to say whether taking a lease needs a store quorum (gates whether
-Dannan 0.15's false-majority gossip window can retire a key holder,
-threshold.cpp:724; answered to the coordinator 2026-12-21: the other uses of
-partition()/active are harmless or serving-only, node-bound and service
-sets, none of which is live; dead_after 30 s and stale_after 30 min,
-defaults, on all three nodes; 0.5.5 is on Dannan 0.14.2). Mail: done.
-
-NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE and ACCEPTED (coordinator) on
-feature/bound-set-repairs. Dagda repin to develop 574fbe1f2 DONE
-(6801849; Dannan 01acfe9; 639/639, 0 warnings, jupiter, prefix-574 and
-build-574 in /root/mn-s2). IN PROGRESS: S3: design ACCEPTED (below) with a bound to
-add; then red tests, counts to the coordinator; then the 0.6.0 work held
-(S4, the full matrix). No tag, bump or deploy without
-Tom's fresh yes. athenasip.org mail: DONE 2026-12-22 (detail in COMPLETED.md). Open:
-a new MTA-STS policy body needs a new TXT id, sent by Anghammarad before
-the node serves it; admin.mail's site waits on Anghammarad's package. ACME
-TSIG inis on macnessa /root/athenasip.org-rfc2136-*.ini: a key roll must
-rewrite them. DEFECT (capability principle): a key cannot hold several
-grants (subtree + types) as BIND's update-policy can; fix in 0.6.x, then
-fold each node's two mx keys into one.
-S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
-appended to daemon_zones_test.cpp; whole suite on jupiter: 651 run, 639
-passed, the 12 new ones FAILED on assertions (two fixture faults fixed and
-those tests run once more, red for the right reason). Ruling taken in the
-tests: Journal.entry_octets bounds each commit too, so a seed past it is
-written in parts of at most it, one commit each, the zone switching at the
-last. Counts sent; ACCEPTED (coordinator). Ruling ACCEPTED: entry_octets bounds
-each commit. Added on the coordinator's ask (local commits on the branch,
-not yet run): test 11 asserts the dropped seed's entry is swept by settle
-after the next change (settle's existing sweep clears it; no age sweep);
-new test ASeedFailingTwiceLeavesOnlyItsLastAttempt: a seed's PART 0 IS
-WRITTEN LAST (in the commit that completes it); an entry above the agreed
-serial without part 0 can never land, and each new seed attempt removes
-such entries for its zone first, so at most one dropped seed is kept;
-only its OWN node's (Decision 131), test TwoSeedsAtOnceNeverServeATornEntry.
-All three additions pushed; head d3389f7 (2026-12-21: 26bb90d amended with S3 parts A and B on Tom's go, force-with-lease to origin and forge). The two seed filters ran once on jupiter: 2 run, 2 FAILED on assertions, red for the right reason; counts sent to the coordinator. NEXT: S3 parts C to H, then one whole-suite run to green, then S4, then the 0.6.0 matrix. Previously these were not yet run (14 S3 tests in all, at
-the end of daemon_zones_test.cpp from line ~3915). S3 IMPL DESIGN (worked
-out, no code yet; files: dns/dnssec.h+cpp, daemon/zones.h+cpp):
- A. dns::ZoneSigning gets two trailing hooks: stored(RRset)->optional rrsig
-    (reuse instead of signing) and signed_now(RRset, rrsig); sign_zone's
-    sign() lambda calls them. Given RRSIGs (DNSKEY/CDS/CDNSKEY) stay covered.
- B. zones.cpp: sig_prefix "sig/", denial_prefix "denial/"; zone_of_key
-    (line ~1379) maps both to the origin (like set_prefix). signature_key =
-    sig/<origin>/<view>/<owner>/<TYPE>; denial key denial/<origin>/<view>/
-    <owner> holds a StoredSignature too (digest of the NSEC/NSEC3 RRset; tell
-    the coordinator: record itself not stored, it is rebuilt). encode = "tag
-    digest hexrrsig"; decode throws runtime_error. rrset_digest = sha256 hex
-    of owner lowered wire, type, class, ttl, sorted canonical_rdata (each
-    with length). Type mnemonic: dns::type_to_text (zone_file.h).
- C. build_snapshot gets a 4th param std::map<std::string,
-    std::optional<std::string>>* signatures = nullptr (view "" public:
-    key -> made value, nullopt = reused). In add_set (line ~1133) pass the
-    hooks for the PUBLIC records only (internal stays build-signed, not
-    counted): reuse when digest equal, tag in key_state->dnskeys tags, and
-    (exp - now) > (exp - inc)/4 with now = bindings.now_ns; else count
-    signed_at_build["none stored"|"digest"|"key"|"expiring"].
- D. journal_change (~2023-2076): bool ordinary = base && !reseed. Before
-    entry_body: state copy = ordinary ? base->registers : (whole ? {} :
-    registers [hoist]); apply_in_memory(zone, copy, EntryName{serial,64
-    zeros}, entry_body(prev, change)); sign_change(): only with
-    Journal.signing, stored_sigs(), wall, zone dnssec, keys.zone_signing;
-    window shifted to [now-3600, now-3600+len]; registers = copy +
-    serial/applied + list(key_prefix) + list(view_prefix); bindings now_ns
-    = wall; build_snapshot(..., &sigs); puts for made, removes for this
-    zone's view-"" sig/denial registers absent from sigs. Append to the
-    change's ops, then the real body.
- E. Bound: body > entry_octets: ordinary -> ++_entries_refused_too_large,
-    throw EntryTooLarge, nothing written; seed -> parts of min(60000,
-    entry_octets), k = entry_octets/p per commit, groups after the first
-    written first, group with part 0 + journalled marker LAST. After a
-    seed's first commit: learn own node id from the node of a part just
-    written (journal_from), remove entries != ours with no part 0 whose
-    parts are all that node's.
- F. entry_text (~2617): no part 0 (first key not ending /000000) -> nullopt.
- G. version (~1420): fixed = unsigned or holds sig/<zone>/ registers;
-    signed and unfixed -> ++_signed_ixfr_fallbacks.
- H. publish_keys (~1722): keep old published keys whose tag a sig/ or
-    denial/ register names (list(bound, "sig/")+"denial/").
- TEST NOTES (tests 4039-4260 of daemon_zones_test.cpp):
- - Reuse is active in plain build_snapshot(registers, bindings, keys) too
-   (TheBuildSignsWhat... calls it with 3 args); "none stored" counts any
-   signed zone's public set signed at build (stored=false test wants >=2).
- - at_build must be 0 after put_zone+put_key_state+put_record_set: every
-   public set (apex NS, SOA, www A) and every NSEC (NSEC/NSEC3 keyed
-   denial/<origin>//<owner>, else sig/) must be stored by the decisions;
-   DNSKEY/CDS/CDNSKEY are given, not counted. So journal_change stores
-   what build_snapshot made over the in-memory next state.
- - Reasons are exact strings: "none stored", "digest", "key", "expiring";
-   a rebuilt signature uses keys.window (expiration = window.expiration).
- - Stored rrsig inception = decided_at - 3600 (wall), expiration > it.
- - Retried decision (agreed.before_change): only the committed SOA sig is
-   stored and served; at_build 0.
- - version(): fixed when signed and sig/<zone>/ registers present; else
-   signed_ixfr_fallbacks()==1 after one such call.
- - publish_keys("a", {next}) keeps the old dnskey hex once beside it.
-NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
-EntryTooLarge for non-seeds, staged parts for seeds; signing at decide;
-build reuse with signed_at_build; IXFR fixed; publish_keys keeps a key a
-sig/ names), then one suite run to green (13 tests), then S4.
-Builds: /root/mn-s2 on jupiter (prefix-574, build-574; Dannan 01acfe9,
-Dagda 574fbe1f2); saturn is down; neptune holds an older tree. Sync with
-rsync -rlc --no-times. S2 (Decision 127) DONE, record in COMPLETED.md.
+RESUME (2026-12-22, R1): branch feature/bound-set-repairs, pushed to
+origin and forge. 87ba34f R1 A, B, D and 4114fab R1 C are built on neptune
+(build-574, prefix-574 in /root/mn-s2) and green on their filter: Laws.*
+and AdminRoutes.AHoldersRetirementIsAskedAndRead, 22 run, 22 passed after
+C. Reds seen: ACutOffNodeNeverRetires (old code), AnAskLapsesWhenTheKeyMoves
+(generation check broken once), AnAbsentNodesShareIsKeptAtClose (old close
+code). NEXT, in order:
+1. The two owed C tests: a split where both sides open one ceremony id is
+   refused and reopened, no ksk written; a kept old-generation share is
+   refused in a round and in a dealing (guard-break red: my_share's
+   generation check).
+2. Whole suite once on neptune, then counts to the coordinator, with the
+   gap: with two holders an ask can never pass (needed 2, the target never
+   answers), and a third member cannot join while the gone holder is
+   absent (the re-share waits for every member): should Decision 132's
+   roster rule apply there?
+3. S4, then the 0.6.0 matrix. The 0.6.0 upgrade is a one-way whole-cluster
+   stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
+R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
+expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
+node answers yes for itself when the target is in its gone set and is not
+itself. The coordinator, under its lease, lifts an ask unreadable, retired,
+past expires, heard (not absent), or whose key generation moved; waits
+below needed; else retires. needed = recorded holders/2 + 1, the target
+counted and never answering; an answer counts only from its own node.
+Stale answers are removed. Admin: POST (administrator, 202) and GET
+/api/v1/nodes/{node}/retire; RetireRefused -> 409 with its code; expires =
+now + 2 x dnssec.retire_after. The close keeps held/<node> of a node in
+wanted.absent; the node removes its own when heard and no holder.
+Known gap: sign_change builds with empty Bindings, so node-bound sets are
+signed at build.
+Open with others: Dagda, whether taking a lease needs a store quorum
+(gates whether Dannan 0.15's false-majority gossip window matters to the
+coordinator's lease), and DurableStore's constructor and options after its
+rebase (Decision 135). Mail: a new MTA-STS policy body needs a new TXT id
+from Anghammarad before the node serves it; admin.mail's site waits on
+Anghammarad's package. ACME TSIG inis on macnessa
+/root/athenasip.org-rfc2136-*.ini: a key roll must rewrite them. DEFECT
+(capability principle): a key cannot hold several grants (subtree +
+types) as BIND's update-policy can; fix in 0.6.x, then fold each node's
+two mx keys into one.
 
 Open questions: the offline KSK, kept or
 descoped (Tom).

@@ -1913,3 +1913,11 @@ verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
 
 - S3 (stored signatures, bounded entries, seeds in parts): feature/bound-set-repairs
   9312e12, c1e7f31, 45f1a5c. Gate: one whole-suite run on neptune, 653 of 653.
+
+## R1 parts A to D (2026-12-22, feature/bound-set-repairs)
+
+No automatic retirement (Decision 132); the operator's retire ask,
+answered by the holders and counted against the holders recorded with it
+(Decisions 134, 136); a ceremony's close keeps an absent node's share
+(Decision 133). 87ba34f, 4114fab. Gate: Laws.* and the admin retire test
+on neptune, 22 of 22; the whole suite is still owed with the last C tests.
