@@ -28,23 +28,19 @@ Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
 RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
-(via the coordinator). In progress: S3 parts C to H (design below; branch
-feature/bound-set-repairs at d3389f7 holds the red tests and parts A and B;
-the 14 S3 tests begin at daemon_zones_test.cpp ~3912). PROGRESS: C and D
-written, not yet built (commit after d3389f7 on the branch): build_snapshot
-4th param + stored/signed_now hooks (public counted/stored, internal reads);
-Zones::sign_change (zones.h by apply_in_memory) called in journal_change
-before entry_body, over `start` (base registers, or the seed's). Known gap:
-sign_change builds with empty Bindings, so node-bound sets are signed at
-build. NEXT: E (in journal_change after body: ordinary change past
-entry_octets -> ++_entries_refused_too_large, throw EntryTooLarge; seed
-(else branch) written in parts of min(entry_part_octets, entry_octets), one
-commit each, last part first, part 0 + journalled marker last; after the
-first commit list journal_of(zone), learn own node from the part just
-written, remove own entries lacking part 000000 other than this one); F
-(entry_text ~2655: nullopt without part 0); G (version: fixed also when
-signed and every changed set's sig is stored; else ++signed_ixfr_fallbacks);
-H (publish_keys: keep old keys whose tag a sig/ or denial/ names);
+(via the coordinator). In progress: S3 parts C to H, ALL WRITTEN, NOT YET BUILT (branch
+feature/bound-set-repairs: 9312e12 C and D, c1e7f31 E to H; the 14 S3 tests
+begin at daemon_zones_test.cpp ~3912). C: build_snapshot 4th param, stored
+signatures served, public catalog counted. D: Zones::sign_change in
+journal_change before entry_body. E: an ordinary entry past entry_octets
+refused (EntryTooLarge, counted); a seed in parts of min(entry_part_octets,
+entry_octets), last first, part 0 with journalled/ last; sweep_own_seeds
+after the first commit. F: entry_text nullopt without part 0. G: a signed
+version fixed when the SOA's sig/ register is held, else
+++signed_ixfr_fallbacks. H: publish_keys keeps old keys a sig/ or denial/
+register names. Known gap: sign_change builds with empty Bindings, so
+node-bound sets are signed at build. NEXT: build on a claimed Pi (build-574,
+-j2 nice 19), whole suite once; check
 write_snapshot (~2775) commit size vs entry_octets to check. Then one whole-suite
 run to green, counts to the coordinator; then R1 (Decision 132:
 retirement operator-only, red test first: a cut-off node never retires;
