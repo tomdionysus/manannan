@@ -43,9 +43,7 @@ Dannan 0.15's false-majority gossip window can retire a key holder,
 threshold.cpp:724; answered to the coordinator 2026-12-21: the other uses of
 partition()/active are harmless or serving-only, node-bound and service
 sets, none of which is live; dead_after 30 s and stale_after 30 min,
-defaults, on all three nodes; 0.5.5 is on Dannan 0.14.2). Mail:
-athenasip.org batch 1 and MX written; MTA-STS and admin.mail/mta-sts A wait
-on Anghammarad.
+defaults, on all three nodes; 0.5.5 is on Dannan 0.14.2). Mail: done.
 
 NOW (2026-12-20): F3, F4, F5 of 0.6.0 DONE and ACCEPTED (coordinator) on
 feature/bound-set-repairs. Dagda repin to develop 574fbe1f2 DONE
@@ -53,39 +51,13 @@ feature/bound-set-repairs. Dagda repin to develop 574fbe1f2 DONE
 build-574 in /root/mn-s2). IN PROGRESS: S3: design ACCEPTED (below) with a bound to
 add; then red tests, counts to the coordinator; then the 0.6.0 work held
 (S4, the full matrix). No tag, bump or deploy without
-Tom's fresh yes. athenasip.org mail records: Tom's go GIVEN directly
-(2026-12-20) for one admin-API batch on macnessa: A for mx., mail.,
-admin.mail., mta-sts., <id12>.mx to macnessa; SPF, DMARC p=none, TLS-RPT,
-DKIM <id12>-e/-r. WRITTEN 2026-12-21 (coordinator-reviewed, batch
-4f06fe31492bf1f01bfd68f49cd8f2e1): A mx, d0fb940a6284.mx, mail; DKIM
-d0fb940a6284-e/-r; SPF at the apex and the mx host; DMARC; TLS-RPT; TTL 300;
-verified on dns1-3. MX 10 mx WRITTEN 2026-12-21 (batch e7749b36...,
-Tom confirmed 25 open to me directly; LAN timeout is hairpin), verified on
-dns1-3. admin.mail and mta-sts A not asked for yet; MTA-STS on Anghammarad's word. MX last,
-only once macnessa answers on 25 and the web works through HAProxy.
-MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
-ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
-inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600. MADE
-2026-12-20: keys macnessa.acme.{mail,admin.mail,mta-sts}.athenasip.org,
-each on its _acme-challenge subtree, lifetime 3600, sealed to 3; checked
-with nsupdate (add/delete ok, outside REFUSED). The mx key MADE
-2026-12-21: id12 d0fb940a6284, key macnessa.acme.d0fb940a6284.mx.athenasip.org,
-ini /root/athenasip.org-rfc2136-d0fb940a6284.mx.ini; tested the same way. A roll must rewrite these
-inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
-(subtree + types) as BIND's update-policy can; fix in 0.6.x.
-admin.mail.athenasip.org A SERVED 2026-12-21 (batch e1a2c001, INSYNC).
-MTA-STS, Tom's go GIVEN directly 2026-12-21, both waiting on Anghammarad's
-word: (a) a separate ACME key per node on _acme-challenge.mx.athenasip.org
-(macnessa first; fold into one key per node at the multi-grant fix);
-MADE 2026-12-21 on macnessa: macnessa.acme.mx.athenasip.org, ini
-/root/athenasip.org-rfc2136-mx.ini; tested (two values, delete by value,
-outside REFUSED). Hook reviewed (two changes taken); certificate for
-d0fb940a6284.mx + mx.athenasip.org issued 2026-12-22 and served on port 25,
-verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
-78.149.248.154 (batch a2b1bec6), then _mta-sts TXT "v=STSv1; id=5ed530e4027b6123b611e00c5ebff7fb"
-(batch 4f2059eb), both aa on dns1-3; a new policy body needs a new id.
-(b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
-"v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
+Tom's fresh yes. athenasip.org mail: DONE 2026-12-22 (detail in COMPLETED.md). Open:
+a new MTA-STS policy body needs a new TXT id, sent by Anghammarad before
+the node serves it; admin.mail's site waits on Anghammarad's package. ACME
+TSIG inis on macnessa /root/athenasip.org-rfc2136-*.ini: a key roll must
+rewrite them. DEFECT (capability principle): a key cannot hold several
+grants (subtree + types) as BIND's update-policy can; fix in 0.6.x, then
+fold each node's two mx keys into one.
 S3 RED DONE (ff17b1d, pushed): stubs in zones.h/zones.cpp and 12 tests
 appended to daemon_zones_test.cpp; whole suite on jupiter: 651 run, 639
 passed, the 12 new ones FAILED on assertions (two fixture faults fixed and
@@ -144,6 +116,23 @@ out, no code yet; files: dns/dnssec.h+cpp, daemon/zones.h+cpp):
     signed and unfixed -> ++_signed_ixfr_fallbacks.
  H. publish_keys (~1722): keep old published keys whose tag a sig/ or
     denial/ register names (list(bound, "sig/")+"denial/").
+ TEST NOTES (tests 4039-4260 of daemon_zones_test.cpp):
+ - Reuse is active in plain build_snapshot(registers, bindings, keys) too
+   (TheBuildSignsWhat... calls it with 3 args); "none stored" counts any
+   signed zone's public set signed at build (stored=false test wants >=2).
+ - at_build must be 0 after put_zone+put_key_state+put_record_set: every
+   public set (apex NS, SOA, www A) and every NSEC (NSEC/NSEC3 keyed
+   denial/<origin>//<owner>, else sig/) must be stored by the decisions;
+   DNSKEY/CDS/CDNSKEY are given, not counted. So journal_change stores
+   what build_snapshot made over the in-memory next state.
+ - Reasons are exact strings: "none stored", "digest", "key", "expiring";
+   a rebuilt signature uses keys.window (expiration = window.expiration).
+ - Stored rrsig inception = decided_at - 3600 (wall), expiration > it.
+ - Retried decision (agreed.before_change): only the committed SOA sig is
+   stored and served; at_build 0.
+ - version(): fixed when signed and sig/<zone>/ registers present; else
+   signed_ixfr_fallbacks()==1 after one such call.
+ - publish_keys("a", {next}) keeps the old dnskey hex once beside it.
 NEXT: implement S3 in zones.cpp (entry write at ~2070: entry_octets check,
 EntryTooLarge for non-seeds, staged parts for seeds; signing at decide;
 build reuse with signed_at_build; IXFR fixed; publish_keys keeps a key a

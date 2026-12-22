@@ -1874,3 +1874,39 @@ passed, 2 failed (the restart logged "put 0 records"; mended). Second: 638
 passed, 1 failed, Materialise.ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122,
 a replication race in that test (mended in 195acff: a reader on b waits for
 a's removal). Gate: 639 of 639, 0 warnings, one run on corvus-jupiter.
+
+## athenasip.org mail records (2026-12-20 to 2026-12-22)
+
+athenasip.org mail records: Tom's go GIVEN directly
+(2026-12-20) for one admin-API batch on macnessa: A for mx., mail.,
+admin.mail., mta-sts., <id12>.mx to macnessa; SPF, DMARC p=none, TLS-RPT,
+DKIM <id12>-e/-r. WRITTEN 2026-12-21 (coordinator-reviewed, batch
+4f06fe31492bf1f01bfd68f49cd8f2e1): A mx, d0fb940a6284.mx, mail; DKIM
+d0fb940a6284-e/-r; SPF at the apex and the mx host; DMARC; TLS-RPT; TTL 300;
+verified on dns1-3. MX 10 mx WRITTEN 2026-12-21 (batch e7749b36...,
+Tom confirmed 25 open to me directly; LAN timeout is hairpin), verified on
+dns1-3. admin.mail and mta-sts A not asked for yet; MTA-STS on Anghammarad's word. MX last,
+only once macnessa answers on 25 and the web works through HAProxy.
+MTA-STS only on Anghammarad's word. The zone is served by dns1-3 (us).
+ACME TSIG for athenasip.org: Tom's go GIVEN (2026-12-20), scoped keys,
+inis on macnessa /root/athenasip.org-rfc2136-<label>.ini 0600. MADE
+2026-12-20: keys macnessa.acme.{mail,admin.mail,mta-sts}.athenasip.org,
+each on its _acme-challenge subtree, lifetime 3600, sealed to 3; checked
+with nsupdate (add/delete ok, outside REFUSED). The mx key MADE
+2026-12-21: id12 d0fb940a6284, key macnessa.acme.d0fb940a6284.mx.athenasip.org,
+ini /root/athenasip.org-rfc2136-d0fb940a6284.mx.ini; tested the same way. A roll must rewrite these
+inis (not claimed through update_keys). DEFECT (capability principle): a key cannot hold several grants
+(subtree + types) as BIND's update-policy can; fix in 0.6.x.
+admin.mail.athenasip.org A SERVED 2026-12-21 (batch e1a2c001, INSYNC).
+MTA-STS, Tom's go GIVEN directly 2026-12-21, both waiting on Anghammarad's
+word: (a) a separate ACME key per node on _acme-challenge.mx.athenasip.org
+(macnessa first; fold into one key per node at the multi-grant fix);
+MADE 2026-12-21 on macnessa: macnessa.acme.mx.athenasip.org, ini
+/root/athenasip.org-rfc2136-mx.ini; tested (two values, delete by value,
+outside REFUSED). Hook reviewed (two changes taken); certificate for
+d0fb940a6284.mx + mx.athenasip.org issued 2026-12-22 and served on port 25,
+verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
+78.149.248.154 (batch a2b1bec6), then _mta-sts TXT "v=STSv1; id=5ed530e4027b6123b611e00c5ebff7fb"
+(batch 4f2059eb), both aa on dns1-3; a new policy body needs a new id.
+(b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
+"v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
