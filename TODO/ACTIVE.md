@@ -55,8 +55,8 @@ lets its part 0 land on missing ones; its node's next seed or trim clears
 it, Decision 131); TwoSeeds now checks only a's own seed parts (it held
 entries 1 and 2, which b's settle sweeps off the chain by design); the
 seed-bound test's zone makes two 512-octet parts, so commits >= 2 (its
-read runs before part 0, the moment that matters). NEXT: build-574 -j2 on
-neptune, whole suite once, commit, push, counts to the coordinator; then
+read runs before part 0, the moment that matters). S3 GREEN (45f1a5c, neptune build-574, one
+whole-suite run 653 of 653; counts sent to the coordinator). NEXT:
 R1 (Decision 132: retirement operator-only, red test first: a cut-off node
 never retires; Decision 133 keep-absent with its two conditions; the four
 owed tests; docs/running.md on the close). Threshold register review:

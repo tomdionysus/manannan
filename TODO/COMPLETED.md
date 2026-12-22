@@ -1910,3 +1910,6 @@ verified; renewal by the same hooks. MTA-STS DONE 2026-12-22: mta-sts A
 (batch 4f2059eb), both aa on dns1-3; a new policy body needs a new id.
 (b) mta-sts A 78.149.248.154 once the route is live, then _mta-sts TXT
 "v=STSv1; id=<theirs>" last, after checking the policy over HTTPS.
+
+- S3 (stored signatures, bounded entries, seeds in parts): feature/bound-set-repairs
+  9312e12, c1e7f31, 45f1a5c. Gate: one whole-suite run on neptune, 653 of 653.
