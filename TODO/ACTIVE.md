@@ -834,7 +834,10 @@ Facts the adoption rests on:
   one minor: CMake asks 0.15.0 and 0.9.0, debian/control the same ranges.
 - Dagda 0.9.0 is DurableStore alone on Dannan 0.15.0 (Decision 135): it
   serves the AcceptorStore and journal-on, and carries wrap/2, P0 stage 1
-  and owed-alone, none one-way. Its constructor and options come from
+  and owed-alone. It IS one-way: wrap/2 has no wrap/1 path and Dannan
+  0.15.0 moves custody to v2, so a 0.8.x node cannot read what it wraps;
+  moving the nodes to it (0.6.0) stops the whole cluster, all at once, and
+  cannot be undone: plan that upgrade as a stop, with Tom. Its constructor and options come from
   Dagda after its rebase.
 - Dagda 0.9.0 keeps its node-local ledgers under derive_local_v1 and the v1
   storage key, so Decision 46's bridge stays through 0.9.0. The store's
@@ -1008,9 +1011,11 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 135. Dagda's versions moved (Tom's choices, relayed by the coordinator,
     2026-12-22): 0.9.0 is DurableStore alone on Dannan 0.15.0; the v20
-    layout and P0 stages 2 to 4 are 0.10.0, which is one-way. Wherever this
-    plan says 0.9.0 for v20 or the P0, read 0.10.0. Reason: the one-way
-    steps are kept out of the release 0.6.0 pins.
+    layout and P0 stages 2 to 4 are 0.10.0. Wherever this plan says 0.9.0
+    for v20 or the P0, read 0.10.0. Both are one-way (Dagda's correction):
+    0.9.0's wrap/2 and Dannan 0.15.0's custody v2 cannot be read by 0.8.x,
+    so 0.6.0's upgrade stops the whole cluster and cannot be undone; 0.10.0
+    is a second one-way move after it.
 
 134. The operator's retire is asynchronous (coordinator ruling,
      2026-12-22, its reading of Decision 132). POST answers 202, and the
