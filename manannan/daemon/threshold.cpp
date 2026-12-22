@@ -963,11 +963,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         auto ops = ending(all, ceremony->id);
         if (sound) {
           ops.push_back(dagda::heads::RegisterOp::put("ksk", bytes(encode(made))));
-          // No share of a past generation is left with a node that is not a holder now (Decision 67).
+          // No share of a past generation is left with a node that is not a
+          // holder now (Decision 67), save one absent at the close: no share
+          // is erased by the cluster about a node that cannot answer; it
+          // removes its own when it is heard, a holder no more, and a share
+          // of a past generation never counts (Decision 133).
           for (const auto& [register_key, stored] : all) {
             const bool held = register_key.starts_with("held/");
             if (!held && !register_key.starts_with("gone/")) continue;
             const std::string node = register_key.substr(5);
+            if (held && wanted.absent.count(node)) continue;
             if (std::find(made.holders.begin(), made.holders.end(), node) == made.holders.end()) ops.push_back(dagda::heads::RegisterOp::remove(register_key));
           }
         }

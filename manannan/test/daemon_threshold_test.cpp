@@ -1023,6 +1023,60 @@ TEST_F(Laws, AnAskLapsesWhenTheKeyMoves) {
   EXPECT_TRUE(members[0].threshold->retire_asks().empty());
 }
 
+// c is away when the key moves to {a, b, d} (the serving order put d in its
+// place): the close keeps c's share (Decision 133). Heard again, no holder,
+// c removes it itself; it rejoins by a re-sharing to all four as a new
+// holder, and the key still signs.
+TEST_F(Laws, AnAbsentNodesShareIsKeptAtClose) {
+  start(4);
+  const auto of = [&](std::initializer_list<std::size_t> which) {
+    std::vector<std::string> out;
+    for (const auto i : which) out.push_back(members[i].node);
+    return out;
+  };
+  ASSERT_TRUE(run_views(
+      {0, 1, 2},
+      [&](std::size_t) {
+        Threshold::Wanted w = whole();
+        w.holders = of({0, 1, 2});
+        return w;
+      },
+      [&] { return members[0].threshold->key().has_value(); }));
+  const auto key = *members[0].threshold->key();
+  const auto old_share = held(0, members[2].node);
+  ASSERT_TRUE(old_share);
+  const auto moved = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.holders = of({0, 1, 3});
+    w.absent = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1, 3}, moved, [&] { return members[0].threshold->key()->generation != key.generation; }));
+  EXPECT_EQ(held(0, members[2].node), old_share);
+  // Heard, and no holder: c removes its own.
+  const auto lines = members[2].threshold->step([&] {
+    Threshold::Wanted w = whole();
+    w.holders = of({0, 1, 3});
+    return w;
+  }());
+  EXPECT_TRUE(says(lines, "its past share is removed")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(held(2, members[2].node));
+  const auto moved_key = *members[0].threshold->key();
+  ASSERT_TRUE(run_views({0, 1, 2, 3}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key()->holders.size() == 4; }));
+  EXPECT_EQ(members[0].threshold->key()->group_key, key.group_key);
+  EXPECT_NE(held(0, members[2].node), old_share);
+  EXPECT_GT(members[0].threshold->key()->generation, moved_key.generation);
+  // d away: a, b and c are the three that sign, c with its new share.
+  const std::string zone = "example.net.";
+  const manannan::test::DnssecAdapters dnssec;
+  Threshold::Wanted signing = whole();
+  signing.absent = {members[3].node};
+  signing.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  signing.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+}
+
 // The operator's ask is refused with its reason: for this node, for a node
 // that holds no share, and while one for the holder stands.
 TEST_F(Laws, AnAskIsRefusedWithItsReason) {
@@ -1260,8 +1314,7 @@ TEST_F(Laws, AnAnswerCountsOnlyFromItsOwnNode) {
   EXPECT_TRUE(members[0].threshold->retired().empty());
   const auto asks = members[0].threshold->retire_asks();
   ASSERT_EQ(asks.size(), 1u);
-  EXPECT_EQ(std::set<std::string>(asks.front().answered.begin(), asks.front().answered.end()),
-            (std::set<std::string>{members[0].node, members[1].node}));
+  EXPECT_EQ(std::set<std::string>(asks.front().answered.begin(), asks.front().answered.end()), (std::set<std::string>{members[0].node, members[1].node}));
   EXPECT_EQ(asks.front().needed, 3u);
 }
 

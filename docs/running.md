@@ -717,7 +717,10 @@ third has joined. Give each node a bootstrap list that names every other
 node, so that any one of them can bring the cluster back.
 
 Once the key is re-shared, the shares of the previous generation are
-deleted from every node. A backup of a node's store holds the share of its
+deleted from every node, save the share of a node away at the time: the
+cluster erases nothing about a node that cannot answer. That node deletes
+its own share when it is heard again and is no holder; a share of a past
+generation never counts toward signing or re-sharing the key. A backup of a node's store holds the share of its
 own generation: keep it as carefully as the key itself, and destroy it once
 the key has moved on.
 
