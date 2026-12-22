@@ -13,10 +13,12 @@
 #include <charconv>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
 #include "dagda/lease/fence.h"
+#include "dannan/identity/node_id.h"
 #include "dannan/net/codec.h"
 #include "manannan/daemon/zones.h"
 
@@ -586,7 +588,79 @@ std::optional<std::uint64_t> retired_epoch(const std::string& value) {
   }
 }
 
+// The operator's asks to retire a holder, and each node's answer to one.
+constexpr std::string_view ask_prefix = "retire-asked/";
+constexpr std::string_view answer_prefix = "retire-answer/";
+
+struct Asked {
+  std::string id;
+  std::uint32_t expires = 0;
+  std::uint64_t generation = 0;      // the key's generation when asked
+  std::vector<std::string> holders;  // its holders then: the set the answers count against
+};
+// An ask as stored; none when it cannot be read.
+std::optional<Asked> decode_ask(const std::string& value) {
+  try {
+    const auto n = load(value);
+    Asked asked{n["id"].as<std::string>(), n["expires"].as<std::uint32_t>(), n["generation"].as<std::uint64_t>(), n["holders"].as<std::vector<std::string>>()};
+    if (asked.id.empty() || asked.id.find('/') != std::string::npos) return std::nullopt;
+    return asked;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+std::string answer_key(const std::string& id, const std::string& node) { return std::string(answer_prefix) + id + "/" + node; }
+
 }  // namespace
+
+Threshold::RetireAsk Threshold::ask_state(const std::map<std::string, Stored>& all, const std::string& node, const std::string& id, std::uint32_t expires,
+                                          const std::vector<std::string>& holders) const {
+  RetireAsk state{node, id, expires, {}, {}, holders.size() / 2 + 1};
+  for (const auto& holder : holders) {
+    if (holder == node) continue;
+    // Counted only when written by the node it names: an answer is that node's own.
+    const auto found = all.find(answer_key(id, holder));
+    const bool yes = found != all.end() && found->second.value == "yes" && dannan::identity::to_string(found->second.version.node) == holder;
+    (yes ? state.answered : state.waiting).push_back(holder);
+  }
+  return state;
+}
+
+Threshold::RetireAsk Threshold::ask_retire(const std::string& node, std::uint32_t expires) {
+  const auto all = read_all();
+  const auto stored_key = all.find("ksk");
+  const auto key = stored_key == all.end() ? std::nullopt : decode_key(stored_key->second.value);
+  if (!key) throw RetireRefused("no_key", "there is no key-signing key, so no holder to retire");
+  if (node == _node) throw RetireRefused("this_node", "a node is never asked to retire itself: ask on another node");
+  if (!member_id(key->holders, node)) throw RetireRefused("not_a_holder", node + " holds no share of the key");
+  if (const auto standing = all.find(std::string(ask_prefix) + node); standing != all.end() && decode_ask(standing->second.value))
+    throw RetireRefused("asked", "an ask to retire " + node + " stands already");
+  // 128 bits: an ask's answers are never taken for another's.
+  std::array<std::uint8_t, 16> octets{};
+  _entropy.fill(octets);
+  const std::string id = to_hex(octets);
+  YAML::Node n;
+  n["id"] = id;
+  n["expires"] = expires;
+  n["generation"] = key->generation;
+  for (const auto& holder : key->holders) n["holders"].push_back(holder);
+  write({dagda::heads::RegisterOp::put(std::string(ask_prefix) + node, bytes(emit(n)))}, "the ask to retire " + node);
+  return ask_state(all, node, id, expires, key->holders);
+}
+
+std::vector<Threshold::RetireAsk> Threshold::retire_asks() {
+  const auto all = read_all();
+  const auto stored_key = all.find("ksk");
+  const auto key = stored_key == all.end() ? std::nullopt : decode_key(stored_key->second.value);
+  std::vector<RetireAsk> asks;
+  for (const auto& [register_key, stored] : all) {
+    if (!register_key.starts_with(ask_prefix)) continue;
+    if (const auto asked = decode_ask(stored.value))
+      asks.push_back(ask_state(all, register_key.substr(ask_prefix.size()), asked->id, asked->expires, asked->holders));
+  }
+  return asks;
+}
 
 bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes) {
   if (nodes.empty()) return false;
@@ -681,26 +755,32 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       all = read_all();
     }
   }
+  // This node's answers to the operator's asks (Decision 132): yes to each
+  // whose holder it has not heard from for the window, never for itself.
+  {
+    std::vector<dagda::heads::RegisterOp> answers;
+    for (const auto& [register_key, stored] : all) {
+      if (!register_key.starts_with(ask_prefix)) continue;
+      const std::string target = register_key.substr(ask_prefix.size());
+      const auto asked = decode_ask(stored.value);
+      if (!asked || target == _node || !wanted.gone.count(target) || all.count(answer_key(asked->id, _node))) continue;
+      answers.push_back(dagda::heads::RegisterOp::put(answer_key(asked->id, _node), bytes("yes")));
+      lines.push_back("answers yes to the ask to retire " + target + ": not heard from for the window");
+    }
+    if (!answers.empty()) {
+      write(std::move(answers), "this node's answers to the asks to retire");
+      all = read_all();
+    }
+  }
   std::vector<std::string> wanted_holders = wanted.holders;
   std::sort(wanted_holders.begin(), wanted_holders.end());
   wanted_holders.erase(std::unique(wanted_holders.begin(), wanted_holders.end()), wanted_holders.end());
   const auto present = [&](const std::string& node) { return !wanted.absent.count(node); };
 
-  // The coordinator retires a holder gone for good, on the majority's view
-  // (Decision 67): this node on the majority side, the holder absent here,
-  // and more than half the holders, each present, reporting it gone.
-  // Retirements written under an older lease are weighed again, as new.
+  // No node retires a holder by itself (Decision 132): the reports above are
+  // shown, never acted on. Retirements written under an older lease are
+  // weighed again, as new.
   if (wanted.coordinator_epoch && wanted.lease) {
-    std::map<std::string, std::size_t> reports;
-    for (const auto& reporter : wanted_holders) {
-      const auto* r = value("gone/" + reporter);
-      if (r == nullptr || !present(reporter)) continue;
-      try {
-        for (const auto& g : load(*r)["gone"].as<std::vector<std::string>>()) ++reports[g];
-      } catch (const std::exception&) {
-        // A report that cannot be read counts for nothing.
-      }
-    }
     std::set<std::string> standing;
     std::vector<dagda::heads::RegisterOp> lifted;
     for (const auto& [register_key, stored] : all) {
@@ -718,18 +798,53 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
       write(std::move(lifted), "a retirement's end");
       lines.push_back("retirements lifted: a node retired is back, or its retirement is weighed again under this lease");
     }
-    std::vector<std::string> retiring;
-    // Retired only on Dannan's majority view and when more than half of the holders, the roster's
-    // sealers, present or not, have reports naming it, counting reports from present holders alone.
-    if (wanted.majority)
-      for (const auto& node : wanted_holders)
-        if (!present(node) && !standing.count(node) && reports[node] * 2 > wanted_holders.size()) retiring.push_back(node);
-    if (!retiring.empty()) {
-      std::string list;
-      for (const auto& r : retiring) list += (list.empty() ? "" : ", ") + r;
-      lines.push_back(retire(*wanted.lease, retiring) ? "retired for good, on the majority's view: " + list
-                                                      : "not retired, the lease no longer standing: " + list);
+    // The operator's asks (Decisions 132, 134): lifted past their time, once
+    // the holder is heard here, or once it is retired; retired on yes answers
+    // to the ask's id from more than half of the key's holders, each written
+    // by the node it names. Neither the majority view nor who is present here
+    // counts: a side of a split holds at most half of the holders.
+    std::set<std::string> open_ids;
+    std::vector<dagda::heads::RegisterOp> cleared;
+    for (const auto& [register_key, stored] : all) {
+      if (!register_key.starts_with(ask_prefix)) continue;
+      const std::string target = register_key.substr(ask_prefix.size());
+      const auto lift = [&](const std::string& why) {
+        cleared.push_back(dagda::heads::RegisterOp::remove(register_key));
+        lines.push_back("the ask to retire " + target + " is lifted: " + why);
+      };
+      const auto asked = decode_ask(stored.value);
+      if (!asked) {
+        lift("it cannot be read");
+        continue;
+      }
+      // Counted against the holders recorded with the ask, never a later set.
+      const auto state = ask_state(all, target, asked->id, asked->expires, asked->holders);
+      const std::string count = std::to_string(state.answered.size()) + " of the " + std::to_string(state.needed) + " yes answers it needs";
+      if (standing.count(target)) {
+        lift("it is retired");
+      } else if (wanted.now != 0 && wanted.now > asked->expires) {
+        lift("it expired with " + count);
+      } else if (!wanted.absent.count(target)) {
+        lift("it is heard again");
+      } else if (!key || key->generation != asked->generation) {
+        lift("the key moved to a new generation since it was asked: ask again");
+      } else if (state.answered.size() < state.needed) {
+        open_ids.insert(asked->id);
+        lines.push_back("the ask to retire " + target + " waits, with " + count);
+      } else if (retire(*wanted.lease, {target})) {
+        lift("it is retired for good, answered yes by more than half of the key's holders");
+      } else {
+        open_ids.insert(asked->id);
+        lines.push_back("not retired, the lease no longer standing: " + target);
+      }
     }
+    // Answers to no ask standing count for nothing, and go.
+    for (const auto& [register_key, stored] : all) {
+      if (!register_key.starts_with(answer_prefix)) continue;
+      const auto rest = std::string_view(register_key).substr(answer_prefix.size());
+      if (!open_ids.count(std::string(rest.substr(0, rest.find('/'))))) cleared.push_back(dagda::heads::RegisterOp::remove(register_key));
+    }
+    if (!cleared.empty()) write(std::move(cleared), "the asks to retire lifted, and their answers");
     all = read_all();
   }
   std::set<std::string> retired_now;

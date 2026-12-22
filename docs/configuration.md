@@ -237,12 +237,12 @@ certificate is refused.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `dnssec.retire_after` | 24h | How long a holder of the threshold key-signing key may go unheard before the nodes retire it for good: a number with `ms`, `s`, `m` or `h` |
+| `dnssec.retire_after` | 24h | How long a holder of the threshold key-signing key may go unheard before a node reports it gone, and answers yes to an operator's ask to retire it: a number with `ms`, `s`, `m` or `h` |
 
-A holder unheard for longer is reported gone by each node that has not
-heard it. It is retired, from the key and from the cluster's roster, only
-when the nodes that see it gone are a majority of the roster and more than
-half of the key's holders, counting only those present, report it so (see
+No node retires a holder by itself. A holder is retired, from the key and
+from the cluster's roster, only on an operator's ask through the admin API,
+once more than half of the key's holders have answered yes, each having
+not heard it for this long; the ask stands for twice this long (see
 docs/running.md). Set it alike on every node.
 
 ### `update_keys`

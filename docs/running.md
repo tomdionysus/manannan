@@ -679,15 +679,35 @@ can be lost and the key still signs:
 When the members change, the key is re-shared among them with its public
 key kept: this needs t of the old holders present, and waits until every
 member is present, so that no share is dealt to a node that cannot take
-it. A member that goes and does not return is retired after
-`dnssec.retire_after` (default 24 hours): each node reports the holders it
-has not heard from for that long, and the coordinator retires one only
-while it sees a majority of the roster and more than half of the present
-holders report it gone. The retirement is written under the coordinator's
-lease, so a coordinator that lost its lease cannot retire anyone. A
-retired node leaves the key and the cluster's roster; if it comes back, it
-joins as a new member and is dealt a new share, never its old one. Neither
-side of an even split retires the other.
+it. Each node reports the holders it has not heard from for
+`dnssec.retire_after` (default 24 hours), and the reports are shown in its
+log, but no node retires a holder by itself: a holder that goes and does
+not return is retired only when an operator asks for it, on any other node
+that signs, through the admin API:
+
+    POST /api/v1/nodes/<node>/retire      (administrator)
+    GET  /api/v1/nodes/<node>/retire      (who has answered, and how many it needs)
+
+The call answers 202 and retires nothing. The ask records the key's
+holders and generation as they are. Each node then answers yes for itself,
+if it has not heard from the holder for `dnssec.retire_after`, and the
+coordinator retires the holder only once more than half of the holders the
+ask recorded have answered yes. The holder asked about counts among them
+and never answers, so with three holders both others must answer, and
+neither side of an even split retires the other. An answer counts only
+when it was written by the node it names, and only for the ask it answers:
+answers to an earlier ask count for nothing. An ask is lifted, and its
+answers removed, when the holder is heard again, when the key moves to a
+new generation before the count is complete (ask again), and after twice
+`dnssec.retire_after`; each is said in the log. The call is refused (409)
+with `no_key` when there is no key, `not_a_holder` for a node that holds
+no share, `this_node` for the node answering the call, and `asked` while
+an ask for that holder stands.
+
+The retirement is written under the coordinator's lease, so a coordinator
+that lost its lease cannot retire anyone. A retired node leaves the key and
+the cluster's roster; if it comes back, it joins as a new member and is
+dealt a new share, never its old one.
 
 With two holders and t of 1, either node signs alone. A cluster of two that
 loses one has no majority, so it neither coordinates nor retires: the node
@@ -714,7 +734,7 @@ zone (`dnssec.zones.<zone>.key_set_signature_expired`). The zone is still
 served with that signature, as Knot does, but validators refuse its DNSKEY
 set, and so the zone, until the set is signed again. Either line means that
 fewer than t of the key's holders are answering: bring enough of them back
-(or let the majority retire the ones gone, under `dnssec.retire_after`), and
+(or ask for the ones gone for good to be retired, as above), and
 the next signing round clears it.
 
 A node without `dns.listen` serves no zone, so it logs neither line and

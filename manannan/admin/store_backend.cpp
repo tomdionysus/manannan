@@ -399,4 +399,8 @@ AddedUpstream StoreBackend::add_upstream_record(const std::string& plugin, const
   return _sources.add_upstream_record(plugin, node, record);
 }
 
+daemon::Threshold::RetireAsk StoreBackend::ask_retire(const std::string& node, std::uint64_t now) { return _sources.ask_retire(node, now); }
+
+std::vector<daemon::Threshold::RetireAsk> StoreBackend::retire_asks() { return _sources.retire_asks(); }
+
 }  // namespace manannan::admin

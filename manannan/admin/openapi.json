@@ -257,6 +257,27 @@
         }
       }
     },
+    "/nodes/{node}/retire": {
+      "parameters": [
+        {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
+      "get": {
+        "summary": "The ask standing to retire a key holder, with the holders that answered yes and those not yet",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The ask", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RetireAsk"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "summary": "Ask for a key holder to be retired for good. Nothing is retired here: the coordinator retires it once more than half of the holders the ask recorded answer yes, each for itself, having not heard from it for dnssec.retire_after. The holder counts among them and never answers. The ask is lifted when the holder is heard again, when the key moves to a new generation, or after twice dnssec.retire_after; 409 with no_key, not_a_holder, this_node or asked",
+        "x-role": "administrator",
+        "responses": {
+          "202": {"description": "Asked", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RetireAsk"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/status": {
       "get": {
         "summary": "The cluster as the answering node sees it",
@@ -497,6 +518,17 @@
           "ds": {"type": "array", "items": {"type": "string"}, "description": "The DS to give the parent, SHA-256"},
           "signed_until": {"type": "integer", "description": "When the DNSKEY set's signature runs out, Unix seconds"},
           "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}}
+        }
+      },
+      "RetireAsk": {
+        "type": "object",
+        "properties": {
+          "node": {"type": "string"},
+          "id": {"type": "string", "description": "the ask's id: answers to another ask never count for this one"},
+          "expires": {"type": "integer", "description": "unix seconds; the ask is lifted after it"},
+          "answered": {"type": "array", "items": {"type": "string"}, "description": "the holders that answered yes"},
+          "waiting": {"type": "array", "items": {"type": "string"}, "description": "the holders that have not, the node asked about left out"},
+          "needed": {"type": "integer", "description": "the yes answers it takes: more than half of the holders the ask recorded"}
         }
       },
       "Node": {

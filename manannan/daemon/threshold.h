@@ -65,6 +65,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -153,6 +154,27 @@ class Threshold {
   // The nodes retired under an epoch the lease record admits.
   std::set<std::string> retired();
 
+  // An operator's ask to retire a holder (Decisions 132, 134): the
+  // coordinator retires it only on yes answers to this ask's id from more
+  // than half of the key's holders, each written by the node it names.
+  struct RetireAsk {
+    std::string node;
+    std::string id;
+    std::uint32_t expires = 0;          // Unix seconds; lifted past it
+    std::vector<std::string> answered;  // the holders that said yes
+    std::vector<std::string> waiting;   // the holders that have not, the node itself left out
+    std::size_t needed = 0;             // yes answers it takes
+  };
+  // Why an ask is refused: "no_key", "not_a_holder", "this_node" or "asked".
+  struct RetireRefused : std::runtime_error {
+    RetireRefused(std::string code_of, const std::string& why) : std::runtime_error(why), code(std::move(code_of)) {}
+    std::string code;
+  };
+  // Asks for `node` to be retired, until `expires`; throws RetireRefused.
+  RetireAsk ask_retire(const std::string& node, std::uint32_t expires);
+  // The asks standing, by node.
+  std::vector<RetireAsk> retire_asks();
+
   // The key, when there is one that can be read.
   std::optional<ThresholdKey> key();
   // The signed DNSKEY set of `zone`, when there is one that can be read.
@@ -185,6 +207,9 @@ class Threshold {
   // The key; none when it does not decode, or its threshold is not from 1 to its holders, a holder is named
   // twice or one has no public share.
   std::optional<ThresholdKey> decode_key(const std::string& value) const;
+  // An ask's answers as `all` holds them, counted against `holders`.
+  RetireAsk ask_state(const std::map<std::string, Stored>& all, const std::string& node, const std::string& id, std::uint32_t expires,
+                      const std::vector<std::string>& holders) const;
 
   Store& _store;
   std::string _node;

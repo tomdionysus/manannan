@@ -28,6 +28,7 @@
 
 #include "dagda/lease/lease.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dannan/identity/node_id.h"
 #include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/dns/dnssec.h"
@@ -686,13 +687,14 @@ class Laws : public ::testing::Test {
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     for (std::size_t i = 0; i < count; ++i)
-      members.push_back(member(adapters, *nodes[i], name(i), static_cast<std::uint8_t>(40 + i),
+      members.push_back(member(adapters, *nodes[i], dannan::identity::to_string(nodes[i]->id()), static_cast<std::uint8_t>(40 + i),
                                other && i == other_at ? *other : static_cast<const manannan::daemon::ThresholdScheme&>(frost), entropy));
     const auto acquired = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
     ASSERT_TRUE(acquired.lease);
     lease = *acquired.lease;
   }
-  static std::string name(std::size_t i) { return std::string(32, static_cast<char>('a' + i)); }
+  // The operator asks on member `on` for member `target` to be retired, the ask standing for good.
+  void ask(std::size_t on, std::size_t target) { members[on].threshold->ask_retire(members[target].node, 0xffffffffu); }
   // Every member a holder, present, none gone, on the majority side.
   Threshold::Wanted whole() const {
     Threshold::Wanted wanted;
@@ -768,13 +770,15 @@ TEST_F(Laws, ACeremonyWaitsForAnAbsentMember) {
   EXPECT_EQ(members[0].threshold->key()->group_key, key.group_key);
 }
 
-// c is gone for good: a and b, the majority, both report it; it is retired,
-// the key re-shared to them without it, and it still signs.
+// c is gone for good: the operator asks, a and b, more than half of the
+// holders, both answer yes; it is retired, the key re-shared to them without
+// it, and it still signs.
 TEST_F(Laws, AGoneHolderIsRetiredAndTheKeyStillSigns) {
   start(3);
   make_key();
   const auto key = *members[0].threshold->key();
   ASSERT_EQ(key.t, 2u);
+  ask(1, 2);
   const auto gone_c = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node};
@@ -800,6 +804,7 @@ TEST_F(Laws, AGoneHolderIsRetiredAndTheKeyStillSigns) {
 TEST_F(Laws, NoNodeHoldsAPastGenerationsShare) {
   start(3);
   make_key();
+  ask(0, 2);
   const auto gone_c = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node};
@@ -820,6 +825,7 @@ TEST_F(Laws, ARetiredNodeRejoinsAsNewHoldingNoOldShare) {
   start(3);
   make_key();
   const auto key = *members[0].threshold->key();
+  ask(0, 2);
   const auto gone_c = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node};
@@ -853,6 +859,7 @@ TEST_F(Laws, ARetiredNodeRemovesItsOwnOldShare) {
   make_key();
   const auto old_share = held(2, members[2].node);
   ASSERT_TRUE(old_share);
+  ask(0, 2);
   const auto gone_c = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node};
@@ -869,37 +876,181 @@ TEST_F(Laws, ARetiredNodeRemovesItsOwnOldShare) {
   EXPECT_FALSE(members[2].threshold->holds_share());
 }
 
-// A split of four, two and two: neither side has a majority, so nobody is
-// retired, whatever each side's reports say.
+// a, the coordinator, is cut off but keeps its lease (holding needs nobody),
+// and Dannan's gossip still lists b active: a reads itself on the majority's
+// side with b present and c gone, and b's report naming c, written before
+// the cut, is still in a's replica. No node retires a holder by itself
+// (Decision 132): c is not retired, and the key is not re-shared.
+TEST_F(Laws, ACutOffNodeNeverRetires) {
+  start(3);
+  make_key();
+  const auto key = *members[0].threshold->key();
+  put_raw(*nodes[0], {{"gone/" + members[1].node, "{gone: [" + members[2].node + "]}"}});
+  const auto cut_off = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  run_views({0}, cut_off, [] { return false; }, 6);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+  EXPECT_EQ(members[0].threshold->key()->holders.size(), 3u);
+}
+
+// A split of four, two and two: the side that asks for the other two to be
+// retired answers yes to both, two answers of the three each needs, so
+// nobody is retired, whatever the views say of the majority.
 TEST_F(Laws, EvenSplitRetiresNobody) {
   start(4);
   make_key();
   const auto key = *members[0].threshold->key();
+  ask(0, 2);
+  ask(0, 3);
   const auto side = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node, members[3].node};
-    w.majority = false;
     return w;
   };
   run_views({0, 1}, side, [] { return false; }, 6);
   EXPECT_TRUE(members[0].threshold->retired().empty());
   EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
-  // Even read as a majority (a partition reading wrong), two reports of four are not more than half.
-  const auto misread = [&](std::size_t i) {
-    Threshold::Wanted w = side(i);
-    w.majority = true;
-    return w;
-  };
-  run_views({0, 1}, misread, [] { return false; }, 6);
-  EXPECT_TRUE(members[0].threshold->retired().empty());
-  EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
+  for (const auto& standing : members[0].threshold->retire_asks()) {
+    EXPECT_EQ(standing.answered.size(), 2u) << standing.node;
+    EXPECT_EQ(standing.needed, 3u) << standing.node;
+  }
 }
 
-// A split of three, two and one: the two retire the one, and the one, whose
-// reports name the two, retires nobody.
+// Answers to an earlier ask count for nothing: a and b said yes to an ask
+// for c that is gone, and a new ask for c, which nobody has answered, does
+// not retire it; the old answers are cleared.
+TEST_F(Laws, AnEarlierAsksAnswersDoNotCount) {
+  start(3);
+  make_key();
+  for (std::size_t i = 0; i < 2; ++i) put_raw(*nodes[i], {{"retire-answer/0123456789abcdef/" + members[i].node, "yes"}});
+  ask(0, 2);
+  // a no longer counts c gone (heard within the window), so it answers nothing new.
+  const auto view = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = {members[2].node};
+    return w;
+  };
+  run_views({0}, view, [] { return false; }, 4);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  const auto asks = members[0].threshold->retire_asks();
+  ASSERT_EQ(asks.size(), 1u);
+  EXPECT_TRUE(asks.front().answered.empty());
+  for (std::size_t i = 0; i < 2; ++i)
+    EXPECT_FALSE(nodes[0]
+                     ->api()
+                     .registers()
+                     .get(nodes[0]->api().heads().id_of(Threshold::space), "retire-answer/0123456789abcdef/" + members[i].node, std::chrono::seconds(10))
+                     .value);
+}
+
+// An ask is never left standing silently: lifted once its holder is heard,
+// and past its time.
+TEST_F(Laws, AnAskIsLiftedWhenHeardOrPastItsTime) {
+  start(3);
+  make_key();
+  ask(0, 2);
+  run_views({0}, [&](std::size_t) { return whole(); }, [] { return false; }, 1);
+  EXPECT_TRUE(members[0].threshold->retire_asks().empty());
+  members[0].threshold->ask_retire(members[2].node, 1000);
+  const auto late = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = {members[2].node};
+    w.now = 1001;
+    return w;
+  };
+  const auto lines = members[0].threshold->step([&] {
+    auto w = late(0);
+    w.coordinator_epoch = lease.epoch;
+    w.lease = lease;
+    return w;
+  }());
+  EXPECT_TRUE(says(lines, "is lifted: it expired")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_TRUE(members[0].threshold->retire_asks().empty());
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+}
+
+// An ask counts against the holders and generation it recorded: b answers
+// yes for c against {a, b, c}; the key then moves to {a, b, d} without c,
+// and a's later yes never joins b's in a count. The ask lapses and nobody is
+// retired.
+TEST_F(Laws, AnAskLapsesWhenTheKeyMoves) {
+  start(4);
+  const auto of = [&](std::initializer_list<std::size_t> which) {
+    std::vector<std::string> out;
+    for (const auto i : which) out.push_back(members[i].node);
+    return out;
+  };
+  const auto first = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.holders = of({0, 1, 2});
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1, 2}, first, [&] { return members[0].threshold->key().has_value(); }));
+  const auto key = *members[0].threshold->key();
+  ask(0, 2);
+  // b alone counts c gone, and answers.
+  run_views(
+      {1},
+      [&](std::size_t) {
+        Threshold::Wanted w = first(1);
+        w.absent = w.gone = {members[2].node};
+        return w;
+      },
+      [] { return false; }, 1);
+  ASSERT_EQ(members[0].threshold->retire_asks().front().answered.size(), 1u);
+  // The roster moves to {a, b, d}; c is away, not yet gone for a.
+  const auto moved = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.holders = of({0, 1, 3});
+    w.absent = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1, 3}, moved, [&] { return members[0].threshold->key()->generation != key.generation; }));
+  // Now every one of them counts c gone.
+  run_views(
+      {0, 1, 3},
+      [&](std::size_t i) {
+        Threshold::Wanted w = moved(i);
+        w.gone = {members[2].node};
+        return w;
+      },
+      [] { return false; }, 4);
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_TRUE(members[0].threshold->retire_asks().empty());
+}
+
+// The operator's ask is refused with its reason: for this node, for a node
+// that holds no share, and while one for the holder stands.
+TEST_F(Laws, AnAskIsRefusedWithItsReason) {
+  start(3);
+  const auto refused = [&](const std::string& node) -> std::string {
+    try {
+      members[0].threshold->ask_retire(node, 0xffffffffu);
+    } catch (const Threshold::RetireRefused& e) {
+      return e.code;
+    }
+    return "asked";
+  };
+  EXPECT_EQ(refused(members[2].node), "no_key");
+  make_key();
+  EXPECT_EQ(refused(members[0].node), "this_node");
+  EXPECT_EQ(refused(std::string(32, 'z')), "not_a_holder");
+  ask(0, 2);
+  EXPECT_EQ(refused(members[2].node), "asked");
+}
+
+// A split of three, two and one, an ask on each side: the two answer yes
+// for the one and retire it; the one's yes for a counts one of the two it
+// needs, and the ask for a is lifted, a being heard.
 TEST_F(Laws, MajoritySideRetiresOnlyTheOther) {
   start(3);
   make_key();
+  ask(0, 2);
+  ask(2, 0);
   const auto view = [&](std::size_t i) {
     Threshold::Wanted w = whole();
     if (i == 2) {
@@ -915,23 +1066,21 @@ TEST_F(Laws, MajoritySideRetiresOnlyTheOther) {
   EXPECT_EQ(members[0].threshold->key()->holders, (std::vector<std::string>{members[0].node, members[1].node}));
 }
 
-// Reports enough to retire c, but Dannan does not put the coordinator on the
-// majority's side: nobody is retired until it does.
-TEST_F(Laws, WithoutTheMajorityNobodyIsRetired) {
+// Reports enough to retire c on the majority's side, but no ask: nobody is
+// retired until the operator asks (Decision 132).
+TEST_F(Laws, WithoutAnAskNobodyIsRetired) {
   start(3);
   make_key();
   const auto key = *members[0].threshold->key();
-  bool majority = false;
   const auto view = [&](std::size_t) {
     Threshold::Wanted w = whole();
     w.absent = w.gone = {members[2].node};
-    w.majority = majority;
     return w;
   };
   run_views({0, 1}, view, [] { return false; }, 6);
   EXPECT_TRUE(members[0].threshold->retired().empty());
   EXPECT_EQ(members[0].threshold->key()->generation, key.generation);
-  majority = true;
+  ask(1, 2);
   ASSERT_TRUE(run_views({0, 1}, view, [&] { return members[0].threshold->key()->holders.size() == 2; }));
   EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
 }
@@ -944,6 +1093,7 @@ TEST_F(Laws, OneNodesViewRetiresNobody) {
   start(3);
   make_key();
   const auto key = *members[0].threshold->key();
+  ask(0, 2);
   const auto view = [&](std::size_t i) {
     Threshold::Wanted w = whole();
     if (i == 0) w.absent = w.gone = {members[2].node};
@@ -1091,12 +1241,15 @@ TEST_F(Laws, FewerThanTPartsSignNothing) {
   EXPECT_FALSE(nodes[1]->api().registers().get(space, "round2/" + zone + "/" + members[1].node, std::chrono::seconds(10)).value);
 }
 
-// e, absent, left a report naming d; a and b report d too. Of five holders,
-// the two present reports are not more than half: d is not retired.
-TEST_F(Laws, AnAbsentHoldersReportCountsForNothing) {
+// An ask for d; e is absent, and a yes for e, written by a, counts for
+// nothing: an answer counts only when written by the node it names. a and b
+// answer; two of the three yes answers five holders need: d is not retired.
+TEST_F(Laws, AnAnswerCountsOnlyFromItsOwnNode) {
   start(5);
   make_key();
-  put_raw(*nodes[0], {{"gone/" + members[4].node, "{gone: [" + members[3].node + "]}"}});
+  ask(0, 3);
+  const auto id = members[0].threshold->retire_asks().front().id;
+  put_raw(*nodes[0], {{"retire-answer/" + id + "/" + members[4].node, "yes"}});
   const auto view = [&](std::size_t i) {
     Threshold::Wanted w = whole();
     w.absent = {members[3].node, members[4].node};
@@ -1105,6 +1258,11 @@ TEST_F(Laws, AnAbsentHoldersReportCountsForNothing) {
   };
   run_views({0, 1, 2}, view, [] { return false; }, 6);
   EXPECT_TRUE(members[0].threshold->retired().empty());
+  const auto asks = members[0].threshold->retire_asks();
+  ASSERT_EQ(asks.size(), 1u);
+  EXPECT_EQ(std::set<std::string>(asks.front().answered.begin(), asks.front().answered.end()),
+            (std::set<std::string>{members[0].node, members[1].node}));
+  EXPECT_EQ(asks.front().needed, 3u);
 }
 
 // A register any writer can put that does not decode ends no step: it is

@@ -171,6 +171,19 @@ class MemoryBackend : public admin::Backend {
     return {admin::AddedUpstream::Outcome::added, digest, "", registry.removed.size() != before};
   }
 
+  // An ask is refused as `refuse_retire` says, when it says; otherwise it
+  // stands, until now + 3600, with no answers.
+  daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override {
+    if (!refuse_retire.empty()) throw daemon::Threshold::RetireRefused(refuse_retire, "refused: " + refuse_retire);
+    daemon::Threshold::RetireAsk ask{node, "0123456789abcdef0123456789abcdef", static_cast<std::uint32_t>(now + 3600), {}, {"bb", "cc"}, 2};
+    asks.push_back(ask);
+    return ask;
+  }
+  std::vector<daemon::Threshold::RetireAsk> retire_asks() override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    return asks;
+  }
+
   // Writes a zone's settings as they are given, with no condition.
   void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {
     if (settings.ns.empty()) throw std::invalid_argument("a zone needs name servers");
@@ -190,6 +203,8 @@ class MemoryBackend : public admin::Backend {
   admin::Upstreams registry;
   std::set<std::string> registries{"aws_route53"};
   std::map<std::string, daemon::RollReport> rolls;
+  std::vector<daemon::Threshold::RetireAsk> asks;
+  std::string refuse_retire;  // a RetireRefused code, when an ask is to be refused
   std::vector<std::string> roll_calls;
   std::optional<std::string> roll_refusal;
   std::uint64_t reported_at = 1;

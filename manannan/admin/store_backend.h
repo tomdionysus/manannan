@@ -82,6 +82,10 @@ struct NodeSources {
   std::function<bool(const std::string& plugin, const std::string& digest)> remove_upstream_record;
   // A record added (daemon::Upstream::add_record, after the node's checks).
   std::function<AddedUpstream(const std::string& plugin, const std::string& node, const std::string& record)> add_upstream_record;
+  // The operator's ask to retire a holder, asked at `now` (Backend::ask_retire),
+  // and the asks standing.
+  std::function<daemon::Threshold::RetireAsk(const std::string& node, std::uint64_t now)> ask_retire;
+  std::function<std::vector<daemon::Threshold::RetireAsk>()> retire_asks;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -139,6 +143,8 @@ class StoreBackend : public Backend {
   daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
   Upstreams upstreams() override;
   AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override;
+  daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override;
+  std::vector<daemon::Threshold::RetireAsk> retire_asks() override;
   bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 
  private:

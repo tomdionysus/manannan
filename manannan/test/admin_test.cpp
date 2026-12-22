@@ -1021,6 +1021,46 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   EXPECT_EQ(call("GET", "/api/v1/upstreams").status, 503);
 }
 
+// The operator's ask to retire a key holder (Decisions 132, 134): asked by
+// an administrator, 202, recorded; read back with its answers; a refusal is
+// 409 with its reason; no ask is 404.
+TEST_F(AdminRoutes, AHoldersRetirementIsAskedAndRead) {
+  const std::string pattern = "/api/v1/nodes/{node}/retire";
+  const std::string node(32, 'c');
+  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  EXPECT_EQ(call("POST", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("GET", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader)), "no_ask");
+  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "unexpected_body");
+  const auto logged = backend.log.size();
+
+  const auto asked = call("POST", pattern, {{"node", node}});
+  ASSERT_EQ(asked.status, 202);
+  EXPECT_EQ(asked.body.at("node").as_string(), node);
+  EXPECT_EQ(asked.body.at("id").as_string(), "0123456789abcdef0123456789abcdef");
+  EXPECT_EQ(asked.body.at("expires").as_int64(), 3600);
+  EXPECT_TRUE(asked.body.at("answered").as_array().empty());
+  EXPECT_EQ(asked.body.at("waiting").as_array().size(), 2u);
+  EXPECT_EQ(asked.body.at("needed").as_int64(), 2);
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "node.retire");
+  EXPECT_EQ(backend.log.back().target, node);
+
+  backend.asks.front().answered = {"bb"};
+  const auto read = call("GET", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader);
+  ASSERT_EQ(read.status, 200);
+  ASSERT_EQ(read.body.at("answered").as_array().size(), 1u);
+  EXPECT_EQ(read.body.at("answered").as_array()[0].as_string(), "bb");
+  EXPECT_EQ(code(call("GET", pattern, {{"node", std::string(32, 'd')}})), "no_ask");
+
+  backend.refuse_retire = "asked";
+  const auto refused = call("POST", pattern, {{"node", node}});
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(code(refused), "asked");
+  EXPECT_EQ(backend.log.size(), logged + 1);
+  backend.unreachable = true;
+  EXPECT_EQ(call("GET", pattern, {{"node", node}}).status, 503);
+}
+
 // F5: a record added to a registry in the store by an administrator, bound to
 // a node, recorded; added again it is kept; one bound to another node, a
 // registry not in the store and a record the node refuses are told apart.

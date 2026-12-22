@@ -22,6 +22,7 @@
 #include "manannan/admin/model.h"
 #include "manannan/admin/roles.h"
 #include "manannan/daemon/key_roll.h"
+#include "manannan/daemon/threshold.h"
 
 namespace manannan::admin {
 
@@ -142,6 +143,12 @@ class Backend {
   // node `node`; a record the node's check refuses throws
   // std::invalid_argument naming why.
   virtual AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) = 0;
+  // The operator's ask to retire a key holder (Decisions 132, 134), asked at
+  // `now` (unix seconds) and standing for the node's retire_after; one refused
+  // throws daemon::Threshold::RetireRefused (409, its code). And the asks
+  // standing, with their answers.
+  virtual daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) = 0;
+  virtual std::vector<daemon::Threshold::RetireAsk> retire_asks() = 0;
 };
 
 struct Route {

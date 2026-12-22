@@ -1146,6 +1146,14 @@ class Serving {
       return stage_roll(*_zones, origin, name, *_sealing, serving_sealing_keys(), _entropy, static_cast<std::uint64_t>(wall_seconds()), external);
     };
     sources.retired = [this] { return _threshold ? _threshold->retired() : std::set<std::string>{}; };
+    // An ask stands for twice dnssec.retire_after: a holder asked about as it
+    // goes away is gone, and answered for, with a window left to count.
+    sources.ask_retire = [this](const std::string& node, std::uint64_t now) {
+      if (!_threshold) throw Threshold::RetireRefused("no_key", "this node takes no part in the key: ask on one that signs");
+      const auto stands = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(_key_settings.retire_after).count()) * 2;
+      return _threshold->ask_retire(node, static_cast<std::uint32_t>(std::min<std::uint64_t>(now + stands, 0xffffffffu)));
+    };
+    sources.retire_asks = [this] { return _threshold ? _threshold->retire_asks() : std::vector<Threshold::RetireAsk>{}; };
     sources.roll_settings = _roll_settings;
     sources.upstreams = [this] {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
@@ -1469,8 +1477,9 @@ class Serving {
   // coordinator when it holds the lease, and as a member. The key's holders
   // are the agreed roster's members that have published a sealing key,
   // present or not (Decision 67); one unheard for longer than
-  // dnssec.retire_after is reported gone, and retired for good on the
-  // majority's view, here and in Dannan's roster. Each signed zone's DNSKEY
+  // dnssec.retire_after is reported gone, and retired for good only on an
+  // operator's ask answered yes by more than half of the key's holders
+  // (Decisions 132, 134), here and in Dannan's roster. Each signed zone's DNSKEY
   // set is every published zone-signing key and the key's own, signed for
   // thirty days and asked again at half that. A node refusing "dnssec.sign"
   // holds no zone-signing key and takes no part. The holders are the serving

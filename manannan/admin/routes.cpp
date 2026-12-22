@@ -303,6 +303,44 @@ Reply list_nodes(const Call& call, Backend& backend) {
   return {200, json::object{{"nodes", std::move(nodes)}}};
 }
 
+std::uint64_t now_seconds(const Call& call) { return call.now_ns < 0 ? 0 : static_cast<std::uint64_t>(call.now_ns / 1000000000); }
+
+// {"node", "id", "expires", "answered", "waiting", "needed"}: the holders
+// that said yes, those that have not, and how many yes answers it takes.
+json::object retire_json(const daemon::Threshold::RetireAsk& ask) {
+  json::array answered, waiting;
+  for (const auto& n : ask.answered) answered.emplace_back(n);
+  for (const auto& n : ask.waiting) waiting.emplace_back(n);
+  return json::object{{"node", ask.node},
+                      {"id", ask.id},
+                      {"expires", static_cast<std::int64_t>(ask.expires)},
+                      {"answered", std::move(answered)},
+                      {"waiting", std::move(waiting)},
+                      {"needed", static_cast<std::int64_t>(ask.needed)}};
+}
+
+std::string node_parameter(const Call& call) { return call.parameters.at("node"); }
+
+// The ask standing for a holder: 404 when there is none.
+Reply get_retire(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto node = node_parameter(call);
+  for (const auto& ask : backend.retire_asks())
+    if (ask.node == node) return {200, retire_json(ask)};
+  throw ApiError(404, "no_ask", "no ask to retire " + node + " stands");
+}
+
+// Asked (202): the holder is retired only once more than half of the key's
+// holders answer yes, each for itself (Decisions 132, 134).
+Reply ask_retire(const Call& call, Backend& backend) {
+  check_query(call, {});
+  if (call.body) throw ApiError(400, "unexpected_body", "this route takes no body");
+  const auto node = node_parameter(call);
+  const auto ask = backend.ask_retire(node, now_seconds(call));
+  note(call, backend, "node.retire", node, ask.id);
+  return {202, retire_json(ask)};
+}
+
 Reply get_status(const Call& call, Backend& backend) {
   check_query(call, {});
   return {200, status_json(backend.status())};
@@ -483,8 +521,6 @@ const char* roll_state_name(daemon::RollReport::State state) {
 
 std::string roll_etag(const daemon::RollReport& report) { return report.next_id.empty() ? "" : "\"roll-" + report.next_id + "\""; }
 
-std::uint64_t now_seconds(const Call& call) { return call.now_ns < 0 ? 0 : static_cast<std::uint64_t>(call.now_ns / 1000000000); }
-
 // {"key", "zone", "state", "next_id", "outstanding": {node: why}}: never a
 // secret.
 Reply roll_reply(int status, const daemon::UpdateKey& key, const daemon::RollReport& report) {
@@ -624,6 +660,8 @@ std::vector<Route> make_routes() {
       {"POST", base + "/{zone}/keys/{name}/roll/abort", {Role::administrator, Scope::zone}, abort_roll},
       {"POST", root + "/keys/roll", {Role::administrator, Scope::cluster}, roll_every_key},
       {"GET", root + "/nodes", read_cluster_need, list_nodes},
+      {"GET", root + "/nodes/{node}/retire", read_cluster_need, get_retire},
+      {"POST", root + "/nodes/{node}/retire", {Role::administrator, Scope::cluster}, ask_retire},
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
       {"GET", root + "/upstreams", read_cluster_need, list_upstreams},
@@ -657,6 +695,8 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return failed(409, "exists", error.what());
   } catch (const daemon::ReseedPending& error) {
     return failed(409, "reseed_pending", error.what());
+  } catch (const daemon::Threshold::RetireRefused& error) {
+    return failed(409, error.code, error.what());
   } catch (const daemon::RollRefused& error) {
     return failed(409, "roll_refused", error.what());
   } catch (const std::invalid_argument& error) {
