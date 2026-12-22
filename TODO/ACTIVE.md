@@ -27,6 +27,35 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
+RESUME (2026-12-22, R1 in progress): S3 is green and in COMPLETED. R1 design
+approved (R1 IMPL DESIGN below; Decision 134). Done locally, uncommitted on
+feature/bound-set-repairs: red test Laws.ACutOffNodeNeverRetires
+(daemon_threshold_test.cpp, before EvenSplitRetiresNobody), synced to
+neptune, NOT yet seen red (a queue wait for 2 neptune cores was running:
+claim-board wait, job "R1 red test"); part A in threshold.cpp step() (the
+automatic retiring removed, reports kept; `standing` is kept for B), NOT
+synced: see the red first on the synced tree, then sync A. NEXT, part B:
+Threshold::ask_retire(node, expires) -> RetireAsk{node,id,expires,
+answered,waiting,needed}, retire_asks(), RetireRefused{code: no_key,
+not_a_holder, this_node, asked}; registers retire-asked/<node> =
+{id: hex of 16 entropy octets, expires} and retire-answer/<id>/<node> =
+yes; every node answers for itself when the target is in its gone set and
+is not itself; the coordinator, under its lease, lifts an ask expired
+(wanted.now > expires) or whose target is not absent, removes answers
+naming no standing ask, and retires on yes answers from more than half of
+the KEY's holders (key()->holders: the shares a retirement re-shares, and
+stable while a holder is away), each counted only when
+to_string(stored.version.node) is the node it names; never wanted.majority
+or present. Laws fixture: name members by
+dannan::identity::to_string(nodes[i]->id()) so writer ids match. Convert
+the auto-retire Laws tests to ask first; new reds: an earlier ask's
+answers do not count, an even split retires nothing, an ask expires, an
+ask is lifted when the target is heard. Admin: POST and GET
+/nodes/{node}/retire (administrator, cluster), NodeSources gets
+ask_retire and retire_asks, the memory backend fixture, openapi, node.cpp
+wiring (now from its clock, expires = now + dnssec.retire_after). Then C
+(Decision 133 and the other owed tests), D (docs), then S4, then the 0.6.0
+matrix. Earlier S3 notes follow for reference.
 RESUME (2026-12-22): Tom lifted the 2026-12-16 stop for every project
 (via the coordinator). In progress: S3 parts C to H, ALL WRITTEN, NOT YET BUILT (branch
 feature/bound-set-repairs: 9312e12 C and D, c1e7f31 E to H; the 14 S3 tests
