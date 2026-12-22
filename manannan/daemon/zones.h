@@ -567,10 +567,11 @@ struct Journal {
   std::uint64_t entry_octets = journal_entry_max;
 };
 // A version of a zone, for IXFR (Decision 109): its registers as they stood
-// at one serial (zone/, rrset/ of the zone, serial/ and applied/), and
-// whether that serial names its content alone: the zone not signed, no set
-// bound to nodes or a service and none that expires, whose answers follow
-// live state. `head` is the serial the zone is served at, and `head_fixed`
+// at one serial (zone/, rrset/, keystate/, sig/ and denial/ of the zone,
+// serial/ and applied/), and whether that serial names its content alone:
+// the zone not signed, or signed as its last change was decided (S3, its
+// SOA's signature stored); no set bound to nodes or a service and none that
+// expires, whose answers follow live state. `head` is the serial the zone is served at, and `head_fixed`
 // the same of it.
 struct ZoneVersion {
   std::vector<StoredRegister> registers;
@@ -650,7 +651,8 @@ class Zones {
   Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
   // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
   // the next pre-published, and one retiring) for every zone's DNSKEY set,
-  // replacing those it published before.
+  // replacing those it published before, but for one a stored signature
+  // (S3) still names: that stays published beside them until none does.
   void publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys);
   // A zone's record sets that hold records of their own (not those bound
   // to nodes or a service), as an update reads them.
@@ -902,6 +904,11 @@ class Zones {
   // signed zone's change, applied to `start` at `serial`, is signed as every
   // node builds it: the signatures made go into `change` as puts, and those of
   // sets it no longer has as removes. Unsigned here, nothing is added.
+  // A seed's first part written as `written`: the entries under the zone's
+  // journal written wholly by the node that wrote it, other than `ours` and
+  // without their part 0, are removed. They are its earlier seeds, lost before
+  // their last commit, which can never be read.
+  void sweep_own_seeds(const Bound& bound, const std::string& zone, const std::string& written, const std::string& ours);
   void sign_change(const Bound& bound, const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& start,
                    const std::optional<std::string>& prev, ZoneChange& change);
   // The registers this node serves for `zone`, with serial/<z> and

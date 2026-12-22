@@ -1520,18 +1520,24 @@ std::optional<std::uint64_t> Zones::served_serial(const std::string& origin) con
 
 namespace {
 
-// Whether a zone's registers name its content by its serial alone: the zone
-// not signed. A transfer serves a dynamic set as the materialiser stored it,
-// and an expired set until a pass removes it (Decision 121), so neither
-// follows live state.
-bool fixed_content(const std::string& zone, const std::map<std::string, dagda::heads::Register>& registers) {
+// Whether a zone's registers are of a signed zone.
+bool signed_content(const std::string& zone, const std::map<std::string, dagda::heads::Register>& registers) {
   const auto found = registers.find(zone_prefix + zone);
-  if (found == registers.end()) return true;
+  if (found == registers.end()) return false;
   try {
-    return !decode_zone(text(found->second.value)).dnssec;
+    return decode_zone(text(found->second.value)).dnssec;
   } catch (const std::exception&) {
-    return true;  // not served at any version
+    return false;  // not served at any version
   }
+}
+
+// Whether a zone's registers name its content by its serial alone: the zone
+// not signed, or signed as its last change was decided (S3), which stores
+// the SOA's signature with every other it made. A transfer serves a dynamic
+// set as the materialiser stored it, and an expired set until a pass removes
+// it (Decision 121), so neither follows live state.
+bool fixed_content(const std::string& zone, const std::map<std::string, dagda::heads::Register>& registers) {
+  return !signed_content(zone, registers) || registers.count(signature_key(zone, "", zone, "SOA"));
 }
 
 }  // namespace
@@ -1562,6 +1568,8 @@ std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64
     const Served built = serial == state->serial ? *state : build(bound, zone, *at, std::nullopt, nullptr);
     ZoneVersion version;
     version.fixed = fixed_content(zone, built.registers);
+    // Signed at the build, its signatures differ from node to node: AXFR.
+    if (!version.fixed) ++_signed_ixfr_fallbacks;
     version.head = state->serial;
     version.head_fixed = fixed_content(zone, state->registers);
     for (const auto& [key, held] : built.registers)
@@ -1845,7 +1853,27 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
   for (const auto& dnskey : dnskeys) value += (value.empty() ? "" : ",") + to_hex(dnskey);
   const auto held = _store.get(_space, key, wait(bound));
   if (!held.finished) throw std::runtime_error("cannot read this node's published key: " + held.why);
-  if (held.value && text(held.value->value) == value) return;  // published already
+  if (held.value) {
+    // A key this node published before stays published while a stored
+    // signature (S3) names it, so what is served with it still validates.
+    std::set<std::uint16_t> named;
+    for (const char* prefix : {sig_prefix, denial_prefix})
+      for (const auto& stored : list(bound, prefix)) try {
+          named.insert(decode_stored_signature(stored.value).key_tag);
+        } catch (const std::exception&) {
+          // not one: names no key
+        }
+    const std::string before = text(held.value->value);
+    for (std::size_t start = 0; start <= before.size();) {
+      const auto comma = std::min(before.find(',', start), before.size());
+      const std::string one = before.substr(start, comma - start);
+      start = comma + 1;
+      const auto rdata = from_hex(one);
+      if (!rdata || rdata->empty() || std::find(dnskeys.begin(), dnskeys.end(), *rdata) != dnskeys.end()) continue;
+      if (named.count(dns::key_tag(*rdata))) value += (value.empty() ? "" : ",") + one;
+    }
+    if (before == value) return;  // published already
+  }
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
   if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
 }
@@ -2056,6 +2084,34 @@ std::uint64_t Zones::past_journal(const Bound& bound, const std::string& zone, s
   return highest + 1;
 }
 
+void Zones::sweep_own_seeds(const Bound& bound, const std::string& zone, const std::string& written, const std::string& ours) {
+  const auto listed = store_list(bound, journal_of(zone));
+  const auto mine = listed.find(written);
+  if (mine == listed.end()) return;
+  const auto node = dannan::identity::to_string(mine->second.node);
+  struct Parts {
+    bool whole = false;  // its part 0 is held
+    bool ours = true;    // every part written by this node
+    std::vector<std::string> keys;
+  };
+  std::map<std::string, Parts> entries;
+  for (const auto& [key, held] : listed) {
+    const auto name = entry_of_key(zone, key);
+    if (!name || name->text() == ours) continue;
+    auto& entry = entries[name->text()];
+    entry.whole = entry.whole || key == entry_prefix(zone, *name) + padded(0, 6);
+    entry.ours = entry.ours && dannan::identity::to_string(held.node) == node;
+    entry.keys.push_back(key);
+  }
+  std::vector<dagda::heads::RegisterOp> removes;
+  for (const auto& [name, entry] : entries)
+    if (!entry.whole && entry.ours)
+      for (const auto& key : entry.keys) removes.push_back(dagda::heads::RegisterOp::remove(key));
+  if (removes.empty()) return;
+  const auto swept = _store.commit(_space, std::move(removes), wait(bound));
+  if (!swept.mutation.finished && _warn) _warn("cannot clear the zone " + zone + "'s earlier seeds: " + swept.mutation.why);
+}
+
 void Zones::sign_change(const Bound& bound, const std::string& zone, std::uint64_t serial, const std::map<std::string, dagda::heads::Register>& start,
                         const std::optional<std::string>& prev, ZoneChange& change) {
   if (!_journal.signing || !_journal.stored_sigs || !_journal.wall || !_journal.stored_sigs()) return;
@@ -2176,7 +2232,8 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   std::optional<std::string> expected;
   std::optional<ZoneChange> whole;                      // seeded on a state never proven: the change on the whole zone
   std::map<std::string, dagda::heads::Register> start;  // the zone the entry is applied to
-  if (base && !reseed) {
+  const bool seeding = !base || reseed;
+  if (!seeding) {
     ours.serial = base->serial + 1;
     prev = expected = base->applied;
     start = base->registers;
@@ -2227,13 +2284,37 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   }
   sign_change(bound, zone, ours.serial, start, prev, whole ? *whole : *decided);
   const std::string body = entry_body(prev, whole ? *whole : *decided);
+  // One change's entry is bounded, and refused past it with nothing written;
+  // a seed is not, for the zone is whole in it, and is written in parts.
+  if (!seeding && body.size() > _journal.entry_octets) {
+    ++_entries_refused_too_large;
+    throw EntryTooLarge("cannot write " + what + ": its journal entry is " + std::to_string(body.size()) + " octets, past the bound of " +
+                        std::to_string(_journal.entry_octets));
+  }
   ours.digest = to_hex(_journal.sha256->digest(bytes(body)));
+  const std::size_t part_octets = static_cast<std::size_t>(std::max<std::uint64_t>(1, std::min<std::uint64_t>(entry_part_octets, _journal.entry_octets)));
   std::vector<dagda::heads::RegisterOp> parts;
-  for (std::size_t at = 0, part = 0; at < body.size(); at += entry_part_octets, ++part)
-    parts.push_back(dagda::heads::RegisterOp::put(entry_prefix(zone, ours) + padded(part, 6), bytes(body.substr(at, entry_part_octets))));
-  parts.push_back(dagda::heads::RegisterOp::put(journalled_prefix + zone, bytes("1")));
-  const auto written = _store.commit(_space, std::move(parts), wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": its journal entry: " + written.mutation.why);
+  for (std::size_t at = 0, part = 0; at < body.size(); at += part_octets, ++part)
+    parts.push_back(dagda::heads::RegisterOp::put(entry_prefix(zone, ours) + padded(part, 6), bytes(body.substr(at, part_octets))));
+  const auto commit_parts = [&](std::vector<dagda::heads::RegisterOp> ops) {
+    const auto written = _store.commit(_space, std::move(ops), wait(bound));
+    if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": its journal entry: " + written.mutation.why);
+  };
+  if (seeding) {
+    // Each part a commit of its own, the last first and part 0 last, so the
+    // entry is read only once whole (entry_text). After the first, this
+    // node's earlier seeds, never whole, are cleared: they never can be.
+    for (std::size_t part = parts.size() - 1; part > 0; --part) {
+      commit_parts({parts[part]});
+      if (part == parts.size() - 1) sweep_own_seeds(bound, zone, parts[part].key, ours.text());
+    }
+    const bool alone = parts.size() == 1;
+    commit_parts({parts.front(), dagda::heads::RegisterOp::put(journalled_prefix + zone, bytes("1"))});
+    if (alone) sweep_own_seeds(bound, zone, entry_prefix(zone, ours) + padded(0, 6), ours.text());
+  } else {
+    parts.push_back(dagda::heads::RegisterOp::put(journalled_prefix + zone, bytes("1")));
+    commit_parts(std::move(parts));
+  }
 
   // What follows the agreement here runs in the window of its own the change
   // was given (landing_share), not in what the agreement left.
@@ -2776,8 +2857,12 @@ std::map<std::string, std::set<std::string>> Zones::damaged() const {
 std::optional<std::string> Zones::entry_text(const Bound& bound, const std::string& zone, const std::string& name) {
   const auto named = parse_entry_name(name);
   if (!named) return std::nullopt;
+  const auto parts = list(bound, entry_prefix(zone, *named));
+  // A seed's part 0 is written last: without it the entry is not yet whole,
+  // or never will be, and is not there to read.
+  if (parts.empty() || parts.front().key != entry_prefix(zone, *named) + padded(0, 6)) return std::nullopt;
   std::string body;
-  for (const auto& part : list(bound, entry_prefix(zone, *named))) body += part.value;
+  for (const auto& part : parts) body += part.value;
   if (body.empty()) return std::nullopt;
   if (to_hex(_journal.sha256->digest(bytes(body))) != named->digest) {
     record_damage(zone, entry_prefix(zone, *named));
