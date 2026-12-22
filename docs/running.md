@@ -289,7 +289,13 @@ below it: when the next snapshot is written, changes, snapshots and damage
 marks below the newest such snapshot are removed. A change whose serial
 cannot be agreed (a node cut off from the majority) is refused, and
 nothing it wrote is served; entries no serial
-names are swept once a later serial passes them. Should the agreement lose
+names are swept once a later serial passes them. One change's entry is
+bounded at 128 MiB: a change past it is refused, nothing written, and
+counted. A seed, which holds the whole zone, is written in parts of at most
+that, one commit each and its first part last, so it is read only once
+whole; a seed a node lost part-way is never served, is left alone by every
+other node, and is cleared by that node's next seed or once the journal is
+trimmed below it. Should the agreement lose
 every serial (the whole cluster restarted at once), the next change takes a
 serial past every entry the journal holds, on a snapshot of the zone as
 the node served it. A node that had not served it seeds on the newest

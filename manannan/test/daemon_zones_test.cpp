@@ -4306,7 +4306,8 @@ TEST(Zones, ASeedPastTheBoundIsServedWholeOrNotAtAll) {
   Zones seeding(reading, std::chrono::seconds(30), {}, {}, Zones::default_tries, small);
   seeding.open();
   seeding.put_record_set("example.com", mail);
-  EXPECT_GT(reading.commits, 2);
+  // Parts of 512 octets, part 0 last: the read above ran before it landed.
+  EXPECT_GE(reading.commits, 2);
   EXPECT_EQ(read_meanwhile, std::optional<std::uint32_t>{2u});
   EXPECT_FALSE(mail_meanwhile);
   EXPECT_EQ(j.served(seeding), j.agreed_serial());
@@ -4475,9 +4476,11 @@ TEST(Zones, TwoSeedsAtOnceNeverServeATornEntry) {
     return keys;
   };
   manannan::daemon::DagdaStore seeding_store(j.a.api());
+  const auto before_seed = journal_keys();
   JournalCommits interleaved(seeding_store, [&](int commit) {
     if (commit != 2) return;
-    a_parts_before = journal_keys();
+    for (const auto& key : journal_keys())
+      if (!before_seed.count(key)) a_parts_before.insert(key);
     EXPECT_TRUE(dagda::test::wait_until([&] {
       on_b.converge();
       return !Journalled::entries(on_b).empty();

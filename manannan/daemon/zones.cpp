@@ -1198,10 +1198,16 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         std::set<std::uint16_t> tags;
         for (const auto& dnskey : key_state->dnskeys) tags.insert(dns::key_tag(dnskey));
         const std::int64_t now = bindings.now_ns / 1000000000;
+        // An NSEC3 record's owner is a hash: its register is named by the
+        // name it stands for (sign_zone hashes the same names), so a change
+        // finds the denial of the owner it changed.
+        std::map<std::string, dns::Name> hashed_owners;
         const auto signature_of = [&](const dns::RRset& rrset) -> std::optional<std::string> {
           if (rrset.type == dns::rr_type::cds || rrset.type == dns::rr_type::cdnskey) return std::nullopt;
-          if (rrset.type == dns::rr_type::nsec || rrset.type == dns::rr_type::nsec3)
-            return denial_prefix + origin_key + "/" + view + "/" + owner_text(rrset.owner);
+          if (rrset.type == dns::rr_type::nsec || rrset.type == dns::rr_type::nsec3) {
+            const auto named = rrset.type == dns::rr_type::nsec3 ? hashed_owners.find(owner_text(rrset.owner)) : hashed_owners.end();
+            return denial_prefix + origin_key + "/" + view + "/" + owner_text(named == hashed_owners.end() ? rrset.owner : named->second);
+          }
           return signature_key(origin_key, view, owner_text(rrset.owner), store_type(rrset.type));
         };
         std::string why;
@@ -1236,7 +1242,7 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           if (signatures && counting) signatures->insert_or_assign(*key, std::nullopt);  // kept as stored
           return signature.rrsig;
         };
-        const auto add_set = [&](std::vector<dns::Record> records, bool counted) {
+        const auto add_set = [&](std::vector<dns::Record> records, bool public_catalog) {
           const auto add = [&](std::uint16_t type, const std::vector<std::vector<std::uint8_t>>& rdatas, const std::vector<std::uint8_t>& rrsig) {
             for (const auto& rdata : rdatas) records.push_back(dns::Record{*origin, type, dns::rr_class::in, settings.ttl, rdata});
             if (!rdatas.empty() && !rrsig.empty()) records.push_back(dns::Record{*origin, dns::rr_type::rrsig, dns::rr_class::in, settings.ttl, rrsig});
@@ -1245,11 +1251,17 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
           add(dns::rr_type::cdnskey, key_records.cdnskey, key_state->cdnskey_rrsig);
           add(dns::rr_type::cds, key_records.cds, key_state->cds_rrsig);
           dns::ZoneSigning signing{keys.window, nsec ? dns::Denial::nsec : dns::Denial::nsec3, false, keys.nsec3_sha1};
+          hashed_owners.clear();
+          if (!nsec)
+            for (const auto& record : records)
+              for (std::optional<dns::Name> at = record.name; at && at->is_subdomain_of(*origin); at = at->parent())
+                if (const auto owner = origin->prefixed(dns::base32hex(dns::nsec3_hash(*at, {}, 0, *keys.nsec3_sha1))))
+                  hashed_owners.try_emplace(owner_text(*owner), *at);
           signing.stored = stored;
-          counting = counted;
+          counting = public_catalog;
           // The public catalog's signatures alone are counted and stored: the
           // internal one reads them where its sets are the same.
-          if (counted)
+          if (public_catalog)
             signing.signed_now = [&](const dns::RRset& rrset, const std::vector<std::uint8_t>& made) {
               const auto key = signature_of(rrset);
               if (!key) return;
@@ -2132,7 +2144,9 @@ void Zones::sign_change(const Bound& bound, const std::string& zone, std::uint64
   registers.push_back(StoredRegister{applied_prefix + zone, next.applied, next.serial, {}});
   for (auto& view : list(bound, view_prefix)) registers.push_back(std::move(view));
   const auto inception = static_cast<std::uint32_t>(now_ns / 1000000000 - 3600);
-  keys.window = dns::SignatureWindow{inception, inception + (keys.window.expiration - keys.window.inception)};
+  // Its length added in 64 bits, so a window to the end of time ends there.
+  const std::uint64_t expiration = std::uint64_t{inception} + (keys.window.expiration - keys.window.inception);
+  keys.window = dns::SignatureWindow{inception, static_cast<std::uint32_t>(std::min<std::uint64_t>(expiration, 0xffffffffu))};
   Bindings bindings;
   bindings.now_ns = now_ns;
   std::map<std::string, std::optional<std::string>> signatures;
@@ -2537,7 +2551,9 @@ void Zones::settle_to(const Bound& bound, const std::string& zone, std::string h
     // Swept: the entries from where the build started to the agreed serial
     // that are not on the chain. None below it (the chain under a snapshot is
     // kept for transfers and rebuilds), none above the agreed serial: its
-    // change may land yet.
+    // change may land yet. Nor an entry without its part 0: a seed another
+    // node is writing still, which its next seed or trim clears (Decision
+    // 131); removed now, its part 0 would land on missing parts.
     std::vector<dagda::heads::RegisterOp> sweep;
     const std::uint64_t from = started;
     const auto after = from > 0 ? std::optional(padded(from - 1) + "~") : std::nullopt;
@@ -2545,8 +2561,13 @@ void Zones::settle_to(const Bound& bound, const std::string& zone, std::string h
       const auto name = entry_of_key(zone, key);
       return !name || name->serial <= target->serial;
     };
-    for (const auto& stored : journal_from(bound, zone, after, in_window))
-      if (const auto name = entry_of_key(zone, stored.key); name && !kept.count(name->text())) sweep.push_back(dagda::heads::RegisterOp::remove(stored.key));
+    const auto listed = journal_from(bound, zone, after, in_window);
+    std::set<std::string> whole;
+    for (const auto& stored : listed)
+      if (const auto name = entry_of_key(zone, stored.key); name && stored.key == entry_prefix(zone, *name) + padded(0, 6)) whole.insert(name->text());
+    for (const auto& stored : listed)
+      if (const auto name = entry_of_key(zone, stored.key); name && !kept.count(name->text()) && whole.count(name->text()))
+        sweep.push_back(dagda::heads::RegisterOp::remove(stored.key));
     if (!sweep.empty()) {
       const auto swept = _store.commit(_space, std::move(sweep), wait(bound));
       if (!swept.mutation.finished && _warn) _warn("cannot sweep the zone " + zone + "'s journal: " + swept.mutation.why);
