@@ -933,7 +933,7 @@ The admin API listens on 127.0.0.1:8445 (8443 is another service's).
   "Delete all ten", 2026-12-10, for the first ten); Manannan asks him before
   each list. Steps: lir-develop-cluster/build/branches-order.md.
 
-## R1 IMPL DESIGN (sent to the coordinator 2026-12-22)
+## R1 IMPL DESIGN (approved by the coordinator 2026-12-22, Decision 134)
 
 A. No automatic retirement: step() still writes gone/<self> reports and
    shows them, but never calls retire() from them. Red first:
@@ -968,6 +968,17 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+134. The operator's retire is asynchronous (coordinator ruling,
+     2026-12-22, its reading of Decision 132). POST answers 202, and the
+     retirement lands only when the answers do; GET shows the answers and
+     the need. Reason: "succeeds only with answers" means the retirement
+     lands only on answers, and a 202 with the answers shown keeps that,
+     as the key roll calls do. Conditions: the ask expires, or is lifted
+     when the target is heard, and is never left standing silently; red
+     tests show that answers to an earlier ask's id do not count, and that
+     an even split retires nothing. Known gap kept in the plan:
+     sign_change signs with empty Bindings, so node-bound sets are signed
+     at build.
 133. A ceremony's close keeps the share of a node absent at the close
      (coordinator ruling, 2026-12-22; with R1). Its held/ register stays
      until the node is heard again and is no holder (threshold.cpp ~1083,
