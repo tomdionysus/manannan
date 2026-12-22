@@ -46,16 +46,21 @@ S3: ADecidedChangeStores..., ADecisionTakenAgain..., TheBuildServes...
 window is {1, 0xffffffff}; clamp in 64 bits), the same test's denial
 register (NSEC3: the RRset owner is the hash; the design keys denial/ by
 the owner it denies, so map hash to owner), ASeedPastTheBound... (commits
-== 2, wants > 2: read why), TwoSeedsAtOnce... (4495: a's parts gone after
-b: the sweep or LWW; read why). NEXT: fix by reading, rebuild, whole suite
-once; check
-write_snapshot (~2775) commit size vs entry_octets to check. Then one whole-suite
-run to green, counts to the coordinator; then R1 (Decision 132:
-retirement operator-only, red test first: a cut-off node never retires;
-the admin retire needs explicit answers from more than half of the agreed
-roster or an Agreement register; docs); also review threshold.cpp's other
-CAS registers (fence, ceremony, deal) for anything irreversible and tell
-the coordinator; then S4 and the 0.6.0 matrix. DNS writes: staged admin
+== 2, wants > 2), TwoSeedsAtOnce... (4495). FIXES (read, not rerun;
+uncommitted, synced to neptune, waiting for cores): window summed in 64
+bits and clamped; NSEC3 RRsets' denial/ registers named by the name they
+hash (build_snapshot maps hash to name per view); settle's sweep keeps an
+entry without part 0 (another node's seed in flight: removing its parts
+lets its part 0 land on missing ones; its node's next seed or trim clears
+it, Decision 131); TwoSeeds now checks only a's own seed parts (it held
+entries 1 and 2, which b's settle sweeps off the chain by design); the
+seed-bound test's zone makes two 512-octet parts, so commits >= 2 (its
+read runs before part 0, the moment that matters). NEXT: build-574 -j2 on
+neptune, whole suite once, commit, push, counts to the coordinator; then
+R1 (Decision 132: retirement operator-only, red test first: a cut-off node
+never retires; Decision 133 keep-absent with its two conditions; the four
+owed tests; docs/running.md on the close). Threshold register review:
+DONE, accepted by the coordinator. Then S4 and the 0.6.0 matrix. DNS writes: staged admin
 API batches, checked on all three servers; deploys only on Tom's word. Branch head d3389f7 (A and B in, uncalled). Open with others:
 Dagda to say whether taking a lease needs a store quorum (gates whether
 Dannan 0.15's false-majority gossip window can retire a key holder,
