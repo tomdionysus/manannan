@@ -799,8 +799,10 @@ TEST_F(Laws, AGoneHolderIsRetiredAndTheKeyStillSigns) {
   EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
 }
 
-// After the re-sharing that retired c, no register holds a past generation's
-// share: not c's, and not the one each holder kept beside its new one.
+// After the re-sharing that retired c, no holder keeps the past generation's
+// share beside its new one; c's own stays while c is away (Decision 133),
+// and once c is heard, a holder no more, it removes it: no register holds a
+// past generation's share.
 TEST_F(Laws, NoNodeHoldsAPastGenerationsShare) {
   start(3);
   make_key();
@@ -812,9 +814,14 @@ TEST_F(Laws, NoNodeHoldsAPastGenerationsShare) {
   };
   ASSERT_TRUE(run_views({0, 1}, gone_c, [&] {
     const auto k = members[0].threshold->key();
-    return k->holders.size() == 2 && !held(0, members[2].node) && held(0, members[0].node)->find("previous") == std::string::npos &&
+    return k->holders.size() == 2 && held(0, members[0].node)->find("previous") == std::string::npos &&
            held(0, members[1].node)->find("previous") == std::string::npos;
   })) << "a past generation's share was left";
+  EXPECT_TRUE(held(0, members[2].node)) << "c's share was erased while it was away";
+  Threshold::Wanted outside;
+  outside.holders = {members[0].node, members[1].node};
+  members[2].threshold->step(outside);
+  EXPECT_FALSE(held(2, members[2].node));
   const auto generation = members[0].threshold->key()->generation;
   for (std::size_t i = 0; i < 2; ++i) EXPECT_NE(held(0, members[i].node)->find("generation: " + std::to_string(generation)), std::string::npos);
 }
@@ -865,7 +872,7 @@ TEST_F(Laws, ARetiredNodeRemovesItsOwnOldShare) {
     w.absent = w.gone = {members[2].node};
     return w;
   };
-  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2 && !held(0, members[2].node); }));
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2; }));
   put_raw(*nodes[2], {{"held/" + members[2].node, *old_share}});
   ASSERT_TRUE(held(2, members[2].node));
   Threshold::Wanted outside;
@@ -1075,6 +1082,97 @@ TEST_F(Laws, AnAbsentNodesShareIsKeptAtClose) {
   signing.window = {1000, 0x7fffffff};
   ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
   EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+}
+
+// A split: each side's coordinator opened ceremony 1, and once joined each
+// register holds one side's version: a's dealing from one side, the other
+// dealings and every share from the other. The close is refused and writes
+// no key; the next ceremony, a new id, makes it (Decision 133).
+TEST_F(Laws, TwoSidesCeremoniesOfOneIdMakeNoKey) {
+  start(3);
+  const auto space = nodes[0]->api().heads().id_of(Threshold::space);
+  const auto read = [&](const std::string& name) -> std::optional<std::string> {
+    const auto got = nodes[0]->api().registers().get(space, name, std::chrono::seconds(10));
+    if (!got.value) return std::nullopt;
+    return std::string(got.value->value.begin(), got.value->value.end());
+  };
+  const std::string all = members[0].node + ", " + members[1].node + ", " + members[2].node;
+  // One side: every member deals and takes its share, and no coordinator closes.
+  const auto side = [&] {
+    put_raw(*nodes[0], {{"ceremony", "{id: 1, epoch: " + std::to_string(lease.epoch) + ", t: 2, members: [" + all + "], dealers: [" + all + "], from: 0}"}});
+    for (int round = 0; round < 6; ++round)
+      for (auto& m : members) m.threshold->step(whole());
+    for (const auto& m : members) ASSERT_TRUE(held(0, m.node)) << m.node << " took no share";
+  };
+  side();
+  const auto first_a = read("deal/1/" + members[0].node);
+  ASSERT_TRUE(first_a);
+  std::vector<dagda::heads::RegisterOp> other_side;
+  for (const auto& m : members) {
+    other_side.push_back(dagda::heads::RegisterOp::remove("deal/1/" + m.node));
+    other_side.push_back(dagda::heads::RegisterOp::remove("held/" + m.node));
+  }
+  ASSERT_TRUE(nodes[0]->api().registers().commit(space, std::move(other_side), std::chrono::seconds(10)).mutation.finished);
+  side();
+  put_raw(*nodes[0], {{"deal/1/" + members[0].node, *first_a}});
+  Threshold::Wanted coordinating = whole();
+  coordinating.coordinator_epoch = lease.epoch;
+  coordinating.lease = lease;
+  const auto lines = members[0].threshold->step(coordinating);
+  EXPECT_TRUE(says(lines, "ceremony 1 refused: its shares do not make one key")) << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(read("ksk"));
+  EXPECT_FALSE(members[0].threshold->key());
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key().has_value(); }));
+  const auto key = *members[0].threshold->key();
+  EXPECT_EQ(key.generation, 2u);
+  const std::string zone = "example.net.";
+  const manannan::test::DnssecAdapters dnssec;
+  Threshold::Wanted signing = whole();
+  signing.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  signing.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+}
+
+// c's register holds its share of a past generation, kept while it was away
+// (Decision 133), though c is a holder of the key now: that share neither
+// commits in a signing round nor deals in a re-sharing.
+TEST_F(Laws, AKeptPastShareNeitherSignsNorDeals) {
+  start(3);
+  make_key();
+  const auto first = *members[0].threshold->key();
+  const auto past = held(2, members[2].node);
+  ASSERT_TRUE(past);
+  const std::string all = members[0].node + ", " + members[1].node + ", " + members[2].node;
+  const auto reshare = [&](std::uint64_t from, const std::string& dealers) {
+    put_raw(*nodes[0], {{"ceremony", "{id: " + std::to_string(from + 1) + ", epoch: " + std::to_string(lease.epoch) + ", t: 2, members: [" + all +
+                                         "], dealers: [" + dealers + "], from: " + std::to_string(from) + "}"}});
+  };
+  reshare(first.generation, members[0].node + ", " + members[1].node);
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key()->generation == first.generation + 1; }));
+  const auto now = *members[0].threshold->key();
+  put_raw(*nodes[2], {{"held/" + members[2].node, *past}});
+  const auto space = nodes[2]->api().heads().id_of(Threshold::space);
+  const std::string zone = "example.net.";
+  const manannan::test::DnssecAdapters dnssec;
+  Threshold::Wanted signing = whole();
+  signing.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  signing.window = {1000, 0x7fffffff};
+  // The coordinator asks for a signature; c, stepped alone, commits nothing.
+  Threshold::Wanted coordinating = signing;
+  coordinating.coordinator_epoch = lease.epoch;
+  coordinating.lease = lease;
+  const auto asked = members[0].threshold->step(coordinating);
+  std::string said;
+  for (const auto& l : asked) said += l + "; ";
+  ASSERT_TRUE(says(asked, "asked the key's holders to sign the DNSKEY set of " + zone)) << said;
+  for (int round = 0; round < 3; ++round) members[2].threshold->step(signing);
+  EXPECT_FALSE(nodes[2]->api().registers().get(space, "round1/" + zone + "/" + members[2].node, std::chrono::seconds(10)).value);
+  reshare(now.generation, members[2].node + ", " + members[0].node);
+  const auto lines = members[2].threshold->step(whole());
+  EXPECT_TRUE(says(lines, "this node cannot deal, holding no share of generation " + std::to_string(now.generation)))
+      << (lines.empty() ? "no lines" : lines.front());
+  EXPECT_FALSE(nodes[2]->api().registers().get(space, "deal/" + std::to_string(now.generation + 1) + "/" + members[2].node, std::chrono::seconds(10)).value);
 }
 
 // The operator's ask is refused with its reason: for this node, for a node

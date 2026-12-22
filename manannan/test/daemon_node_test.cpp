@@ -1152,9 +1152,10 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   const int port = free_port();
   std::string nobody, signed_in, status_read, nodes_read;
   std::vector<std::string> run{
-      "--config", config.string(), "--cluster-state", state, "--node-seconds", "3", "--admin-listen", "127.0.0.1:" + std::to_string(port)};
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "30", "--admin-listen", "127.0.0.1:" + std::to_string(port)};
   run.insert(run.end(), custody.begin(), custody.end());
-  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t, const std::string& so_far) mutable {
+  // Up until the asks are answered, however long a signing-in takes: then stopped.
+  std::tie(status, output) = run_daemon(run, [&, asked = false](pid_t child, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
       asked = true;
       nobody = ask_https(port, "/api/v1/zones");
@@ -1166,6 +1167,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
         status_read = ask_https(port, "/api/v1/status", "GET", {}, cookie);
         nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, cookie);
       }
+      ::kill(child, SIGTERM);
     }
   });
   EXPECT_EQ(status, 0) << output;
