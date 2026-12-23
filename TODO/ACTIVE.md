@@ -60,6 +60,14 @@ recorded in COMPLETED.
    mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
+4a. FINDING (Dagda, 2026-12-23): a Dagda register CAS passes on both
+   sides of a split longer than dead_after and the heal drops one write
+   unflagged. Exposed: update-key rolls/changes (updates.cpp, key_roll.cpp)
+   and upstream targets/records/tombstones (upstream.cpp); fence/retire is
+   covered by the partition-majority gate. Proposed mend: the same gate on
+   those writes (minority side refused, 409), until Dagda's keep-both
+   siblings ship (Tom's ruling: nothing dropped at the heal). Sent to LDC
+   asking 0.6.0 or 0.6.x (recommended 0.6.0). Waiting on LDC.
 4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
    priority; ahead of 5b): bring the admin API to tir-admin's
    docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
