@@ -1169,9 +1169,13 @@ TEST_F(Laws, AKeptPastShareNeitherSignsNorDeals) {
   for (int round = 0; round < 3; ++round) members[2].threshold->step(signing);
   EXPECT_FALSE(nodes[2]->api().registers().get(space, "round1/" + zone + "/" + members[2].node, std::chrono::seconds(10)).value);
   reshare(now.generation, members[2].node + ", " + members[0].node);
-  const auto lines = members[2].threshold->step(whole());
-  EXPECT_TRUE(says(lines, "this node cannot deal, holding no share of generation " + std::to_string(now.generation)))
-      << (lines.empty() ? "no lines" : lines.front());
+  // Written through a, the ceremony reaches c's node in its own time: c is
+  // stepped until it reads it.
+  std::vector<std::string> lines;
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    lines = members[2].threshold->step(whole());
+    return says(lines, "this node cannot deal, holding no share of generation " + std::to_string(now.generation));
+  })) << (lines.empty() ? "no lines" : lines.front());
   EXPECT_FALSE(nodes[2]->api().registers().get(space, "deal/" + std::to_string(now.generation + 1) + "/" + members[2].node, std::chrono::seconds(10)).value);
 }
 
@@ -1215,7 +1219,9 @@ TEST_F(Laws, MajoritySideRetiresOnlyTheOther) {
   };
   ASSERT_TRUE(run_views({0, 1, 2}, view, [&] { return members[0].threshold->key()->holders.size() == 2; }));
   EXPECT_EQ(members[0].threshold->retired(), (std::set<std::string>{members[2].node}));
-  EXPECT_EQ(members[0].threshold->key()->holders, (std::vector<std::string>{members[0].node, members[1].node}));
+  // In the dealt key's order, by node id: the ids are random.
+  EXPECT_EQ(members[0].threshold->key()->holders,
+            (std::vector<std::string>{std::min(members[0].node, members[1].node), std::max(members[0].node, members[1].node)}));
 }
 
 // Reports enough to retire c on the majority's side, but no ask: nobody is
