@@ -56,18 +56,25 @@ code). NEXT, in order:
 3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
    COMPLETED). The weak spot is fixed: b3c56f4 steps c only once its node
    holds the request, after a converged head read (red seen).
-4. IN PROGRESS: the 0.6.0 matrix on 1084ba7, copy in /root/mn-060 on
-   neptune (git archive; ../dannan and ../dagda symlinked to /root/mn-s2;
-   the Dagda pin 574fbe1 fetched into that clone from forge). release:
-   670/670, 0 warnings; asan 670/670; tsan (jupiter, clang 19) 670/670.
-   fuzz RED: dnssec_rrsig_fuzz aborts at start-up ("not an Ed25519 key"),
-   a static-init-order fault (validator.cpp's OIDs were dynamically
-   initialized vectors; the harness builds a key as a global). Fix: the
-   OIDs constexpr arrays (uncommitted); fuzz again on mars (/root/mn-060
-   there). Then commit, release + suite on the new commit, coverage, tidy,
-   installed-tree, one claim each; the 0.9.0
+4. IN PROGRESS: the 0.6.0 matrix. On 1084ba7: release 670/670, 0
+   warnings; asan 670/670; tsan (jupiter, clang 19) 670/670. Fuzz was RED
+   (dnssec_rrsig_fuzz aborted at start-up: validator.cpp's OIDs were
+   dynamically initialized and the harness builds a key as a global);
+   fixed in b5d2c46 (OIDs constexpr arrays; pushed); fuzz on mars then
+   10/10 targets, 60 s each, clean. NOW: release + suite on b5d2c46 on
+   saturn (/root/mn-060, claim until 00:30Z). Then coverage, tidy,
+   installed-tree, one claim each. Trees in /root/mn-060 on neptune,
+   jupiter (siblings symlinked to /root/mn-s2), mars and saturn (siblings
+   cloned from bundles of the pins, in the scratchpad). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
+4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
+   priority; ahead of 5b): bring the admin API to tir-admin's
+   docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
+   the console origin, RFC 9470 answers, /.well-known/tir-admin.json), then
+   the plugin module with tir-admin-ui at its tag (docs/plugins.md there).
+   Asked Tir Admin for the console origin and the token issuer/audience.
+   Exposure of the admin listener is Tom's (live: loopback only).
 5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
    nothing in the tree to change (record in COMPLETED).
 5b. Upstream-develop rule (Tom's yes via LDC, 2026-12-23): while waiting on
