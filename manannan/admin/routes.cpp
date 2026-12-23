@@ -341,6 +341,21 @@ Reply ask_retire(const Call& call, Backend& backend) {
   return {202, retire_json(ask)};
 }
 
+// Forgotten here alone, unfenced (Decision 138): allowed only when no ask to
+// retire the node can pass and it has been unheard past dnssec.retire_after.
+Reply forget_member(const Call& call, Backend& backend) {
+  check_query(call, {});
+  if (call.body) throw ApiError(400, "unexpected_body", "this route takes no body");
+  const auto node = node_parameter(call);
+  const bool forgotten = backend.forget_member(node);
+  note(call, backend, "node.forget", node, "unfenced");
+  return {200,
+          json::object{{"node", node},
+                       {"forgotten", forgotten},
+                       {"warning", "unfenced: this node forgot " + node +
+                                       " alone; in a split, a node on the other side may forget this one. Forget only a node known to be gone for good."}}};
+}
+
 Reply get_status(const Call& call, Backend& backend) {
   check_query(call, {});
   return {200, status_json(backend.status())};
@@ -662,6 +677,7 @@ std::vector<Route> make_routes() {
       {"GET", root + "/nodes", read_cluster_need, list_nodes},
       {"GET", root + "/nodes/{node}/retire", read_cluster_need, get_retire},
       {"POST", root + "/nodes/{node}/retire", {Role::administrator, Scope::cluster}, ask_retire},
+      {"POST", root + "/nodes/{node}/forget", {Role::administrator, Scope::cluster}, forget_member},
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
       {"GET", root + "/upstreams", read_cluster_need, list_upstreams},

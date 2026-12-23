@@ -278,6 +278,19 @@
         }
       }
     },
+    "/nodes/{node}/forget": {
+      "parameters": [
+        {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}
+      ],
+      "post": {
+        "summary": "Forget a member from the agreed roster on this node alone, UNFENCED: in a split, a node on the other side may forget this one. Allowed only when the member has been unheard for longer than dnssec.retire_after and no ask to retire it can pass (more than half the key's holders besides it are not heard, as with two holders); logged as unfenced; 409 with no_key, this_node, not_a_member, heard or can_pass",
+        "x-role": "administrator",
+        "responses": {
+          "200": {"description": "Forgotten", "content": {"application/json": {"schema": {"type": "object", "properties": {"node": {"type": "string"}, "forgotten": {"type": "boolean", "description": "whether it was in the roster"}, "warning": {"type": "string"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/status": {
       "get": {
         "summary": "The cluster as the answering node sees it",

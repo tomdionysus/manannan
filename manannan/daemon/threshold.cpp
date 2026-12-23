@@ -662,6 +662,27 @@ std::vector<Threshold::RetireAsk> Threshold::retire_asks() {
   return asks;
 }
 
+void Threshold::forgettable(const std::string& node, const RosterView& view) {
+  if (node == _node) throw RetireRefused("this_node", "a node never forgets itself: ask on another node");
+  if (std::find(view.members.begin(), view.members.end(), node) == view.members.end())
+    throw RetireRefused("not_a_member", node + " is not in the agreed roster");
+  const auto absent = view.absent_for.find(node);
+  if (absent == view.absent_for.end() || absent->second <= view.retire_after)
+    throw RetireRefused("heard", node + " has been heard within dnssec.retire_after: it is not gone");
+  const auto all = read_all();
+  const auto stored_key = all.find("ksk");
+  const auto key = stored_key == all.end() ? std::nullopt : decode_key(stored_key->second.value);
+  // No key, or no share of it: no ask can name the node, so none can pass.
+  if (!key || !member_id(key->holders, node)) return;
+  // An ask passes on yes answers from more than half the holders it records;
+  // the node asked about never answers, nor does a holder not heard.
+  std::size_t can_answer = 0;
+  for (const auto& holder : key->holders)
+    if (holder != node && std::find(view.active.begin(), view.active.end(), holder) != view.active.end()) ++can_answer;
+  if (can_answer * 2 > key->holders.size())
+    throw RetireRefused("can_pass", "an ask to retire " + node + " can pass: ask for it with POST /nodes/{node}/retire, which is fenced");
+}
+
 bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes) {
   if (nodes.empty()) return false;
   // Dagda's fenced write: the lease still stands, the fence holds no later epoch, and the fence and the retirements go in one commit.

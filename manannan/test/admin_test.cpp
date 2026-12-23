@@ -1061,6 +1061,36 @@ TEST_F(AdminRoutes, AHoldersRetirementIsAskedAndRead) {
   EXPECT_EQ(call("GET", pattern, {{"node", node}}).status, 503);
 }
 
+// Decision 138: a member forgotten on the operator's word, unfenced: the
+// answer carries the split warning and the log says unfenced; a refusal is
+// told by its code and logs nothing.
+TEST_F(AdminRoutes, AMemberIsForgottenUnfencedWithTheSplitWarning) {
+  const std::string pattern = "/api/v1/nodes/{node}/forget";
+  const std::string node(32, 'c');
+  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  EXPECT_EQ(call("POST", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "unexpected_body");
+  EXPECT_TRUE(backend.forgotten.empty());
+  const auto logged = backend.log.size();
+
+  const auto forgot = call("POST", pattern, {{"node", node}});
+  ASSERT_EQ(forgot.status, 200);
+  EXPECT_EQ(forgot.body.at("node").as_string(), node);
+  EXPECT_TRUE(forgot.body.at("forgotten").as_bool());
+  EXPECT_NE(std::string(forgot.body.at("warning").as_string()).find("split"), std::string::npos);
+  EXPECT_EQ(backend.forgotten, std::vector<std::string>{node});
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "node.forget");
+  EXPECT_EQ(backend.log.back().target, node);
+  EXPECT_EQ(backend.log.back().detail, "unfenced");
+
+  backend.refuse_forget = "can_pass";
+  const auto refused = call("POST", pattern, {{"node", node}});
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(code(refused), "can_pass");
+  EXPECT_EQ(backend.log.size(), logged + 1);
+}
+
 // F5: a record added to a registry in the store by an administrator, bound to
 // a node, recorded; added again it is kept; one bound to another node, a
 // registry not in the store and a record the node refuses are told apart.
@@ -1150,7 +1180,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 27u);
+  EXPECT_EQ(seen.size(), 28u);
 }
 
 }  // namespace

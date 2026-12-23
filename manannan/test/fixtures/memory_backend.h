@@ -179,6 +179,12 @@ class MemoryBackend : public admin::Backend {
     asks.push_back(ask);
     return ask;
   }
+  // A member is forgotten unless `refuse_forget` names a RetireRefused code.
+  bool forget_member(const std::string& node) override {
+    if (!refuse_forget.empty()) throw daemon::Threshold::RetireRefused(refuse_forget, "refused: " + refuse_forget);
+    forgotten.push_back(node);
+    return true;
+  }
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override {
     if (unreachable) throw std::runtime_error("the store is not answering");
     return asks;
@@ -205,6 +211,8 @@ class MemoryBackend : public admin::Backend {
   std::map<std::string, daemon::RollReport> rolls;
   std::vector<daemon::Threshold::RetireAsk> asks;
   std::string refuse_retire;  // a RetireRefused code, when an ask is to be refused
+  std::vector<std::string> forgotten;
+  std::string refuse_forget;  // a RetireRefused code, when a forget is to be refused
   std::vector<std::string> roll_calls;
   std::optional<std::string> roll_refusal;
   std::uint64_t reported_at = 1;

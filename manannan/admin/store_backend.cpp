@@ -403,4 +403,6 @@ daemon::Threshold::RetireAsk StoreBackend::ask_retire(const std::string& node, s
 
 std::vector<daemon::Threshold::RetireAsk> StoreBackend::retire_asks() { return _sources.retire_asks(); }
 
+bool StoreBackend::forget_member(const std::string& node) { return _sources.forget_member(node); }
+
 }  // namespace manannan::admin

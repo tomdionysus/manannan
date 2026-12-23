@@ -149,6 +149,10 @@ class Backend {
   // standing, with their answers.
   virtual daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) = 0;
   virtual std::vector<daemon::Threshold::RetireAsk> retire_asks() = 0;
+  // Forgets a member from the agreed roster on this node alone, unfenced
+  // (Decision 138): whether it was in the roster; one refused throws
+  // daemon::Threshold::RetireRefused.
+  virtual bool forget_member(const std::string& node) = 0;
 };
 
 struct Route {

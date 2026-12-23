@@ -86,6 +86,8 @@ struct NodeSources {
   // and the asks standing.
   std::function<daemon::Threshold::RetireAsk(const std::string& node, std::uint64_t now)> ask_retire;
   std::function<std::vector<daemon::Threshold::RetireAsk>()> retire_asks;
+  // A member forgotten on the operator's word (Backend::forget_member).
+  std::function<bool(const std::string& node)> forget_member;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -145,6 +147,7 @@ class StoreBackend : public Backend {
   AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override;
   daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override;
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override;
+  bool forget_member(const std::string& node) override;
   bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 
  private:

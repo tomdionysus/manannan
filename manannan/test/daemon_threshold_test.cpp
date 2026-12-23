@@ -1134,6 +1134,39 @@ TEST_F(Laws, TwoSidesCeremoniesOfOneIdMakeNoKey) {
   EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
 }
 
+// Decision 138: a member is forgotten, unfenced, only when it has been unheard
+// for longer than retire_after and no ask to retire it can pass; while more
+// than half the holders besides it are heard, the fenced ask is the way.
+TEST_F(Laws, AMemberIsForgottenOnlyWhenNoAskCanPassAndItIsLongUnheard) {
+  start(3);
+  make_key();
+  const std::string a = members[0].node, b = members[1].node, c = members[2].node;
+  manannan::daemon::RosterView view;
+  view.members = {a, b, c};
+  view.active = {a, b};
+  view.retire_after = std::chrono::hours(1);
+  const auto refusal = [&](const std::string& node) -> std::string {
+    try {
+      members[0].threshold->forgettable(node, view);
+      return "";
+    } catch (const Threshold::RetireRefused& refused) {
+      return refused.code;
+    }
+  };
+  EXPECT_EQ(refusal(a), "this_node");
+  EXPECT_EQ(refusal("not-a-member"), "not_a_member");
+  EXPECT_EQ(refusal(c), "heard");
+  view.absent_for[c] = std::chrono::minutes(60);
+  EXPECT_EQ(refusal(c), "heard");
+  view.absent_for[c] = std::chrono::minutes(61);
+  // a and b can answer an ask: two of three holders is more than half.
+  EXPECT_EQ(refusal(c), "can_pass");
+  // With b gone too, a alone cannot pass one.
+  view.active = {a};
+  view.absent_for[b] = std::chrono::minutes(61);
+  EXPECT_EQ(refusal(c), "");
+}
+
 // c's register holds its share of a past generation, kept while it was away
 // (Decision 133), though c is a holder of the key now: that share neither
 // commits in a signing round nor deals in a re-sharing.

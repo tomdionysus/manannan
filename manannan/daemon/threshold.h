@@ -98,6 +98,8 @@ struct ThresholdKey {
 // neither a lost holder nor a single compromised one is the key.
 std::uint32_t threshold_for(std::size_t nodes);
 
+struct RosterView;
+
 class Threshold {
  public:
   static constexpr const char* space = "manannan/keys";
@@ -174,6 +176,11 @@ class Threshold {
   RetireAsk ask_retire(const std::string& node, std::uint32_t expires);
   // The asks standing, by node.
   std::vector<RetireAsk> retire_asks();
+  // Whether the operator may forget `node` from the agreed roster, unfenced
+  // (Decision 138): only when it has been unheard for longer than
+  // view.retire_after and no ask to retire it can pass, as with two holders.
+  // Throws RetireRefused: "this_node", "not_a_member", "heard" or "can_pass".
+  void forgettable(const std::string& node, const RosterView& view);
 
   // The key, when there is one that can be read.
   std::optional<ThresholdKey> key();

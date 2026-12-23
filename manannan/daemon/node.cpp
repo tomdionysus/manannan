@@ -1156,6 +1156,17 @@ class Serving {
       return _threshold->ask_retire(node, static_cast<std::uint32_t>(std::min<std::uint64_t>(now + stands, 0xffffffffu)));
     };
     sources.retire_asks = [this] { return _threshold ? _threshold->retire_asks() : std::vector<Threshold::RetireAsk>{}; };
+    // Forgotten on the operator's word, here alone (Decision 138): unfenced, so
+    // both sides of a split could each forget the other.
+    sources.forget_member = [this](const std::string& node) {
+      if (!_threshold) throw Threshold::RetireRefused("no_key", "this node takes no part in the key: ask on one that signs");
+      std::map<std::string, dannan::identity::NodeId> ids;
+      _threshold->forgettable(node, roster_now(ids));
+      const bool forgotten = _program.context().nodes().retire(ids.at(node));
+      _program.logger("manannan")
+          .warn("forgot " + node + " from the agreed roster on the operator's word, unfenced: a node on the other side of a split may forget this one");
+      return forgotten;
+    };
     sources.roll_settings = _roll_settings;
     sources.upstreams = [this] {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
@@ -1486,13 +1497,12 @@ class Serving {
   // thirty days and asked again at half that. A node refusing "dnssec.sign"
   // holds no zone-signing key and takes no part. The holders are the serving
   // nodes, topped up to three by the others in node-id order (Decision 73).
-  void step_threshold() {
-    if (!_threshold || !_signs) return;
-    const auto log = _program.logger("manannan");
+  // The agreed roster as this node sees it now: members, how long each absent
+  // one has been gone, and who is reachable; `ids` gets each member's id by name.
+  RosterView roster_now(std::map<std::string, dannan::identity::NodeId>& ids) {
     auto& nodes = _program.context().nodes();
     RosterView view;
     view.retire_after = _key_settings.retire_after;
-    std::map<std::string, dannan::identity::NodeId> ids;
     const auto now = _time.now();
     for (const auto& id : nodes.members()) {
       const auto name = dannan::identity::to_string(id);
@@ -1501,6 +1511,15 @@ class Serving {
       if (const auto since = nodes.absent_since(id)) view.absent_for[name] = std::chrono::duration_cast<std::chrono::milliseconds>(now - *since);
     }
     for (const auto& record : nodes.active()) view.active.push_back(dannan::identity::to_string(record.id));
+    return view;
+  }
+
+  void step_threshold() {
+    if (!_threshold || !_signs) return;
+    const auto log = _program.logger("manannan");
+    auto& nodes = _program.context().nodes();
+    std::map<std::string, dannan::identity::NodeId> ids;
+    RosterView view = roster_now(ids);
     view.sealers = _threshold->sealers();
     const auto said = adverts_of(nodes.snapshot());
     view.serving.assign(said.serving.begin(), said.serving.end());

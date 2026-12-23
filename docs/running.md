@@ -726,6 +726,24 @@ that lost its lease cannot retire anyone. A retired node leaves the key and
 the cluster's roster; if it comes back, it joins as a new member and is
 dealt a new share, never its old one.
 
+An ask cannot pass when no more than half of the key's holders, the gone
+one aside, are heard: with two holders it never can, and a third node
+cannot take the gone holder's place while it stands. For that case alone
+an operator can make one node forget the member:
+
+    POST /api/v1/nodes/<node>/forget      (administrator)
+
+The node answering removes the member from its own copy of the agreed
+roster at once. Nothing is counted and nothing is fenced: it is logged as
+unfenced, and its answer carries this warning. In a split, a node on the
+other side can forget this one in the same way, and each side then counts
+a majority of its own. Forget only a node known to be gone for good, such
+as one whose machine is destroyed, and make the call on one node only. It
+is refused (409) with `this_node` for the node answering, `not_a_member`
+for a node not in the roster, `heard` for one heard within
+`dnssec.retire_after`, and `can_pass` while an ask to retire it could pass
+(use the ask). A forgotten node that comes back joins as a new member.
+
 With two holders and t of 1, either node signs alone. A cluster of two that
 loses one has no majority, so it neither coordinates nor retires: the node
 left keeps serving the DNSKEY sets already signed, whose signatures last
