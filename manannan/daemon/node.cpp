@@ -1127,6 +1127,8 @@ class Serving {
       status.materialised_absent = _zones->materialised_absent();
       status.keeps_absent = _zones->keeps_absent();
       status.materialise_failures = _zones->materialise_failures();
+      status.refreshed_entries = _zones->refreshed_entries();
+      status.refreshed_signatures = _zones->refreshed_signatures();
       status.unresolved_left_out = _transfers ? _transfers->unresolved_left_out() : 0;
       status.stored_build_failures = _transfers ? _transfers->stored_build_failures() : 0;
       status.dangling = _dangling;
@@ -1739,6 +1741,13 @@ class Serving {
         _zones->materialise(bound, _time.now(), _dns_settings.materialise_interval);
       } catch (const std::exception& error) {
         log.error(std::string("the materialiser's pass failed: ") + error.what());  // LCOV_EXCL_LINE
+      }
+      // S4: the stored signatures due signed again, in counted changes.
+      try {
+        if (const auto signed_again = _zones->refresh(_node_id, _time.now(), _dns_settings.materialise_interval))
+          log.info("refreshed " + std::to_string(signed_again) + " stored zone signatures");
+      } catch (const std::exception& error) {
+        log.error(std::string("the signatures' refresh failed: ") + error.what());  // LCOV_EXCL_LINE
       }
     } catch (const std::exception& error) {
       log.error(std::string("cannot load the zones: ") + error.what() + "; the last loaded are still served");  // LCOV_EXCL_LINE

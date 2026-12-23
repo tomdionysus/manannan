@@ -525,10 +525,13 @@ struct ThresholdSigned {
   StoredRegister keystate() const { return {"keystate/example.com.", manannan::daemon::encode_key_set(state), stamp_at(9), std::string(32, 'a')}; }
 };
 ThresholdSigned threshold_signed(const manannan::test::DnssecAdapters& dnssec, const std::shared_ptr<const manannan::dns::Ed25519Key>& zone_signing,
-                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration, std::uint32_t ttl = 3600, bool dnskey_only = false) {
+                                 const manannan::dns::Ed25519Key& group, std::uint32_t expiration, std::uint32_t ttl = 3600, bool dnskey_only = false,
+                                 const std::vector<std::vector<std::uint8_t>>& also = {}) {
   ThresholdSigned out{{zone_signing, &dnssec.sha256, &dnssec.sha1, {1, 0xffffffffu}}, manannan::daemon::key_signing_dnskey(group), {}, {}};
   const auto origin = *manannan::dns::Name::from_text("example.com.");
-  const std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing), out.ksk};
+  std::vector<std::vector<std::uint8_t>> dnskeys{manannan::daemon::zone_signing_dnskey(*zone_signing)};
+  dnskeys.insert(dnskeys.end(), also.begin(), also.end());
+  dnskeys.push_back(out.ksk);
   const std::uint32_t inception = expiration - 30 * 86400;
   const auto sign = [&](std::uint16_t type, const std::vector<std::vector<std::uint8_t>>& rdatas) {
     const manannan::dns::RRset set{origin, type, manannan::dns::rr_class::in, ttl, rdatas};
@@ -4233,6 +4236,251 @@ TEST(Zones, ASignedJournalledZoneDiffsFromStoredSignatures) {
   const auto unfixed = other.version("example.com", k.served(other) - 1);
   EXPECT_TRUE(!unfixed || !unfixed->fixed);
   EXPECT_EQ(other.signed_ixfr_fallbacks(), 1u);
+}
+
+// S4: stored signatures are signed again in counted changes of their own
+// once half their window is left, a key on its way out first, in batches.
+
+namespace {
+
+// A SignedJournalled whose stored signatures last 14 days from an hour
+// before decided_at, as the node signs them.
+struct Refreshing : SignedJournalled {
+  static constexpr std::chrono::seconds interval{60};
+  dannan::test::SteppedTime time;
+  Refreshing() { signed_set.keys.window = {decided_at - 3600, decided_at - 3600 + 14 * 86400}; }
+  // Built at the stepped wall, not at decided_at.
+  Snapshot load(Zones& zones) {
+    manannan::daemon::Bindings bindings;
+    bindings.now_ns = static_cast<std::int64_t>(wall.unix_ms()) * 1000000;
+    return zones.load(bindings, signed_set.keys);
+  }
+  // Every stored signature of the zone, by register.
+  static std::map<std::string, std::string> signatures(Zones& zones) {
+    std::map<std::string, std::string> out;
+    for (const char* prefix : {"sig/example.com./", "denial/example.com./"})
+      for (const auto& [key, value] : zones.values(prefix, Zones::Bound{})) out.emplace(key, value);
+    return out;
+  }
+  static std::map<std::string, std::string> sets(Zones& zones) {
+    std::map<std::string, std::string> out;
+    for (const auto& [key, value] : zones.values("rrset/example.com./", Zones::Bound{})) out.emplace(key, value);
+    return out;
+  }
+  static std::uint32_t inception(const std::string& value) {
+    return manannan::dns::parse_rrsig(manannan::daemon::decode_stored_signature(value).rrsig)->inception;
+  }
+  // The wall moved on to where signatures made at decided_at are due, plus `more` seconds.
+  void past_half(std::int64_t more) { wall.advance(std::chrono::seconds(7 * 86400 - 3600 + more)); }
+  std::size_t refresh(Zones& zones, const std::string& node = "a", std::size_t batch = manannan::daemon::refresh_batch) {
+    return zones.refresh(node, time.now(), interval, batch);
+  }
+};
+
+// A node whose stagger in example.com. is at least two seconds.
+std::string staggered_node() {
+  for (char c = 'a'; c <= 'z'; ++c)
+    if (manannan::daemon::refresh_stagger(std::string(1, c), "example.com.", Refreshing::interval) >= 2) return std::string(1, c);
+  return {};  // LCOV_EXCL_LINE: one of 26 always is
+}
+
+}  // namespace
+
+TEST(Zones, AQuietZoneIsRefreshedOnceHalfItsWindowIsLeftInOneCountedEntry) {
+  Refreshing j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  (void)j.load(zones);
+  const auto before = Refreshing::signatures(zones);
+  const auto sets = Refreshing::sets(zones);
+  const auto serial = j.served(zones);
+  // Nothing due: no entry.
+  const auto entries = Journalled::entries(zones).size();
+  EXPECT_EQ(j.refresh(zones), 0u);
+  EXPECT_EQ(Journalled::entries(zones).size(), entries);
+  // From the stagger on past half the window, one entry signs every stored signature again.
+  const auto node = staggered_node();
+  const auto stagger = manannan::daemon::refresh_stagger(node, "example.com.", Refreshing::interval);
+  j.past_half(stagger - 1);
+  EXPECT_EQ(j.refresh(zones, node), 0u);
+  j.wall.advance(std::chrono::seconds(1));
+  EXPECT_EQ(j.refresh(zones, node), before.size());
+  EXPECT_EQ(zones.refreshed_entries(), 1u);
+  EXPECT_EQ(zones.refreshed_signatures(), before.size());
+  EXPECT_EQ(j.served(zones), serial + 1);
+  const auto after = Refreshing::signatures(zones);
+  ASSERT_EQ(after.size(), before.size());
+  const auto now = static_cast<std::uint32_t>(j.wall.unix_ms() / 1000);
+  for (const auto& [key, value] : after) {
+    EXPECT_NE(value, before.at(key)) << key;
+    EXPECT_EQ(Refreshing::inception(value), now - 3600) << key;
+  }
+  // Only the signatures: every record set as it was.
+  EXPECT_EQ(Refreshing::sets(zones), sets);
+  // Served from what the entry stores, signing nothing at build; IXFR across it carries them.
+  EXPECT_EQ(SignedJournalled::at_build(j.load(zones)), 0u);
+  const auto version = zones.version("example.com", serial);
+  ASSERT_TRUE(version);
+  EXPECT_TRUE(version->fixed);
+  // Then none due.
+  EXPECT_EQ(j.refresh(zones, node), 0u);
+  EXPECT_EQ(zones.refreshed_entries(), 1u);
+}
+
+TEST(Zones, NoRefreshWhileAMemberCannotReadStoredSignatures) {
+  Refreshing j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  (void)j.load(zones);
+  ASSERT_FALSE(Refreshing::signatures(zones).empty());
+  // Stored, and then a member joins that cannot read them.
+  j.stored = false;
+  const auto serial = j.served(zones);
+  j.past_half(Refreshing::interval.count());
+  EXPECT_EQ(j.refresh(zones), 0u);
+  EXPECT_EQ(j.served(zones), serial);
+}
+
+TEST(Zones, ANodeWhoseKeyIsNotInTheDnskeySetRefreshesNothing) {
+  Refreshing j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  (void)j.load(zones);
+  const auto before = Refreshing::signatures(zones);
+  const auto serial = j.served(zones);
+  const auto entries = Journalled::entries(zones).size();
+  // Its zone-signing key is one the threshold key has not signed in.
+  j.signed_set.keys.zone_signing = std::make_shared<const manannan::dns::Ed25519Key>(manannan::dns::Ed25519Key::generate(j.dnssec.ed25519_signer));
+  j.past_half(Refreshing::interval.count());
+  EXPECT_EQ(j.refresh(zones), 0u);
+  EXPECT_EQ(zones.refreshed_entries(), 0u);
+  EXPECT_EQ(Journalled::entries(zones).size(), entries);
+  EXPECT_EQ(j.served(zones), serial);
+  EXPECT_EQ(Refreshing::signatures(zones), before);
+}
+
+TEST(Zones, ARefreshSignsAtMostItsBatchInOneEntry) {
+  Refreshing j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  zones.put_record_set("example.com", mail);
+  zones.put_record_set("example.com", ftp);
+  (void)j.load(zones);
+  const auto due = Refreshing::signatures(zones).size();
+  ASSERT_GT(due, 4u);
+  j.past_half(Refreshing::interval.count());
+  std::size_t passes = 0;
+  for (std::size_t signed_again; (signed_again = j.refresh(zones, "a", 2)) > 0; ++passes) {
+    EXPECT_LE(signed_again, 2u);
+    ASSERT_LT(passes, due);
+  }
+  EXPECT_GE(passes, (due - 1) / 2);
+  EXPECT_EQ(zones.refreshed_entries(), passes);
+  const auto now = static_cast<std::uint32_t>(j.wall.unix_ms() / 1000);
+  for (const auto& [key, value] : Refreshing::signatures(zones)) EXPECT_EQ(Refreshing::inception(value), now - 3600) << key;
+}
+
+TEST(Zones, AKeyOnItsWayOutHasItsSignaturesRefreshedFirstAndThenLeaves) {
+  Refreshing j;
+  // Both zone-signing keys in the DNSKEY set the threshold key signed, as in a roll.
+  const auto other = std::make_shared<const manannan::dns::Ed25519Key>(manannan::dns::Ed25519Key::generate(j.dnssec.ed25519_signer));
+  const auto window = j.signed_set.keys.window;
+  j.signed_set = threshold_signed(j.dnssec, j.zone_signing, j.group, 0xffffffffu, 3600, false, {manannan::daemon::zone_signing_dnskey(*other)});
+  j.signed_set.keys.window = window;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  const auto first = j.signed_set.keys.zone_signing;
+  zones.publish_keys("a", {j.dnskey()});
+  zones.put_record_set("example.com", www);
+  // A day on, signing with another key, mail is added; then the first is
+  // current again, and the other, still named, stays published, on its way out.
+  j.wall.advance(std::chrono::hours(24));
+  j.signed_set.keys.zone_signing = other;
+  zones.publish_keys("a", {manannan::daemon::zone_signing_dnskey(*other)});
+  zones.put_record_set("example.com", mail);
+  j.signed_set.keys.zone_signing = first;
+  zones.publish_keys("a", {manannan::daemon::zone_signing_dnskey(*first)});
+  (void)j.load(zones);
+  const auto before = Refreshing::signatures(zones);
+  // Past half www's window, not mail's: one at a time, the other key's go
+  // first, though www's is due and expires sooner.
+  j.past_half(Refreshing::interval.count() - 86400 + 3600);
+  const auto other_tag = manannan::dns::key_tag(manannan::daemon::zone_signing_dnskey(*other));
+  std::size_t by_other = 0;
+  for (const auto& [key, value] : before)
+    if (manannan::daemon::decode_stored_signature(value).key_tag == other_tag) ++by_other;
+  ASSERT_GT(by_other, 0u);
+  EXPECT_EQ(j.refresh(zones, "a", 1), 1u);
+  // None by the current key changed: the one signed again was by the other.
+  for (const auto& [key, value] : Refreshing::signatures(zones)) {
+    if (before.count(key) && manannan::daemon::decode_stored_signature(before.at(key)).key_tag != other_tag) {
+      EXPECT_EQ(value, before.at(key)) << key;
+    }
+  }
+  while (j.refresh(zones, "a", 1) > 0) {
+  }
+  for (const auto& [key, value] : Refreshing::signatures(zones)) EXPECT_NE(manannan::daemon::decode_stored_signature(value).key_tag, other_tag) << key;
+  // Named by none now, it leaves the DNSKEY set.
+  zones.publish_keys("a", {manannan::daemon::zone_signing_dnskey(*first)});
+  for (const auto& [key, value] : zones.values("dnskey/", Zones::Bound{}))
+    EXPECT_EQ(value.find(hex_of(manannan::daemon::zone_signing_dnskey(*other))), std::string::npos) << value;
+}
+
+TEST(Zones, TwoNodesDueTogetherMakeOneRefreshAndServeTheSameSignatures) {
+  Refreshing j;
+  manannan::daemon::DagdaStore first_store(j.a.api());
+  Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  manannan::daemon::DagdaStore second_store(j.a.api());
+  Zones second(second_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  first.open();
+  second.open();
+  j.make(first);
+  first.put_record_set("example.com", www);
+  (void)j.load(first);
+  // The second serves the zone by settling onto it, as a node does.
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    second.settle("example.com");
+    return j.served(second) == j.served(first);
+  }));
+  j.past_half(Refreshing::interval.count());
+  // The second decides; the first's refresh, a second later and so not the
+  // same entry, is agreed before the second's proposal, which is declined: it
+  // settles, weighs again, finds none due. (Decided at one instant, the two
+  // would be the same entry, made once.)
+  std::size_t by_first = 0;
+  j.agreed.before_change = [&] {
+    j.wall.advance(std::chrono::seconds(1));
+    by_first = j.refresh(first);
+  };
+  EXPECT_EQ(j.refresh(second), 0u);
+  EXPECT_GT(by_first, 0u);
+  EXPECT_EQ(first.refreshed_entries(), 1u);
+  EXPECT_EQ(second.refreshed_entries(), 0u);
+  EXPECT_TRUE(dagda::test::wait_until([&] {
+    first.settle("example.com");
+    second.settle("example.com");
+    return j.served(second) == j.served(first);
+  }));
+  const auto on_first = j.load(first);
+  const auto on_second = j.load(second);
+  EXPECT_EQ(serial_of(on_first, "example.com."), serial_of(on_second, "example.com."));
+  for (const auto& [owner, type] : std::vector<std::pair<std::string, std::uint16_t>>{{"www.example.com.", rr_type::a}, {"example.com.", rr_type::soa}})
+    EXPECT_EQ(rrsig_over(ask_signed(on_first, owner, type).answers, type), rrsig_over(ask_signed(on_second, owner, type).answers, type)) << owner;
+  EXPECT_EQ(SignedJournalled::at_build(on_first) + SignedJournalled::at_build(on_second), 0u);
 }
 
 TEST(Zones, AChangeAtTheEntryBoundIsWrittenAndOnePastItRefused) {

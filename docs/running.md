@@ -655,6 +655,23 @@ refused for now, because the zone's signatures and denial are still made at
 each node's build rather than kept with the zone's content; once they are
 kept with it, the prerequisite is tested against the sets the zone serves.
 
+In a journalled signed zone, once every member reads them, each change's
+signatures and denial records are made as the change is decided and kept
+in its journal entry, so every node serves the same signatures at one
+serial, and IXFR carries them. A stored signature lasts its window, 14 days.
+Once half of it is left, any node serving the zone signs the due sets
+again in a change of their own that raises the serial, at most 512
+signatures a change, oldest first; a signature by a zone-signing key on its
+way out of the DNSKEY set goes first, so the key can leave. Each node waits
+a stagger of its own, under `dns.materialise_interval`, after the point a
+signature falls due, so one node's refresh usually lands before the others
+look; any one node is enough. The admin status counts them as
+`refresh.entries` and `refresh.signatures`. A set whose stored signature
+is missing, no longer matches, names a key not in the DNSKEY set, or has a
+quarter of its window or less left is signed by the node at build instead,
+counted by reason, so answers stay valid; a journal-off zone and the
+internal networks' view are always signed that way.
+
 No node is special. The key's holders are the cluster's agreed members
 that serve DNS, topped up to three by the members that do not, in node-id
 order, whether or not each is up at the moment; a member without a sealing

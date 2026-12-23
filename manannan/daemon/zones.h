@@ -158,6 +158,9 @@ struct SigningKeys {
   // (Threshold::Wanted::window): a signature that does not last half of it
   // is due to be made again (key_set_signature_lasts, Decision 118).
   dns::SignatureWindow key_set_window{};
+  // The stored signatures ("sig/..." and "denial/..." keys) a refresh (S4)
+  // signs again whatever they hold: the build signs their sets here.
+  std::set<std::string> resign{};
 };
 
 // A signature a journalled signed zone's entry stores (S3), the value of
@@ -176,6 +179,12 @@ struct StoredSignature {
   bool operator==(const StoredSignature&) const = default;
 };
 std::string signature_key(const std::string& origin, const std::string& view, const std::string& owner, const std::string& type);
+// The most stored signatures one refresh change signs again (S4).
+constexpr std::size_t refresh_batch = 512;
+// How long after a stored signature falls due `node` proposes its refresh,
+// in seconds: a hash of the node and the zone, below `interval`, so the
+// nodes' refreshes of one zone do not race (any one suffices).
+std::uint32_t refresh_stagger(const std::string& node, const std::string& zone, std::chrono::milliseconds interval);
 std::string encode_stored_signature(const StoredSignature& signature);
 // Throws std::runtime_error for a value that is not one.
 StoredSignature decode_stored_signature(const std::string& text);
@@ -476,6 +485,9 @@ struct ZoneChange {
   // only its value and expiry changing (Decision 122): a materialise write,
   // so the conflict order between sets is what it was. Journalled zones only.
   std::set<std::string> keep_stamp{};
+  // The stored signatures this change signs again (S4's refresh): a change
+  // with these and no ops is journalled, its serial raised, all the same.
+  std::set<std::string> resign{};
 };
 
 // The registers an update's changes write in the zone `origin`: each record
@@ -694,6 +706,18 @@ class Zones {
   // old by `now`, and removes the sets whose lease has run out, in one
   // counted change per zone.
   void materialise(const Bindings& bindings, dannan::contract::TimePoint now, std::chrono::milliseconds interval);
+  // S4's refresh, for each signed journalled zone this node serves: the
+  // stored signatures due by the wall are signed again, at most `batch` in
+  // one counted change per zone that moves its serial. Due: one whose key
+  // tag is no published key's current (a zone-signing key on its way out of
+  // the DNSKEY set), first; then one with half its window or less left, from
+  // `node`'s stagger (refresh_stagger) on, soonest expiry first. A change
+  // whose entry would pass the bound is tried again with half as many.
+  // Returns how many it signed again.
+  std::size_t refresh(const std::string& node, dannan::contract::TimePoint now, std::chrono::milliseconds interval, std::size_t batch = refresh_batch);
+  // How many refresh changes this node made, and the signatures they signed again.
+  std::uint64_t refreshed_entries() const { return _refreshed_entries.load(); }
+  std::uint64_t refreshed_signatures() const { return _refreshed_signatures.load(); }
   // Writes `set` as the zone's key state (Decision 127) when the zone asks
   // for DNSSEC and `set` was signed after the key state it holds
   // (signed_after), in one counted change; a node that loses the write to
@@ -1011,6 +1035,8 @@ class Zones {
   std::atomic<std::uint64_t> _materialised_unknown{0};
   std::atomic<std::uint64_t> _materialised_absent{0};
   std::atomic<std::uint64_t> _materialise_failures{0};
+  std::atomic<std::uint64_t> _refreshed_entries{0};
+  std::atomic<std::uint64_t> _refreshed_signatures{0};
   std::atomic<std::uint64_t> _keeps_absent{0};
   std::atomic<std::uint64_t> _entries_refused_too_large{0};
   std::atomic<std::uint64_t> _signed_ixfr_fallbacks{0};

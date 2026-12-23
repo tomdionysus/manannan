@@ -144,6 +144,9 @@ struct ClusterStatus {
   std::uint64_t keeps_absent = 0;
   std::uint64_t materialise_failures = 0;
   std::uint64_t stored_build_failures = 0;
+  // S4: the refresh changes this node made, and the stored signatures they signed again.
+  std::uint64_t refreshed_entries = 0;
+  std::uint64_t refreshed_signatures = 0;
   std::map<std::string, std::vector<std::string>> dangling{};  // keys zones' acl rules and notify targets name that are no key of theirs (Decision 108)
   // The threshold key's signatures over the zones' DNSKEY sets (Decision 118): how many loads found one due to be made
   // again and not made, how many found one run out, and each zone's as the last load served it.

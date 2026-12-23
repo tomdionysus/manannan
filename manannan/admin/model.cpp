@@ -400,6 +400,7 @@ json::object status_json(const ClusterStatus& status) {
                                        {"keeps_absent", status.keeps_absent},
                                        {"failures", status.materialise_failures},
                                        {"stored_build_failures", status.stored_build_failures}}},
+          {"refresh", json::object{{"entries", status.refreshed_entries}, {"signatures", status.refreshed_signatures}}},
           {"dangling", std::move(dangling)},
           {"dnssec", json::object{{"key_set_signatures_due", status.key_set_signatures_due},
                                   {"key_set_signatures_expired", status.key_set_signatures_expired},

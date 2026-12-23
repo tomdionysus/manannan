@@ -1215,6 +1215,10 @@ Snapshot build_snapshot(std::vector<StoredRegister> registers, const Bindings& b
         const auto stored = [&](const dns::RRset& rrset) -> std::optional<std::vector<std::uint8_t>> {
           const auto key = signature_of(rrset);
           if (!key) return std::nullopt;
+          if (keys.resign.count(*key)) {
+            why = "refresh";
+            return std::nullopt;
+          }
           why = "none stored";
           const auto held = stored_signatures.find(*key);
           if (held == stored_signatures.end()) return std::nullopt;
@@ -1890,6 +1894,113 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
   if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
 }
 
+std::uint32_t refresh_stagger(const std::string& node, const std::string& zone, std::chrono::milliseconds interval) {
+  // FNV-1a: spread, not secret.
+  std::uint64_t hash = 0xcbf29ce484222325ull;
+  for (const char c : node + "\n" + zone) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 0x100000001b3ull;
+  }
+  const auto seconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(interval).count());
+  return seconds == 0 ? 0 : static_cast<std::uint32_t>(hash % seconds);
+}
+
+std::size_t Zones::refresh(const std::string& node, dannan::contract::TimePoint now, std::chrono::milliseconds interval, std::size_t batch) {
+  std::size_t total = 0;
+  if (!journalled() || !_journal.wall || !_journal.signing || !_journal.stored_sigs || !_journal.stored_sigs()) return total;
+  std::vector<std::string> zones;
+  {
+    std::lock_guard lock(_served_mutex);
+    for (const auto& [zone, state] : _served)
+      if (!state.applied.empty()) zones.push_back(zone);
+  }
+  // A key on its way out: published after a node's current (kept while a
+  // stored signature names it, publish_keys) and no node's current.
+  std::set<std::uint16_t> current;
+  std::set<std::uint16_t> leaving;
+  for (const auto& [key, value] : values(key_prefix, Bound{}))
+    for (std::size_t start = 0, index = 0; start <= value.size(); ++index) {
+      const auto comma = std::min(value.find(',', start), value.size());
+      const auto rdata = from_hex(value.substr(start, comma - start));
+      start = comma + 1;
+      if (rdata && !rdata->empty()) (index == 0 ? current : leaving).insert(dns::key_tag(*rdata));
+    }
+  for (const auto tag : current) leaving.erase(tag);
+  const auto wall_seconds = static_cast<std::int64_t>(_journal.wall->unix_ms() / 1000);
+  for (const auto& zone : zones) {
+    const std::int64_t stagger = refresh_stagger(node, zone, interval);
+    // The due signatures of the zone as `registers` hold it, in order.
+    const auto due_in = [&](const std::map<std::string, dagda::heads::Register>& registers) {
+      struct Due {
+        bool leaving;
+        std::int64_t expiration;
+        std::string key;
+        bool operator<(const Due& other) const { return std::tuple(!leaving, expiration, key) < std::tuple(!other.leaving, other.expiration, other.key); }
+      };
+      std::vector<Due> found;
+      for (const char* prefix : {sig_prefix, denial_prefix}) {
+        const std::string within = prefix + zone + "/";
+        for (auto at = registers.lower_bound(within); at != registers.end() && at->first.starts_with(within); ++at) {
+          StoredSignature signature;
+          try {
+            signature = decode_stored_signature(text(at->second.value));
+          } catch (const std::exception&) {
+            continue;  // the build signs its set, and says why
+          }
+          const auto rrsig = dns::parse_rrsig(signature.rrsig);
+          if (!rrsig) continue;  // the same
+          const std::int64_t expiration = rrsig->expiration;
+          const std::int64_t window = expiration - std::int64_t{rrsig->inception};
+          const bool out = leaving.count(signature.key_tag) > 0;
+          if (out || (expiration - wall_seconds + stagger) * 2 <= window) found.push_back(Due{out, expiration, at->first});
+        }
+      }
+      std::sort(found.begin(), found.end());
+      std::vector<std::string> keys;
+      for (const auto& due : found) keys.push_back(due.key);
+      return keys;
+    };
+    const auto read = served(zone);
+    if (!read || due_in(read->registers).empty()) continue;
+    std::size_t signed_again = 0;
+    for (std::size_t most = std::max<std::size_t>(batch, 1);;) {
+      try {
+        const auto deadline = std::min(deadline_from(now), now + interval);
+        const Made made = change(
+            zone, "the refresh of " + zone + "'s signatures",
+            [&](const std::optional<StoredRegister>& zone_register, const Bound&) -> std::optional<ZoneChange> {
+              // Weighed again at each decision: another node's refresh agreed first leaves none due.
+              const auto current_state = served(zone);
+              if (!zone_register || !current_state) return std::nullopt;
+              auto keys = due_in(current_state->registers);
+              if (keys.size() > most) keys.resize(most);
+              signed_again = keys.size();
+              if (keys.empty()) return std::nullopt;
+              ZoneChange decided;
+              decided.resign.insert(keys.begin(), keys.end());
+              return decided;
+            },
+            deadline);
+        if (made == Made::yes) {
+          ++_refreshed_entries;
+          _refreshed_signatures += signed_again;
+          total += signed_again;
+        }
+      } catch (const EntryTooLarge&) {
+        if (most > 1) {
+          most /= 2;
+          continue;
+        }
+        if (_warn) _warn("cannot refresh " + zone + "'s signatures: one alone passes the entry bound");
+      } catch (const std::exception& error) {
+        if (_warn) _warn("cannot refresh " + zone + "'s signatures: " + error.what());
+      }
+      break;
+    }
+  }
+  return total;
+}
+
 void Zones::create_zone(const std::string& origin, const ZoneSettings& zone) {
   const std::string key = key_name(origin);
   check_settings(origin, zone);
@@ -2129,6 +2240,7 @@ void Zones::sign_change(const Bound& bound, const std::string& zone, std::uint64
   if (!_journal.signing || !_journal.stored_sigs || !_journal.wall || !_journal.stored_sigs()) return;
   SigningKeys keys = _journal.signing();
   if (!keys.zone_signing || !keys.sha256) return;
+  keys.resign = change.resign;
   // The zone as the entry leaves it, at the serial it takes, built as every
   // node builds it, signed from now by the wall: an hour back, for clocks
   // behind, over the window the build signs for.
@@ -2230,7 +2342,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
       made = Made::yes;
       return true;
     }
-    if (std::none_of(decided->ops.begin(), decided->ops.end(), inside)) {
+    if (decided->resign.empty() && std::none_of(decided->ops.begin(), decided->ops.end(), inside)) {
       if (decided->ops.empty()) return true;
       const auto written = _store.commit(_space, std::move(decided->ops), wait(bound));
       if (written.conflict) return false;
@@ -2297,6 +2409,8 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     }
   }
   sign_change(bound, zone, ours.serial, start, prev, whole ? *whole : *decided);
+  // A refresh this node could not sign (its key not in the DNSKEY set) writes nothing.
+  if (!decided->resign.empty() && (whole ? *whole : *decided).ops.empty()) return true;
   const std::string body = entry_body(prev, whole ? *whole : *decided);
   // One change's entry is bounded, and refused past it with nothing written;
   // a seed is not, for the zone is whole in it, and is written in parts.
