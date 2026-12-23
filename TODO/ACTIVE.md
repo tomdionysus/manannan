@@ -56,9 +56,12 @@ code). NEXT, in order:
 3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
    COMPLETED). The weak spot is fixed: b3c56f4 steps c only once its node
    holds the request, after a converged head read (red seen).
-4. NEXT, IN PROGRESS: the 0.6.0 matrix, queued on the board for neptune
-   (release step first; then asan, tsan on jupiter, fuzz, coverage, tidy,
-   installed-tree, one claim each); the 0.9.0
+4. IN PROGRESS: the 0.6.0 matrix on 1084ba7, copy in /root/mn-060 on
+   neptune (git archive; ../dannan and ../dagda symlinked to /root/mn-s2;
+   the Dagda pin 574fbe1 fetched into that clone from forge). release:
+   670/670, 0 warnings (DONE). asan: running (log /root/mn-060/asan.log).
+   Then tsan on jupiter (clang 19, Makefiles), fuzz, coverage, tidy,
+   installed-tree, one claim each; the 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
 5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
