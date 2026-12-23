@@ -1922,3 +1922,15 @@ answered by the holders and counted against the holders recorded with it
 (Decision 133). 87ba34f, 4114fab, df11c10. Gate: the whole suite once on
 neptune, 662 of 662, 0 warnings; each new test seen red once (old code or a
 guard break).
+
+## S4: stored signatures refreshed in counted journal changes (Decision 137)
+
+Manannan e93f53d on feature/bound-set-repairs. Zones::refresh, run after
+each materialise pass: due once half the window is left (stagger added),
+a leaving ZSK (published after a node's first, no node's first) first,
+at most 512 per entry (halved on EntryTooLarge), decided again at each
+decision; a refresh this node cannot sign writes nothing. Status
+refresh.entries/signatures; docs/running.md. Six tests, each seen red by
+a guard break; identical refreshes at one instant coincide (made once).
+7ef74e6: two R1 test races (holders in id order; c stepped until it reads
+the ceremony). Whole suite 668/668, 0 warnings, neptune build-574.

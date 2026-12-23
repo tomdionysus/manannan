@@ -52,32 +52,10 @@ code). NEXT, in order:
 2. DONE: the admin test's slow stop was the test's own (its second run
    reused --node-seconds and was never sent SIGTERM); now stopped at its
    reload, 6.6 s. No daemon defect.
-3. S4 IN PROGRESS (ACCEPTED by LDC 2026-12-23: half the window, 512 per
-   entry, the stagger; Decision 137). Uncommitted on feature/bound-set-repairs:
-   zones.h (SigningKeys::resign, ZoneChange::resign, refresh_batch,
-   refresh_stagger, Zones::refresh returning the count, refreshed_entries/
-   refreshed_signatures), zones.cpp (build's stored() honours resign as
-   "refresh"; sign_change copies change.resign; journal_change journals a
-   resign-only change and writes nothing when this node could not sign it;
-   refresh_stagger FNV-1a mod interval seconds; Zones::refresh), node.cpp
-   (refresh after each materialise pass, info line), status
-   refresh.entries/signatures (model, admin JSON), docs/running.md (stored
-   signatures, refresh point, 512, stagger, counters), a leaving key = a
-   published tag after a node's first that is no node's first. Five tests
-   written (fixture Refreshing): quiet zone one entry at the stagger; none
-   without stored_sigs; batch bound; leaving key first then gone; two nodes
-   one refresh; plus a node whose key is not in the DNSKEY set refreshes
-   nothing. All six seen red once by guard breaks (two-node test: the first
-   refreshes a second later, else both make the same entry, made once) and
-   green on neptune build-574. Whole suite: 667/668 twice, each time an R1
-   test defect (random node ids): MajoritySideRetiresOnlyTheOther compared
-   holders in member order (fixed: id order), AKeptPastShareNeitherSignsNorDeals
-   stepped c once before the ceremony written through a reached it (fixed:
-   wait_until). Both uncommitted. NEXT: whole suite once (queued for
-   neptune), then commit S4 and the two test fixes separately, push to
-   origin and forge, report counts to LDC. Known weak spot: that test's
-   round1 check (c commits nothing) may pass before c reads the request.
-   Then the 0.6.0 matrix; the 0.9.0 one-way
+3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
+   COMPLETED). Known weak spot: AKeptPastShareNeitherSignsNorDeals's round1
+   check may pass before c reads the request.
+   NEXT: Then the 0.6.0 matrix; the 0.9.0 one-way
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
 expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
