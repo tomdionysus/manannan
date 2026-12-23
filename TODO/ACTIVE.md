@@ -37,9 +37,21 @@ recorded in COMPLETED.
 4. IN PROGRESS: the 0.6.0 matrix on b5d2c46. Done: release 670/670, 0
    compiler warnings (saturn); fuzz 10/10 targets clean (mars, with the
    fix). On 1084ba7, the constants-only change before it: asan 670/670,
-   tsan 670/670 (jupiter, clang 19); not rerun. NOW: coverage on saturn
-   (/root/mn-060, claim until 01:39Z). Then tidy, then the installed-tree
-   check, one claim each; send coverage and tidy to LDC. Trees in
+   tsan 670/670 (jupiter, clang 19); not rerun. COVERAGE RED: 97.6% of
+   lines (12841/13152, need ~180 more for >99%); uncovered list in the
+   scratchpad uncovered-b5d2c46.txt (node.cpp 127, zones.cpp 79,
+   threshold.cpp 37, key_roll.cpp 14). LDC's rules for the mend: tests from
+   each path's specified outcome, zones.cpp and threshold.cpp first, root
+   wiring by a real node in the sim (not poking the root); red = the
+   behaviour absent as a real fault would make it, one case per test,
+   stated; every LCOV_EXCL listed to LDC with its reason; a path wrong
+   when first exercised is a finding to LDC before the mend; report the
+   count added and the new figure once. IN PROGRESS (working tree, not
+   built): Materialise.StoresAServiceSetWithItsHostsAndOneNoNodeOffersAsNothing;
+   Decode tests for an unreadable ask, retirement, gone report and fence,
+   and an ask lifted as retired / not retired when the lease no longer
+   stands. Tidy running on mars (claim until 01:36Z). Then the
+   installed-tree check; send coverage and tidy to LDC. Trees in
    /root/mn-060 on neptune, jupiter (siblings symlinked to /root/mn-s2),
    mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
