@@ -73,7 +73,15 @@ code). NEXT, in order:
    docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
    the console origin, RFC 9470 answers, /.well-known/tir-admin.json), then
    the plugin module with tir-admin-ui at its tag (docs/plugins.md there).
-   Asked Tir Admin for the console origin and the token issuer/audience.
+   Tir Admin's answer: console origin https://admin.tomcully.com, issuer
+   https://id.tomcully.com; the audience a setting (whatever Lugh registers;
+   audience alone proves nothing, check the route's own scope); allowed
+   origins a settings list, empty by default; scopes manannan:read and
+   manannan:admin added (admin includes the rest); tir-admin-ui 0.1.7.
+   Lugh's verifier for Dannan's kit is not written yet (Lugh on Dannan
+   0.16.0, lugh-dev), so build the bearer check behind a port with a fake.
+   A DNS record for admin.tomcully.com comes later in Tir Admin's install
+   plan, on Tom's approval: make nothing yet.
    Exposure of the admin listener is Tom's (live: loopback only).
 5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
    nothing in the tree to change (record in COMPLETED).
