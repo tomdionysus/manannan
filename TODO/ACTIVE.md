@@ -39,6 +39,11 @@ code). NEXT, in order:
    Counts sent to the coordinator with the two-holder gap (an ask can
    never pass with two holders; a third cannot join while the gone holder
    is absent): should Decision 132's roster rule apply there? Waiting.
+1b. Dagda lease-majority (feature/lease-majority 4370d48be): leases count a
+   majority of agreed members. Fine for R1, but a two-member cluster with
+   one gone for good is a cycle: no lease, so no threshold retire, so no
+   nodes.retire(), so still no lease. Asked Dagda whether retire() needs
+   the lease or a majority; tied to the two-holder question with LDC.
 2. DONE: the admin test's slow stop was the test's own (its second run
    reused --node-seconds and was never sent SIGTERM); now stopped at its
    reload, 6.6 s. No daemon defect.
