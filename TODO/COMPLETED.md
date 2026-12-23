@@ -1934,3 +1934,16 @@ refresh.entries/signatures; docs/running.md. Six tests, each seen red by
 a guard break; identical refreshes at one instant coincide (made once).
 7ef74e6: two R1 test races (holders in id order; c stepped until it reads
 the ceremony). Whole suite 668/668, 0 warnings, neptune build-574.
+
+## Forget a member, and the kept-share test wait (2026-12-23)
+
+- b3c56f4: AKeptPastShareNeitherSignsNorDeals steps c only once its node
+  holds the signing request, after a converged head read. Red seen under a
+  break letting the signing loop open the share last taken.
+- 1084ba7 (Decision 138): POST /api/v1/nodes/{node}/forget, Threshold::
+  forgettable (this_node, not_a_member, heard, can_pass), node.cpp's
+  roster_now shared with step_threshold, openapi, docs/running.md. Tests
+  Laws.AMemberIsForgottenOnlyWhenNoAskCanPassAndItIsLongUnheard and
+  AdminRoutes.AMemberIsForgottenUnfencedWithTheSplitWarning, each red under
+  a guard break. The route-table count went from 27 to 28. Whole suite
+  670/670, 0 warnings, neptune build-574.

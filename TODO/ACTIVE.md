@@ -48,15 +48,26 @@ code). NEXT, in order:
    Put to LDC: (A, recommended) an admin "forget a member" call, allowed
    only when the retire ask cannot pass and the target is unheard past
    dnssec.retire_after, logged unfenced; or (B) document that two holders
-   need both. Waiting; not built.
+   need both. DONE: Tom chose A (Decision 138); 1084ba7, POST
+   /nodes/{node}/forget; 670/670, 0 warnings, red seen for both tests.
 2. DONE: the admin test's slow stop was the test's own (its second run
    reused --node-seconds and was never sent SIGTERM); now stopped at its
    reload, 6.6 s. No daemon defect.
 3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
-   COMPLETED). Known weak spot: AKeptPastShareNeitherSignsNorDeals's round1
-   check may pass before c reads the request.
-   NEXT: Then the 0.6.0 matrix; the 0.9.0 one-way
-   stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
+   COMPLETED). The weak spot is fixed: b3c56f4 steps c only once its node
+   holds the request, after a converged head read (red seen).
+4. NEXT: the 0.6.0 matrix (queue for cores, no slot needed); the 0.9.0
+   one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
+   without Tom.
+5. LOW PRIORITY (Tom via LDC, 2026-12-23): third-party dependencies to their
+   latest (FetchContent, vendored, workflow actions), audit before and
+   after, CVEs fixed recorded; Dannan and Dagda stay at their pins; hands
+   off every host's OS packages. A fixed CVE reachable in live 0.5.5 goes to
+   LDC at once. Report to LDC when done.
+6. Dagda interim rule (until Dagda 0.10.0): a Dagda object named from a
+   Dannan agreement register must also be named from a Dagda register or
+   head space. Manannan's agreed journal head names entries held in Dagda
+   registers: met; told LDC.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
 expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
 node answers yes for itself when the target is in its gone set and is not
@@ -927,6 +938,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+138. Forget a member (Tom, by the question tool, relayed by the
+   coordinator, 2026-12-23; widens Decision 132, option A). An admin call
+   runs Nodes::retire on the node asked, alone. It is allowed only when the
+   operator's retire request cannot pass and the target has been unheard
+   for longer than dnssec.retire_after. It is logged as unfenced, and its
+   response and docs/running.md carry the split warning. Reason: two
+   holders (live 0.5.5's shape) can never pass an ask, and a third cannot
+   join while the gone holder holds its place. Built red first.
 137. S4 accepted (coordinator, 2026-12-23): stored signatures are refreshed
    in counted journal changes once half their window is left (a leaving
    ZSK's first), at most 512 per entry, proposed by any serving node after a
