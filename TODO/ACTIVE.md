@@ -7,6 +7,10 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 ## Resume here
 
+Production (2026-12-23): FOUR members on 0.5.5. ramaroja joined
+2026-12-19 and serves DNS as dns3 since 2026-12-20 (see below); dns3
+answers UDP and TCP from outside, and its 7449 accepts from outside
+(checked 2026-12-23). The paragraph below is the 2026-12-13 state.
 Production (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
 macnessa and inverbeg serve DNS (dns1, dns2) and hold the key-signing key
 2 of 2 (generation 2, key tag 53484, zones unsigned); dunfaire joined
