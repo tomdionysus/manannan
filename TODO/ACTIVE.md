@@ -66,8 +66,20 @@ recorded in COMPLETED.
    and upstream targets/records/tombstones (upstream.cpp); fence/retire is
    covered by the partition-majority gate. Proposed mend: the same gate on
    those writes (minority side refused, 409), until Dagda's keep-both
-   siblings ship (Tom's ruling: nothing dropped at the heal). Sent to LDC
-   asking 0.6.0 or 0.6.x (recommended 0.6.0). Waiting on LDC.
+   siblings ship (Tom's ruling: nothing dropped at the heal). LDC: into
+   0.6.0, after the coverage mend, as the LASTING rule (no promise to drop
+   it when keep-both ships). Conditions: (a) tests through real nodes in
+   the sim, split held past dead_after, red once: minority write refused
+   AND majority write accepted and read on all nodes after the heal, for
+   the update-key change, the roll, upstream targets, records, removal
+   markers; (b) the 409 carries evidence (nodes seen, needed), nothing
+   half-written on the refused side (a refused roll leaves store and ini
+   untouched: tested); (c) docs and changelog say what an operator sees
+   and does; (d) counted in the coverage floor. 0.5.5: no patch (LDC's
+   word, told to Tom). Also proposed to LDC, awaiting answer: the same gate
+   on coordinator writes (ceremony, ksk, sign/, rrsig/), and a member keeps
+   its previous share until a strict majority read of ksk shows the new
+   generation: a ksk dropped in the stale-holder window can strand the key.
 4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
    priority; ahead of 5b): bring the admin API to tir-admin's
    docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
