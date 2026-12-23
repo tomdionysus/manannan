@@ -93,9 +93,9 @@ code). NEXT, in order:
    DurableStore as the AcceptorStore against Dagda develop.
 5d. id.tomcully.com (Lugh's issuer; Tom to Lugh "Add it now", via LDC):
    prepare through staged review (definition, red test, diff, gate) while
-   the matrix runs; APPLY ONLY when Lugh or LDC says Tom has answered "Why
-   isn't it a cluster with persistence, as designed?" (where it points is
-   unsettled: macnessa's address for now). tomcully.com is in Route 53
+   the matrix runs. STAGED (scratchpad staged/id.tomcully.com.md), NOT
+   APPLIED: Tom chose "Wait for the cluster", so the targets come when
+   Lugh's clustered directory is built; LDC tells me then. tomcully.com is in Route 53
    (Z02702842310PTF95U3ZU, r53.sh on macnessa). Later, last step of Tir
    Admin's plan: admin.tomcully.com at the three nodes; nothing yet.
 5c. athenasip.com: Tom says the zone stays in Route 53 (it has mail); no move to dns1-3. Still REFUSED by the registry's two AWS servers at 22:56Z (maybe not the hosted zone's own NS set); with Tom. Earlier note (AthenaSIP, ~21:30Z): does not resolve; .com
