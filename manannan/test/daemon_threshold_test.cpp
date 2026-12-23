@@ -1166,6 +1166,13 @@ TEST_F(Laws, AKeptPastShareNeitherSignsNorDeals) {
   std::string said;
   for (const auto& l : asked) said += l + "; ";
   ASSERT_TRUE(says(asked, "asked the key's holders to sign the DNSKEY set of " + zone)) << said;
+  // Asked through a: c is stepped only once its node holds the request, so
+  // committing nothing is c's choice, not the request still on its way.
+  // A register is read as Threshold reads it, after the head is read converged.
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    (void)nodes[2]->api().heads().read(space, dagda::HeadRead::converged, std::chrono::seconds(1));
+    return nodes[2]->api().registers().get(space, "sign/" + zone, std::chrono::seconds(10)).value.has_value();
+  }));
   for (int round = 0; round < 3; ++round) members[2].threshold->step(signing);
   EXPECT_FALSE(nodes[2]->api().registers().get(space, "round1/" + zone + "/" + members[2].node, std::chrono::seconds(10)).value);
   reshare(now.generation, members[2].node + ", " + members[0].node);
