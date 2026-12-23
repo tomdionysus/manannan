@@ -27,45 +27,17 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-22, R1): branch feature/bound-set-repairs, pushed to
-origin and forge. 87ba34f R1 A, B, D and 4114fab R1 C are built on neptune
-(build-574, prefix-574 in /root/mn-s2) and green on their filter: Laws.*
-and AdminRoutes.AHoldersRetirementIsAskedAndRead, 22 run, 22 passed after
-C. Reds seen: ACutOffNodeNeverRetires (old code), AnAskLapsesWhenTheKeyMoves
-(generation check broken once), AnAbsentNodesShareIsKeptAtClose (old close
-code). NEXT, in order:
-1. R1 GREEN: whole suite once on neptune, 662 of 662, 0 warnings (the
-   owed C tests and four fixes in; commit "R1 C: the owed tests ...").
-   Counts sent to the coordinator with the two-holder gap (an ask can
-   never pass with two holders; a third cannot join while the gone holder
-   is absent): should Decision 132's roster rule apply there? Waiting.
-1b. Dagda lease-majority (feature/lease-majority 4370d48be): leases count a
-   majority of agreed members. Fine for R1, but a two-member cluster with
-   one gone for good is a cycle: no lease, so no threshold retire, so no
-   nodes.retire(), so still no lease. Dagda: Nodes::retire needs no lease
-   or majority (operator's word, local, durable); run on the survivor it
-   breaks the cycle, at the cost that a real split lets both sides lease.
-   Put to LDC: (A, recommended) an admin "forget a member" call, allowed
-   only when the retire ask cannot pass and the target is unheard past
-   dnssec.retire_after, logged unfenced; or (B) document that two holders
-   need both. DONE: Tom chose A (Decision 138); 1084ba7, POST
-   /nodes/{node}/forget; 670/670, 0 warnings, red seen for both tests.
-2. DONE: the admin test's slow stop was the test's own (its second run
-   reused --node-seconds and was never sent SIGTERM); now stopped at its
-   reload, 6.6 s. No daemon defect.
-3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
-   COMPLETED). The weak spot is fixed: b3c56f4 steps c only once its node
-   holds the request, after a converged head read (red seen).
-4. IN PROGRESS: the 0.6.0 matrix. On 1084ba7: release 670/670, 0
-   warnings; asan 670/670; tsan (jupiter, clang 19) 670/670. Fuzz was RED
-   (dnssec_rrsig_fuzz aborted at start-up: validator.cpp's OIDs were
-   dynamically initialized and the harness builds a key as a global);
-   fixed in b5d2c46 (OIDs constexpr arrays; pushed); fuzz on mars then
-   10/10 targets, 60 s each, clean. NOW: release + suite on b5d2c46 on
-   saturn (/root/mn-060, claim until 00:30Z). Then coverage, tidy,
-   installed-tree, one claim each. Trees in /root/mn-060 on neptune,
-   jupiter (siblings symlinked to /root/mn-s2), mars and saturn (siblings
-   cloned from bundles of the pins, in the scratchpad). The 0.9.0
+RESUME (2026-12-23): branch feature/bound-set-repairs at b5d2c46, pushed
+to origin and forge. R1, S4 and Decision 138 (forget a member) are done and
+recorded in COMPLETED.
+4. IN PROGRESS: the 0.6.0 matrix on b5d2c46. Done: release 670/670, 0
+   compiler warnings (saturn); fuzz 10/10 targets clean (mars, with the
+   fix). On 1084ba7, the constants-only change before it: asan 670/670,
+   tsan 670/670 (jupiter, clang 19); not rerun. NOW: coverage on saturn
+   (/root/mn-060, claim until 01:39Z). Then tidy, then the installed-tree
+   check, one claim each; send coverage and tidy to LDC. Trees in
+   /root/mn-060 on neptune, jupiter (siblings symlinked to /root/mn-s2),
+   mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
 4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher

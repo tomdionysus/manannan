@@ -8,6 +8,19 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 matrix finding: the validator's algorithm identifiers (b5d2c46)
+
+Fuzz on 1084ba7 (jupiter, clang 19): dnssec_rrsig_fuzz aborted at start-up
+with "not an Ed25519 key". validator.cpp's five algorithm OIDs were
+dynamically initialized `const Octets` vectors, and the harness builds an
+Ed25519 key as a global, so its order across translation units decided
+whether the OID was still empty (a static initialization order fault).
+Not reachable in the daemon, whose keys are made after main starts; live
+0.5.5 is unaffected. Fixed: the OIDs are constexpr byte arrays (constant
+initialization), spki and ec_spki take a span. Gates: fuzz 10/10 targets,
+60 s each, clean (mars); release plus the whole suite 670/670, 0 compiler
+warnings (saturn). Red was the fuzz abort itself.
+
 ## 0.6.0 F4: registry records removed for good, deleted at the registry (e275861)
 
 On feature/bound-set-repairs, not yet in develop. Gate: 636 of 636, one
