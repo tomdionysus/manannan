@@ -66,9 +66,18 @@ code). NEXT, in order:
    published tag after a node's first that is no node's first. Five tests
    written (fixture Refreshing): quiet zone one entry at the stagger; none
    without stored_sigs; batch bound; leaving key first then gone; two nodes
-   one refresh. NEXT: check the helper names they assume, build on a
-   claimed Pi (board full now: queue), each red once, whole suite once,
-   commit, push, report to LDC. Then the 0.6.0 matrix; the 0.9.0 one-way
+   one refresh; plus a node whose key is not in the DNSKEY set refreshes
+   nothing. All six seen red once by guard breaks (two-node test: the first
+   refreshes a second later, else both make the same entry, made once) and
+   green on neptune build-574. Whole suite: 667/668 twice, each time an R1
+   test defect (random node ids): MajoritySideRetiresOnlyTheOther compared
+   holders in member order (fixed: id order), AKeptPastShareNeitherSignsNorDeals
+   stepped c once before the ceremony written through a reached it (fixed:
+   wait_until). Both uncommitted. NEXT: whole suite once (queued for
+   neptune), then commit S4 and the two test fixes separately, push to
+   origin and forge, report counts to LDC. Known weak spot: that test's
+   round1 check (c commits nothing) may pass before c reads the request.
+   Then the 0.6.0 matrix; the 0.9.0 one-way
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
 expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
