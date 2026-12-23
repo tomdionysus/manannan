@@ -52,7 +52,21 @@ code). NEXT, in order:
 2. DONE: the admin test's slow stop was the test's own (its second run
    reused --node-seconds and was never sent SIGTERM); now stopped at its
    reload, 6.6 s. No daemon defect.
-3. S4, then the 0.6.0 matrix. The 0.6.0 upgrade is a one-way whole-cluster
+3. S4 IN PROGRESS (ACCEPTED by LDC 2026-12-23: half the window, 512 per
+   entry, the stagger; Decision 137). Uncommitted on feature/bound-set-repairs:
+   zones.h (SigningKeys::resign, ZoneChange::resign, refresh_batch,
+   refresh_stagger, Zones::refresh returning the count, refreshed_entries/
+   refreshed_signatures), zones.cpp (build's stored() honours resign as
+   "refresh"; sign_change copies change.resign; journal_change journals a
+   resign-only change and writes nothing when this node could not sign it;
+   refresh_stagger FNV-1a mod interval seconds; Zones::refresh), node.cpp
+   (refresh after each materialise pass, info line). TO DO: status fields
+   (refreshed_entries/signatures beside materialised_writes, admin JSON),
+   docs/running.md (refresh point, batches, stagger, longest stored life
+   14 d), then the plan's S4 tests in daemon_zones_test.cpp (SignedJournalled:
+   set signed_set.keys.window to 14 d from decided_at-3600, step j.wall),
+   each red once, build on a claimed Pi, whole suite once.
+   Then the 0.6.0 matrix.
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
 expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
@@ -924,6 +938,11 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+137. S4 accepted (coordinator, 2026-12-23): stored signatures are refreshed
+   in counted journal changes once half their window is left (a leaving
+   ZSK's first), at most 512 per entry, proposed by any serving node after a
+   per-node stagger below materialise_interval. Reason: Decision 101 (the
+   serial moves on a re-sign) and no special node.
 136. An ask counts against the holder set and generation it recorded
     (coordinator, 2026-12-22, accepting key()->holders as the denominator):
     if the key moves to a new generation before the count completes, the
