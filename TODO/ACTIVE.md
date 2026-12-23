@@ -76,10 +76,19 @@ recorded in COMPLETED.
    half-written on the refused side (a refused roll leaves store and ini
    untouched: tested); (c) docs and changelog say what an operator sees
    and does; (d) counted in the coverage floor. 0.5.5: no patch (LDC's
-   word, told to Tom). Also proposed to LDC, awaiting answer: the same gate
-   on coordinator writes (ceremony, ksk, sign/, rrsig/), and a member keeps
-   its previous share until a strict majority read of ksk shows the new
-   generation: a ksk dropped in the stale-holder window can strand the key.
+   word, told to Tom). LDC also put into 0.6.0 (after the coverage mend):
+   (e) the same gate on coordinator writes (ceremony, ksk, sign/, rrsig/):
+   go, red first; (f) a member keeps its previous share until the new
+   generation is shown by a majority. Before code on (f), a one-page note
+   to LDC: what counts the majority in calls (a register get is this
+   node's view: lease-held read, agreement, or members attesting their
+   generation); what a member does while it cannot get that read (keeps
+   both, for how long, bounded?); a member away for the whole re-share;
+   whether dropping need be hurried at all. The stranding case is forced,
+   never looped: split inside the one step, both sides close a re-share,
+   heal, every member still holds enough shares of the surviving generation
+   to sign; red once on today's code, or tell LDC what it shows instead
+   before the mend.
 4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
    priority; ahead of 5b): bring the admin API to tir-admin's
    docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
