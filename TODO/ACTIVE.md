@@ -83,7 +83,7 @@ code). NEXT, in order:
    nothing packaged, released or deployed on an untagged pin; integration
    faults to the upstream session and LDC at once. Behind the 0.6.0 matrix:
    DurableStore as the AcceptorStore against Dagda develop.
-5c. athenasip.com (AthenaSIP, 2026-12-23 ~21:30Z): does not resolve; .com
+5c. athenasip.com: Tom says the zone stays in Route 53 (it has mail); no move to dns1-3. Still REFUSED by the registry's two AWS servers at 22:56Z (maybe not the hosted zone's own NS set); with Tom. Earlier note (AthenaSIP, ~21:30Z): does not resolve; .com
    still delegates to two Route 53 servers that answer REFUSED. Our zone on
    dns1-3 has SOA, NS, apex A, inverbeg A only (enough for AthenaSIP). Tom:
    registrar NS change; whether it takes mail (Anghammarad's record set, no
