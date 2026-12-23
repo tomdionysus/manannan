@@ -60,13 +60,15 @@ code). NEXT, in order:
    "refresh"; sign_change copies change.resign; journal_change journals a
    resign-only change and writes nothing when this node could not sign it;
    refresh_stagger FNV-1a mod interval seconds; Zones::refresh), node.cpp
-   (refresh after each materialise pass, info line). TO DO: status fields
-   (refreshed_entries/signatures beside materialised_writes, admin JSON),
-   docs/running.md (refresh point, batches, stagger, longest stored life
-   14 d), then the plan's S4 tests in daemon_zones_test.cpp (SignedJournalled:
-   set signed_set.keys.window to 14 d from decided_at-3600, step j.wall),
-   each red once, build on a claimed Pi, whole suite once.
-   Then the 0.6.0 matrix.
+   (refresh after each materialise pass, info line), status
+   refresh.entries/signatures (model, admin JSON), docs/running.md (stored
+   signatures, refresh point, 512, stagger, counters), a leaving key = a
+   published tag after a node's first that is no node's first. Five tests
+   written (fixture Refreshing): quiet zone one entry at the stagger; none
+   without stored_sigs; batch bound; leaving key first then gone; two nodes
+   one refresh. NEXT: check the helper names they assume, build on a
+   claimed Pi (board full now: queue), each red once, whole suite once,
+   commit, push, report to LDC. Then the 0.6.0 matrix; the 0.9.0 one-way
    stop (Decision 135): plan it with Tom. No tag, bump or deploy without Tom.
 R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
 expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
