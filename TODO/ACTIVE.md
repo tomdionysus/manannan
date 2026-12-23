@@ -76,6 +76,14 @@ code). NEXT, in order:
    nothing packaged, released or deployed on an untagged pin; integration
    faults to the upstream session and LDC at once. Behind the 0.6.0 matrix:
    DurableStore as the AcceptorStore against Dagda develop.
+5c. athenasip.com (AthenaSIP, 2026-12-23 ~21:30Z): does not resolve; .com
+   still delegates to two Route 53 servers that answer REFUSED. Our zone on
+   dns1-3 has SOA, NS, apex A, inverbeg A only (enough for AthenaSIP). Tom:
+   registrar NS change; whether it takes mail (Anghammarad's record set, no
+   MX/SPF/DKIM/DMARC/MTA-STS now); aws_route53's write to
+   Z001253626K1LPXGVQH09 may fail if that hosted zone is gone (config on
+   his go). Owed before the cert expires 2027-01-30: _acme-challenge TXT
+   for athenasip.com, by RFC 2136 with a TSIG key, on Tom's yes.
 6. Dagda interim rule (until Dagda 0.10.0): a Dagda object named from a
    Dannan agreement register must also be named from a Dagda register or
    head space. Manannan's agreed journal head names entries held in Dagda
