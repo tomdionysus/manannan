@@ -50,7 +50,11 @@ recorded in COMPLETED.
    built): Materialise.StoresAServiceSetWithItsHostsAndOneNoNodeOffersAsNothing;
    Decode tests for an unreadable ask, retirement, gone report and fence,
    and an ask lifted as retired / not retired when the lease no longer
-   stands. Tidy running on mars (claim until 01:36Z). Then the
+   stands; Daemon.WiresRetirementForgettingAndRegistryRecordsToTheAdminApi
+   (a real node: retire/forget itself and a stranger refused, a record for
+   a non-member and an unchecked record refused, added 201 then 200).
+   Tidy running on mars; the same claim then builds these and sees each
+   red once. Then the
    installed-tree check; send coverage and tidy to LDC. Trees in
    /root/mn-060 on neptune, jupiter (siblings symlinked to /root/mn-s2),
    mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
