@@ -42,8 +42,13 @@ code). NEXT, in order:
 1b. Dagda lease-majority (feature/lease-majority 4370d48be): leases count a
    majority of agreed members. Fine for R1, but a two-member cluster with
    one gone for good is a cycle: no lease, so no threshold retire, so no
-   nodes.retire(), so still no lease. Asked Dagda whether retire() needs
-   the lease or a majority; tied to the two-holder question with LDC.
+   nodes.retire(), so still no lease. Dagda: Nodes::retire needs no lease
+   or majority (operator's word, local, durable); run on the survivor it
+   breaks the cycle, at the cost that a real split lets both sides lease.
+   Put to LDC: (A, recommended) an admin "forget a member" call, allowed
+   only when the retire ask cannot pass and the target is unheard past
+   dnssec.retire_after, logged unfenced; or (B) document that two holders
+   need both. Waiting; not built.
 2. DONE: the admin test's slow stop was the test's own (its second run
    reused --node-seconds and was never sent SIGTERM); now stopped at its
    reload, 6.6 s. No daemon defect.
