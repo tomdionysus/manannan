@@ -56,14 +56,13 @@ code). NEXT, in order:
 3. S4 DONE (e93f53d, R1 test fixes 7ef74e6; 668/668, 0 warnings; record in
    COMPLETED). The weak spot is fixed: b3c56f4 steps c only once its node
    holds the request, after a converged head read (red seen).
-4. NEXT: the 0.6.0 matrix (queue for cores, no slot needed); the 0.9.0
+4. NEXT, IN PROGRESS: the 0.6.0 matrix, queued on the board for neptune
+   (release step first; then asan, tsan on jupiter, fuzz, coverage, tidy,
+   installed-tree, one claim each); the 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
-5. LOW PRIORITY (Tom via LDC, 2026-12-23): third-party dependencies to their
-   latest (FetchContent, vendored, workflow actions), audit before and
-   after, CVEs fixed recorded; Dannan and Dagda stay at their pins; hands
-   off every host's OS packages. A fixed CVE reachable in live 0.5.5 goes to
-   LDC at once. Report to LDC when done.
+5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
+   nothing in the tree to change (record in COMPLETED).
 6. Dagda interim rule (until Dagda 0.10.0): a Dagda object named from a
    Dannan agreement register must also be named from a Dagda register or
    head space. Manannan's agreed journal head names entries held in Dagda

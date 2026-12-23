@@ -1947,3 +1947,13 @@ the ceremony). Whole suite 668/668, 0 warnings, neptune build-574.
   AdminRoutes.AMemberIsForgottenUnfencedWithTheSplitWarning, each red under
   a guard break. The route-table count went from 27 to 28. Whole suite
   670/670, 0 warnings, neptune build-574.
+
+## Dependency refresh (Tom's order via LDC, 2026-12-23)
+
+Nothing to change: no FetchContent or vendored code. yaml-cpp, GTest,
+Boost and OpenSSL are Debian trixie packages (OS updates: LDC on the Pis,
+Tom on the nodes). The workflow actions are on their latest majors
+(checkout v7.0.1, upload-artifact v7.0.2, codecov v7.1.1, codeql v4.39.7
+through floating tags); the image is debian:trixie. There is no audit tool
+for C++ with no package manager; no fixed CVE is reachable through the tree.
+LDC accepted this.
