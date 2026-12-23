@@ -59,13 +59,23 @@ code). NEXT, in order:
 4. IN PROGRESS: the 0.6.0 matrix on 1084ba7, copy in /root/mn-060 on
    neptune (git archive; ../dannan and ../dagda symlinked to /root/mn-s2;
    the Dagda pin 574fbe1 fetched into that clone from forge). release:
-   670/670, 0 warnings (DONE). asan: running (log /root/mn-060/asan.log).
-   Then tsan on jupiter (clang 19, Makefiles), fuzz, coverage, tidy,
+   670/670, 0 warnings; asan 670/670; tsan (jupiter, clang 19) 670/670.
+   fuzz RED: dnssec_rrsig_fuzz aborts at start-up ("not an Ed25519 key"),
+   a static-init-order fault (validator.cpp's OIDs were dynamically
+   initialized vectors; the harness builds a key as a global). Fix: the
+   OIDs constexpr arrays (uncommitted); fuzz again on mars (/root/mn-060
+   there). Then commit, release + suite on the new commit, coverage, tidy,
    installed-tree, one claim each; the 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
 5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
    nothing in the tree to change (record in COMPLETED).
+5b. Upstream-develop rule (Tom's yes via LDC, 2026-12-23): while waiting on
+   an upstream release, build and test against its develop in a private
+   prefix on a feature branch; merge to develop only after the upstream tag;
+   nothing packaged, released or deployed on an untagged pin; integration
+   faults to the upstream session and LDC at once. Behind the 0.6.0 matrix:
+   DurableStore as the AcceptorStore against Dagda develop.
 6. Dagda interim rule (until Dagda 0.10.0): a Dagda object named from a
    Dannan agreement register must also be named from a Dagda register or
    head space. Manannan's agreed journal head names entries held in Dagda
