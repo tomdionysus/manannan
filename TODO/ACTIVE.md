@@ -91,6 +91,13 @@ code). NEXT, in order:
    nothing packaged, released or deployed on an untagged pin; integration
    faults to the upstream session and LDC at once. Behind the 0.6.0 matrix:
    DurableStore as the AcceptorStore against Dagda develop.
+5d. id.tomcully.com (Lugh's issuer; Tom to Lugh "Add it now", via LDC):
+   prepare through staged review (definition, red test, diff, gate) while
+   the matrix runs; APPLY ONLY when Lugh or LDC says Tom has answered "Why
+   isn't it a cluster with persistence, as designed?" (where it points is
+   unsettled: macnessa's address for now). tomcully.com is in Route 53
+   (Z02702842310PTF95U3ZU, r53.sh on macnessa). Later, last step of Tir
+   Admin's plan: admin.tomcully.com at the three nodes; nothing yet.
 5c. athenasip.com: Tom says the zone stays in Route 53 (it has mail); no move to dns1-3. Still REFUSED by the registry's two AWS servers at 22:56Z (maybe not the hosted zone's own NS set); with Tom. Earlier note (AthenaSIP, ~21:30Z): does not resolve; .com
    still delegates to two Route 53 servers that answer REFUSED. Our zone on
    dns1-3 has SOA, NS, apex A, inverbeg A only (enough for AthenaSIP). Tom:
