@@ -53,7 +53,7 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   tomcully.com, and the A records in athenasip.org and .com. A site
   address change needs a hand edit.
 - SELF-HOSTING (Decision 149): the plan Tom asked for is
-  TODO/SELF-HOSTING.md (commit and push: Tom, 2026-12-24). G1-G3
+  TODO/SELF-HOSTING.md (pushed 2026-12-24). G1-G3
   and G5 read in the code and on the live nodes 2026-12-24: G1 and G5
   closed, G2 and G3 are gaps, G4 needs its test. Next: the names of the
   other domains, from Tom. The apt repository is ours and not in the plan.
@@ -83,20 +83,23 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   OnlyTheBoundNodeSettlesEvenOnceItIsGone. Still to fix there: two settle
   calls near lines 612 and 655 pass {node_a}. Red check for F4: the
   condition back to `if (!listed.owed) continue;`, once.
+  Read 2026-12-24, the places (b) touches: node.cpp own_targets() and
+  import_at_start() (its clash and removed-for-good lines go; one warning
+  names the config records the store does not hold, and the API route);
+  Upstream::import and imported() in upstream.h/.cpp; the import tests
+  ImportsEachNodesNewRecordsAtEachStart and RemovesARecordForGood in
+  daemon_upstream_test.cpp, and its seeds by import; daemon_owed_writes_test
+  lines 106-123 (import and imported()); running.md lines 174-215 and 890,
+  963. (c) goes beside admin/routes.cpp 381-449 and 696-698, Backend in
+  routes.h 138-145, StoreBackend's Sources in store_backend.h 83-88, wired
+  in node.cpp near 1174-1199. A 0.5.5 cluster's records are in its store
+  already, so an upgrade loses none.
   Under Decision 149 the updater's records shrink to one per node
-  (<node>.macha.network); dns2/dns3 in tomcully.com are then not added.
-- After the 0.6.0 upgrade: add dns2.tomcully.com (inverbeg) and
-  dns3.tomcully.com (ramaroja), zone Z02702842310PTF95U3ZU, through the
-  API. ramaroja's config already lists dns3 (backup
-  config.yaml.bak-pre-dns3-20261224; restarted once 16:24Z, no effect on
-  0.5.5); inverbeg untouched. If (3) drops the config import, remove
-  ramaroja's dns3 lines again.
+  (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
   Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
   dns2), dunfaire 80.5.51.143 (web, no 53), ramaroja 79.117.35.241 (dns3).
-  Apex/www/cv correct, hand-kept; proposed www/cv delegation and Route 53
-  multivalue SetIdentifier records per node for the apex (plugin feature
-  after 0.6.0).
+  Apex/www/cv are hand-kept until they are sets bound to the web nodes.
 
 RESUME (2026-12-24, late):
 - 0.6.0 is code-complete on feature/bound-set-repairs (32d9eef, pushed to
