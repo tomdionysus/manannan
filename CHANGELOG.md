@@ -12,6 +12,17 @@ is no longer retired by itself: an operator asks for it (docs/running.md).
 - `manannan-keycheck`, the upgrade steps' check of a copy of a node's
   state, builds again against 0.6's store, and every gate builds it; its
   report is tested with the suite.
+- On a node with key custody, registry records are added and removed through
+  the admin API alone. The configuration no longer puts them in the store; a
+  record it lists that the store does not bind to the node is not published,
+  and each start warns of it. Records a 0.5 cluster keeps in its store carry
+  over (docs/running.md, Upgrading).
+- A registry's shared settings are read, set and removed through the admin
+  API (`/api/v1/upstreams/{plugin}`); secrets stay in each node's
+  configuration.
+- Only the node a registry record is bound to ever deletes it at the
+  registry. Before, any node did once that node had left the cluster; now the
+  deletion stays owed and listed.
 - A node cut off from the majority of the cluster writes nothing the
   cluster keeps as one: update keys and their rolls, registry targets,
   records and removals, and, for the lease holder, the key's ceremony and

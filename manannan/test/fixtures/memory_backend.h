@@ -8,6 +8,7 @@
 // replication. One call at a time.
 #pragma once
 #include <algorithm>
+#include <boost/json.hpp>
 #include <functional>
 #include <map>
 #include <optional>
@@ -151,6 +152,29 @@ class MemoryBackend : public admin::Backend {
     registry.removed.push_back({found->plugin, found->digest, found->node, found->record, true, "", ""});
     registry.records.erase(found);
     return true;
+  }
+
+  // Settings holding credentials are refused as the kind's check would.
+  admin::PutUpstream put_upstream(const std::string& plugin, const std::string& settings) override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    if (settings.find("credentials") != std::string::npos)
+      throw std::invalid_argument("settings: credentials are set in each node's configuration, not through the store");
+    const auto wanted = boost::json::parse(settings).as_object();
+    for (auto& held : registry.registries) {
+      if (held.plugin != plugin) continue;
+      if (held.settings == wanted) return admin::PutUpstream::kept;
+      held.settings = wanted;
+      return admin::PutUpstream::replaced;
+    }
+    registry.registries.push_back({plugin, wanted, {"credentials"}});
+    return admin::PutUpstream::founded;
+  }
+  admin::RemovedUpstream remove_upstream(const std::string& plugin) override {
+    if (unreachable) throw std::runtime_error("the store is not answering");
+    for (const auto& record : registry.records)
+      if (record.plugin == plugin) return admin::RemovedUpstream::has_records;
+    const auto gone = std::erase_if(registry.registries, [&](const auto& held) { return held.plugin == plugin; });
+    return gone ? admin::RemovedUpstream::removed : admin::RemovedUpstream::absent;
   }
 
   // A record in `registries` is added; one holding credentials is refused as

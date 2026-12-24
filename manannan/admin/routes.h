@@ -28,7 +28,7 @@ namespace manannan::admin {
 
 // One request, as the server hands it over.
 struct Call {
-  std::string method;                             // "GET", "POST", "PATCH", "DELETE"
+  std::string method;                             // "GET", "POST", "PUT", "PATCH", "DELETE"
   std::map<std::string, std::string> parameters;  // the route's {name} captures, decoded
   std::multimap<std::string, std::string> query;
   std::optional<std::string> if_match;
@@ -62,7 +62,15 @@ struct UpstreamRemoval {
   std::string outcome;
   std::string evidence;
 };
+// A registry in the store: the settings every node shares, and the names of
+// those kept secret, which each node sets for itself.
+struct UpstreamRegistry {
+  std::string plugin;
+  json::object settings;
+  std::vector<std::string> secrets;
+};
 struct Upstreams {
+  std::vector<UpstreamRegistry> registries;
   std::vector<UpstreamRecord> records;
   std::vector<UpstreamRemoval> removed;
 };
@@ -76,6 +84,10 @@ struct AddedUpstream {
   std::string holder;
   bool cleared = false;
 };
+
+// What setting a registry's settings did, and removing a registry.
+enum class PutUpstream : std::uint8_t { founded, replaced, kept };
+enum class RemovedUpstream : std::uint8_t { removed, absent, has_records };
 
 // What the routes read and write. The daemon's runs over Zones and the admin
 // space; the tests' is in memory. Each call may block. A refusal of what was
@@ -134,11 +146,17 @@ class Backend {
   // Where the key's roll stands at `now` (unix seconds), retired nodes not
   // waited for.
   virtual daemon::RollReport roll_report(const std::string& name, std::uint64_t now) = 0;
-  // The registry records in the store and those removed (daemon::Upstream).
+  // The registries in the store, their records and those removed (daemon::Upstream).
   virtual Upstreams upstreams() = 0;
   // Removes a record for good, its deletion at the registry owed; false when
   // there is no such record.
   virtual bool remove_upstream_record(const std::string& plugin, const std::string& digest) = 0;
+  // Sets the shared settings of the registry `plugin`, whole, given as JSON
+  // text; it is founded when the store lacks it. Settings its kind's check
+  // refuses throw std::invalid_argument naming why.
+  virtual PutUpstream put_upstream(const std::string& plugin, const std::string& settings) = 0;
+  // Removes a registry that has no records.
+  virtual RemovedUpstream remove_upstream(const std::string& plugin) = 0;
   // Adds a record, given as JSON text, to the registry `plugin`, bound to the
   // node `node`; a record the node's check refuses throws
   // std::invalid_argument naming why.

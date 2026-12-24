@@ -175,19 +175,8 @@ Record read_entry(const YAML::Node& entry, const std::string& where, unsigned de
   return record;
 }
 
-}  // namespace
-
-void check_record(const YAML::Node& entry) {
-  if (entry.IsMap() && entry["credentials"]) throw std::runtime_error("record: credentials are set in each node's configuration, not through the store");
-  (void)read_entry(entry, "record", 60, {AddressFamily::ipv4});
-}
-
-Settings read_settings(const YAML::Node& block, const dannan::config::Environment& environment) {
-  const std::string where = "registry.aws_route53";
-  if (!block.IsMap()) throw std::runtime_error(where + " must be a mapping");
-  if (block["hosted_zone_id"] || block["record_name"]) throw std::runtime_error(where + ": set hosted_zone_id and name on each entry in 'records'");
-  check_keys(block, where, {"endpoint", "signing_region", "timeout_seconds", "ttl", "credentials", "families", "records"});
-
+// Where Route 53 is and how it is asked: the endpoint, region and timeout.
+Settings read_service(const YAML::Node& block, const std::string& where) {
   Settings settings;
   // The endpoint is a host name, optionally with a port and an http:// or
   // https:// scheme (https when none is given).
@@ -207,6 +196,38 @@ Settings read_settings(const YAML::Node& block, const dannan::config::Environmen
   const auto timeout = block["timeout_seconds"].as<long>(10);
   if (settings.region.empty() || timeout <= 0) throw std::runtime_error(where + ": signing_region must be set and timeout_seconds must be positive");
   settings.timeout = std::chrono::seconds(timeout);
+  return settings;
+}
+
+}  // namespace
+
+void check_record(const YAML::Node& entry) {
+  if (entry.IsMap() && entry["credentials"]) throw std::runtime_error("record: credentials are set in each node's configuration, not through the store");
+  (void)read_entry(entry, "record", 60, {AddressFamily::ipv4});
+}
+
+void check_settings(const YAML::Node& block) {
+  const std::string where = "settings";
+  if (!block.IsMap()) throw std::runtime_error(where + " must be a mapping");
+  if (block["credentials"]) throw std::runtime_error(where + ": credentials are set in each node's configuration, not through the store");
+  if (block["records"]) throw std::runtime_error(where + ": records are added one by one, each bound to its node");
+  check_keys(block, where, {"endpoint", "signing_region", "timeout_seconds", "ttl", "families"});
+  // Told here, where a node's own file would fall back to the default.
+  (void)scalar(block, "signing_region", where, false);
+  if (block["timeout_seconds"] && block["timeout_seconds"].as<long>(0) <= 0)
+    throw std::runtime_error(where + ": 'timeout_seconds' must be a positive number of seconds");
+  (void)read_service(block, where);
+  (void)read_ttl(block, 60, where);
+  (void)read_families(block, {AddressFamily::ipv4}, where);
+}
+
+Settings read_settings(const YAML::Node& block, const dannan::config::Environment& environment) {
+  const std::string where = "registry.aws_route53";
+  if (!block.IsMap()) throw std::runtime_error(where + " must be a mapping");
+  if (block["hosted_zone_id"] || block["record_name"]) throw std::runtime_error(where + ": set hosted_zone_id and name on each entry in 'records'");
+  check_keys(block, where, {"endpoint", "signing_region", "timeout_seconds", "ttl", "credentials", "families", "records"});
+
+  auto settings = read_service(block, where);
   const auto default_ttl = read_ttl(block, 60, where);
   const auto base_credentials = read_credentials(block["credentials"], where, environment, true);
   const auto default_families = read_families(block, {AddressFamily::ipv4}, where);

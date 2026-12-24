@@ -11,8 +11,8 @@
 // config.yaml in 0.4, and the keys its schema marks secret; and one register
 // per record, "record/<plugin>/<digest>", bound to the node that publishes
 // it. The record is the unit of change: two nodes adding records at once
-// both keep theirs, and a record two nodes add is bound to the later. A node publishes only the records bound to it, so an address is only
-// ever written upstream by the node that observed it. Credentials are never
+// both keep theirs. A node publishes only the records bound to it, so an
+// address is only ever written upstream by the node that observed it. Credentials are never
 // in the store: each node keeps its own, scoped to its own records, in its
 // secrets.yaml, and its own block there is merged over the shared settings.
 //
@@ -57,14 +57,12 @@ struct Target {
   std::vector<std::string> secrets;  // the keys the plugin marks secret, which no node's copy of the target holds
 };
 
-// What a node's import came to for one plugin: how many of its records were
-// put in, and those left out because another node's record is the same,
-// each as YAML in flow style with the node it is bound to.
+// What a node's import came to for one plugin: the records its configuration
+// lists that the store does not hold bound to it, which nothing publishes,
+// each as YAML in flow style.
 struct Imported {
   std::string plugin;
-  std::size_t added = 0;
-  std::vector<std::pair<std::string, std::string>> clashes;
-  std::vector<std::string> removed;
+  std::vector<std::string> ignored;
 };
 
 // A record as the store holds it: its plugin, its digest and its binding.
@@ -87,7 +85,6 @@ struct Tombstone {
 std::string encode_tombstone(const Tombstone& tombstone);
 Tombstone decode_tombstone(const std::string& plugin, const std::string& digest, const std::string& text);
 
-// What a node observed of its own addresses.
 // What add_record did: the record's digest, whether it was written (false
 // when the node already kept it), and whether a tombstone was cleared.
 struct AddedRecord {
@@ -102,6 +99,10 @@ class NoRegistry : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// What put_settings and remove_registry did.
+enum class SettingsPut : std::uint8_t { founded, replaced, kept };
+enum class RegistryRemoval : std::uint8_t { removed, absent, has_records };
+
 // The record is bound to another node already: `holder`.
 class RecordBound : public std::runtime_error {
  public:
@@ -109,6 +110,7 @@ class RecordBound : public std::runtime_error {
   std::string holder;
 };
 
+// What a node observed of its own addresses.
 struct NodeAddresses {
   std::string ipv4;
   std::string ipv6;
@@ -127,7 +129,7 @@ std::string encode_record(const BoundRecord& record);
 BoundRecord decode_record(const std::string& text);
 // The key of a plugin's record in the upstream space: "record/<plugin>/"
 // and the SHA-256 of its content (`sha256`), alike for alike content whatever
-// its style, so a record is one register however many nodes import it.
+// its style, so a record is one register whoever adds it.
 std::string record_key(const dannan::crypto::Hash& sha256, const std::string& plugin, const YAML::Node& record);
 
 // The keys a kind's settings schema marks secret, dotted for a nested one.
@@ -170,18 +172,22 @@ class Upstream {
   std::vector<Target> targets();
   void put(const Target& target);
   void remove(const std::string& plugin);
-  // Whether `node` has made its import.
-  bool imported(const std::string& node);
   // A node's own targets, as found_target() makes them from its
-  // configuration, merged into the store once: each record not already
-  // there is added, bound to `node`; one another node keeps is left out and
-  // reported. A plugin new to the store brings its settings; one already
-  // there keeps the cluster's, and gains any secret key it lacked. The
-  // registers and the node's mark are one commit, conditional on what was
-  // read, made again if any changed meanwhile. It runs at each start, so a
-  // record a node's files gained since is added; one removed for good is
-  // skipped and reported.
+  // configuration: a plugin new to the store brings its settings; one already
+  // there keeps the cluster's, and gains any secret key it lacked. No record
+  // is written: records are added through add_record alone (Decision 148),
+  // and those the configuration lists that are not in the store bound to
+  // `node` are reported. One commit, conditional on what was read, made again
+  // if any changed meanwhile; none when there is nothing to write.
   std::vector<Imported> import(const std::string& node, const std::vector<Target>& own);
+  // A registry's shared settings, whole, its records left as they are; a
+  // registry the store lacks is founded. `secrets` are the keys its kind marks
+  // secret: one among the settings throws std::invalid_argument. Nothing is
+  // written when the store holds the same already.
+  SettingsPut put_settings(const std::string& plugin, const YAML::Node& settings, const std::vector<std::string>& secrets);
+  // A registry with no records left, removed. A record another node adds at
+  // the same moment stays, with no shared settings until they are put again.
+  RegistryRemoval remove_registry(const std::string& plugin);
   std::vector<ListedRecord> records();
   std::vector<Tombstone> removals();
   bool remove_record(const std::string& plugin, const std::string& digest);
@@ -189,7 +195,10 @@ class Upstream {
   // was removed (owed or not), in one commit.
   AddedRecord add_record(const std::string& plugin, const std::string& node, const YAML::Node& record);
   using Remover = std::function<Removal(const Target& one, const NodeAddresses& maintained)>;
-  std::size_t settle(const std::string& node, const std::set<std::string>& active, const Remover& remover);
+  // Deletes at their registries the removed records bound to `node`, and
+  // only those: a record is written or deleted upstream only by its own node
+  // (Decision 148), so one bound to a node that has gone stays owed.
+  std::size_t settle(const std::string& node, const Remover& remover);
   void record(const std::string& node, const NodeAddresses& addresses);
   std::optional<NodeAddresses> addresses(const std::string& node);
   // Every node's addresses, by node id, from this node's replica.

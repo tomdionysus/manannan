@@ -110,7 +110,6 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   for (const auto& line : warnings) EXPECT_NE(line.find(", and will be tried again: cannot "), std::string::npos) << line;
   // Nothing half written, and the store still read.
   EXPECT_TRUE(threshold.sealing_keys().empty());
-  EXPECT_FALSE(upstream.imported(node));
   EXPECT_TRUE(upstream.targets().empty());
   EXPECT_FALSE(store.get(manannan::admin::local_administrator_key));
 
@@ -120,7 +119,6 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   EXPECT_TRUE(owed.empty());
   EXPECT_EQ(warnings.size(), 4u);
   EXPECT_EQ(threshold.sealing_keys().count(node), 1u);
-  EXPECT_TRUE(upstream.imported(node));
   EXPECT_EQ(upstream.targets().size(), 1u);
   EXPECT_EQ(store.get(manannan::admin::local_administrator_key), "a record");
 }

@@ -509,4 +509,28 @@ TEST(Route53Record, IsCheckedWithoutCredentials) {
             "record: credentials are set in each node's configuration, not through the store");
 }
 
+// Decision 148: the settings every node shares, set through the admin API,
+// are checked as the block is, without credentials or records.
+TEST(Route53Settings, AreCheckedWithoutCredentialsOrRecords) {
+  const auto check = [](const std::string& block) -> std::string {
+    try {
+      manannan::aws::check_settings(YAML::Load(block));
+    } catch (const std::runtime_error& failure) {
+      return failure.what();
+    }
+    return {};
+  };
+  EXPECT_EQ(check("{}"), "");
+  EXPECT_EQ(check("{endpoint: 'https://route53.example.com', signing_region: us-east-1, timeout_seconds: 5, ttl: 60, families: [ipv4, ipv6]}"), "");
+  EXPECT_EQ(check("[x]"), "settings must be a mapping");
+  EXPECT_EQ(check("{credentials: {access_key_id: k}}"), "settings: credentials are set in each node's configuration, not through the store");
+  EXPECT_EQ(check("{records: []}"), "settings: records are added one by one, each bound to its node");
+  EXPECT_EQ(check("{colour: red}"), "settings: unknown setting 'colour'");
+  EXPECT_EQ(check("{timeout_seconds: soon}"), "settings: 'timeout_seconds' must be a positive number of seconds");
+  EXPECT_EQ(check("{signing_region: [x]}"), "settings: 'signing_region' must be a single value");
+  EXPECT_EQ(check("{endpoint: 'a/b'}"), "settings: 'endpoint' must be a host name, optionally with a scheme and port");
+  EXPECT_EQ(check("{ttl: 0}"), "settings: 'ttl' must be a positive number of seconds");
+  EXPECT_EQ(check("{families: [ipv5]}"), "settings: unknown family 'ipv5' (ipv4 or ipv6)");
+}
+
 }  // namespace

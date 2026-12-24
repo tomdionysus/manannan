@@ -314,13 +314,45 @@
     },
     "/upstreams": {
       "get": {
-        "summary": "The registry records in the store, and those removed with where each deletion at the registry stands",
+        "summary": "The registries in the store, their records, and those removed with where each deletion at the registry stands",
         "x-role": "read_only",
         "responses": {
-          "200": {"description": "The records and the removals", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "200": {"description": "The registries, the records and the removals", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "registries": {"type": "array", "items": {"$ref": "#/components/schemas/Registry"}},
             "records": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string", "description": "the record as one line of YAML flow"}}}},
             "removed": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string"}, "owed": {"type": "boolean"}, "outcome": {"type": "string", "enum": ["", "removed", "absent", "differs", "failed"]}, "evidence": {"type": "string"}}}}
           }}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/upstreams/{plugin}": {
+      "parameters": [
+        {"name": "plugin", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}}
+      ],
+      "get": {
+        "summary": "A registry's shared settings, and the names of the secret ones each node sets for itself",
+        "x-role": "read_only",
+        "responses": {
+          "200": {"description": "The registry", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registry"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "put": {
+        "summary": "Set a registry's shared settings, whole; its records stay. A secret or a record among them is refused",
+        "x-role": "administrator",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["settings"], "properties": {"settings": {"type": "object"}}}}}},
+        "responses": {
+          "200": {"description": "Replaced, or the same already", "content": {"application/json": {"schema": {"type": "object", "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}}}}}},
+          "201": {"description": "The registry is new to the store", "content": {"application/json": {"schema": {"type": "object", "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "delete": {
+        "summary": "Remove a registry from the store; refused while it has records",
+        "x-role": "administrator",
+        "responses": {
+          "204": {"description": "Removed"},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -434,6 +466,10 @@
       "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     },
     "schemas": {
+      "Registry": {
+        "type": "object",
+        "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}, "secrets": {"type": "array", "items": {"type": "string"}}}
+      },
       "Session": {
         "type": "object",
         "properties": {

@@ -160,30 +160,38 @@ that is still there to avoid any of this.
 
 ## The registries in the store
 
-With the store open, the registries move into it, shared by every node of
-the cluster. At each start with custody, a node puts what its
-configuration's registries list and the store lacks in the store, each
-record bound to itself, and says so:
+With the store open, the registries and their records are kept in it, shared
+by every node of the cluster and administered through the admin API. Each
+record is bound to exactly one node: that node alone writes its address
+upstream, and that node alone deletes it there, because an address is only
+true from the node that observed it.
+
+At each start with custody, a registry the configuration lists and the store
+lacks is put in the store with its settings, without its records. A record is
+published only once it has been added through the admin API (below). One that
+is in the configuration, and that the store does not bind to this node, is not
+published, and each start says so:
 
 ```
-put 1 records of aws_route53 in the store, bound to this node
+record {name: home.example.com, hosted_zone_id: Z0123456789ABCDEFGHIJ} of aws_route53 is in the configuration but not in the store for this node, so it is not published: add it with POST /api/v1/upstreams/aws_route53/records, or remove it from the configuration
 ```
 
-A node joining a cluster does the same: its records are added beside the
-others', bound to it, and the cluster's settings for the registry stand. A
-record the same as one another node already keeps is not imported, and the
-log names the node that keeps it. Each record is its own entry in the
-store: two nodes adding records at once both keep theirs, and should two
-add the same record before either has heard of the other's, it is bound
-to the later and the other node lets it go.
+Once a registry is in the store, the configuration's block for it only lends
+the node its secrets (`secrets.yaml` and any per-record credentials); its
+other settings are not read, and may be removed. Whenever the registries in
+the store change, every node loads them again at once.
 
-A record added to the configuration later reaches the store at the node's
-next start. From then on the node keeps the records the store binds to it,
-and only those: an address is written upstream only by the node that observed it.
-The configuration's block for a registry in the store only lends the node
-its secrets (`secrets.yaml` and any per-record credentials); the rest of it
-may be removed. Whenever the registries in the store change, every node
-loads them again at once.
+`GET /api/v1/upstreams/{plugin}` gives a registry's shared settings and the
+names of the secrets each node sets for itself. `PUT` on the same path, with
+the body `{"settings": {...}}`, sets them whole: a setting left out goes back
+to its default, the records stay, and of two changes the last stands. The
+settings are checked as the configuration's are and refused if they are not
+right (400 `invalid_settings`), as are a secret or records among them. The
+answer is 201 when the registry is new to the store, otherwise 200. `DELETE`
+takes a registry out of the store, and is refused (409 `has_records`) while it
+has records; a removed record whose deletion is still owed does not hold it.
+A node whose configuration still has the registry's block puts it back at its
+next start, so remove the block as well.
 
 Credentials never go into the store. Each plugin's settings schema says
 which of its settings are secret (for `aws_route53`, `credentials`, for
@@ -196,21 +204,19 @@ node's configuration, as before.
 Each node also records in the store the addresses it last observed, and
 when.
 
-`GET /api/v1/upstreams` lists the records in the store, each with its
-plugin, its digest (the name it is kept under) and the node it is bound to.
-`DELETE /api/v1/upstreams/{plugin}/records/{digest}` removes one for good:
-the store keeps a tombstone in its place, so no node imports it again from
-its configuration (the import says it skipped it), and the deletion at the
-registry is owed. The node it was bound to deletes it there at its next
-cycle, once its service no longer keeps it; if that node has left the
-cluster, any node does, with its own credential and the addresses the lost
-node last observed. The registry's record is deleted only while it still
-holds those addresses; one holding anything else is left as it is. The
-listing's `removed` shows each tombstone with `owed`, and its `outcome`:
-`removed`, `absent` (nothing was there), `differs` (left as it was) or
-`failed`, with the registry's answer as `evidence`; a failed deletion is
-tried again each cycle. Removing the record from the node's configuration
-too keeps the configuration honest, but the tombstone alone is enough.
+`GET /api/v1/upstreams` lists the registries, and the records in the store,
+each with its plugin, its digest (the name it is kept under) and the node it
+is bound to. `DELETE /api/v1/upstreams/{plugin}/records/{digest}` removes one
+for good: the store keeps a tombstone in its place, and the deletion at the
+registry is owed. The node it was bound to deletes it there at its next cycle,
+once its service no longer keeps it. No other node does it instead: if that
+node has left the cluster, the deletion stays owed and listed, and the record
+is yours to delete at the registry. The registry's record is deleted only
+while it still holds the addresses the node last observed; one holding
+anything else is left as it is. The listing's `removed` shows each tombstone
+with `owed`, and its `outcome`: `removed`, `absent` (nothing was there),
+`differs` (left as it was) or `failed`, with the registry's answer as
+`evidence`; a failed deletion is tried again each cycle.
 
 `POST /api/v1/upstreams/{plugin}/records`, with the body
 `{"node": "<node id>", "record": {...}}`, adds a record to a registry already
@@ -882,13 +888,14 @@ the serial, until the reseed is decided. Try again once it is.
 On a node cut off from the majority of the cluster's members, the changes
 the cluster keeps as one are refused with nothing written: making or
 removing an update key, staging, committing or aborting a roll (one key or
-every key), and adding or removing a registry record. The answer is 409
+every key), setting or removing a registry, and adding or removing a registry
+record. The answer is 409
 `no_majority`, its `evidence` giving how many voting members the node
 reaches (`reachable`), how many it needs (`needed`, more than half of those
 that vote) and how many members the cluster has (`members`). Make the change
 on a node on the majority side, or once the cluster is whole. The node goes
-on serving, and its own writes of the same kind (a starting node's import of
-its registries, a removed record's deletion at its registry) wait, logged,
+on serving, and its own writes of the same kind (a starting node putting its
+registries in the store, a removed record's deletion at its registry) wait, logged,
 until it is back on the majority side.
 
 A change whose write the store did not finish in time answers 503
@@ -960,7 +967,7 @@ reason:
 this node's zone-signing keys cannot be published, and will be tried again: ...
 ```
 
-The node's sealing key, the import of its configured registries and the
+The node's sealing key, the putting of its configured registries in the store and the
 administrator's first password are tried again in the same way. Free the disk
 or put the clock right, and nothing else is needed. Until the zone-signing
 keys are taken, a key due to roll goes on signing.
@@ -996,6 +1003,12 @@ sudo manannan migrate /etc/manannan/manannan.yaml.pre-0.4.0 /etc/manannan/enviro
   /etc/manannan/config.yaml /etc/manannan/secrets.yaml
 sudo chown manannan:manannan /etc/manannan/secrets.yaml
 ```
+
+From 0.6 the configuration no longer puts registry records in the store. The
+records a 0.5 cluster keeps there carry over, each bound to its node, and
+nothing needs adding again. After the upgrade, look in each node's log for
+`is in the configuration but not in the store for this node`, and add any
+record it names that you want published ("The registries in the store").
 
 An upgrade from 0.5 upgrades the node's key custody to the form 0.6 opens,
 once, with the service stopped: its seal root is kept, so every key derived

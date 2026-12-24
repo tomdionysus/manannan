@@ -1171,11 +1171,44 @@ class Serving {
     sources.roll_settings = _roll_settings;
     sources.upstreams = [this] {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
-      return admin::upstreams_of(_upstream->records(), _upstream->removals());
+      return admin::upstreams_of(_upstream->targets(), _upstream->records(), _upstream->removals());
     };
     sources.remove_upstream_record = [this](const std::string& plugin, const std::string& digest) {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
       return _upstream->remove_record(plugin, digest);
+    };
+    sources.put_upstream = [this](const std::string& plugin, const std::string& text) {
+      if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
+      YAML::Node settings;
+      std::vector<std::string> secrets;
+      try {
+        settings = YAML::Load(text);
+        secrets = secret_keys(registry_schema(plugin));
+        if (plugin == "aws_route53") aws::check_settings(settings);
+      } catch (const std::runtime_error& refused) {
+        throw std::invalid_argument(refused.what());
+      }
+      switch (_upstream->put_settings(plugin, settings, secrets)) {
+        case SettingsPut::founded:
+          return admin::PutUpstream::founded;
+        case SettingsPut::replaced:
+          return admin::PutUpstream::replaced;
+        case SettingsPut::kept:
+          break;
+      }
+      return admin::PutUpstream::kept;
+    };
+    sources.remove_upstream = [this](const std::string& plugin) {
+      if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
+      switch (_upstream->remove_registry(plugin)) {
+        case RegistryRemoval::removed:
+          return admin::RemovedUpstream::removed;
+        case RegistryRemoval::has_records:
+          return admin::RemovedUpstream::has_records;
+        case RegistryRemoval::absent:
+          break;
+      }
+      return admin::RemovedUpstream::absent;
     };
     sources.add_upstream_record = [this](const std::string& plugin, const std::string& node, const std::string& text) {
       if (!_upstream) throw std::runtime_error("this node keeps no upstream records");  // LCOV_EXCL_LINE: the admin API runs on the store
@@ -1894,14 +1927,12 @@ class Serving {
   // Which side of a split this node is on, for the majority gate (Decision 139).
   Majority majority() { return majority_of(_program.context().nodes().partition()); }
 
-  // Each removed record's deletion at its registry, owed by this node: its
-  // own while it is a member, and any of a node no longer active. One this
-  // node's running service still keeps waits for the rebuild that drops it,
-  // so the service does not write it back.
+  // Each removed record's deletion at its registry, owed by this node: only
+  // the records bound to it, never another node's, gone or not (Decision
+  // 148). One this node's running service still keeps waits for the rebuild
+  // that drops it, so the service does not write it back.
   void settle_removals() {
     if (!_upstream) return;
-    std::set<std::string> active;
-    for (const auto& record : _program.context().nodes().snapshot().active) active.insert(dannan::identity::to_string(record.id));
     const auto remover = [this](const Target& one, const NodeAddresses& maintained) {
       const auto& bound = one.records.at(0);
       if (_kept_records.contains(record_key(_sha256, one.plugin, bound.record)))
@@ -1915,7 +1946,7 @@ class Serving {
       return registry->remove(names.front(), kept);
     };
     try {
-      if (const auto settled = _upstream->settle(_node_id, active, remover))
+      if (const auto settled = _upstream->settle(_node_id, remover))
         _program.logger("manannan").info("settled " + std::to_string(settled) + " removed records at their registries");
     } catch (const std::exception& error) {
       _program.logger("manannan").warn("cannot settle the removed records: " + std::string(error.what()));
@@ -1935,19 +1966,16 @@ class Serving {
     return own;
   }
 
-  // At each start, founding the cluster's targets or joining them: what the
-  // configuration lists and the store lacks goes in, bound to this node; a
-  // record removed for good stays out. The blocks otherwise only lend their
-  // secrets.
+  // At each start: a registry the store lacks is founded from the
+  // configuration's settings. Records are added through the admin API alone;
+  // one listed here and not kept there by this node is said, once a start.
   void import_at_start(const std::vector<Target>& own) {
     const auto log = _program.logger("manannan");
-    for (const auto& result : _upstream->import(_node_id, own)) {
-      if (result.added > 0) log.info("put " + std::to_string(result.added) + " records of " + result.plugin + " in the store, bound to this node");
-      for (const auto& [record, holder] : result.clashes)
-        log.warn("record " + record + " of " + result.plugin + " is bound to node " + holder + " already, so it is not imported");
-      for (const auto& record : result.removed)
-        log.info("record " + record + " of " + result.plugin + " was removed for good, so it is not imported: remove it from the configuration");
-    }
+    for (const auto& result : _upstream->import(_node_id, own))
+      for (const auto& record : result.ignored)
+        log.warn("record " + record + " of " + result.plugin +
+                 " is in the configuration but not in the store for this node, so it is not published: add it with POST " + "/api/v1/upstreams/" +
+                 result.plugin + "/records, or remove it from the configuration");
   }
 
   // On the loop's thread: runs the service until a stop, and builds it again

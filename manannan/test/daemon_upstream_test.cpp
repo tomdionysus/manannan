@@ -45,6 +45,12 @@ YAML::Node yaml(const std::string& text) { return YAML::Load(text); }
 std::string text(const YAML::Node& node) { return node.as<std::string>(); }
 // The majority side, for an Upstream whose writes are not the test.
 manannan::daemon::Majority whole_side() { return {true, 1, 1, 1}; }
+// A target in the store with its records, as an operator puts them there:
+// founded without them, then each added to its node.
+void seed(Upstream& upstream, const Target& target) {
+  (void)upstream.import(node_a, {Target{target.plugin, target.settings, {}, target.secrets}});
+  for (const auto& record : target.records) ASSERT_TRUE(upstream.add_record(target.plugin, record.node, record.record).added);
+}
 
 TEST(Upstream, EncodesATargetAndBack) {
   const Target target{
@@ -230,9 +236,10 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
   on_a.unwatch();
 }
 
-// F5: each start adds the records a node's files gained since, so a record
-// added after the first start reaches the store.
-TEST(Upstream, ImportsEachNodesNewRecordsAtEachStart) {
+// Decision 148: a node's configuration founds a registry the store lacks and
+// lends its secrets, and never puts a record there. One it lists that the
+// store does not hold bound to that node is reported.
+TEST(Upstream, FoundsARegistryAndPutsNoRecordInTheStore) {
   dagda::test::Cluster cluster;
   auto& a = cluster.add("a");
   auto& b = cluster.add("b");
@@ -246,48 +253,31 @@ TEST(Upstream, ImportsEachNodesNewRecordsAtEachStart) {
   on_a.open();
   on_b.open();
 
-  // a founds the target with its settings and two records.
-  EXPECT_FALSE(on_a.imported(node_a));
   const Target from_a{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
   const auto founded = on_a.import(node_a, {from_a});
   ASSERT_EQ(founded.size(), 1u);
   EXPECT_EQ(founded[0].plugin, "aws_route53");
-  EXPECT_EQ(founded[0].added, 2u);
-  EXPECT_TRUE(founded[0].clashes.empty());
-  EXPECT_TRUE(on_a.imported(node_a));
-  // A restart with the same files adds nothing; one whose files gained "four" adds it.
-  const auto again = on_a.import(node_a, {from_a});
-  ASSERT_EQ(again.size(), 1u);
-  EXPECT_EQ(again[0].added, 0u);
-  EXPECT_TRUE(again[0].clashes.empty());
-  const Target grown{
-      "aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}, {node_a, yaml("{name: four}")}}, {"credentials"}};
-  const auto later = on_a.import(node_a, {grown});
-  ASSERT_EQ(later.size(), 1u);
-  EXPECT_EQ(later[0].added, 1u);
-  EXPECT_TRUE(on_a.imported(node_a));
+  EXPECT_EQ(founded[0].ignored, (std::vector<std::string>{"{name: one}", "{name: two}"}));
+  ASSERT_EQ(on_a.targets().size(), 1u);
+  EXPECT_TRUE(on_a.targets()[0].records.empty());
 
-  // b joins: its record "two" is a's already, "three" is new; the cluster's settings stand; the secrets add up.
+  // One added through the store to its node is no longer reported.
+  EXPECT_TRUE(on_a.add_record("aws_route53", node_a, yaml("{name: one}")).added);
+  EXPECT_EQ(on_a.import(node_a, {from_a}).at(0).ignored, std::vector<std::string>{"{name: two}"});
+
+  // b joins: a's record is not b's, the cluster's settings stand, and the secrets add up.
   ASSERT_TRUE(dagda::test::wait_until([&] {
     const auto seen = on_b.targets();
-    return seen.size() == 1 && seen[0].records.size() == 3;
-  })) << "b never held a's records";
-  const Target from_b{"aws_route53", yaml("{ttl: 300}"), {{node_b, yaml("{name: two}")}, {node_b, yaml("{name: three}")}}, {"token"}};
-  const auto joined = on_b.import(node_b, {from_b});
-  ASSERT_EQ(joined.size(), 1u);
-  EXPECT_EQ(joined[0].added, 1u);
-  ASSERT_EQ(joined[0].clashes.size(), 1u);
-  EXPECT_EQ(joined[0].clashes[0].first, "{name: two}");
-  EXPECT_EQ(joined[0].clashes[0].second, node_a);
-
+    return seen.size() == 1 && seen[0].records.size() == 1;
+  })) << "b never held a's record";
+  const Target from_b{"aws_route53", yaml("{ttl: 300}"), {{node_b, yaml("{name: one}")}}, {"token"}};
+  EXPECT_EQ(on_b.import(node_b, {from_b}).at(0).ignored, std::vector<std::string>{"{name: one}"});
   const auto targets = on_b.targets();
   ASSERT_EQ(targets.size(), 1u);
   EXPECT_EQ(text(targets[0].settings["ttl"]), "60");
   EXPECT_EQ(targets[0].secrets, (std::vector<std::string>{"credentials", "token"}));
-  ASSERT_EQ(targets[0].records.size(), 4u);
-  std::map<std::string, std::string> bound;
-  for (const auto& record : targets[0].records) bound[text(record.record["name"])] = record.node;
-  EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_a}, {"two", node_a}, {"three", node_b}, {"four", node_a}}));
+  ASSERT_EQ(targets[0].records.size(), 1u);
+  EXPECT_EQ(targets[0].records[0].node, node_a);
 }
 
 TEST(Upstream, SaysWhatItCannotDo) {
@@ -305,13 +295,12 @@ TEST(Upstream, SaysWhatItCannotDo) {
   EXPECT_THROW(upstream.remove("x"), std::runtime_error);
   EXPECT_THROW(upstream.record(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.addresses(node_a), std::runtime_error);
-  EXPECT_THROW(upstream.imported(node_a), std::runtime_error);
   EXPECT_THROW(upstream.import(node_a, {}), std::runtime_error);
   EXPECT_THROW(upstream.watch(io.get_executor(), [] {}), std::runtime_error);
   EXPECT_THROW(upstream.records(), std::runtime_error);
   EXPECT_THROW(upstream.removals(), std::runtime_error);
   EXPECT_THROW(upstream.remove_record("x", std::string(64, '0')), std::runtime_error);
-  EXPECT_THROW(upstream.settle(node_a, {}, [](const Target&, const manannan::daemon::NodeAddresses&) { return manannan::Removal{}; }), std::runtime_error);
+  EXPECT_THROW(upstream.settle(node_a, [](const Target&, const manannan::daemon::NodeAddresses&) { return manannan::Removal{}; }), std::runtime_error);
 }
 
 // More nodes than fit a page, and one whose addresses cannot be read, which
@@ -380,10 +369,10 @@ class UpstreamPair : public ::testing::Test, protected StartedPair {
 };
 
 // F4: a record removed through the store is gone on every node and stays
-// gone: a restart's import and a fresh node's import do not bring it back.
+// gone: no node's configuration brings it back.
 TEST_F(UpstreamPair, RemovesARecordForGood) {
   const Target from_a{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
-  ASSERT_EQ(on_a.import(node_a, {from_a}).at(0).added, 2u);
+  seed(on_a, from_a);
   const auto one = digest_of("aws_route53", yaml("{name: one}"));
   const auto listed = on_a.records();
   ASSERT_EQ(listed.size(), 2u);
@@ -418,24 +407,15 @@ TEST_F(UpstreamPair, RemovesARecordForGood) {
   EXPECT_TRUE(removed[0].owed);
   EXPECT_EQ(removed[0].outcome, "");
 
-  // A restart whose files still list it does not bring it back, and says so.
-  const auto again = on_a.import(node_a, {from_a});
-  ASSERT_EQ(again.size(), 1u);
-  EXPECT_EQ(again[0].added, 0u);
-  EXPECT_EQ(again[0].removed, std::vector<std::string>{"{name: one}"});
-  EXPECT_EQ(on_a.targets()[0].records.size(), 1u);
-
-  // A fresh node whose files list the removed record does not bring it back, and says so.
-  const Target from_b{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: one}")}, {node_b, yaml("{name: three}")}}, {"credentials"}};
-  const auto joined = on_b.import(node_b, {from_b});
-  ASSERT_EQ(joined.size(), 1u);
-  EXPECT_EQ(joined[0].added, 1u);
-  EXPECT_EQ(joined[0].removed, std::vector<std::string>{"{name: one}"});
-  std::set<std::string> names;
+  // A start whose files still list it does not bring it back, on its own node or another.
+  EXPECT_EQ(on_a.import(node_a, {from_a}).at(0).ignored, std::vector<std::string>{"{name: one}"});
+  const Target from_b{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: one}")}}, {"credentials"}};
+  EXPECT_EQ(on_b.import(node_b, {from_b}).at(0).ignored, std::vector<std::string>{"{name: one}"});
   const auto after = on_b.targets();
   ASSERT_EQ(after.size(), 1u);
-  for (const auto& record : after[0].records) names.insert(text(record.record["name"]));
-  EXPECT_EQ(names, (std::set<std::string>{"two", "three"}));
+  ASSERT_EQ(after[0].records.size(), 1u);
+  EXPECT_EQ(text(after[0].records[0].record["name"]), "two");
+  EXPECT_EQ(on_b.removals().size(), 1u);
 }
 
 // F4: the deletion at the registry is owed until the registry answers; a
@@ -443,7 +423,7 @@ TEST_F(UpstreamPair, RemovesARecordForGood) {
 // it is active, and no other node does.
 TEST_F(UpstreamPair, OwesTheDeletionUntilTheRegistryAnswers) {
   using manannan::daemon::NodeAddresses;
-  ASSERT_EQ(on_a.import(node_a, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}}}).at(0).added, 1u);
+  seed(on_a, Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}});
   on_a.record(node_a, {"192.0.2.1", "2001:db8::1", 5});
   ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
 
@@ -460,7 +440,7 @@ TEST_F(UpstreamPair, OwesTheDeletionUntilTheRegistryAnswers) {
   };
 
   // A failure: still owed, with the failure as evidence.
-  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(on_a.settle(node_a, remover), 0u);
   EXPECT_EQ(calls, 1);
   EXPECT_EQ(given.plugin, "aws_route53");
   EXPECT_EQ(text(given.settings["ttl"]), "60");
@@ -477,12 +457,12 @@ TEST_F(UpstreamPair, OwesTheDeletionUntilTheRegistryAnswers) {
 
   // The bound node is active: no other node acts for it.
   ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.removals().size() == 1 && on_b.removals()[0].outcome == "failed"; }));
-  EXPECT_EQ(on_b.settle(node_b, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(on_b.settle(node_b, remover), 0u);
   EXPECT_EQ(calls, 1);
 
   // Tried again, it settles, with the registry's answer.
   answers.push_back({manannan::Removal::Outcome::removed, "deleted A one. 192.0.2.1"});
-  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 1u);
+  EXPECT_EQ(on_a.settle(node_a, remover), 1u);
   EXPECT_EQ(calls, 2);
   removed = on_a.removals();
   ASSERT_EQ(removed.size(), 1u);
@@ -490,19 +470,21 @@ TEST_F(UpstreamPair, OwesTheDeletionUntilTheRegistryAnswers) {
   EXPECT_EQ(removed[0].outcome, "removed");
   EXPECT_EQ(removed[0].evidence, "deleted A one. 192.0.2.1");
   // Settled is settled.
-  EXPECT_EQ(on_a.settle(node_a, {node_a, node_b}, remover), 0u);
+  EXPECT_EQ(on_a.settle(node_a, remover), 0u);
   EXPECT_EQ(calls, 2);
 }
 
-// F4: a node gone from the roster cannot settle its own; another node does,
-// as its own record. A set not at the registry settles, and so does one
-// that differs, which is left there and told.
-TEST_F(UpstreamPair, AnotherNodeSettlesForALostOne) {
+// F4 (Decision 148): a record is deleted upstream only by its own node. One
+// bound to a node gone from the roster is never settled by another node: it
+// stays owed and listed. Its own node settles it, and a set not at the
+// registry settles, and so does one that differs, which is left there and
+// told.
+TEST_F(UpstreamPair, OnlyTheBoundNodeSettlesEvenOnceItIsGone) {
   using manannan::daemon::NodeAddresses;
   using Outcome = manannan::Removal::Outcome;
   const Target from_a{
       "aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}, {node_a, yaml("{name: three}")}}, {"credentials"}};
-  ASSERT_EQ(on_a.import(node_a, {from_a}).at(0).added, 3u);
+  seed(on_a, from_a);
   for (const char* name : {"one", "two", "three"})
     ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml(std::string("{name: ") + name + "}"))));
   ASSERT_TRUE(dagda::test::wait_until([&] { return on_b.removals().size() == 3; }));
@@ -514,10 +496,18 @@ TEST_F(UpstreamPair, AnotherNodeSettlesForALostOne) {
     bound_to.insert(one.records.at(0).node);
     return registry.at(text(one.records.at(0).record["name"]));
   };
-  EXPECT_EQ(on_b.settle(node_b, {node_b}, remover), 3u);
-  EXPECT_EQ(bound_to, std::set<std::string>{node_b});
-  std::map<std::string, std::pair<std::string, std::string>> settled;
+  // node_a has gone: node_b, with its own credential, deletes none of them.
+  EXPECT_EQ(on_b.settle(node_b, remover), 0u);
+  EXPECT_TRUE(bound_to.empty());
   for (const auto& removed : on_b.removals()) {
+    EXPECT_TRUE(removed.owed);
+    EXPECT_EQ(removed.node, node_a);
+  }
+  // Only node_a settles them, as its own.
+  EXPECT_EQ(on_a.settle(node_a, remover), 3u);
+  EXPECT_EQ(bound_to, std::set<std::string>{node_a});
+  std::map<std::string, std::pair<std::string, std::string>> settled;
+  for (const auto& removed : on_a.removals()) {
     EXPECT_FALSE(removed.owed);
     settled[text(removed.record["name"])] = {removed.outcome, removed.evidence};
   }
@@ -531,7 +521,7 @@ TEST_F(UpstreamPair, AnotherNodeSettlesForALostOne) {
 TEST_F(UpstreamPair, AddsARecordAndClearsItsTombstone) {
   using manannan::daemon::NoRegistry;
   using manannan::daemon::RecordBound;
-  ASSERT_EQ(on_a.import(node_a, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}}}).at(0).added, 1u);
+  seed(on_a, Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}}, {"credentials"}});
   const auto one = digest_of("aws_route53", yaml("{name: one}"));
 
   // New, bound to b.
@@ -588,7 +578,7 @@ TEST(Upstream, SaysAnUnfinishedWriteMayYetLand) {
   Upstream upstream(store, ports.sha256, whole_side);
   upstream.open();
   const Target target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
-  ASSERT_EQ(upstream.import(node_a, {target}).at(0).added, 2u);
+  seed(upstream, target);
   ASSERT_TRUE(upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
   store.refuse = true;
   const auto says = [](const std::function<void()>& call, const std::string& what) {
@@ -602,19 +592,50 @@ TEST(Upstream, SaysAnUnfinishedWriteMayYetLand) {
   says([&] { upstream.put(Target{"aws_route53", yaml("{ttl: 120}"), {}, {"credentials"}}); },
        "cannot write the upstream target aws_route53: the deadline passed");
   says([&] { upstream.remove("aws_route53"); }, "cannot remove the upstream target aws_route53: the deadline passed");
-  says([&] { (void)upstream.import(node_b, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: four}")}}, {"credentials"}}}); },
+  says([&] { (void)upstream.import(node_b, {Target{"cloudflare_dns", yaml("{}"), {}, {"token"}}}); },
        "cannot import this node's registries: the deadline passed");
   says([&] { (void)upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: two}"))); },
        "cannot remove the upstream record: the deadline passed");
   says([&] { (void)upstream.add_record("aws_route53", node_a, yaml("{name: three}")); }, "cannot add the upstream record: the deadline passed");
   says(
       [&] {
-        (void)upstream.settle(node_a, {node_a}, [](const Target&, const manannan::daemon::NodeAddresses&) {
-          return manannan::Removal{manannan::Removal::Outcome::removed, "deleted"};
-        });
+        (void)upstream.settle(
+            node_a, [](const Target&, const manannan::daemon::NodeAddresses&) { return manannan::Removal{manannan::Removal::Outcome::removed, "deleted"}; });
       },
       "cannot record the removal of aws_route53/" + digest_of("aws_route53", yaml("{name: one}")) + ": the deadline passed");
   says([&] { upstream.record(node_a, {"192.0.2.1", "", 5}); }, "cannot record the node's addresses: the deadline passed");
+}
+
+// Decision 148: the settings every node shares are put whole, with the
+// records left alone; a secret is refused; and a registry goes only once it
+// has no records.
+TEST_F(UpstreamPair, PutsSettingsAndRemovesAnEmptyRegistry) {
+  using manannan::daemon::RegistryRemoval;
+  using manannan::daemon::SettingsPut;
+  const std::vector<std::string> secrets{"credentials"};
+  EXPECT_EQ(on_a.remove_registry("aws_route53"), RegistryRemoval::absent);
+  EXPECT_EQ(on_a.put_settings("aws_route53", yaml("{ttl: 60}"), secrets), SettingsPut::founded);
+  (void)on_a.add_record("aws_route53", node_a, yaml("{name: one}"));
+  EXPECT_EQ(on_a.put_settings("aws_route53", yaml("{ttl: 60}"), secrets), SettingsPut::kept);
+  EXPECT_EQ(on_a.put_settings("aws_route53", yaml("{ttl: 120}"), secrets), SettingsPut::replaced);
+  EXPECT_THROW(on_a.put_settings("aws_route53", yaml("{credentials: {access_key_id: x}}"), secrets), std::invalid_argument);
+  EXPECT_THROW(on_a.put_settings("aws_route53", yaml("{records: []}"), secrets), std::invalid_argument);
+  EXPECT_THROW(on_a.put_settings("aws_route53", yaml("[1]"), secrets), std::invalid_argument);
+  EXPECT_THROW(on_a.put_settings("Bad/One", yaml("{}"), secrets), std::invalid_argument);
+  const auto targets = on_a.targets();
+  ASSERT_EQ(targets.size(), 1u);
+  EXPECT_EQ(text(targets[0].settings["ttl"]), "120");
+  EXPECT_EQ(targets[0].secrets, secrets);
+  ASSERT_EQ(targets[0].records.size(), 1u);
+
+  EXPECT_EQ(on_a.remove_registry("aws_route53"), RegistryRemoval::has_records);
+  ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
+  on_majority = false;
+  EXPECT_THROW(on_a.put_settings("aws_route53", yaml("{ttl: 60}"), secrets), manannan::daemon::NoMajority);
+  EXPECT_THROW(on_a.remove_registry("aws_route53"), manannan::daemon::NoMajority);
+  on_majority = true;
+  EXPECT_EQ(on_a.remove_registry("aws_route53"), RegistryRemoval::removed);
+  EXPECT_TRUE(on_a.targets().empty());
 }
 
 TEST(Upstream, EncodesATombstoneAndBack) {
@@ -636,10 +657,7 @@ TEST(Upstream, EncodesATombstoneAndBack) {
 // written and no registry is asked to delete; the node's own addresses go on.
 TEST_F(UpstreamPair, WritesNothingOffTheMajoritySide) {
   using manannan::daemon::NoMajority;
-  ASSERT_EQ(on_a.import(node_a, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}}})
-                .at(0)
-                .added,
-            2u);
+  seed(on_a, Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}});
   ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: two}"))));
   on_majority = false;
   int asked = 0;
@@ -649,15 +667,14 @@ TEST_F(UpstreamPair, WritesNothingOffTheMajoritySide) {
   };
   EXPECT_THROW(on_a.put(Target{"cloudflare_dns", yaml("{}"), {}, {}}), NoMajority);
   EXPECT_THROW(on_a.remove("aws_route53"), NoMajority);
-  EXPECT_THROW(on_a.import(node_b, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: three}")}}, {"credentials"}}}), NoMajority);
+  EXPECT_THROW(on_a.import(node_b, {Target{"cloudflare_dns", yaml("{}"), {}, {"token"}}}), NoMajority);
   EXPECT_THROW(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))), NoMajority);
   EXPECT_THROW(on_a.add_record("aws_route53", node_b, yaml("{name: four}")), NoMajority);
-  EXPECT_THROW(on_a.settle(node_a, {node_a}, remover), NoMajority);
+  EXPECT_THROW(on_a.settle(node_a, remover), NoMajority);
   EXPECT_EQ(asked, 0);
   EXPECT_NO_THROW(on_a.record(node_a, {"192.0.2.1", "", 5}));
   EXPECT_EQ(on_a.targets().size(), 1u);
   EXPECT_EQ(on_a.records().size(), 1u);
-  EXPECT_FALSE(on_a.imported(node_b));
   const auto removals = on_a.removals();
   ASSERT_EQ(removals.size(), 1u);
   EXPECT_TRUE(removals[0].owed);

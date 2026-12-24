@@ -376,11 +376,19 @@ Reply list_audit(const Call& call, Backend& backend) {
   return {200, std::move(body)};
 }
 
-// The registry records in the store and those removed, with where each
+json::object registry_json(const UpstreamRegistry& registry) {
+  json::array secrets;
+  for (const auto& key : registry.secrets) secrets.emplace_back(key);
+  return {{"plugin", registry.plugin}, {"settings", registry.settings}, {"secrets", std::move(secrets)}};
+}
+
+// The registries in the store, their records and those removed, with where each
 // removal's deletion at the registry stands (F4).
 Reply list_upstreams(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto held = backend.upstreams();
+  json::array registries;
+  for (const auto& registry : held.registries) registries.emplace_back(registry_json(registry));
   json::array records;
   for (const auto& record : held.records)
     records.emplace_back(json::object{{"plugin", record.plugin}, {"digest", record.digest}, {"node", record.node}, {"record", record.record}});
@@ -393,7 +401,62 @@ Reply list_upstreams(const Call& call, Backend& backend) {
                                       {"owed", one.owed},
                                       {"outcome", one.outcome},
                                       {"evidence", one.evidence}});
-  return {200, json::object{{"records", std::move(records)}, {"removed", std::move(removed)}}};
+  return {200, json::object{{"registries", std::move(registries)}, {"records", std::move(records)}, {"removed", std::move(removed)}}};
+}
+
+// The route's {plugin}: 400 for what cannot name a registry.
+const std::string& registry_name(const Call& call) {
+  const auto& plugin = call.parameters.at("plugin");
+  const auto plugin_char = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; };
+  if (plugin.empty() || plugin.size() > 64 || !std::all_of(plugin.begin(), plugin.end(), plugin_char))
+    throw ApiError(400, "invalid_registry", "a registry is named by lowercase letters, digits and underscores");
+  return plugin;
+}
+
+ApiError no_registry(const std::string& plugin) { return {404, "no_registry", "no registry " + plugin + " in the store"}; }
+
+// One registry: its shared settings and the names of its secrets.
+Reply get_upstream(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto& plugin = registry_name(call);
+  for (const auto& registry : backend.upstreams().registries)
+    if (registry.plugin == plugin) return {200, registry_json(registry)};
+  throw no_registry(plugin);
+}
+
+// A registry's shared settings, whole: 201 when it is new to the store, 200
+// when they replace those there or are the same. Its records stay.
+Reply put_upstream(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto& plugin = registry_name(call);
+  const auto* body = body_of(call).if_object();
+  const auto refuse = [](const std::string& why) { return ApiError(400, "invalid_settings", why); };
+  if (!body || body->size() != 1 || !body->contains("settings") || !body->at("settings").is_object()) throw refuse("the body is {\"settings\": {...}}");
+  const auto settings = boost::json::serialize(body->at("settings"));
+  PutUpstream put;
+  try {
+    put = backend.put_upstream(plugin, settings);
+  } catch (const std::invalid_argument& refused) {
+    throw refuse(refused.what());
+  }
+  if (put != PutUpstream::kept) note(call, backend, "upstreams.settings", plugin, settings);
+  return {put == PutUpstream::founded ? 201 : 200, json::object{{"plugin", plugin}, {"settings", body->at("settings")}}};
+}
+
+// A registry removed from the store: 409 while it has records.
+Reply remove_upstream(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto& plugin = registry_name(call);
+  switch (backend.remove_upstream(plugin)) {
+    case RemovedUpstream::absent:
+      throw no_registry(plugin);
+    case RemovedUpstream::has_records:
+      throw ApiError(409, "has_records", "the registry " + plugin + " has records: remove each of them first");
+    case RemovedUpstream::removed:
+      break;
+  }
+  note(call, backend, "upstreams.forget", plugin, "");
+  return {204, nullptr};
 }
 
 // A record removed for good: gone from every node's registry, its deletion
@@ -438,7 +501,7 @@ Reply add_upstream_record(const Call& call, Backend& backend) {
   }
   switch (added.outcome) {
     case AddedUpstream::Outcome::no_registry:
-      throw ApiError(404, "no_registry", "no registry " + plugin + " in the store");
+      throw no_registry(plugin);
     case AddedUpstream::Outcome::bound:
       throw ApiError(409, "record_bound", "the record is bound to the node " + added.holder);
     case AddedUpstream::Outcome::kept:
@@ -694,6 +757,9 @@ std::vector<Route> make_routes() {
       {"GET", root + "/status", read_cluster_need, get_status},
       {"GET", root + "/audit", read_cluster_need, list_audit},
       {"GET", root + "/upstreams", read_cluster_need, list_upstreams},
+      {"GET", root + "/upstreams/{plugin}", read_cluster_need, get_upstream},
+      {"PUT", root + "/upstreams/{plugin}", {Role::administrator, Scope::cluster}, put_upstream},
+      {"DELETE", root + "/upstreams/{plugin}", {Role::administrator, Scope::cluster}, remove_upstream},
       {"DELETE", root + "/upstreams/{plugin}/records/{digest}", {Role::administrator, Scope::cluster}, remove_upstream_record},
       {"POST", root + "/upstreams/{plugin}/records", {Role::administrator, Scope::cluster}, add_upstream_record},
   };

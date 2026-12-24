@@ -523,7 +523,13 @@ TEST(AdminStore, UpstreamsAreTheStoresRegistryRecords) {
   const std::vector<manannan::daemon::ListedRecord> records{{"aws_route53", one, {node_a, YAML::Load("{name: one.example.com, type: A}")}}};
   const std::vector<manannan::daemon::Tombstone> removals{
       {"aws_route53", old, node_b, YAML::Load("{name: old.example.com}"), false, "differs", "A old. 198.51.100.7"}};
-  const auto shown = upstreams_of(records, removals);
+  const auto shown = upstreams_of(
+      {{"aws_route53", YAML::Load("{ttl: 60, families: [ipv4], signing_region: us-east-1, on: true, none: ~}"), {}, {"credentials"}}}, records, removals);
+  ASSERT_EQ(shown.registries.size(), 1u);
+  EXPECT_EQ(shown.registries[0].plugin, "aws_route53");
+  EXPECT_EQ(boost::json::value(shown.registries[0].settings),
+            boost::json::parse(R"({"ttl":60,"families":["ipv4"],"signing_region":"us-east-1","on":true,"none":null})"));
+  EXPECT_EQ(shown.registries[0].secrets, std::vector<std::string>{"credentials"});
   ASSERT_EQ(shown.records.size(), 1u);
   EXPECT_EQ(shown.records[0].plugin, "aws_route53");
   EXPECT_EQ(shown.records[0].digest, one);
@@ -567,12 +573,20 @@ TEST(AdminStore, UpstreamsAreTheStoresRegistryRecords) {
     added.push_back(plugin + " " + node + " " + record);
     return AddedUpstream{AddedUpstream::Outcome::added, one, "", true};
   };
+  from_node.put_upstream = [&](const std::string& plugin, const std::string& settings) {
+    added.push_back(plugin + " " + settings);
+    return manannan::admin::PutUpstream::replaced;
+  };
+  from_node.remove_upstream = [](const std::string&) { return manannan::admin::RemovedUpstream::has_records; };
   StoreBackend adding(zones, log, crypto.sha256, entropy, from_node);
   const auto answer = adding.add_upstream_record("aws_route53", node_b, R"({"name":"x"})");
   EXPECT_EQ(answer.outcome, AddedUpstream::Outcome::added);
   EXPECT_EQ(answer.digest, one);
   EXPECT_TRUE(answer.cleared);
   EXPECT_EQ(added, std::vector<std::string>{"aws_route53 " + node_b + R"( {"name":"x"})"});
+  EXPECT_EQ(adding.put_upstream("aws_route53", R"({"ttl":60})"), manannan::admin::PutUpstream::replaced);
+  EXPECT_EQ(added.back(), R"(aws_route53 {"ttl":60})");
+  EXPECT_EQ(adding.remove_upstream("aws_route53"), manannan::admin::RemovedUpstream::has_records);
 }
 
 }  // namespace

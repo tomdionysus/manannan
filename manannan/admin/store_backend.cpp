@@ -391,13 +391,37 @@ daemon::RollReport StoreBackend::roll_report(const std::string& name, std::uint6
   return daemon::roll_report(_zones, name, _sources.retired(), now, _sources.roll_settings);
 }
 
-Upstreams upstreams_of(const std::vector<daemon::ListedRecord>& records, const std::vector<daemon::Tombstone>& removals) {
+namespace {
+// A setting as JSON: a plain number or boolean as one, any other scalar as text.
+json::value json_of(const YAML::Node& node) {
+  if (node.IsMap()) {
+    json::object out;
+    for (const auto& entry : node) out[entry.first.as<std::string>()] = json_of(entry.second);
+    return out;
+  }
+  if (node.IsSequence()) {
+    json::array out;
+    for (const auto& item : node) out.push_back(json_of(item));
+    return out;
+  }
+  if (!node.IsScalar()) return nullptr;
+  const auto& scalar = node.Scalar();
+  if (scalar == "true" || scalar == "false") return scalar == "true";
+  std::int64_t number = 0;
+  if (YAML::convert<std::int64_t>::decode(node, number) && std::to_string(number) == scalar) return number;
+  return json::string(scalar);
+}
+}  // namespace
+
+Upstreams upstreams_of(const std::vector<daemon::Target>& targets, const std::vector<daemon::ListedRecord>& records,
+                       const std::vector<daemon::Tombstone>& removals) {
   const auto flow = [](const YAML::Node& node) {
     YAML::Emitter out;
     out << YAML::Flow << node;
     return std::string(out.c_str());
   };
   Upstreams shown;
+  for (const auto& target : targets) shown.registries.push_back({target.plugin, json_of(target.settings).as_object(), target.secrets});
   for (const auto& record : records) shown.records.push_back({record.plugin, record.digest, record.bound.node, flow(record.bound.record)});
   for (const auto& removal : removals)
     shown.removed.push_back({removal.plugin, removal.digest, removal.node, flow(removal.record), removal.owed, removal.outcome, removal.evidence});
@@ -407,6 +431,10 @@ Upstreams upstreams_of(const std::vector<daemon::ListedRecord>& records, const s
 Upstreams StoreBackend::upstreams() { return _sources.upstreams(); }
 
 bool StoreBackend::remove_upstream_record(const std::string& plugin, const std::string& digest) { return _sources.remove_upstream_record(plugin, digest); }
+
+PutUpstream StoreBackend::put_upstream(const std::string& plugin, const std::string& settings) { return _sources.put_upstream(plugin, settings); }
+
+RemovedUpstream StoreBackend::remove_upstream(const std::string& plugin) { return _sources.remove_upstream(plugin); }
 
 AddedUpstream StoreBackend::add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) {
   return _sources.add_upstream_record(plugin, node, record);

@@ -58,6 +58,11 @@ Settings read_settings(const YAML::Node& block, const dannan::config::Environmen
 // std::runtime_error naming the setting at fault.
 void check_record(const YAML::Node& entry);
 
+// The block's shared settings, alone, as the admin API sets them: every key
+// but credentials and records, which are not set there. Throws
+// std::runtime_error naming the setting at fault.
+void check_settings(const YAML::Node& block);
+
 // Its settings, described.
 SettingsSchema schema();
 
