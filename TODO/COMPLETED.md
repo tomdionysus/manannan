@@ -8,6 +8,21 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 (3): an admin write of unknown outcome answers 503 timed_out (2818206)
+
+Decision 140. daemon::OutcomeUnknown (store.h) is thrown at every unfinished,
+non-conflict commit: threshold 1, zones 10, upstream 7, admin_log 3. Dagda's
+MutationEvidence cannot tell a refusal from a passed deadline, so all count
+as unknown. dispatch answers it 503 timed_out; roll_every_key turns a failure
+after a staged key into one, and rethrows as is before any. RefusedCommits
+moved to test/fixtures/refused_commits.h. Forcing tests:
+Upstream.SaysAnUnfinishedWriteMayYetLand (eight writes),
+Updates.AnUnfinishedKeyWriteMayYetLand, and checks in the AdminRoutes roll
+test. Red once on a break of the throws (plain runtime_error), then the
+direct timed_out body on a second break (dispatch's catch removed). Suite
+696/696, 0 warnings, saturn. Docs: running.md, CHANGELOG. Also d7bcf05:
+openapi's Error schema describes no_majority's evidence.
+
 ## 0.6.0 gate 4a (iii): the partition-majority gate on cluster-kept writes (8ea4c98)
 
 Decision 139, LDC's point (iii). daemon/majority.h: Majority {ok,

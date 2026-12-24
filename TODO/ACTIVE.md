@@ -61,27 +61,8 @@ ORDER for 0.6.0 from here:
          says it guards the four rules and is no stranding red.
      (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
          LDC). NEXT: (3).
- (3) IN PROGRESS: the timed_out mapping (Decision 140), owed to LDC.
-     Written, UNCOMMITTED in the Mac tree (also on mars for editing):
-     daemon::OutcomeUnknown in store.h, thrown at every unfinished,
-     non-conflict commit (threshold 1, zones 10, upstream 7, admin_log 3;
-     Dagda's evidence cannot tell refused from deadline passed, so every
-     unfinished commit counts as unknown, the safe side); dispatch maps it
-     to 503 timed_out; roll_every_key answers timed_out for a failure
-     after a key is staged (rethrows as is before). Tests: RefusedCommits
-     moved to test/fixtures/refused_commits.h (why "the deadline
-     passed"); Upstream.SaysAnUnfinishedWriteMayYetLand (eight writes,
-     catch OutcomeUnknown); Updates.AnUnfinishedKeyWriteMayYetLand (zone,
-     key create and remove); admin_test roll test: timed_out body, and
-     roll-every-key unavailable / no_majority / timed_out halfway. Docs:
-     running.md paragraph, CHANGELOG. NEXT: cores (wait task bw4gvni1g),
-     break (OutcomeUnknown thrown as plain runtime_error, i.e. the class
-     catch removed in dispatch and the throws reverted: simplest break is
-     store.h making OutcomeUnknown a typedef-free sibling... use: perl
-     revert of the 21 throws and roll_every_key's catch on a scratch copy),
-     red once, green, suite once (695 + 2), commit, push, report to LDC.
-     Also d7bcf05 (committed, not pushed): openapi Error schema gains
-     no_majority's evidence, owed from (iii).
+ (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
+     d7bcf05 the openapi evidence. NEXT: (4).
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
      installed-tree check); then 0.6.0 is Tom's to tag.
@@ -1065,6 +1046,9 @@ D. Docs: running.md's retirement passage, configuration.md's
    2026-12-24): an admin write whose commit outcome is unknown answers
    503 timed_out; unavailable only when nothing was written. In 0.6.0.
    Why: unavailable told a client "not made" when it may have been.
+   Done 2818206: every unfinished commit that is not a conflict counts as
+   unknown (Dagda's evidence cannot tell a refusal from a passed deadline;
+   the safe side), and roll-every-key failing after a key is staged.
 
 139. Partition-majority gate, the lasting rule (LDC, 2026-12-24): update-key
    changes and rolls, upstream targets, records and removal markers, and
