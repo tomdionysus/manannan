@@ -48,7 +48,9 @@ RESUME (2026-12-24, late):
   hand-started workflow (Tom).
 - IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (from 32d9eef;
   3fa047c asks Dannan 0.16.0 and Dagda 0.8.6, pushed). Order: (a) roles.h
-  gains the scope names and identity_from(Principal, limits), with tests
+  (rewritten in the tree, uncommitted: scopes, Limit, Identity with
+  optional zones, identity_from, may_reach, reaches_cluster, holds; the
+  callers and tests not yet moved) gains the scope names and identity_from(Principal, limits), with tests
   red first; (b) mount.cpp adds the table to admin::Api, error codes to
   the table; (c) sessions answer a bearer, our Verifier; (d) node.cpp wires
   Api, the settings admin.limits, admin.cors_origins, admin.step_up and
