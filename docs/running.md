@@ -199,7 +199,8 @@ Each node also records in the store the addresses it last observed, and
 when.
 
 `GET /api/v1/upstreams` lists the records in the store, each with its
-plugin, its digest (the name it is kept under) and the node it is bound to.
+plugin, its digest (the name it is kept under), the node it is bound to and
+its `state`, `kept` or `removed`.
 `DELETE /api/v1/upstreams/{plugin}/records/{digest}` removes one for good:
 the store keeps a tombstone in its place, so no node imports it again from
 its configuration (the import says it skipped it), and the deletion at the
@@ -208,7 +209,7 @@ cycle, once its service no longer keeps it; if that node has left the
 cluster, any node does, with its own credential and the addresses the lost
 node last observed. The registry's record is deleted only while it still
 holds those addresses; one holding anything else is left as it is. The
-listing's `removed` shows each tombstone with `owed`, and its `outcome`:
+listing shows each tombstone as `removed`, with `owed` and its `outcome`:
 `removed`, `absent` (nothing was there), `differs` (left as it was) or
 `failed`, with the registry's answer as `evidence`; a failed deletion is
 tried again each cycle. Removing the record from the node's configuration
@@ -873,6 +874,19 @@ The API follows the Tir admin contract: errors are `{"error": {"code",
 and Manannan's own as `manannan.CODE`, such as `manannan.invalid_record`;
 `no_majority` keeps its name. `GET /api/v1/openapi.json` describes every
 route.
+
+Every list (zones, record sets, update keys, nodes, the change log and the
+registry records) is the contract's: `{"items", "next"}`, `next` the cursor
+of the next page, `null` on the last. `limit` sets the page (1 to 1000,
+default 100), `cursor` takes a `next` made with the same query, `sort` names
+fields, comma-separated, `-name` descending (the change log is newest first
+unless sorted), `filter[field]=a,b` keeps the items whose field is one of
+them, `filter[field][gt|gte|lt|lte]` bounds a number, and `q` keeps those
+whose text fields contain it, case ignored. Each route's fields are in
+`GET /api/v1/openapi.json`; a field or a parameter it does not name answers
+400 (`invalid`, or `manannan.unknown_parameter`). A record set's
+`filter[name]` and `filter[type]` take any form the API reads, so `mx`
+finds `MX`.
 
 A record set's type is named by any mnemonic of the IANA RR type registry,
 in any case (`A`, `caa`, `SVCB`, `HTTPS`, `TLSA`, `RRSIG`, `NSAP-PTR`), or as

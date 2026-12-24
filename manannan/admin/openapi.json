@@ -40,11 +40,11 @@
     },
     "/zones": {
       "get": {
-        "summary": "List the zones the caller may read",
+        "summary": "List the zones the caller may read (Lists: sorted, filtered and searched by name)",
         "x-scope": "manannan:read",
-        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: name (q)", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
-          "200": {"description": "A page of zones", "content": {"application/json": {"schema": {"type": "object", "properties": {"zones": {"type": "array", "items": {"$ref": "#/components/schemas/Zone"}}, "next_cursor": {"type": "string"}}}}}},
+          "200": {"description": "A page of zones", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Zone"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       },
@@ -96,11 +96,12 @@
         "parameters": [
           {"$ref": "#/components/parameters/limit"},
           {"$ref": "#/components/parameters/cursor"},
-          {"name": "name", "in": "query", "schema": {"type": "string"}},
-          {"name": "type", "in": "query", "schema": {"type": "string"}}
+          {"$ref": "#/components/parameters/sort"},
+          {"$ref": "#/components/parameters/q"},
+          {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: name (q), type, ttl, view; a name or a type in any form the API reads (filter[type]=mx is MX)", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}
         ],
         "responses": {
-          "200": {"description": "A page of record sets, with the zone's ETag", "content": {"application/json": {"schema": {"type": "object", "properties": {"record_sets": {"type": "array", "items": {"$ref": "#/components/schemas/RecordSet"}}, "next_cursor": {"type": "string"}}}}}},
+          "200": {"description": "A page of record sets, with the zone's ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/RecordSet"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -161,8 +162,9 @@
       "get": {
         "summary": "List the zone's keys for signed dynamic updates, without their secrets",
         "x-scope": "manannan:keys.write",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: name (q), subtree (q), algorithm, lifetime, update", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
-          "200": {"description": "The keys", "content": {"application/json": {"schema": {"type": "object", "properties": {"keys": {"type": "array", "items": {"$ref": "#/components/schemas/UpdateKey"}}}}}}},
+          "200": {"description": "A page of keys", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UpdateKey"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       },
@@ -251,8 +253,9 @@
       "get": {
         "summary": "List the cluster's nodes",
         "x-scope": "manannan:read",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: id, ipv4 (q), ipv6 (q), active, public, serves, health, observed_ns", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
-          "200": {"description": "The nodes", "content": {"application/json": {"schema": {"type": "object", "properties": {"nodes": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}},
+          "200": {"description": "A page of nodes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -303,11 +306,11 @@
     },
     "/audit": {
       "get": {
-        "summary": "The change log, newest first",
+        "summary": "The change log, newest first unless sorted otherwise",
         "x-scope": "manannan:read",
-        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: id, at_ns, who (q), action, target (q)", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
-          "200": {"description": "A page of entries", "content": {"application/json": {"schema": {"type": "object", "properties": {"entries": {"type": "array", "items": {"$ref": "#/components/schemas/AuditEntry"}}, "next_cursor": {"type": "string"}}}}}},
+          "200": {"description": "A page of entries", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/AuditEntry"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -316,11 +319,9 @@
       "get": {
         "summary": "The registry records in the store, and those removed with where each deletion at the registry stands",
         "x-scope": "manannan:read",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: plugin, digest, node, record (q), state, owed", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
-          "200": {"description": "The records and the removals", "content": {"application/json": {"schema": {"type": "object", "properties": {
-            "records": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string", "description": "the record as one line of YAML flow"}}}},
-            "removed": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string"}, "owed": {"type": "boolean"}, "outcome": {"type": "string", "enum": ["", "removed", "absent", "differs", "failed"]}, "evidence": {"type": "string"}}}}
-          }}}}},
+          "200": {"description": "A page of registry records, kept and removed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UpstreamRecord"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -426,13 +427,31 @@
     "parameters": {
       "zone": {"name": "zone", "in": "path", "required": true, "schema": {"type": "string"}},
       "limit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}},
-      "cursor": {"name": "cursor", "in": "query", "schema": {"type": "string"}},
+      "cursor": {"name": "cursor", "in": "query", "description": "a page's next, made with the same sort, filters and q", "schema": {"type": "string"}},
+      "sort": {"name": "sort", "in": "query", "description": "fields, comma-separated, -f descending; the item's id breaks the last tie", "schema": {"type": "string"}},
+      "q": {"name": "q", "in": "query", "description": "keeps the items with a text field, marked (q) in the route's filter, that contains it, case ignored", "schema": {"type": "string"}},
       "if_match": {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}}
     },
     "responses": {
       "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     },
     "schemas": {
+      "Page": {
+        "type": "object",
+        "description": "One page of a list (the Lists contract): its items, and the next page's cursor, null on the last",
+        "required": ["items", "next"],
+        "properties": {"items": {"type": "array"}, "next": {"type": ["string", "null"]}}
+      },
+      "UpstreamRecord": {
+        "type": "object",
+        "description": "A registry record kept in the store, or removed with where its deletion at the registry stands; owed, outcome and evidence are there for a removed record alone",
+        "required": ["plugin", "digest", "node", "record", "state"],
+        "properties": {
+          "plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"},
+          "record": {"type": "string", "description": "the record as one line of YAML flow"}, "state": {"enum": ["kept", "removed"]},
+          "owed": {"type": "boolean"}, "outcome": {"type": "string", "enum": ["", "removed", "absent", "differs", "failed"]}, "evidence": {"type": "string"}
+        }
+      },
       "Session": {
         "type": "object",
         "properties": {

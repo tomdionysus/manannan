@@ -23,6 +23,12 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
 - The unused authentication plugin interface is removed.
 - Dannan's own view of the node, at `manannan:read`:
   `GET /api/v1/dannan/members`, `/peers`, `/partition` and `/clock`.
+- Every list is the contract's `{"items", "next"}`, with `sort`,
+  `filter[field]` and `q` (docs/running.md, The admin API). The registry
+  records are one list, each with its `state` (`kept` or `removed`), in
+  place of `records` and `removed`; a record set's `name` and `type`
+  parameters are now `filter[name]` and `filter[type]`; update keys and
+  nodes are paged too.
 
 ## 0.6.0
 

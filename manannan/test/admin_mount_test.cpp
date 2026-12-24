@@ -302,6 +302,15 @@ TEST(AdminMount, AnswersTheRoutesWithTheirHeaders) {
   const auto described = mounted.ask("GET", "/api/v1/openapi.json");
   ASSERT_EQ(described.result_int(), 200);
   EXPECT_NE(described.body().find("/api/v1/zones/{zone}/changes"), std::string::npos);
+  // A list names its sort, filters and q there (Decision 145).
+  const auto document = json::parse(described.body());
+  ASSERT_TRUE(document && document->is_object());
+  bool sorted = false;
+  const auto* parameters = document->at("paths").at("/api/v1/zones").at("get").as_object().if_contains("parameters");
+  if (parameters && parameters->is_array())
+    for (const auto& parameter : parameters->as_array())
+      sorted = sorted || (parameter.is_object() && parameter.as_object().contains("name") && parameter.at("name") == "sort");
+  EXPECT_TRUE(sorted) << described.body();
 }
 
 TEST(AdminMount, RefusesWhoIsNotKnownOrLacksTheScope) {

@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "dannan/admin/lists.h"
 #include "manannan/admin/model.h"
 #include "manannan/admin/roles.h"
 #include "manannan/daemon/key_roll.h"
@@ -35,6 +36,8 @@ struct Call {
   std::optional<json::value> body;  // none: no body
   Identity identity;
   std::int64_t now_ns = 0;  // wall nanoseconds
+  // A list's page bounds: the kit's (ApiOptions page_default and page_ceiling).
+  dannan::admin::Paging paging{};
 };
 
 // The answer.
@@ -161,6 +164,9 @@ struct Route {
   Need need;
   std::function<Reply(const Call&, Backend&)> handle;
   bool batch = false;  // a change batch: its body bounded by MountOptions::batch_limit, not body_limit
+  // A list (Decision 145): its fields and default order, which the OpenAPI
+  // document names as its sort, filter[...] and q; none for other routes.
+  const dannan::admin::ListSchema* list = nullptr;
 };
 
 // The table, in the order the server tries them.
@@ -178,9 +184,5 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend);
 // duplicate, precondition_failed changed, precondition_required
 // if_match_required), no_majority as it is, and manannan.<code> otherwise.
 std::string kit_code(int status, const std::string& code);
-
-// Bounds on lists (spec 11.2).
-constexpr std::size_t default_page = 100;
-constexpr std::size_t most_page = 1000;
 
 }  // namespace manannan::admin

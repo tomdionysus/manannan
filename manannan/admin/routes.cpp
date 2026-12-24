@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -22,6 +23,8 @@
 
 namespace manannan::admin {
 namespace {
+
+namespace kit = dannan::admin;
 
 const std::string root = "/api/v1";
 const std::string base = root + "/zones";
@@ -45,15 +48,6 @@ std::optional<std::string> query_value(const Call& call, const char* name) {
   if (first == last) return std::nullopt;
   if (std::next(first) != last) throw ApiError(400, "repeated_parameter", std::string("the query parameter ") + name + " is given more than once");
   return first->second;
-}
-
-std::size_t page_limit(const Call& call) {
-  const auto text = query_value(call, "limit");
-  if (!text) return default_page;
-  std::size_t limit = 0;
-  if (text->empty() || text->size() > 4 || text->find_first_not_of("0123456789") != std::string::npos || (limit = std::stoul(*text)) < 1 || limit > most_page)
-    throw ApiError(400, "invalid_parameter", "limit is not a whole number from 1 to " + std::to_string(most_page));
-  return limit;
 }
 
 const json::value& body_of(const Call& call) {
@@ -98,54 +92,141 @@ json::object zone_summary(const std::string& origin, const daemon::ZoneState& zo
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-std::string hex(const std::string& text) {
-  static constexpr char digits[] = "0123456789abcdef";
-  std::string out;
-  for (const unsigned char c : text) {
-    out += digits[c >> 4];
-    out += digits[c & 0x0f];
+// A record set's place in a listing: its owner, type and view.
+std::string place(const daemon::RecordSet& set) { return set.owner + '\t' + set.type + '\t' + set.view; }
+
+// The lists (Decision 145): the contract's {items, next}, with sort,
+// filter[f], filter[f][gt|gte|lt|lte] and q on every one, read by the kit's
+// list_query. A field that is not there is null, which passes no filter.
+kit::FieldValue text_or_null(const std::string& text) { return text.empty() ? kit::FieldValue{} : kit::FieldValue{text}; }
+
+// Zones sort and filter by name alone, so that a page loads its own zones
+// and no others.
+const kit::ListSpec<std::string> zone_list(
+    {{kit::ListField("name", kit::FieldKind::string, {}, true), [](const std::string& origin) -> kit::FieldValue { return origin; }}},
+    [](const std::string& origin) { return origin; }, [](const std::string& origin) -> json::value { return json::string(origin); });
+
+const kit::ListSpec<daemon::RecordSet> record_set_list(
+    {{kit::ListField("name", kit::FieldKind::string, {}, true), [](const daemon::RecordSet& set) -> kit::FieldValue { return set.owner; }},
+     {kit::ListField("type"), [](const daemon::RecordSet& set) -> kit::FieldValue { return set.type; }},
+     {kit::ListField("ttl", kit::FieldKind::number), [](const daemon::RecordSet& set) -> kit::FieldValue { return std::uint64_t{set.ttl}; }},
+     {kit::ListField("view"), [](const daemon::RecordSet& set) { return text_or_null(set.view); }}},
+    place, [](const daemon::RecordSet& set) -> json::value { return record_set_json(set); });
+
+const kit::ListSpec<NodeInfo> node_list(
+    {{kit::ListField("id"), [](const NodeInfo& node) -> kit::FieldValue { return node.id; }},
+     {kit::ListField("ipv4", kit::FieldKind::string, {}, true), [](const NodeInfo& node) { return text_or_null(node.ipv4); }},
+     {kit::ListField("ipv6", kit::FieldKind::string, {}, true), [](const NodeInfo& node) { return text_or_null(node.ipv6); }},
+     {kit::ListField("active", kit::FieldKind::boolean), [](const NodeInfo& node) -> kit::FieldValue { return node.active; }},
+     {kit::ListField("public", kit::FieldKind::boolean), [](const NodeInfo& node) -> kit::FieldValue { return node.public_path; }},
+     {kit::ListField("serves", kit::FieldKind::boolean), [](const NodeInfo& node) -> kit::FieldValue { return node.serves; }},
+     {kit::ListField("health", kit::FieldKind::number), [](const NodeInfo& node) -> kit::FieldValue { return std::uint64_t{node.health}; }},
+     {kit::ListField("observed_ns", kit::FieldKind::number),
+      [](const NodeInfo& node) { return node.observed_ns == 0 ? kit::FieldValue{} : kit::FieldValue{std::int64_t{node.observed_ns}}; }}},
+    [](const NodeInfo& node) { return node.id; }, [](const NodeInfo& node) -> json::value { return node_json(node); });
+
+// Newest first, as the log has always listed.
+const kit::ListSpec<AuditEntry> audit_list(
+    {{kit::ListField("id"), [](const AuditEntry& entry) -> kit::FieldValue { return entry.id; }},
+     {kit::ListField("at_ns", kit::FieldKind::number), [](const AuditEntry& entry) -> kit::FieldValue { return entry.at_ns; }},
+     {kit::ListField("who", kit::FieldKind::string, {}, true), [](const AuditEntry& entry) -> kit::FieldValue { return entry.who; }},
+     {kit::ListField("action"), [](const AuditEntry& entry) -> kit::FieldValue { return entry.action; }},
+     {kit::ListField("target", kit::FieldKind::string, {}, true), [](const AuditEntry& entry) -> kit::FieldValue { return entry.target; }}},
+    [](const AuditEntry& entry) { return entry.id; }, [](const AuditEntry& entry) -> json::value { return audit_json(entry); }, "-id");
+
+// A key's TSIG algorithm as the API names it, without the name's final dot.
+std::string algorithm_text(const daemon::UpdateKey& key) {
+  const auto text = daemon::update_key_algorithm(key).to_text();
+  return text.substr(0, text.size() - 1);
+}
+
+const kit::ListSpec<daemon::UpdateKey> update_key_list(
+    {{kit::ListField("name", kit::FieldKind::string, {}, true), [](const daemon::UpdateKey& key) -> kit::FieldValue { return key.name; }},
+     {kit::ListField("subtree", kit::FieldKind::string, {}, true), [](const daemon::UpdateKey& key) -> kit::FieldValue { return key.subtree; }},
+     {kit::ListField("algorithm"), [](const daemon::UpdateKey& key) -> kit::FieldValue { return algorithm_text(key); }},
+     {kit::ListField("lifetime", kit::FieldKind::number), [](const daemon::UpdateKey& key) -> kit::FieldValue { return std::uint64_t{key.lifetime}; }},
+     {kit::ListField("update", kit::FieldKind::boolean), [](const daemon::UpdateKey& key) -> kit::FieldValue { return key.update; }}},
+    [](const daemon::UpdateKey& key) { return key.name; }, [](const daemon::UpdateKey& key) -> json::value { return update_key_json(key); });
+
+// A registry record, kept in the store or removed; a removal's owed,
+// outcome and evidence are null for a kept record. Adding a record clears
+// its removal, so no id is both.
+struct UpstreamItem {
+  UpstreamRemoval record;
+  bool removed = false;
+};
+
+json::value upstream_json(const UpstreamItem& item) {
+  json::object out{{"plugin", item.record.plugin},
+                   {"digest", item.record.digest},
+                   {"node", item.record.node},
+                   {"record", item.record.record},
+                   {"state", item.removed ? "removed" : "kept"}};
+  if (item.removed) {
+    out["owed"] = item.record.owed;
+    out["outcome"] = item.record.outcome;
+    out["evidence"] = item.record.evidence;
   }
   return out;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-std::string unhex(const std::string& text) {
-  const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
-  std::string out;
-  for (std::size_t i = 0; i + 1 < text.size(); i += 2) {
-    const int high = digit(text[i]);
-    const int low = digit(text[i + 1]);
-    if (high < 0 || low < 0) throw ApiError(400, "invalid_parameter", "cursor is not one this API gave");
-    out += static_cast<char>(high << 4 | low);
+const kit::ListSpec<UpstreamItem> upstream_list(
+    {{kit::ListField("plugin"), [](const UpstreamItem& item) -> kit::FieldValue { return item.record.plugin; }},
+     {kit::ListField("digest"), [](const UpstreamItem& item) -> kit::FieldValue { return item.record.digest; }},
+     {kit::ListField("node"), [](const UpstreamItem& item) -> kit::FieldValue { return item.record.node; }},
+     {kit::ListField("record", kit::FieldKind::string, {}, true), [](const UpstreamItem& item) -> kit::FieldValue { return item.record.record; }},
+     {kit::ListField("state", kit::FieldKind::enumeration, {"kept", "removed"}),
+      [](const UpstreamItem& item) -> kit::FieldValue { return std::string(item.removed ? "removed" : "kept"); }},
+     {kit::ListField("owed", kit::FieldKind::boolean),
+      [](const UpstreamItem& item) { return item.removed ? kit::FieldValue{item.record.owed} : kit::FieldValue{}; }}},
+    [](const UpstreamItem& item) { return item.record.plugin + "/" + item.record.digest; }, upstream_json);
+
+template <class T>
+struct Page {
+  std::vector<T> items;
+  json::value next = nullptr;  // the next page's cursor, or null
+};
+
+// One page of `items`: those that pass the query, in its order, strictly
+// after its cursor. Any query parameter but the contract's is refused, as
+// on every route (spec 11.2).
+template <class T>
+Page<T> page_of(const Call& call, const kit::ListSpec<T>& spec, std::vector<T> items) {
+  for (const auto& [name, value] : call.query)
+    if (name != "sort" && name != "q" && name != "limit" && name != "cursor" && !name.starts_with("filter["))
+      throw ApiError(400, "unknown_parameter", "a query parameter this route does not know: " + name);
+  std::string why;
+  const auto query = kit::list_query(spec.schema(), call.query, call.paging, &why);
+  if (!query) throw ApiError(400, "invalid", why);
+  std::erase_if(items, [&](const T& item) { return !spec.passes(*query, item) || !spec.after(*query, item); });
+  std::sort(items.begin(), items.end(), [&](const T& a, const T& b) { return spec.before(*query, a, b); });
+  Page<T> page{std::move(items)};
+  if (page.items.size() > query->limit) {
+    page.items.erase(page.items.begin() + static_cast<std::ptrdiff_t>(query->limit), page.items.end());
+    page.next = json::string(kit::cursor_of(*query, spec.key(*query, page.items.back()), spec.id(page.items.back())));
   }
-  if (text.size() % 2 != 0) throw ApiError(400, "invalid_parameter", "cursor is not one this API gave");
-  return out;
+  return page;
 }
 
-// A record set's place in a listing: its owner, type and view.
-std::string place(const daemon::RecordSet& set) { return set.owner + '\t' + set.type + '\t' + set.view; }
+json::object page_body(json::array items, json::value next) { return json::object{{"items", std::move(items)}, {"next", std::move(next)}}; }
+
+template <class T>
+Reply list_reply(const Call& call, const kit::ListSpec<T>& spec, std::vector<T> items, std::string tag = {}) {
+  auto page = page_of(call, spec, std::move(items));
+  json::array out;
+  for (const auto& item : page.items) out.emplace_back(spec.json(item));
+  return {200, page_body(std::move(out), std::move(page.next)), std::move(tag)};
+}
 
 Reply list_zones(const Call& call, Backend& backend) {
-  check_query(call, {"limit", "cursor"});
-  const auto limit = page_limit(call);
-  const auto after = query_value(call, "cursor");
+  std::vector<std::string> origins;
+  for (auto& origin : backend.origins())
+    if (may_reach(call.identity, origin)) origins.push_back(std::move(origin));
+  auto page = page_of(call, zone_list, std::move(origins));
   json::array zones;
-  std::string last;
-  bool more = false;
-  for (const auto& origin : backend.origins()) {
-    if (after && origin <= *after) continue;
-    if (!may_reach(call.identity, origin)) continue;
-    if (zones.size() == limit) {
-      more = true;
-      break;
-    }
-    const auto zone = backend.zone(origin);
-    if (!zone) continue;  // removed since it was listed
-    zones.emplace_back(zone_summary(origin, *zone));
-    last = origin;
-  }
-  json::object out{{"zones", std::move(zones)}};
-  if (more) out["next_cursor"] = last;
-  return {200, std::move(out)};
+  for (const auto& origin : page.items)
+    if (const auto zone = backend.zone(origin)) zones.emplace_back(zone_summary(origin, *zone));  // none: removed since it was listed
+  return {200, page_body(std::move(zones), std::move(page.next))};
 }
 
 // Every key a zone's acl rules and notify targets name is a key of the zone,
@@ -209,43 +290,44 @@ Reply delete_zone(const Call& call, Backend& backend) {
   return {204, nullptr};
 }
 
+// The call with filter[name] and filter[type] as the store keys them, each
+// of a filter's values (comma-separated), as a name and a type are read
+// anywhere else: filter[type]=mx is MX, filter[name]=WWW.example.com is
+// www.example.com.
+Call stored_filters(const Call& call) {
+  Call out = call;
+  for (auto& [name, value] : out.query) {
+    const bool names = name == "filter[name]";
+    if (!names && name != "filter[type]") continue;
+    std::string stored;
+    for (std::size_t from = 0, comma = 0; comma != std::string::npos; from = comma + 1) {
+      comma = value.find(',', from);
+      const auto one = value.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+      if (!stored.empty()) stored += ',';
+      if (names) {
+        try {
+          stored += daemon::key_name(one);
+        } catch (const std::invalid_argument&) {
+          throw ApiError(400, "invalid", "filter[name] holds what is not a name: " + one);
+        }
+      } else {
+        const auto type = dns::type_from_text(one);
+        if (!type) throw ApiError(400, "invalid", "filter[type] holds what is not a record type: " + one);
+        stored += dns::type_to_text(*type);
+      }
+    }
+    value = std::move(stored);
+  }
+  return out;
+}
+
 Reply list_record_sets(const Call& call, Backend& backend) {
-  check_query(call, {"limit", "cursor", "name", "type"});
   const auto origin = zone_parameter(call);
   const auto zone = zone_or_404(backend, origin);
-  const auto limit = page_limit(call);
-  const auto after = query_value(call, "cursor");
-  const auto after_place = after ? std::optional(unhex(*after)) : std::nullopt;
-  std::optional<std::string> name;
-  if (auto wanted = query_value(call, "name")) {
-    try {
-      name = daemon::key_name(*wanted);
-    } catch (const std::invalid_argument&) {
-      throw ApiError(400, "invalid_parameter", "name is not a name: " + *wanted);
-    }
-  }
-  std::optional<std::string> type;
-  if (auto wanted = query_value(call, "type")) {
-    const auto read = dns::type_from_text(*wanted);
-    if (!read) throw ApiError(400, "invalid_parameter", "type is not a record type: " + *wanted);
-    type = dns::type_to_text(*read);
-  }
-  json::array sets;
-  std::string last;
-  bool more = false;
-  for (const auto& stored : zone.sets) {
-    if (after_place && place(stored.set) <= *after_place) continue;
-    if ((name && stored.set.owner != *name) || (type && stored.set.type != *type)) continue;
-    if (sets.size() == limit) {
-      more = true;
-      break;
-    }
-    sets.emplace_back(record_set_json(stored.set));
-    last = place(stored.set);
-  }
-  json::object out{{"record_sets", std::move(sets)}};
-  if (more) out["next_cursor"] = hex(last);
-  return {200, std::move(out), etag(zone.stamp)};
+  std::vector<daemon::RecordSet> sets;
+  sets.reserve(zone.sets.size());
+  for (const auto& stored : zone.sets) sets.push_back(stored.set);
+  return list_reply(stored_filters(call), record_set_list, std::move(sets), etag(zone.stamp));
 }
 
 Reply get_record_set(const Call& call, Backend& backend) {
@@ -300,12 +382,7 @@ Reply get_dnssec(const Call& call, Backend& backend) {
   return {200, dnssec_json(*state)};
 }
 
-Reply list_nodes(const Call& call, Backend& backend) {
-  check_query(call, {});
-  json::array nodes;
-  for (const auto& node : backend.nodes()) nodes.emplace_back(node_json(node));
-  return {200, json::object{{"nodes", std::move(nodes)}}};
-}
+Reply list_nodes(const Call& call, Backend& backend) { return list_reply(call, node_list, backend.nodes()); }
 
 std::uint64_t now_seconds(const Call& call) { return call.now_ns < 0 ? 0 : static_cast<std::uint64_t>(call.now_ns / 1000000000); }
 
@@ -372,49 +449,23 @@ bool entry_visible(const Identity& identity, const AuditEntry& entry) {
 }
 
 Reply list_audit(const Call& call, Backend& backend) {
-  check_query(call, {"limit", "cursor"});
-  const auto limit = page_limit(call);
-  std::vector<AuditEntry> entries;
-  if (reaches_cluster(call.identity)) {
-    entries = backend.audit(query_value(call, "cursor"), limit + 1);
-  } else {
-    // A limited caller sees its zones' entries alone (Decision 143): pages are read until one is full.
-    auto before = query_value(call, "cursor");
-    for (bool last = false; !last && entries.size() <= limit;) {
-      const auto page = backend.audit(before, limit + 1);
-      last = page.size() <= limit;
-      for (const auto& entry : page)
-        if (entry_visible(call.identity, entry) && entries.size() <= limit) entries.push_back(entry);
-      if (!page.empty()) before = page.back().id;
-    }
-  }
-  const bool more = entries.size() > limit;
-  if (more) entries.resize(limit);
-  json::array out;
-  for (const auto& entry : entries) out.emplace_back(audit_json(entry));
-  json::object body{{"entries", std::move(out)}};
-  if (more) body["next_cursor"] = entries.back().id;
-  return {200, std::move(body)};
+  // Read whole for any order or filter: the log keeps API changes alone, each
+  // for audit_retention (daemon/admin_log.h). A limited caller sees its
+  // zones' entries alone (Decision 143).
+  auto entries = backend.audit(std::nullopt, std::numeric_limits<std::size_t>::max());
+  if (!reaches_cluster(call.identity)) std::erase_if(entries, [&](const AuditEntry& entry) { return !entry_visible(call.identity, entry); });
+  return list_reply(call, audit_list, std::move(entries));
 }
 
 // The registry records in the store and those removed, with where each
 // removal's deletion at the registry stands (F4).
 Reply list_upstreams(const Call& call, Backend& backend) {
-  check_query(call, {});
-  const auto held = backend.upstreams();
-  json::array records;
-  for (const auto& record : held.records)
-    records.emplace_back(json::object{{"plugin", record.plugin}, {"digest", record.digest}, {"node", record.node}, {"record", record.record}});
-  json::array removed;
-  for (const auto& one : held.removed)
-    removed.emplace_back(json::object{{"plugin", one.plugin},
-                                      {"digest", one.digest},
-                                      {"node", one.node},
-                                      {"record", one.record},
-                                      {"owed", one.owed},
-                                      {"outcome", one.outcome},
-                                      {"evidence", one.evidence}});
-  return {200, json::object{{"records", std::move(records)}, {"removed", std::move(removed)}}};
+  auto held = backend.upstreams();
+  std::vector<UpstreamItem> items;
+  for (auto& record : held.records)
+    items.push_back({{std::move(record.plugin), std::move(record.digest), std::move(record.node), std::move(record.record), false, {}, {}}, false});
+  for (auto& removal : held.removed) items.push_back({std::move(removal), true});
+  return list_reply(call, upstream_list, std::move(items));
 }
 
 // A record removed for good: gone from every node's registry, its deletion
@@ -487,13 +538,12 @@ daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const st
 }
 
 Reply list_update_keys(const Call& call, Backend& backend) {
-  check_query(call, {});
   const auto origin = zone_parameter(call);
   zone_or_404(backend, origin);
-  json::array keys;
-  for (const auto& [name, key] : backend.update_keys())
-    if (key.zone == origin) keys.emplace_back(update_key_json(key));
-  return {200, json::object{{"keys", std::move(keys)}}};
+  std::vector<daemon::UpdateKey> keys;
+  for (auto& [name, key] : backend.update_keys())
+    if (key.zone == origin) keys.push_back(std::move(key));
+  return list_reply(call, update_key_list, std::move(keys));
 }
 
 // A key made: its secret sealed to every node that has published a sealing
@@ -690,20 +740,20 @@ std::vector<Route> make_routes() {
   const Need admin_zone{scopes::admin, Reach::zone};
   const Need admin_cluster{scopes::admin, Reach::cluster};
   return {
-      {"GET", base, {scopes::read, Reach::some_zone}, list_zones},  // LCOV_EXCL_LINE: the list's unwinding, only by bad_alloc
+      {"GET", base, {scopes::read, Reach::some_zone}, list_zones, false, &zone_list.schema()},  // LCOV_EXCL_LINE: the list's unwinding, only by bad_alloc
       // Its zone is in the body: the handler checks the reach.
       {"POST", base, {scopes::admin, Reach::some_zone}, create_zone},
       {"GET", base + "/{zone}", read_zone, get_zone},
       {"PATCH", base + "/{zone}", admin_zone, patch_zone_route},
       {"DELETE", base + "/{zone}", admin_zone, delete_zone},
-      {"GET", base + "/{zone}/recordsets", read_zone, list_record_sets},
+      {"GET", base + "/{zone}/recordsets", read_zone, list_record_sets, false, &record_set_list.schema()},
       {"GET", base + "/{zone}/recordsets/{name}/{type}", read_zone, get_record_set},
       // A batch of up to 1000 changes, its body bounded apart.
       {"POST", base + "/{zone}/changes", {scopes::records_write, Reach::zone}, submit_changes, true},
       {"GET", base + "/{zone}/changes/{id}", read_zone, get_batch},
       {"GET", base + "/{zone}/dnssec", read_zone, get_dnssec},
       // A key's secret opens the zone to whoever holds it: keys.write, read or changed.
-      {"GET", base + "/{zone}/keys", keys, list_update_keys},
+      {"GET", base + "/{zone}/keys", keys, list_update_keys, false, &update_key_list.schema()},
       {"POST", base + "/{zone}/keys", keys, create_update_key},
       {"GET", base + "/{zone}/keys/{name}", keys, get_update_key},
       {"DELETE", base + "/{zone}/keys/{name}", keys, delete_update_key},
@@ -712,14 +762,14 @@ std::vector<Route> make_routes() {
       {"POST", base + "/{zone}/keys/{name}/roll/commit", keys, commit_roll},
       {"POST", base + "/{zone}/keys/{name}/roll/abort", keys, abort_roll},
       {"POST", root + "/keys/roll", admin_cluster, roll_every_key},
-      {"GET", root + "/nodes", read_cluster, list_nodes},
+      {"GET", root + "/nodes", read_cluster, list_nodes, false, &node_list.schema()},
       {"GET", root + "/nodes/{node}/retire", read_cluster, get_retire},
       {"POST", root + "/nodes/{node}/retire", admin_cluster, ask_retire},
       {"POST", root + "/nodes/{node}/forget", admin_cluster, forget_member},
       {"GET", root + "/status", read_cluster, get_status},
       // Narrowed to a limited caller's zones.
-      {"GET", root + "/audit", {scopes::read, Reach::some_zone}, list_audit},
-      {"GET", root + "/upstreams", read_cluster, list_upstreams},
+      {"GET", root + "/audit", {scopes::read, Reach::some_zone}, list_audit, false, &audit_list.schema()},
+      {"GET", root + "/upstreams", read_cluster, list_upstreams, false, &upstream_list.schema()},
       {"DELETE", root + "/upstreams/{plugin}/records/{digest}", admin_cluster, remove_upstream_record},
       {"POST", root + "/upstreams/{plugin}/records", admin_cluster, add_upstream_record},
   };

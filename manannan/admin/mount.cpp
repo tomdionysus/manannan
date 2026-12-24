@@ -125,6 +125,7 @@ void mount(kit::Api& api, Backend& backend, MountOptions options) {
     bounds.body_bytes = limit;
     if (std::find(shared->step_up.begin(), shared->step_up.end(), route.method + " " + route.pattern) != shared->step_up.end())
       bounds.acr_values = shared->step_up_acr;
+    if (route.list) bounds.list = *route.list;
     api.add(
         field::string_to_verb(route.method), route.pattern, route.need.scope,
         [&route, &backend, shared, limit](std::shared_ptr<kit::Call> call) {
@@ -133,6 +134,7 @@ void mount(kit::Api& api, Backend& backend, MountOptions options) {
             request.method = route.method;
             request.parameters = call->exchange()->parameters();
             request.query = call->exchange()->query();
+            request.paging = call->paging();
             const auto& head = call->exchange()->head();
             if (const auto match = head.find(field::field::if_match); match != head.end()) request.if_match = std::string(match->value());
             if (!body->is_null()) request.body = std::move(*body);

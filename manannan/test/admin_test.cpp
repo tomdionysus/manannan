@@ -356,26 +356,42 @@ TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
 TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
   for (const auto* name : {"b.example", "c.example", "d.example"})
     ASSERT_EQ(call("POST", "", {}, std::string(R"({"name":")") + name + R"(","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
+  // The contract's form (Decision 145): {items, next}, next null on the last page.
   auto page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "2"}});
-  ASSERT_EQ(page.body.at("zones").as_array().size(), 2u);
-  const std::string cursor(page.body.at("next_cursor").as_string());
+  ASSERT_EQ(page.body.at("items").as_array().size(), 2u);
+  const std::string cursor(page.body.at("next").as_string());
   page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "2"}, {"cursor", cursor}});
-  EXPECT_EQ(page.body.at("zones").as_array().size(), 2u);
-  EXPECT_FALSE(page.body.as_object().contains("next_cursor"));
+  EXPECT_EQ(page.body.at("items").as_array().size(), 2u);
+  EXPECT_TRUE(page.body.at("next").is_null());
+  // Sorted, filtered and searched by name; a cursor holds to the sort it was made with.
+  page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"sort", "-name"}, {"limit", "1"}});
+  EXPECT_EQ(page.body.at("items").as_array()[0].at("name"), "example.com.");
+  const std::string sorted(page.body.at("next").as_string());
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"cursor", sorted}})), "invalid");
+  page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"sort", "-name"}, {"limit", "1"}, {"cursor", sorted}});
+  EXPECT_EQ(page.body.at("items").as_array()[0].at("name"), "d.example.");
+  page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"filter[name]", "c.example."}});
+  ASSERT_EQ(page.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(page.body.at("items").as_array()[0].at("name"), "c.example.");
+  page = call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"q", "D.EX"}});
+  ASSERT_EQ(page.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(page.body.at("items").as_array()[0].at("name"), "d.example.");
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"sort", "colour"}})), "invalid");
 
   const Identity one{"u", "U", {scopes::read}, std::vector<std::string>{"c.example"}};
   page = call("GET", "", {}, std::nullopt, std::nullopt, one);
-  ASSERT_EQ(page.body.at("zones").as_array().size(), 1u);
-  EXPECT_EQ(page.body.at("zones").as_array()[0].at("name"), "c.example.");
+  ASSERT_EQ(page.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(page.body.at("items").as_array()[0].at("name"), "c.example.");
   // A zone outside the limit is hidden, not refused; a create outside it is refused.
   EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "b.example"}}, std::nullopt, std::nullopt, one)), "not_found");
   EXPECT_EQ(code(call("POST", "", {}, R"({})", std::nullopt, one)), "forbidden");
   const Identity limited_admin{"u", "U", {scopes::admin}, std::vector<std::string>{"c.example"}};
   EXPECT_EQ(code(call("POST", "", {}, R"({"name":"d.example","primary":"p.","contact":"c.","ns":["n."]})", std::nullopt, limited_admin)), "forbidden");
 
-  for (const auto* limit : {"0", "1001", "x", "", "12345"})
-    EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", limit}})), "manannan.invalid_parameter") << limit;
-  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}, {"limit", "2"}})), "manannan.repeated_parameter");
+  // A limit is a whole number from 1, and one above the ceiling is cut to it.
+  for (const auto* limit : {"0", "x", ""}) EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", limit}})), "invalid") << limit;
+  EXPECT_EQ(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "12345"}}).body.at("items").as_array().size(), 4u);
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}, {"limit", "2"}})), "invalid");
   EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"colour", "1"}})), "manannan.unknown_parameter");
   EXPECT_EQ(code(call("GET", "", {}, "{}")), "manannan.unexpected_body");
   // A store that does not answer is a 503.
@@ -400,8 +416,8 @@ TEST_F(AdminRoutes, AZoneWithAReseedPendingShowsItsSerialAndNothingElse) {
   backend.zones.at("example.com.") = pending;
   const auto listed = call("GET", "");
   ASSERT_EQ(listed.status, 200);
-  ASSERT_EQ(listed.body.at("zones").as_array().size(), 1u);
-  const auto& one = listed.body.at("zones").as_array()[0].as_object();
+  ASSERT_EQ(listed.body.at("items").as_array().size(), 1u);
+  const auto& one = listed.body.at("items").as_array()[0].as_object();
   EXPECT_EQ(one.at("name"), "example.com.");
   ASSERT_TRUE(one.contains("reseed_pending"));
   EXPECT_EQ(one.at("reseed_pending").to_number<int>(), 3);
@@ -484,8 +500,17 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
 
   const auto nodes = call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader);
   ASSERT_EQ(nodes.status, 200);
-  ASSERT_EQ(nodes.body.at("nodes").as_array().size(), 2u);
-  EXPECT_EQ(nodes.body.at("nodes").as_array()[0].at("ipv4"), "192.0.2.1");
+  ASSERT_EQ(nodes.body.at("items").as_array().size(), 2u);
+  EXPECT_EQ(nodes.body.at("items").as_array()[0].at("ipv4"), "192.0.2.1");
+  EXPECT_TRUE(nodes.body.at("next").is_null());
+  // Paged, sorted and filtered as every list (Decision 145); a node with no address passes no filter on it.
+  const auto serving = call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader, {{"filter[serves]", "true"}});
+  ASSERT_EQ(serving.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(serving.body.at("items").as_array()[0].at("id").as_string(), std::string(32, 'a'));
+  EXPECT_EQ(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader, {{"q", "192.0.2"}}).body.at("items").as_array().size(), 1u);
+  const auto last = call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader, {{"sort", "-id"}, {"limit", "1"}});
+  EXPECT_EQ(last.body.at("items").as_array()[0].at("id").as_string(), std::string(32, 'b'));
+  EXPECT_FALSE(last.body.at("next").is_null());
   EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, zone_reader)), "forbidden");
   EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}})), "manannan.unknown_parameter");
 
@@ -535,31 +560,36 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   const auto patched = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", tag);
   ASSERT_EQ(patched.status, 200);
   auto log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, cluster_reader, {{"limit", "1"}});
-  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.update");
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("who"), "local:admin");
-  const std::string cursor(log.body.at("next_cursor").as_string());
-  EXPECT_EQ(cursor.size(), 29u);
+  ASSERT_EQ(log.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("action"), "zone.update");
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("who"), "local:admin");
+  const std::string cursor(log.body.at("next").as_string());
   log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"cursor", cursor}});
-  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.create");
-  EXPECT_FALSE(log.body.as_object().contains("next_cursor"));
+  ASSERT_EQ(log.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("action"), "zone.create");
+  EXPECT_TRUE(log.body.at("next").is_null());
 
   // A caller limited to some zones reads its zones' entries alone, a page
   // filled past another zone's newer entry (Decision 143).
   ASSERT_EQ(call("POST", "", {}, R"({"name":"example.net","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
   log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader, {{"limit", "1"}});
   ASSERT_EQ(log.status, 200);
-  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.update");
-  ASSERT_TRUE(log.body.as_object().contains("next_cursor"));
-  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader, {{"cursor", std::string(log.body.at("next_cursor").as_string())}});
-  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.create");
-  EXPECT_EQ(log.body.at("entries").as_array()[0].at("target"), "example.com.");
-  EXPECT_FALSE(log.body.as_object().contains("next_cursor"));
-  EXPECT_EQ(call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}}).body.at("entries").as_array()[0].at("target"),
-            "example.net.");
+  ASSERT_EQ(log.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("action"), "zone.update");
+  ASSERT_FALSE(log.body.at("next").is_null());
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader, {{"cursor", std::string(log.body.at("next").as_string())}});
+  ASSERT_EQ(log.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("action"), "zone.create");
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("target"), "example.com.");
+  EXPECT_TRUE(log.body.at("next").is_null());
+  EXPECT_EQ(call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}}).body.at("items").as_array()[0].at("target"), "example.net.");
+  // Sorted and filtered as every list (Decision 145): oldest first, or one action alone.
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"sort", "id"}, {"limit", "1"}});
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("target"), "example.com.");
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("action"), "zone.create");
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"filter[action]", "zone.update"}});
+  ASSERT_EQ(log.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("items").as_array()[0].at("who"), "local:admin");
 }
 
 TEST(AdminModel, NodesStatusDnssecAndTheChangeLogAsJson) {
@@ -643,17 +673,23 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
 
   // Record sets: listed in pages, filtered, and read one by one.
   auto sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"limit", "1"}});
-  ASSERT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
-  const std::string cursor(sets.body.at("next_cursor").as_string());
+  ASSERT_EQ(sets.body.at("items").as_array().size(), 1u);
+  const std::string cursor(sets.body.at("next").as_string());
   sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", cursor}});
-  ASSERT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
-  EXPECT_EQ(sets.body.at("record_sets").as_array()[0].at("type"), "A");
-  sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "mx"}, {"name", "MAIL.example.com"}});
-  EXPECT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "NOPE"}})), "manannan.invalid_parameter");
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"name", "a..b"}})), "manannan.invalid_parameter");
+  ASSERT_EQ(sets.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(sets.body.at("items").as_array()[0].at("type"), "A");
+  EXPECT_TRUE(sets.body.at("next").is_null());
+  // filter[name] and filter[type] read as the store keys them.
+  sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"filter[type]", "mx"}, {"filter[name]", "MAIL.example.com"}});
+  EXPECT_EQ(sets.body.at("items").as_array().size(), 1u);
+  sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"filter[type]", "a,mx"}, {"sort", "-type"}});
+  ASSERT_EQ(sets.body.at("items").as_array().size(), 2u);
+  EXPECT_EQ(sets.body.at("items").as_array()[0].at("type"), "MX");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"filter[type]", "NOPE"}})), "invalid");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"filter[name]", "a..b"}})), "invalid");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "MX"}})), "manannan.unknown_parameter");
   for (const auto* bad : {"zz", "abc"})
-    EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", bad}})), "manannan.invalid_parameter");
+    EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", bad}})), "invalid");
 
   const auto one = call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "a"}});
   EXPECT_EQ(one.status, 200);
@@ -738,9 +774,9 @@ TEST_F(AdminRoutes, ARecordTypeIsNamedByItsMnemonicAsByItsNumber) {
 
     // Listed and filtered under the mnemonic, the filter in either form and any case.
     for (const std::string& filter : {type.name, lowered(type.number), lowered(type.canonical)}) {
-      const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"type", filter}});
+      const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"filter[type]", filter}});
       ASSERT_EQ(listed.status, 200) << filter;
-      const auto& sets = listed.body.at("record_sets").as_array();
+      const auto& sets = listed.body.at("items").as_array();
       ASSERT_EQ(sets.size(), 2u) << filter;
       for (const auto& set : sets) EXPECT_EQ(std::string(set.at("type").as_string()), type.canonical) << filter;
     }
@@ -755,9 +791,9 @@ TEST_F(AdminRoutes, ARecordTypeIsNamedByItsMnemonicAsByItsNumber) {
   // A number with no mnemonic stays TYPEnnn, written, listed and read.
   EXPECT_EQ(create("private.example.com.", "type65280", R"(\\# 1 00)").status, 201);
   EXPECT_EQ(held_type("private.example.com."), "TYPE65280");
-  const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"type", "TYPE65280"}});
-  ASSERT_EQ(listed.body.at("record_sets").as_array().size(), 1u);
-  EXPECT_EQ(std::string(listed.body.at("record_sets").as_array()[0].at("type").as_string()), "TYPE65280");
+  const auto listed = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, admin, {{"filter[type]", "TYPE65280"}});
+  ASSERT_EQ(listed.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(std::string(listed.body.at("items").as_array()[0].at("type").as_string()), "TYPE65280");
   EXPECT_EQ(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "private.example.com."}, {"type", "TYPE65280"}}).status, 200);
   // A word that names no type is still refused.
   EXPECT_EQ(code(create("bogus.example.com.", "BOGUS", R"(\\# 1 00)")), "manannan.invalid_type");
@@ -985,11 +1021,15 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   ASSERT_EQ(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"other.example.org"})").status, 201);
   const auto listed = call("GET", "/{zone}/keys", zone);
   ASSERT_EQ(listed.status, 200);
-  ASSERT_EQ(listed.body.at("keys").as_array().size(), 5u);  // acme, host, and the three of each algorithm
+  ASSERT_EQ(listed.body.at("items").as_array().size(), 5u);  // acme, host, and the three of each algorithm
   std::set<std::string> algorithms;
-  for (const auto& listed_key : listed.body.at("keys").as_array()) algorithms.insert(std::string(listed_key.at("algorithm").as_string()));
+  for (const auto& listed_key : listed.body.at("items").as_array()) algorithms.insert(std::string(listed_key.at("algorithm").as_string()));
   EXPECT_EQ(algorithms, (std::set<std::string>{"hmac-sha256", "hmac-sha384", "hmac-sha512"}));
-  EXPECT_FALSE(listed.body.at("keys").as_array()[0].as_object().contains("secret"));
+  EXPECT_FALSE(listed.body.at("items").as_array()[0].as_object().contains("secret"));
+  // Paged and filtered as every list (Decision 145).
+  const auto paged = call("GET", "/{zone}/keys", zone, std::nullopt, std::nullopt, admin, {{"limit", "2"}, {"filter[algorithm]", "hmac-sha256,hmac-sha384"}});
+  ASSERT_EQ(paged.body.at("items").as_array().size(), 2u);
+  EXPECT_FALSE(paged.body.at("next").is_null());
   const auto got = call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "Acme.Example.com"}});
   ASSERT_EQ(got.status, 200);
   EXPECT_FALSE(got.body.as_object().contains("secret"));
@@ -1044,18 +1084,24 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
   const auto listed = call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, reader);
   ASSERT_EQ(listed.status, 200);
-  const auto& records = listed.body.at("records").as_array();
-  ASSERT_EQ(records.size(), 1u);
-  EXPECT_EQ(records[0].at("plugin").as_string(), "aws_route53");
-  EXPECT_EQ(records[0].at("digest").as_string(), one);
-  EXPECT_EQ(records[0].at("node").as_string(), node);
-  EXPECT_EQ(records[0].at("record").as_string(), "{name: one.example.com, hosted_zone_id: Z1}");
-  const auto& removed = listed.body.at("removed").as_array();
-  ASSERT_EQ(removed.size(), 1u);
-  EXPECT_EQ(removed[0].at("digest").as_string(), old);
-  EXPECT_EQ(removed[0].at("owed").as_bool(), true);
-  EXPECT_EQ(removed[0].at("outcome").as_string(), "failed");
-  EXPECT_EQ(removed[0].at("evidence").as_string(), "Throttling");
+  // One list (Decision 145), kept and removed told apart by state.
+  const auto& items = listed.body.at("items").as_array();
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_EQ(items[0].at("plugin").as_string(), "aws_route53");
+  EXPECT_EQ(items[0].at("digest").as_string(), one);
+  EXPECT_EQ(items[0].at("node").as_string(), node);
+  EXPECT_EQ(items[0].at("record").as_string(), "{name: one.example.com, hosted_zone_id: Z1}");
+  EXPECT_EQ(items[0].at("state").as_string(), "kept");
+  EXPECT_FALSE(items[0].as_object().contains("owed"));
+  EXPECT_EQ(items[1].at("digest").as_string(), old);
+  EXPECT_EQ(items[1].at("state").as_string(), "removed");
+  EXPECT_EQ(items[1].at("owed").as_bool(), true);
+  EXPECT_EQ(items[1].at("outcome").as_string(), "failed");
+  EXPECT_EQ(items[1].at("evidence").as_string(), "Throttling");
+  const auto removed = call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, reader, {{"filter[state]", "removed"}});
+  ASSERT_EQ(removed.body.at("items").as_array().size(), 1u);
+  EXPECT_EQ(removed.body.at("items").as_array()[0].at("digest").as_string(), old);
+  EXPECT_EQ(call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, reader, {{"filter[owed]", "true"}}).body.at("items").as_array().size(), 1u);
   EXPECT_EQ(call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}}).status, 400);
 
   const std::string pattern = "/api/v1/upstreams/{plugin}/records/{digest}";
