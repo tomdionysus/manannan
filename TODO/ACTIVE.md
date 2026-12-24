@@ -89,7 +89,13 @@ RESUME (2026-12-24, late):
   unprepare; --init-custody exits inside Dannan). Raised (b) with LDC
   (2026-12-24); LDC sent it to Dannan, inside or beside its placement
   design; Tom ruled Dannan 0.16.0 waits for placement, so the hook comes
-  in 0.16.0 at the earliest. 5b waits on it. Does not block 0.6.0.
+  in 0.16.0 at the earliest. Agreed (Tom, via LDC): Dannan 0.16.0 adds
+  ProgramSpec::custody_created(settings, node config, node id), called once
+  on --init-custody after the custody and id exist; a throw makes the init
+  exit 1. 5b: in it, open the zone-serial DurableStore with fresh=true and
+  close it; every real start opens with fresh=false and recovers when not
+  ready. Build 5b ahead once Dannan says the member is on develop. Does not
+  block 0.6.0.
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
