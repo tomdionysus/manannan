@@ -97,8 +97,21 @@ RESUME (2026-12-24, late):
   voted}) in the composition root and hand it in; caught_up() before it
   votes. Read the Parts struct first (durable_store.h lines 90-117), and the
   existing serials test fixture (manannan_serials_daemon) for how tests
-  hand one in. Pair-only (Dagda 48b105b7c); builds on jupiter or neptune
-  build-0160b.
+  hand one in (test/fixtures/daemon_serials_main.cpp: a MemoryStore).
+  Pair-only (Dagda 48b105b7c); builds on jupiter or neptune build-0160b.
+  5b DESIGN (before code): Parts needs the FileSystem, a directory of its
+  own, the node-local key (domain::StorageKey::require_node_local(identity),
+  as Dagda's cluster fixture does), the DomainId, a disk executor (a
+  root-owned thread, stopped after the agreement), completions (io), a
+  logger, the Suite: all are inside the running node, so the seam becomes a
+  function of a parts struct, and main.cpp hands one that builds the
+  DurableStore. Open: `fresh`. False is safe only if Agreement::recover()
+  runs when the store is not ready (it needs enough ready replicas, so a
+  genesis where every store says not ready never founds). Candidate rule: a
+  replicated register acceptor/<node> written before this node first
+  votes; fresh only when the directory is empty and, after a caught-up
+  read, no such register names this node. Asked Dagda how Mimir decides it
+  (2026-12-24); wait for the answer before coding.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
