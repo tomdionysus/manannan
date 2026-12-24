@@ -119,6 +119,13 @@ RESUME (2026-12-24, late):
   own go, asked by us directly: a relayed go is not enough. Read the live
   records again before each. Route 53's copy changes only by Tom or on his
   explicit word for that change; from 2026-12-27 it no longer matters.
+- tomcully.com MX: HELD on addresses (Tom, 2026-12-24, asked directly:
+  "Addresses first"). macnessa refused postmaster@ and dmarc@. Anghammarad
+  adds postmaster@, hostmaster@, dmarc@ and any alias Tom names, and sends
+  the list; then RCPT-check each from inverbeg and write MX 10
+  mx.tomcully.com (TTL 300) in BOTH copies: Tom's answer covers that write,
+  no second ask. Batches, before copies, undo and change.sh are on macnessa
+  in /root/mail-mx-20261224; read the live MX again first.
 - G2 design (service adverts), with Anghammarad, for the release after
   0.6.0; no code yet. Our position, sent 2026-12-24: our node runs the
   check from a declaration; the set names the service (as it does today);
