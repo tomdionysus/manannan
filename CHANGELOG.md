@@ -44,6 +44,8 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   `/usr/share/manannan/admin`): the node serves their manifest at
   `/.well-known/tir-admin.json` and their module under `/admin/`. New
   setting `admin.plugin`. Building the packages needs Node.js and npm.
+  Its Upstreams screen sets and removes registries, adds a record for a
+  node, and shows how each removed record's deletion stands.
 
 ## 0.6.0
 

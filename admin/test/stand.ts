@@ -35,6 +35,8 @@ const DANNAN: Record<string, unknown> = {
 };
 
 type RecordSet = { name: string; type: string; ttl: number; records: string[]; internal?: boolean };
+type Registry = { plugin: string; settings: Record<string, unknown>; secrets: string[] };
+type Upstream = { plugin: string; digest: string; node: string; record: string; state: "kept" | "removed"; owed?: boolean; outcome?: string; evidence?: string };
 type Key = { name: string; zone: string; subtree: string; lifetime: number; algorithm: string; update: boolean; roll: "none" | "waiting" };
 
 // What the node holds and how it treats the next requests; a test sets and reads it.
@@ -49,6 +51,8 @@ export type Service = {
 	serial: number;
 	sets: RecordSet[];
 	keys: Key[];
+	registries: Registry[];
+	upstreams: Upstream[];
 };
 
 export function fresh(): Omit<Service, "seen" | "bodies"> {
@@ -61,6 +65,11 @@ export function fresh(): Omit<Service, "seen" | "bodies"> {
 			{ name: "www.example.com.", type: "A", ttl: 300, records: ["192.0.2.10"] },
 		],
 		keys: [{ name: "acme.example.com.", zone: "example.com.", subtree: "_acme-challenge.example.com.", lifetime: 0, algorithm: "hmac-sha256", update: true, roll: "none" }],
+		registries: [{ plugin: "aws_route53", settings: { ttl: 300 }, secrets: ["secret_access_key"] }],
+		upstreams: [
+			{ plugin: "aws_route53", digest: "d1", node: "node-1", record: "{name: node-1.example.net}", state: "kept" },
+			{ plugin: "aws_route53", digest: "d2", node: "node-9", record: "{name: old.example.net}", state: "removed", owed: true, outcome: "failed", evidence: "AccessDenied" },
+		],
 	};
 }
 
@@ -119,7 +128,7 @@ export async function startStand() {
 		response.setHeader("Vary", "Origin");
 		response.setHeader("Access-Control-Expose-Headers", "ETag, WWW-Authenticate");
 		if (request.method === "OPTIONS") {
-			return void response.writeHead(204, { "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match", "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE" }).end();
+			return void response.writeHead(204, { "Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE" }).end();
 		}
 		if (path === "/.well-known/tir-admin.json") return file(response, built("plugin/tir-admin.json"));
 		if (path.startsWith("/admin/plugin-")) return file(response, built(`plugin/${path.slice("/admin/".length)}`));
@@ -182,8 +191,20 @@ export async function startStand() {
 			return json(response, 200, page([{ id: "node-1", ipv4: "192.0.2.1", ipv6: null, observed_ns: 1797148800000000000, active: true, public: true, serves: true, health: 3 }]));
 		}
 		if (route === "POST /api/v1/nodes/node-1/retire") return json(response, 202, { node: "node-1", id: "r1", expires: 1797148860, answered: [], waiting: ["node-2"], needed: 1 });
-		if (route === "GET /api/v1/upstreams") {
-			return json(response, 200, page([{ plugin: "aws_route53", digest: "d1", node: "node-1", record: "node-1.example.net. 300 A 192.0.2.1", state: "kept" }]));
+		if (route === "GET /api/v1/registries") return json(response, 200, page(service.registries));
+		if (route === "GET /api/v1/upstreams") return json(response, 200, page(service.upstreams));
+		if (route === "PUT /api/v1/upstreams/aws_route53") {
+			const { settings } = body as { settings: Record<string, unknown> };
+			service.registries[0]!.settings = settings;
+			return json(response, 200, { plugin: "aws_route53", settings });
+		}
+		if (route === "DELETE /api/v1/upstreams/aws_route53") {
+			return json(response, 409, { error: { code: "manannan.has_records", message: "the registry aws_route53 has records: remove each of them first" } });
+		}
+		if (route === "POST /api/v1/upstreams/aws_route53/records") {
+			const { node: bound, record } = body as { node: string; record: unknown };
+			service.upstreams.push({ plugin: "aws_route53", digest: "d3", node: bound, record: JSON.stringify(record), state: "kept" });
+			return json(response, 201, { plugin: "aws_route53", digest: "d3", node: bound });
 		}
 		if (route === "DELETE /api/v1/upstreams/aws_route53/records/d1") return void response.writeHead(204).end();
 		if (route === "GET /api/v1/audit") return json(response, 200, page([{ id: "a1", at_ns: 1797148800000000000, who: "person-1", action: "zone.create", target: "example.com." }]));

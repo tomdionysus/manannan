@@ -21,6 +21,8 @@ export type Roll = { key: string; zone: string; state: "none" | "waiting" | "sto
 export type Node = { id: string; ipv4: string | null; ipv6: string | null; observed_ns: number | null; active: boolean; public: boolean; serves: boolean; health: number };
 export type RetireAsk = { node: string; id: string; expires: number; answered: string[]; waiting: string[]; needed: number };
 export type Upstream = { plugin: string; digest: string; node: string; record: string; state: "kept" | "removed"; owed?: boolean; outcome?: string; evidence?: string };
+// A registry in the store: its shared settings, and the names of the secret ones each node sets for itself.
+export type Registry = { plugin: string; settings: Record<string, unknown>; secrets: string[] };
 export type AuditEntry = { id: string; at_ns: number; who: string; action: string; target: string; detail?: string };
 export type Status = Record<string, unknown> & { node?: string; version?: string; nodes?: { known: number; active: number; serving: number }; zones?: number; repairs?: string[] };
 
@@ -69,6 +71,11 @@ export class ManannanApi extends ApiClient {
 	forget = (node: string) => this.change<unknown>("POST", `/api/v1/nodes/${part(node)}/forget`);
 
 	upstreams = (cursor: string | undefined, query: ListQuery, signal?: AbortSignal) => this.page<Upstream>("/api/v1/upstreams", cursor, query, signal);
+	registries = (cursor: string | undefined, query: ListQuery, signal?: AbortSignal) => this.page<Registry>("/api/v1/registries", cursor, query, signal);
+	// The settings whole: a registry new to the store is founded, one there has its settings replaced.
+	putRegistry = (plugin: string, settings: unknown) => this.change("PUT", `/api/v1/upstreams/${part(plugin)}`, { settings });
+	removeRegistry = (plugin: string) => this.change("DELETE", `/api/v1/upstreams/${part(plugin)}`);
+	addUpstream = (plugin: string, node: string, record: unknown) => this.change("POST", `/api/v1/upstreams/${part(plugin)}/records`, { node, record });
 	removeUpstream = (record: Upstream) => this.change("DELETE", `/api/v1/upstreams/${part(record.plugin)}/records/${part(record.digest)}`);
 
 	audit = (cursor: string | undefined, query: ListQuery, signal?: AbortSignal) => this.page<AuditEntry>("/api/v1/audit", cursor, query, signal);

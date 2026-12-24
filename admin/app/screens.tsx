@@ -20,6 +20,7 @@ import {
 	dannanSections,
 	DetailPanel,
 	Messages,
+	noQuery,
 	Overview,
 	SecretOnce,
 	StatusPill,
@@ -31,7 +32,7 @@ import {
 	visible,
 	when,
 } from "tir-admin-ui";
-import type { AuditEntry, Caller, ManannanApi, Node, RecordSet, Roll, Upstream, UpdateKey, Zone } from "./api.ts";
+import type { AuditEntry, Caller, ManannanApi, Node, RecordSet, Registry, Roll, Upstream, UpdateKey, Zone } from "./api.ts";
 
 const SERVICE = "manannan";
 const READ = "manannan:read";
@@ -401,21 +402,111 @@ function Nodes() {
 	);
 }
 
-// The records the source plugins keep at their registries, and those removed; one can be taken away.
+// The registries outside, and the records kept at them: the settings every node shares, and each record
+// bound to the one node that writes and deletes it there.
 function Upstreams() {
 	const api = useApi<ManannanApi>();
 	const caller = useCaller();
-	const pages = useCursorPages((cursor, query, signal) => api.upstreams(cursor, query, signal), [api]);
+	const registries = useCursorPages((cursor, query, signal) => api.registries(cursor, query, signal), [api]);
+	const admin = may(caller, ADMIN);
+	return (
+		<div className="page">
+			<Header title="Upstreams" />
+			<Registries pages={registries} admin={admin} />
+			<UpstreamRecords plugins={(registries.items ?? []).map(registry => registry.plugin)} admin={admin} />
+		</div>
+	);
+}
+
+type RegistryPages = ReturnType<typeof useCursorPages<Registry>>;
+
+function Registries({ pages, admin }: { pages: RegistryPages; admin: boolean }) {
+	const api = useApi<ManannanApi>();
 	const { act, error, message, busy } = useAct(pages.reload);
 	const { ask, dialog } = useConfirm();
-	const admin = may(caller, ADMIN);
+	const [edit, setEdit] = useState({ plugin: "", settings: "{}" });
+	const save = (event: FormEvent) => {
+		event.preventDefault();
+		act(async () => api.putRegistry(edit.plugin, JSON.parse(edit.settings)), `Settings of ${edit.plugin} saved.`);
+	};
+	const remove = (registry: Registry) =>
+		ask(`Remove the registry ${registry.plugin}?`, "Its shared settings go from the store. It is refused while the registry has records.", "Remove", () =>
+			act(() => api.removeRegistry(registry.plugin), `${registry.plugin} removed.`),
+		);
+	const columns: Column<Registry>[] = [
+		{ key: "plugin", label: "Registry", sortable: true },
+		{ key: "settings", label: "Settings", render: registry => <span className="mono">{JSON.stringify(registry.settings)}</span> },
+		{ key: "secrets", label: "Set on each node", render: registry => registry.secrets.join(", ") },
+		{
+			key: "actions",
+			label: "",
+			render: registry =>
+				admin ? (
+					<span className="actions">
+						<button type="button" className="btn" onClick={() => setEdit({ plugin: registry.plugin, settings: JSON.stringify(registry.settings, null, 2) })}>
+							Edit
+						</button>
+						<button type="button" className="btn danger" onClick={() => remove(registry)} disabled={busy}>
+							Remove
+						</button>
+					</span>
+				) : null,
+		},
+	];
+	return (
+		<section className="panel" aria-label="Registries">
+			<h3>Registries</h3>
+			<Messages loadError={pages.error} error={error} message={message} />
+			{dialog}
+			{admin && (
+				<form className="form-grid" onSubmit={save} aria-label="Registry settings">
+					<label className="field">
+						Registry
+						<input value={edit.plugin} onChange={e => setEdit({ ...edit, plugin: e.target.value })} required placeholder="aws_route53" />
+					</label>
+					<label className="field">
+						Settings every node shares, as JSON
+						<textarea value={edit.settings} onChange={e => setEdit({ ...edit, settings: e.target.value })} required />
+					</label>
+					<div className="form-actions">
+						<button type="submit" className="btn primary" disabled={busy}>
+							Save settings
+						</button>
+					</div>
+				</form>
+			)}
+			<DataTable label="Registries" columns={columns} rows={pages.items} rowKey={registry => registry.plugin} paging={pages} ordering={pages.ordering} searching={pages.searching} busy={pages.busy} empty="No registries." />
+		</section>
+	);
+}
+
+// How a removed record's deletion at its registry stands.
+const deletion = (record: Upstream) => (record.state === "kept" ? "" : [record.owed ? "owed" : "settled", record.outcome, record.evidence].filter(Boolean).join(": "));
+
+function UpstreamRecords({ plugins, admin }: { plugins: string[]; admin: boolean }) {
+	const api = useApi<ManannanApi>();
+	const pages = useCursorPages((cursor, query, signal) => api.upstreams(cursor, query, signal), [api]);
+	const nodes = useLoad(() => api.nodes(undefined, noQuery), [api]);
+	const { act, error, message, busy } = useAct(pages.reload);
+	const { ask, dialog } = useConfirm();
+	const [form, setForm] = useState({ plugin: "", node: "", record: "" });
+	const add = (event: FormEvent) => {
+		event.preventDefault();
+		act(async () => {
+			await api.addUpstream(form.plugin, form.node, JSON.parse(form.record));
+			setForm({ ...form, record: "" });
+		}, "Record added.");
+	};
 	const remove = (record: Upstream) =>
-		ask(`Remove ${record.record}?`, `${record.plugin} takes it away at its registry.`, "Remove", () => act(() => api.removeUpstream(record), "Removal asked."));
+		ask(`Remove ${record.record}?`, `Node ${record.node} deletes it at ${record.plugin}. No other node does: if that node is gone for good, delete it there yourself.`, "Remove", () =>
+			act(() => api.removeUpstream(record), "Removal asked."),
+		);
 	const columns: Column<Upstream>[] = [
-		{ key: "plugin", label: "Plugin", sortable: true },
+		{ key: "plugin", label: "Registry", sortable: true },
 		{ key: "record", label: "Record", render: record => <span className="mono">{record.record}</span> },
-		{ key: "node", label: "Node" },
+		{ key: "node", label: "Node", sortable: true },
 		{ key: "state", label: "State", render: record => <StatusPill state={record.state} tones={{ kept: "good", removed: "unknown" }} /> },
+		{ key: "owed", label: "Deletion", render: deletion },
 		{
 			key: "actions",
 			label: "",
@@ -428,12 +519,45 @@ function Upstreams() {
 		},
 	];
 	return (
-		<div className="page">
-			<Header title="Upstreams" />
-			<Messages loadError={pages.error} error={error} message={message} />
+		<section className="panel" aria-label="Upstream records">
+			<h3>Records</h3>
+			<Messages loadError={pages.error ?? nodes.error} error={error} message={message} />
 			{dialog}
-			<DataTable label="Upstreams" columns={columns} rows={pages.items} rowKey={record => `${record.plugin}/${record.digest}/${record.state}`} paging={pages} ordering={pages.ordering} busy={pages.busy} empty="None." />
-		</div>
+			{admin && (
+				<form className="form-grid" onSubmit={add} aria-label="New upstream record">
+					<label className="field">
+						Registry
+						<input value={form.plugin} onChange={e => setForm({ ...form, plugin: e.target.value })} list="upstream-registries" required />
+					</label>
+					<datalist id="upstream-registries">
+						{plugins.map(plugin => (
+							<option key={plugin} value={plugin} />
+						))}
+					</datalist>
+					<label className="field">
+						Node that keeps it
+						<input value={form.node} onChange={e => setForm({ ...form, node: e.target.value })} list="upstream-nodes" required />
+					</label>
+					<datalist id="upstream-nodes">
+						{(nodes.value?.items ?? []).map(node => (
+							<option key={node.id} value={node.id}>
+								{node.ipv4 ?? node.ipv6 ?? ""}
+							</option>
+						))}
+					</datalist>
+					<label className="field">
+						Record, as JSON
+						<textarea value={form.record} onChange={e => setForm({ ...form, record: e.target.value })} required placeholder={'{"name": "home.example.com", "hosted_zone_id": "Z1"}'} />
+					</label>
+					<div className="form-actions">
+						<button type="submit" className="btn primary" disabled={busy}>
+							Add record
+						</button>
+					</div>
+				</form>
+			)}
+			<DataTable label="Upstreams" columns={columns} rows={pages.items} rowKey={record => `${record.plugin}/${record.digest}/${record.state}`} paging={pages} ordering={pages.ordering} searching={pages.searching} busy={pages.busy} empty="No records." />
+		</section>
 	);
 }
 

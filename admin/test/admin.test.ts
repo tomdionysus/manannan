@@ -204,12 +204,61 @@ describe("the cluster", () => {
 		expect(writes().map(each => `${each.method} ${each.path}`)).toEqual(["POST /api/v1/nodes/node-1/retire"]);
 	});
 
-	it("removes a kept upstream record at its registry", async () => {
+	it("asks for a kept upstream record to be removed", async () => {
 		await open("/upstreams");
-		await table("Upstreams").getByRole("row", { name: /aws_route53/ }).getByRole("button", { name: "Remove" }).click();
+		await table("Upstreams").getByRole("row", { name: /node-1\.example\.net/ }).getByRole("button", { name: "Remove" }).click();
 		await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
 		await page.getByText("Removal asked.").waitFor();
 		expect(writes().map(each => `${each.method} ${each.path}`)).toEqual(["DELETE /api/v1/upstreams/aws_route53/records/d1"]);
+	});
+
+	it("shows how a removed record's deletion stands, and offers no second removal", async () => {
+		await open("/upstreams");
+		const old = table("Upstreams").getByRole("row", { name: /old\.example\.net/ });
+		await old.getByText("owed: failed: AccessDenied", { exact: true }).waitFor();
+		expect(await old.getByRole("button").count()).toBe(0);
+	});
+
+	it("sets a registry's settings whole, and sends nothing that is not JSON", async () => {
+		await open("/upstreams");
+		await table("Registries").getByRole("row", { name: /aws_route53/ }).getByRole("button", { name: "Edit" }).click();
+		const form = page.getByRole("form", { name: "Registry settings" });
+		await form.getByLabel("Settings every node shares, as JSON").fill('{"ttl": 60');
+		await form.getByRole("button", { name: "Save settings" }).click();
+		await page.getByRole("region", { name: "Registries", exact: true }).getByRole("alert").waitFor();
+		expect(writes()).toEqual([]);
+		await form.getByLabel("Settings every node shares, as JSON").fill('{"ttl": 60}');
+		await form.getByRole("button", { name: "Save settings" }).click();
+		await table("Registries").getByText('{"ttl":60}', { exact: true }).waitFor();
+		expect(writes().map(each => `${each.method} ${each.path}`)).toEqual(["PUT /api/v1/upstreams/aws_route53"]);
+		expect(stand.service.bodies).toEqual([{ settings: { ttl: 60 } }]);
+	});
+
+	it("says why a registry with records is not removed", async () => {
+		await open("/upstreams");
+		await table("Registries").getByRole("row", { name: /aws_route53/ }).getByRole("button", { name: "Remove" }).click();
+		await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+		await page.getByText(/has records: remove each of them first/).waitFor();
+	});
+
+	it("adds a record bound to the node chosen", async () => {
+		await open("/upstreams");
+		const form = page.getByRole("form", { name: "New upstream record" });
+		await form.getByLabel("Registry").fill("aws_route53");
+		await form.getByLabel("Node that keeps it").fill("node-1");
+		await form.getByLabel("Record, as JSON").fill('{"name": "new.example.net", "hosted_zone_id": "Z1"}');
+		await form.getByRole("button", { name: "Add record" }).click();
+		await table("Upstreams").getByRole("row", { name: /new\.example\.net/ }).waitFor();
+		expect(writes().map(each => `${each.method} ${each.path}`)).toEqual(["POST /api/v1/upstreams/aws_route53/records"]);
+		expect(stand.service.bodies).toEqual([{ node: "node-1", record: { name: "new.example.net", hosted_zone_id: "Z1" } }]);
+	});
+
+	it("offers a reader no change to a registry or its records", async () => {
+		stand.service.scopes = [READ];
+		await open("/upstreams");
+		await table("Registries").getByRole("row", { name: /aws_route53/ }).waitFor();
+		await table("Upstreams").getByRole("row", { name: /node-1\.example\.net/ }).waitFor();
+		expect(await page.getByRole("button", { name: /^(Edit|Remove|Save settings|Add record)$/ }).count()).toBe(0);
 	});
 
 	it("reads the audit", async () => {
