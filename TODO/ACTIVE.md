@@ -79,7 +79,14 @@ RESUME (2026-12-24, late):
   neptune's still on 0160; neptune's /root/mn-kit/build-0160b is on the
   pair too). Readiness forcing test DONE: 8effcf9 (see COMPLETED); LDC
   told. Storage-law audit (Tom's order via LDC, 2026-12-24) sent to LDC;
-  no code changes until LDC and Tom sequence them. NEXT: 5b
+  no code changes until LDC and Tom sequence them. LDC accepted it (and
+  the readiness pin). Follow-ups: (A) in the Dannan 0.16 repin design, say
+  whether Admission should make a joiner an acceptor of its share of slots
+  rather than forwarding for ever; (B) the departed-member gap (a member
+  gone for good still counts in the majority gate) is ours to plan now,
+  after 0.6.0, design before code, on Dannan's Admission; (C) zone
+  placement per replica subset waits on Dagda L2 and Dannan 0.17.0, low
+  urgency, Tom's round. NEXT: 5b
   DurableStore. Found so far: the seam exists (NodePorts::serials_store in
   daemon/node.h, a function of the io executor; node.cpp serves
   serials_space from it, else _journal_off says why), but daemon/main.cpp
