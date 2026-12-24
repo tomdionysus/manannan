@@ -226,6 +226,7 @@ two mx keys into one.
     form; the kit already does it, so we do not write a second copy.
     The audit log is read whole for a sort, filter or q: it is bounded by
     its 90-day retention and holds API changes only.
+146. The admin screens are a Tir Admin plugin only, with no standalone page on the node: a browser has no sign-on to the node of its own until (iii) PasswordSignOn, and a page that could only take a pasted bearer token would teach operators to copy tokens. The page can come with (iii).
 
 Open questions: the offline KSK, kept or
 descoped (Tom).
