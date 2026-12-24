@@ -60,7 +60,7 @@ ORDER for 0.6.0 from here:
          open, scratch copy, not kept) red once at point 0 only. Its comment
          says it guards the four rules and is no stranding red.
      (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
-         LDC). NEXT: (3).
+         LDC).
  (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
      d7bcf05 the openapi evidence. NEXT: (4).
  (4) keycheck (4c, Decision 141); owed to LDC.
