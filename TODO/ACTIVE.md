@@ -66,12 +66,13 @@ RESUME (2026-12-24, late):
   both land on Dannan 0.16).
   Common DONE: 9abd738 and 2b9403d (see COMPLETED). (iv)(b) is complete.
   NEXT: the 0160b pair is Dannan develop 23b3ca39 (holds the kit asks,
-  9fec587b) with Dagda 48b105b7c; Dagda is building it on jupiter. When LDC
-  sends its path on each Pi, move the kit branch to it (take the kit asks:
-  error evidence, demand_scope/demand_step_up, OpenAPI fields, HEAD,
-  manifest 404) and run the kit gate once; tell LDC. Whether 48b105b7c
-  holds c9ec9fd3 (opening (iii)) LDC is asking Dagda; neither LDC's clone
-  nor ours has c9ec9fd3.
+  9fec587b, and c9ec9fd3, the kit's PasswordSignOn) with Dagda 48b105b7c,
+  at /root/dagda-0160b/{prefix,dagda-prefix}/usr on each Pi once Dagda's
+  check is green. Do not move until LDC says it is ready; then run the kit
+  gate once and tell LDC. Meanwhile write (iii) PasswordSignOn
+  (dannan/admin/sign_on.h: PasswordSignOn, UserStore, users_from, FirstOf
+  with the "dss_" prefix ahead of the token verifiers); it builds against
+  the pair when it lands.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
