@@ -8,6 +8,21 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 (4): manannan-keycheck built and tested by every gate (512fa9a)
+
+Decision 141. The report moved to manannan/daemon/keycheck.{h,cpp}
+(manannan::daemon::keycheck over the Store port, ostreams in);
+tools/keycheck/keycheck.cpp is its root over DagdaStore. ci.sh release, tidy
+and coverage set MANANNAN_BUILD_KEYCHECK; release and coverage build the
+target. RefusedCommits gained `unlisted`. Forcing test
+Keycheck.SaysWhatANodesStoreHoldsAndWhatOpensThere, on a test-cluster node
+restarted per report: red once on a break (exit forced 0, one page only),
+then green. Docs: building.md, CHANGELOG.
+Also 192749b: seven daemon node tests waited on "ceremony 1 closed", logged
+just before the admin listener, so a first admin call could be refused
+(seen once, Daemon.RollsAnUpdateKeyThroughTheAdminApi); each now waits for
+"serving the admin API over HTTPS" too. Suite 697/697, 0 warnings, saturn.
+
 ## 0.6.0 (3): an admin write of unknown outcome answers 503 timed_out (2818206)
 
 Decision 140. daemon::OutcomeUnknown (store.h) is thrown at every unfinished,

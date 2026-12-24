@@ -62,22 +62,9 @@ ORDER for 0.6.0 from here:
      (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
          LDC).
  (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
-     d7bcf05 the openapi evidence. NEXT: (4).
- (4) IN PROGRESS, uncommitted in the Mac tree (saturn claimed to 07:11Z):
-     the report moved to manannan/daemon/keycheck.{h,cpp}
-     (manannan::daemon::keycheck, ostreams in), tools/keycheck/keycheck.cpp
-     its root over DagdaStore; ci.sh release, tidy and coverage set
-     MANANNAN_BUILD_KEYCHECK (release and coverage build the target);
-     RefusedCommits gains `unlisted`; test Keycheck.SaysWhatANodesStore
-     HoldsAndWhatOpensThere (daemon_threshold_test.cpp) red once on a break
-     (return result & 0, one page only), then green. The first suite run
-     had 1 failure, Daemon.RollsAnUpdateKeyThroughTheAdminApi: its trigger
-     "ceremony 1 closed" is logged just before the admin listener, so its
-     admin call raced it (connect refused); the 7 admin-calling triggers in
-     daemon_node_test.cpp now also wait for "serving the admin API over
-     HTTPS". Suite run 2 (task byn4ujt8l, /root/mn-4-suite2.log) pending.
-     Docs: building.md (option, steps), CHANGELOG. NEXT: commit two
-     concerns (keycheck; the test race), push, release saturn, LDC.
+     d7bcf05 the openapi evidence.
+ (4) DONE 512fa9a keycheck, 192749b the admin-listener race (suite
+     697/697, 0 warnings, saturn; reported to LDC). NEXT: (5).
  (5) the matrix again where the code changed (coverage, the package and
      installed-tree check); then 0.6.0 is Tom's to tag.
  (6) the Tir Admin plugin (4b), then DurableStore (5b).
