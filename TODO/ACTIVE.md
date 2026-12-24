@@ -70,10 +70,15 @@ ORDER for 0.6.0 from here:
      check green. NEXT: 0.6.0 is Tom's to tag (CMakeLists still says 0.5.3:
      the bump is release step 1). Meanwhile (6).
  (6) the Tir Admin plugin (4b, the port onto Dannan develop's kit: its How),
-     then DurableStore (5b). 4b (i) BLOCKED on Dagda: its pin does not
-     build on Dannan develop e48f8793 (41 errors: net::Routes::add takes a
-     net::Registration; sched::dagda_owners_first gone); told Dagda and LDC.
-     NEXT: 5b DurableStore meanwhile.
+     then DurableStore (5b). 4b prefix (Dagda, 2026-12-24): the shared
+     /root/dagda-0160/{prefix,dagda-prefix} on every Pi holds Dannan
+     develop 5ad4c7ea + Dagda feature/dannan-0160 c32134309 (the coordinator
+     holds that pair; Hearth, Mimir, Aonbharr, Epona build on it). It has
+     the kit but not PasswordSignOn (Dannan c9ec9fd3, past it): (i) and (ii)
+     go on the shared prefix; (iii) needs the coordinator to move the pair.
+     Our 574fbe1 probe on e48f8793 failed (41 errors) as Dagda's port
+     expects: never patch the pin. NEXT: 4b (i) on the shared prefix.
+     5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
 0.9.0 stop, athenasip.com (the zone is gone; its ACME TXT is owed before
