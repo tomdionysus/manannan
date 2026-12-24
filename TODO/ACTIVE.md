@@ -64,9 +64,24 @@ RESUME (2026-12-24, late):
   (Decision 147): 0.6.0 does not wait for the kit. Tell LDC when the kit
   branch's gate passes on the 0160b pair (Ilmarinen's next minor and ours
   both land on Dannan 0.16).
-  Common IN PROGRESS (uncommitted): mount.h/.cpp have the pure parts,
-  cluster_members, readiness_of, checks_of and plugin_manifest; node.cpp's
-  wiring, the admin.plugin setting, install rules and build-deb.sh next.
+  Common IN PROGRESS (uncommitted in the code repo, all written): pure
+  parts in mount.h/.cpp (cluster_members, readiness_of, checks_of,
+  plugin_manifest); node.cpp builds Common, a StaticSite over admin.plugin
+  (default share/manannan/admin, MANANNAN_DEFAULT_PLUGIN) and a
+  VectorSource over admin_nodes(); cluster_id is the cluster key's id or
+  the CA's (cluster_id_of). CMake option MANANNAN_ADMIN_SCREENS installs
+  admin/build/plugin; debian/rules sets it; build-deb.sh runs npm ci and
+  npm run build; both deb workflows install nodejs npm (push over ssh).
+  Docs (configuration, running, building) and CHANGELOG done. Tests:
+  AdminCommon.* (4, admin_mount_test) and
+  Daemon.ServesTheKitsFixedRoutesAndTheScreens. NEXT: see them red on
+  neptune (red = node.cpp without the Common lines, stubbed functions,
+  applied on the Pi only; rsync restores), then green, then the whole
+  suite once, commit, push origin and forge, tell LDC.
+  Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
+  (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
+  certificate per node through a challenge zone of ours). NOT to start
+  until Tir Admin says Lugh's directory is near; our staged review first.
   NOW Common. Facts: node.cpp builds the Api at about line 1285 (ApiOptions
   service "manannan", version manannan::version), mounts, mount_sessions,
   DannanRoutes, then `_admin_api->install(router)` at about 1316: Common
