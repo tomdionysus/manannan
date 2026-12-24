@@ -48,6 +48,23 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   while records remain. (d) screen on the kit branch. Branch copied to
   neptune /root/mn-upd (configure a build there against 0.6.0's pins, as
   mn-s2/build-574's CMakeCache has them).
+  STATE (2026-12-24, later): Tom answered "API only" (config never seeds
+  records; note "Dis.", and then opened a discussion: "The nodes should ONLY
+  update dns[1-3].tomcully.com", services (web, mx, cv) get fan-out and
+  failover another way). HOLD the import removal until that discussion
+  settles. Done, uncommitted, unbuilt, in the upd worktree only (not yet
+  rsynced to neptune): settle(node, remover) without `active` (upstream.h,
+  upstream.cpp, node.cpp settle_removals) and its tests in
+  daemon_upstream_test.cpp (F4 renamed OnlyTheBoundNodeSettlesEvenOnceItIsGone;
+  two settle calls near lines 612 and 655 still pass {node_a}: fix). Red
+  check for F4: the condition back to `if (!listed.owed) continue;`.
+  Import removal, when resumed: Upstream::import founds targets and lends
+  secrets only, Imported = {plugin, ignored}; node.cpp warns of ignored
+  config records; tests seed with add_record (a seed helper); whole-daemon
+  tests (daemon_node_test.cpp 380-420, 500-575) must add records through
+  the admin API. Proposal put to Tom: Route 53 dynamic writes only for
+  dns1-3; services as 0.6.0 service/bound sets in delegated zones, CNAMEs
+  in Route 53 written once; apex by weighted alias to dnsN or hand-kept.
   (1) read admin/routes.cpp 462-521, 772-774 (upstreams list/add/remove)
       and the import and tombstone code (grep "put .* records", "owed",
       "lost node" in daemon/); (2) remove "a departed node's record is
