@@ -135,6 +135,9 @@ class Threshold {
     std::set<std::string> gone;
     // Whether this node is on the majority side of the agreed roster.
     bool majority = false;
+    // How many members the agreed roster has: every majority is of them. None
+    // known, none counted, so no read is a majority's.
+    std::size_t agreed_members = 0;
     std::map<std::string, std::vector<std::vector<std::uint8_t>>> key_sets;  // zone origin -> zone-signing DNSKEYs
     dns::SignatureWindow window;
     // Each zone's TTL, which its DNSKEY, CDS and CDNSKEY sets are served and

@@ -59,6 +59,10 @@ class RecordingStore final : public daemon::Store {
     record("read_head", wait);
     return _inner.read_head(space, how, wait);
   }
+  dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) override {
+    record("caught_up", wait);
+    return _inner.caught_up(space, wait);
+  }
   dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
                          std::function<void(dagda::heads::HeadMoved)> notice) override {
     record("watch", std::nullopt);

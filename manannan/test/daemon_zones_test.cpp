@@ -1320,6 +1320,7 @@ class ReadingThen final : public manannan::daemon::Store {
   dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
     return _store.read_head(space, how, wait);
   }
+  dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) override { return _store.caught_up(space, wait); }
   dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
                          std::function<void(dagda::heads::HeadMoved)> notice) override {
     return _store.watch(space, std::move(executor), std::move(notice));
@@ -4047,6 +4048,7 @@ class JournalCommits final : public manannan::daemon::Store {
   dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
     return _store.read_head(space, how, wait);
   }
+  dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) override { return _store.caught_up(space, wait); }
   dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
                          std::function<void(dagda::heads::HeadMoved)> notice) override {
     return _store.watch(space, std::move(executor), std::move(notice));

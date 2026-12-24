@@ -755,7 +755,12 @@ Once the key is re-shared, the shares of the previous generation are
 deleted from every node, save the share of a node away at the time: the
 cluster erases nothing about a node that cannot answer. That node deletes
 its own share when it is heard again and is no holder; a share of a past
-generation never counts toward signing or re-sharing the key. A backup of a node's store holds the share of its
+generation never counts toward signing or re-sharing the key. A node that
+takes its new share keeps the one before beside it until a read that more
+than half of the cluster's members answered shows the new key naming it;
+cut off from that majority, it keeps both and says so in its log. The kept
+share is bounded: one sealed share of the generation before, in the node's
+own register, never more. A backup of a node's store holds the share of its
 own generation: keep it as carefully as the key itself, and destroy it once
 the key has moved on.
 

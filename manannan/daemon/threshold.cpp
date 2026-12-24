@@ -272,6 +272,7 @@ Threshold::Wanted wanted_from(const RosterView& view) {
     if (serving.count(m)) holders.insert(m);
   for (auto m = eligible.begin(); m != eligible.end() && holders.size() < holders_wanted; ++m) holders.insert(*m);
   wanted.holders.assign(holders.begin(), holders.end());
+  wanted.agreed_members = view.members.size();
   for (const auto& h : holders) {
     if (active.count(h)) continue;
     wanted.absent.insert(h);
@@ -1229,12 +1230,29 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   }
 
   if (key) {
-    // The ceremony closed: the share before it goes.
+    // The ceremony closed: the share before it goes, once a read a majority of
+    // the agreed members answered shows the key at this generation naming this
+    // node (Decision 139). Until then both are kept: a side of a split never
+    // drops the share a heal may still need, and a past share never signs.
     if (const auto* held = value("held/" + _node)) {
       const auto n = readable([&] { return load(*held); });
       if (n && (*n)["previous"] && held_generation(held) == key->generation) {
-        if (const auto kept = readable([&] { return alone(*n); }))
-          write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(*kept)))}, "this node's share");
+        const auto up = _store.caught_up(_space, _deadline);
+        std::optional<ThresholdKey> agreed;
+        // Dagda's holders leave out a member where the space is not open, so
+        // its answer counts as a majority only when more than half the agreed
+        // members answered, this node counted.
+        if (up.finished && up.caught_up && wanted.agreed_members > 0 && (up.peers_compared + 1) * 2 > wanted.agreed_members) {
+          const auto read = _store.get(_space, "ksk", _deadline);
+          if (read.finished && read.value) agreed = decode_key(text(read.value->value));
+        }
+        if (agreed && agreed->generation == key->generation && member_id(agreed->holders, _node)) {
+          if (const auto kept = readable([&] { return alone(*n); }))
+            write({dagda::heads::RegisterOp::put("held/" + _node, bytes(emit(*kept)))}, "this node's share");
+        } else {
+          lines.push_back("this node keeps its share of the generation before " + std::to_string(key->generation) +
+                          ": no read a majority of the members answered shows it yet" + (up.why.empty() ? "" : " (" + up.why + ")"));
+        }
       }
     }
     const auto my_id = member_id(key->holders, _node);

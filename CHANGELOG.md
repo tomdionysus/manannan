@@ -53,7 +53,10 @@ the configuration keeps its own value.
   retired, from the key and the cluster's roster, by the majority's view
   alone, under the coordinator's lease; one that returns joins as new. A
   live 2 of 2 key is re-shared to 1 of 2. Shares of a past generation are
-  deleted from every node.
+  deleted from every node. A node keeps the share before a re-share beside
+  its new one until a read answered by more than half of the cluster's
+  members shows the new key naming it: a node cut off from that majority
+  keeps both, one sealed share more at most, and logs why.
 - A node without DNS holds its share of the key-signing key and signs its
   part, and nothing else: no zone-signing key, no update key, no batch
   acknowledgements. If every node with DNS is gone, the others keep the key.

@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -503,6 +504,7 @@ TEST(Threshold, KeepsTheKeyWhenAResharingIsAbandoned) {
   auto& threshold = *members.front().threshold;
   Threshold::Wanted alone;
   alone.holders = {members.front().node};
+  alone.agreed_members = 2;
   ASSERT_TRUE(run(members, alone, epoch, [&] { return threshold.key().has_value(); }));
   const auto key = *threshold.key();
 
@@ -682,8 +684,9 @@ TEST(KeySetFollowUp, ARunOfChangingLoadsStopsAtTheBound) {
 // A cluster of members on loopback, the first coordinating under the lease.
 class Laws : public ::testing::Test {
  protected:
-  void start(std::size_t count) {
-    for (std::size_t i = 0; i < count; ++i) nodes.push_back(&cluster.add(std::string(1, static_cast<char>('a' + i))));
+  // `count` members, and `bare` more nodes on the roster that never open the keys space.
+  void start(std::size_t count, std::size_t bare = 0) {
+    for (std::size_t i = 0; i < count + bare; ++i) nodes.push_back(&cluster.add(std::string(1, static_cast<char>('a' + i))));
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     for (std::size_t i = 0; i < count; ++i)
@@ -700,6 +703,7 @@ class Laws : public ::testing::Test {
     Threshold::Wanted wanted;
     for (const auto& m : members) wanted.holders.push_back(m.node);
     wanted.majority = true;
+    wanted.agreed_members = members.size();
     return wanted;
   }
   // Steps the members named, each with its own view; the first, when named, coordinates under the lease.
@@ -708,6 +712,7 @@ class Laws : public ::testing::Test {
     for (int round = 0; round < rounds; ++round) {
       for (const auto i : which) {
         Threshold::Wanted mine = view_of(i);
+        if (mine.agreed_members == 0) mine.agreed_members = members.size();
         if (i == 0) {
           mine.coordinator_epoch = lease.epoch;
           mine.lease = lease;
@@ -723,6 +728,48 @@ class Laws : public ::testing::Test {
     std::set<std::size_t> all;
     for (std::size_t i = 0; i < members.size(); ++i) all.insert(i);
     ASSERT_TRUE(run_views(all, [&](std::size_t) { return whole(); }, [&] { return members[0].threshold->key().has_value(); }));
+  }
+  // Whether member b's held register, read on b's own node, still keeps the share before.
+  bool has_previous(const std::string& node) {
+    const auto h = held(1, node);
+    return h && h->find("previous") != std::string::npos;
+  }
+  // a and b make the key; it is re-shared to every member, b stepping only
+  // until it holds its new share beside the one before; the re-share closes
+  // and b sees the new key. The roster has `agreed` members, every member when 0.
+  void reshare_leaving_previous(std::size_t agreed = 0) {
+    if (agreed == 0) agreed = members.size();
+    Threshold::Wanted two;
+    two.holders = {members[0].node, members[1].node};
+    two.majority = true;
+    two.agreed_members = agreed;
+    ASSERT_TRUE(run_views({0, 1}, [&](std::size_t) { return two; }, [&] { return members[0].threshold->key().has_value(); }));
+    const auto first = members[0].threshold->key()->generation;
+    Threshold::Wanted all = whole();
+    all.agreed_members = agreed;
+    bool took = false;
+    for (int round = 0; round < 20 && !(took && members[0].threshold->key()->generation > first); ++round) {
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        if (i == 1 && took) continue;
+        Threshold::Wanted mine = all;
+        if (i == 0) {
+          mine.coordinator_epoch = lease.epoch;
+          mine.lease = lease;
+        }
+        members[i].threshold->step(mine);
+        if (i == 1) took = has_previous(members[1].node);
+      }
+    }
+    ASSERT_TRUE(took) << "b never took its new share beside the one before";
+    const auto second = members[0].threshold->key()->generation;
+    ASSERT_GT(second, first) << "the re-share never closed";
+    bool seen = false;
+    for (int wait = 0; wait < 100 && !seen; ++wait) {
+      const auto k = members[1].threshold->key();
+      seen = k && k->generation == second;
+      if (!seen) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    ASSERT_TRUE(seen) << "b never saw the new key";
   }
   std::optional<std::string> held(std::size_t on, const std::string& node) {
     const auto got = nodes[on]->api().registers().get(nodes[on]->api().heads().id_of(Threshold::space), "held/" + node, std::chrono::seconds(10));
@@ -1132,6 +1179,55 @@ TEST_F(Laws, TwoSidesCeremoniesOfOneIdMakeNoKey) {
   signing.window = {1000, 0x7fffffff};
   ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
   EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, key.dnskey(), dnssec.ed25519));
+}
+
+// Decision 139: a member drops the share before a re-share only once a read a
+// majority of the agreed members answered shows the new key naming it. Cut
+// off from the majority it keeps both; after the heal, and that read, it drops.
+TEST_F(Laws, AMemberCutOffFromTheMajorityKeepsItsPreviousShareUntilAMajorityRead) {
+  start(4);
+  ASSERT_NO_FATAL_FAILURE(reshare_leaving_previous());
+  const auto b = members[1].node;
+  const auto all = whole();
+
+  // c and d gone: a and b are half the agreed members, not more. Their
+  // members end before their nodes stop, as a daemon's would.
+  for (const std::size_t i : {2u, 3u}) {
+    members[i].threshold.reset();
+    members[i].store.reset();
+    nodes[i]->stop();
+  }
+  EXPECT_TRUE(says(members[1].threshold->step(all), "this node keeps its share of the generation before"));
+  EXPECT_TRUE(has_previous(b)) << "a member cut off from the majority dropped the share before";
+
+  // Healed: c and d start again and open the keys space, the read is a
+  // majority's, and the share before goes.
+  for (const std::size_t i : {2u, 3u}) {
+    nodes[i]->start();
+    members[i] = member(adapters, *nodes[i], members[i].node, static_cast<std::uint8_t>(40 + i), frost, entropy);
+  }
+  ASSERT_TRUE(cluster.converged());
+  for (int round = 0; round < 20 && has_previous(b); ++round) {
+    members[1].threshold->step(all);
+    if (has_previous(b)) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+  EXPECT_FALSE(has_previous(b)) << "the share before was kept after a majority read";
+  EXPECT_TRUE(members[1].threshold->holds_share());
+}
+
+// Every majority is of the agreed members. Dagda counts only the members where
+// the keys space is open: three of six here, so its read is caught up, but it
+// is no majority of the roster, and the share before is kept.
+TEST_F(Laws, AReadCaughtUpAmongTheOpenMembersAloneKeepsThePreviousShare) {
+  start(3, 3);
+  ASSERT_NO_FATAL_FAILURE(reshare_leaving_previous(6));
+  const auto b = members[1].node;
+  Threshold::Wanted all = whole();
+  all.agreed_members = 6;
+  const auto up = members[1].store->caught_up(nodes[1]->api().heads().id_of(Threshold::space), std::chrono::seconds(10));
+  ASSERT_TRUE(up.finished && up.caught_up) << "Dagda's read must be caught up for this to test the roster's count: " << up.why;
+  for (int round = 0; round < 3; ++round) EXPECT_TRUE(says(members[1].threshold->step(all), "this node keeps its share of the generation before")) << round;
+  EXPECT_TRUE(has_previous(b)) << "a read three of six members answered dropped the share before";
 }
 
 // Decision 138: a member is forgotten, unfenced, only when it has been unheard

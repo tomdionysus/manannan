@@ -35,6 +35,10 @@ class Store {
 
   // Heads.
   virtual dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) = 0;
+  // Whether this node is caught up with its peers, every holder asked at the
+  // call: when it is, every head a majority of the agreed members accepted
+  // before the call is held here, so a read after it is a majority's.
+  virtual dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) = 0;
   // Waits on nothing.
   virtual dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
                                  std::function<void(dagda::heads::HeadMoved)> notice) = 0;

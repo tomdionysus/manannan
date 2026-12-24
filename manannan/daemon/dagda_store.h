@@ -10,6 +10,10 @@
 
 #include <dagda/context.h>
 
+#include <boost/asio/system_executor.hpp>
+#include <future>
+#include <memory>
+
 #include "manannan/daemon/store.h"
 
 namespace manannan::daemon {
@@ -37,6 +41,14 @@ class DagdaStore final : public Store {
   }
   dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
     return _context.heads().read(space, how, wait);
+  }
+  // Dagda answers by the deadline, on the system executor, so the wait here ends.
+  dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) override {
+    auto answer = std::make_shared<std::promise<dagda::CaughtUp>>();
+    auto answered = answer->get_future();
+    _context.heads().caught_up(space, dagda::heads::Freshness::fresh, wait, boost::asio::system_executor(),
+                               [answer](dagda::CaughtUp got) { answer->set_value(std::move(got)); });
+    return answered.get();
   }
   dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
                          std::function<void(dagda::heads::HeadMoved)> notice) override {
