@@ -60,6 +60,13 @@ recorded in COMPLETED.
    mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
+   ORDER for 0.6.0 from here: (1) coverage mend: release+suite running on
+   mars (b8u9sgn08, /root/mn-060/release.log; tree synced with .git), then
+   each new test red once, then coverage once, report to LDC with the
+   LCOV_EXCL list; (2) 4a gate (Decision 139) incl. coordinator writes,
+   the previous-share note to LDC first, the forced stranding test;
+   (3) timed_out mapping (Decision 140); (4) keycheck (4c, Decision 141);
+   (5) coverage and the package check again; then 0.6.0 is Tom's to tag.
 4a. FINDING (Dagda, 2026-12-23): a Dagda register CAS passes on both
    sides of a split longer than dead_after and the heal drops one write
    unflagged. Exposed: update-key rolls/changes (updates.cpp, key_roll.cpp)
@@ -1013,6 +1020,29 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+141. keycheck is built by every gate (LDC, 2026-12-24): release and
+   coverage set MANANNAN_BUILD_KEYCHECK, and a test runs it on a
+   pre-layout-20 and a current copy. Why: a documented upgrade step that
+   cannot be built is a release fault; it rotted because no step built it.
+
+140. Unknown outcome is timed_out (LDC and Tir Admin's contract,
+   2026-12-24): an admin write whose commit outcome is unknown answers
+   503 timed_out; unavailable only when nothing was written. In 0.6.0.
+   Why: unavailable told a client "not made" when it may have been.
+
+139. Partition-majority gate, the lasting rule (LDC, 2026-12-24): update-key
+   changes and rolls, upstream targets, records and removal markers, and
+   every coordinator write (ceremony, ksk, sign/, rrsig/) are refused on
+   the minority side with nothing written: 409 {"error":{"code":
+   "no_majority","message","evidence":{"reachable","needed","members"}}}
+   (a shared code, never prefixed). A member keeps its previous share until
+   a majority shows the new generation (a note to LDC before code). Not
+   promised away when Dagda's keep-both siblings ship. Why: a Dagda
+   register CAS passes on both sides of a split past dead_after and the
+   heal drops one write unflagged; Tom ruled no acknowledged write is
+   dropped, and a refused write is never acknowledged. 0.5.5 not patched
+   (LDC; told to Tom).
 
 138. Forget a member (Tom, by the question tool, relayed by the
    coordinator, 2026-12-23; widens Decision 132, option A). An admin call
