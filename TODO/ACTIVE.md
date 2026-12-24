@@ -61,29 +61,15 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   (only macnessa takes mail; a second exchange waits on Dagda 0.9.0).
   Ilmarinen: tell it when 0.6.0 is on every node, so ramaroja can join
   git.tomcully.com's answer (F3, fixed on the 0.6.0 branch only).
-- Decision 148 into 0.6.0: DONE but its screen. 696c640 on
-  feature/updater-store (from feature/bound-set-repairs 32d9eef), pushed to
-  origin and forge; the record is in TODO/COMPLETED.md. 0.6.0 is squashed
-  from this branch, not feature/bound-set-repairs.
-  NEXT: (d) the registries screen, on feature/tir-admin-kit after merging
-  feature/updater-store into it: list registries and records with their
-  node, set settings, add and remove a record, show owed removals. It
-  ships with the kit, after 0.6.0 (Decision 147), and does not hold it.
-  IN PROGRESS: that merge is open, resolved on Decision 151 and staged but
-  uncommitted in the main checkout (/Users/tom/devroot/manannan,
-  feature/tir-admin-kit at 8effcf9); the screen, its client methods, the
-  stand-in and five browser tests are written beside it. DONE on neptune:
-  typecheck, plugin build, browser tests 22 of 22, the five new ones each
-  seen red. The C++ side: the daemon and
-  admin tests compile; add_registry_record in daemon_node_test.cpp moved to
-  the kit's bearer session; no test run counts yet. In order: (2) on jupiter, two cores,
-  /root/mn-kit/build against the 0160b pair: build, the admin and daemon
-  tests, then the suite once; each new test seen red once; (3) commit the
-  merge, then the screen on its own; push; tell LDC. The board keeps one
-  wait a session: queue for one machine at a time.
+- Decision 148 into 0.6.0: DONE, 696c640 on feature/updater-store; 0.6.0
+  is squashed from this branch, not feature/bound-set-repairs. Its admin
+  screen is DONE on the kit branch (224f970) and ships after 0.6.0
+  (Decision 147). Records in TODO/COMPLETED.md. Neptune's
+  /root/mn-kit/admin holds a deliberately broken build/plugin: rebuild it
+  before any web test there.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
-- tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
+- tomcully.com mail: see below; Anghammarad drafts the diff for LDC and Tom.
   Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
   dns2), dunfaire 80.5.51.143 (web, no 53), ramaroja 79.117.35.241 (dns3).
   Apex/www/cv are hand-kept until they are sets bound to the web nodes.
@@ -103,11 +89,11 @@ RESUME (2026-12-24, late):
   fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
   hand-started workflow (Tom).
-- IN PROGRESS: feature/tir-admin-kit, HEAD 8effcf9 (pushed to origin and
+- WAITING: feature/tir-admin-kit, HEAD 224f970 (pushed to origin and
   forge). Builds only on the 0160b pair (Dannan 23b3ca39, Dagda 48b105b7c,
   /root/dagda-0160b/{prefix,dagda-prefix}/usr on jupiter, saturn, neptune;
   jupiter /root/mn-kit/build and neptune /root/mn-kit/build-0160b are on
-  it). Last gate: 707 passed, 0 failed, 1 disabled. 4b (ii), (iii), (iv)
+  it). Last gate: 710 passed, 0 failed, 1 disabled. 4b (ii), (iii), (iv)
   and the readiness pin are DONE (COMPLETED). Merge to develop only once
   Dannan 0.16.0 is tagged; 0.6.0 does not wait for the kit (Decision 147).
 - Storage-law audit (Tom's order via LDC, 2026-12-24) sent and accepted.
@@ -116,20 +102,16 @@ RESUME (2026-12-24, late):
   (B) departed members still count in the majority gate: ours, design
   after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
   on Dagda L2 and Dannan 0.17.0, low urgency.
-- tomcully.com mail (Anghammarad sequences; Tom's ruling 2026-12-24): the
-  zone STAYS on Route 53 (no NS move). Only the mail records change, written
-  by Manannan with macnessa's key, each step only after LDC has the diff and
-  Tom's go for that step. Route 53 set read once (Tom's direct go), sent to
-  Anghammarad. Flagged: _dmarc already p=reject strict (keep it); apex,
-  www, cv A sets have no Manannan writer; dns3 matches no apex address.
-  Proposed: delegate mail.tomcully.com to our servers (as git.tomcully.com)
-  with a node-bound A set and _acme-challenge inside it. Anghammarad
-  accepted; macnessa alone takes mail. Draft sent (2026-12-24): Route 53
-  UPSERT mail NS 60 dns1-3; zone mail.tomcully.com with A 60 bound to
-  macnessa; key macnessa.acme.mail.tomcully.com (subtree
-  _acme-challenge.mail, ini /root/mail.tomcully.com-rfc2136.ini); checks
-  per step. Flagged: only dns1 (macnessa) is known to answer 53 from
-  outside. Waits on LDC and Tom's go per step; nothing written.
+- tomcully.com mail (Anghammarad drafts the diff, LDC sees it, Tom gives
+  the go for each step). Nothing written. The zone is ours (Decision 150);
+  the names are Decision 152. Order, as Anghammarad relays Tom ("Both
+  together"): the MX switches only once the web client is ready, on or
+  after 2026-12-27. Steps: DKIM, SPF (a:d0fb940a6284.mx.athenasip.org
+  beside Google's include), DMARC rua, TLS-RPT; then mail.tomcully.com, the
+  zone _acme-challenge.mail.tomcully.com and key
+  macnessa.acme.mail.tomcully.com; the MX last. Proposed to Anghammarad, a
+  step of its own: bind d0fb940a6284.mx.athenasip.org's A, static today, to
+  macnessa first. Before 2026-12-27 each change also goes into Route 53.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
@@ -1169,6 +1151,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+152. tomcully.com's MX is each mail node's existing exchange name,
+   `<id12>.mx.athenasip.org` (macnessa: d0fb940a6284), one MX per node;
+   mail.tomcully.com is a CNAME to macnessa.macha.network for the web
+   client (2026-12-24, mine: Anghammarad relays Tom's "Manannan decides").
+   Why: Tom ruled that name on 2026-12-20 and HELO, port 25's certificate
+   and its keys already follow it, so a name in tomcully.com would only add
+   a second of each. Cost: tomcully.com's mail also depends on
+   athenasip.org's registration.
 151. On the kit branch the registries are a list of their own, `GET
    /api/v1/registries`, and `GET /api/v1/upstreams` stays the paged list of
    records (2026-12-24). The Lists contract gives one kind of item a page

@@ -1,5 +1,15 @@
 # Manannan: the record
 
+- The registries screen (d), on feature/tir-admin-kit (2026-12-24): 7f774c1
+  merges feature/updater-store (696c640), with GET /api/v1/registries as a
+  list of its own (Decision 151), the contract's scopes and error codes;
+  224f970 is the Upstreams screen: registries set and removed, a record
+  added for a node, removed records' deletions shown. Red once each: the
+  registries list answering empty, and the five browser tests. Whole suite
+  on jupiter, the 0160b pair, one run: 710 passed, 0 failed, 1 disabled.
+  Neptune: typecheck, plugin build, browser tests 22 of 22, before one
+  error code in the stand-in server gained its prefix (nothing reads it).
+
 - The updater's records in the store, by API alone (Decision 148,
   2026-12-24): 696c640 on feature/updater-store. Only the bound node writes
   or deletes a record upstream, gone or not; the configuration founds a
