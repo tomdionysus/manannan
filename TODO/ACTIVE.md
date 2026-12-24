@@ -46,94 +46,43 @@ RESUME (2026-12-24, late):
   fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
   hand-started workflow (Tom).
-- IN PROGRESS: 4b on feature/tir-admin-kit, HEAD 5ba5748 (pushed to
-  origin and forge; (ii) 449761a and (iv)(a) DannanRoutes 5ba5748 are in
-  COMPLETED). Builds only on the shared pair (Dannan 5ad4c7ea, Dagda at
-  /root/dagda-0160/{prefix,dagda-prefix}/usr); merge to develop only once
-  Dannan 0.16.0 is tagged. Last gate: 700 passed, 0 failed, 1 disabled.
-  Next, in order:
-  (iv)(c) DONE: da25cd9 (see COMPLETED). Dannan develop 9fec587b has the
-  kit's asks (error evidence, demand_scope/demand_step_up, OpenAPI fields,
-  HEAD, manifest 404); take them when LDC names the next shared pair.
-  (iv)(b) plugin module DONE: 7184629 on feature/tir-admin-kit (pushed
-  origin and forge): admin/ (plugin-only vite build into build/plugin with
-  tir-admin.json; lockfile copied from Ilmarinen's, same pins). Gate on
-  neptune: npm ci, build, typecheck clean; vitest 17/17 in Chromium, one
-  run (the DNSSEC test seen red: DetailPanel's section has no name, so the
-  screen wraps it in a named region). LDC accepted it, and answered
-  (Decision 147): 0.6.0 does not wait for the kit. Tell LDC when the kit
-  branch's gate passes on the 0160b pair (Ilmarinen's next minor and ours
-  both land on Dannan 0.16).
-  Common DONE: 9abd738 and 2b9403d (see COMPLETED). (iv)(b) is complete.
-  NEXT: the 0160b pair is Dannan develop 23b3ca39 (holds the kit asks,
-  9fec587b, and c9ec9fd3, the kit's PasswordSignOn) with Dagda 48b105b7c,
-  at /root/dagda-0160b/{prefix,dagda-prefix}/usr on each Pi once Dagda's
-  check is green. Do not move until LDC says it is ready; then run the kit
-  gate once and tell LDC. Meanwhile write (iii) PasswordSignOn
-  (dannan/admin/sign_on.h: PasswordSignOn, UserStore, users_from, FirstOf
-  with the "dss_" prefix ahead of the token verifiers); it builds against
-  the pair when it lands.
-  (iii) DONE: 696e83f and 9672e4a (see COMPLETED); LDC told. The kit
-  branch now builds only on the 0160b pair (/root/dagda-0160b/{prefix,
-  dagda-prefix}/usr; jupiter's build dir /root/mn-kit/build is on it,
-  neptune's still on 0160; neptune's /root/mn-kit/build-0160b is on the
-  pair too). Readiness forcing test DONE: 8effcf9 (see COMPLETED); LDC
-  told. Storage-law audit (Tom's order via LDC, 2026-12-24) sent to LDC;
-  no code changes until LDC and Tom sequence them. LDC accepted it (and
-  the readiness pin). Follow-ups: (A) in the Dannan 0.16 repin design, say
-  whether Admission should make a joiner an acceptor of its share of slots
-  rather than forwarding for ever; (B) the departed-member gap (a member
-  gone for good still counts in the majority gate) is ours to plan now,
-  after 0.6.0, design before code, on Dannan's Admission; (C) zone
-  placement per replica subset waits on Dagda L2 and Dannan 0.17.0, low
-  urgency, Tom's round. NEXT: 5b
-  DurableStore. Found so far: the seam exists (NodePorts::serials_store in
-  daemon/node.h, a function of the io executor; node.cpp serves
-  serials_space from it, else _journal_off says why), but daemon/main.cpp
-  calls run_node(argc, argv) with no ports, so no node serves the space.
-  5b = build dagda::agree::DurableStore (dagda/agree/durable_store.h in the
-  0160b Dagda: Parts{key = the node-local StorageKey, the node's AEAD and
-  KDF, ...}, Codec, DurableStoreOptions{fresh only for a node id that never
-  voted}) in the composition root and hand it in; caught_up() before it
-  votes. Read the Parts struct first (durable_store.h lines 90-117), and the
-  existing serials test fixture (manannan_serials_daemon) for how tests
-  hand one in (test/fixtures/daemon_serials_main.cpp: a MemoryStore).
-  Pair-only (Dagda 48b105b7c); builds on jupiter or neptune build-0160b.
-  5b DESIGN (before code): Parts needs the FileSystem, a directory of its
-  own, the node-local key (domain::StorageKey::require_node_local(identity),
-  as Dagda's cluster fixture does), the DomainId, a disk executor (a
-  root-owned thread, stopped after the agreement), completions (io), a
-  logger, the Suite: all are inside the running node, so the seam becomes a
-  function of a parts struct, and main.cpp hands one that builds the
-  DurableStore. `fresh` (Dagda's answer, 2026-12-24, taken as the design):
-  from the node id, no marker. In run_node, before the program draws or
-  loads its id (Dannan load_or_create_node_id), call
-  dannan::identity::load_node_id(state, fs) (node_identity.h:42-44):
-  nothing means the id is drawn now, fresh = true; else false, whatever the
-  directory holds (DurableStore ignores fresh for a directory with any
-  write, and WARNs when it honours it). Open the store straight after the
-  id is made (a crash between leaves fresh false: safe, may stall a
-  genesis where every node crashed there). When ready() is false, call
-  Agreement::recover() with a deadline, again until the Outcome is
-  committed; never call caught_up() (recover does). recover needs enough
-  ready replicas of each slot. A node back under a new id: retire the old
-  one (Nodes::retire()), availability only. Check first where Manannan's
-  program loads the id (Dannan's Program may do it inside), so the
-  load_node_id read comes before it. FOUND: the id is first touched either
-  by agreement_genesis (node.cpp ~494, load_or_create_node_id for a cluster
-  of one) or inside dannan::supervise::run_node_program (node.cpp ~2381).
-  So read load_node_id(node.state_path, files) in run_node before both
-  (the state path is known only once settings are read: check whether
-  run_node_program's spec callback runs before the program draws the id;
-  if not, the read goes in the spec/settings step) and carry the bool to
-  where the store is built. BLOCKER (checked on neptune, 0160b):
-  --init-custody draws node-id (state/{cluster.key,node-id,identity/
-  custody}), and every node is made that way before its first start, so
-  the node-id rule as Dagda stated it gives fresh=false everywhere and a
-  genesis never founds. Told Dagda, with options: (a) a Dannan
-  never-started marker written at --init-custody and cleared at the first
-  node start; (b) a run_node_program hook; (c) the majority marker. (a)/(b)
-  are Dannan's, through LDC. 5b waits on the answer; no fresh=true guess. Dagda's examples/agreement.cpp:58-65,
+- IN PROGRESS: feature/tir-admin-kit, HEAD 8effcf9 (pushed to origin and
+  forge). Builds only on the 0160b pair (Dannan 23b3ca39, Dagda 48b105b7c,
+  /root/dagda-0160b/{prefix,dagda-prefix}/usr on jupiter, saturn, neptune;
+  jupiter /root/mn-kit/build and neptune /root/mn-kit/build-0160b are on
+  it). Last gate: 707 passed, 0 failed, 1 disabled. 4b (ii), (iii), (iv)
+  and the readiness pin are DONE (COMPLETED). Merge to develop only once
+  Dannan 0.16.0 is tagged; 0.6.0 does not wait for the kit (Decision 147).
+- Storage-law audit (Tom's order via LDC, 2026-12-24) sent and accepted.
+  Follow-ups, no code until sequenced: (A) the Dannan 0.16 repin design
+  says whether Admission makes a joiner an acceptor of its share of slots;
+  (B) departed members still count in the majority gate: ours, design
+  after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
+  on Dagda L2 and Dannan 0.17.0, low urgency.
+- NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
+  Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
+  NodePorts::serials_store (daemon/node.h) is empty and no node serves the
+  space (_journal_off says why); tests hand a MemoryStore
+  (test/fixtures/daemon_serials_main.cpp).
+  Design: DurableStore(Parts{files, its own directory under the state dir,
+  key = domain::StorageKey::require_node_local(identity), DomainId, a disk
+  executor (a root-owned thread, stopped after the agreement), completions
+  (io), logger, suite}, Codec, {fresh}). Those live inside the running
+  node, so the seam becomes a function of a parts struct and main.cpp hands
+  one that builds the store. When ready() is false the root calls
+  Agreement::recover() with a deadline until committed (recover calls
+  caught_up(); the host never does).
+  BLOCKED on `fresh`. Dagda's rule: fresh iff load_node_id(state, fs) finds
+  no id before the program draws one (id first touched by
+  agreement_genesis, node.cpp ~494, or inside run_node_program, ~2381).
+  But --init-custody already writes node-id (checked on neptune: state/
+  {cluster.key,node-id,identity/custody}), and every node is made that way,
+  so that rule gives fresh=false everywhere and a genesis never founds.
+  Told Dagda with options: (a) a Dannan never-started marker written at
+  --init-custody, cleared at the first node start; (b) a run_node_program
+  hook; (c) a majority marker register (sound only with
+  RegisterOptions::majority finished writes and by_majority reads). (a) and
+  (b) are Dannan's, through LDC. No fresh=true guess.
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
