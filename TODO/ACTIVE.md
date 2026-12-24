@@ -65,6 +65,13 @@ RESUME (2026-12-24, late):
   branch's gate passes on the 0160b pair (Ilmarinen's next minor and ours
   both land on Dannan 0.16).
   Common DONE: 9abd738 and 2b9403d (see COMPLETED). (iv)(b) is complete.
+  NEXT: the 0160b pair is Dannan develop 23b3ca39 (holds the kit asks,
+  9fec587b) with Dagda 48b105b7c; Dagda is building it on jupiter. When LDC
+  sends its path on each Pi, move the kit branch to it (take the kit asks:
+  error evidence, demand_scope/demand_step_up, OpenAPI fields, HEAD,
+  manifest 404) and run the kit gate once; tell LDC. Whether 48b105b7c
+  holds c9ec9fd3 (opening (iii)) LDC is asking Dagda; neither LDC's clone
+  nor ours has c9ec9fd3.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
