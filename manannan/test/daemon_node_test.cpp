@@ -1287,8 +1287,9 @@ Watch in_turn(std::vector<Act> acts) {
 // refuses every write.
 class FaultyNode {
  public:
-  explicit FaultyNode(const std::string& name)
-      : _config(configuration(name, _services.config())),
+  // `more` is added to its configuration.
+  explicit FaultyNode(const std::string& name, const std::string& more = "")
+      : _config(configuration(name, _services.config() + more)),
         _state(_config.parent_path() / "state"),
         _counters(_state / "identity" / "counters"),
         _preload("LD_PRELOAD", MANANNAN_TEST_NODE_FAULTS),
@@ -1577,6 +1578,86 @@ TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
   EXPECT_TRUE(contains(external, R"("secret":")")) << external << "\n" << output;
   // The answer that carries a secret is never cached.
   EXPECT_TRUE(contains(external, "\nCache-Control: no-store")) << external;
+}
+
+// The certbot inis of update_keys (Decision 74): on a node without DNS none is
+// kept, since it holds no update key; with DNS, one it can rewrite is kept and
+// one without its secret line is said and dropped.
+TEST(Daemon, KeepsTheCertbotInisItCanRewriteAndSaysWhichItCannot) {
+  namespace fs = std::filesystem;
+  const auto inis = work_directory("daemon-certbot-inis-files");
+  fs::permissions(inis, fs::perms::owner_all);
+  const auto good = write_file(inis / "good.ini", "dns_rfc2136_secret = b2xk\n");
+  const auto bad = write_file(inis / "bad.ini", "dns_rfc2136_name = acme\n");
+  for (const auto& path : {good, bad}) fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write);
+  FaultyNode node("daemon-certbot-inis",
+                  "update_keys:\n  acme.example.com:\n    certbot_ini: " + good.string() + "\n  other.example.com:\n    certbot_ini: " + bad.string() + "\n");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  const std::string unkept = " is not kept through its rolls: this node does not serve DNS with key custody, so it holds no update key";
+  std::tie(status, output) =
+      node.run_without_dns(40, {{[&](const std::string& so_far) { return contains(so_far, bad.string() + " of the update key other.example.com." + unkept); },
+                                 [](pid_t child) { ::kill(child, SIGTERM); }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "the certbot ini " + good.string() + " of the update key acme.example.com." + unkept)) << output;
+  const std::string kept = "the certbot ini " + good.string() + " is kept through the rolls of the update key acme.example.com";
+  // In the order of their keys: the one dropped is said after the one kept.
+  const std::string dropped =
+      "the certbot ini " + bad.string() + " of the update key other.example.com. is not kept through its rolls: the ini has no dns_rfc2136_secret line";
+  std::tie(status, output) =
+      node.run(40, {{[&](const std::string& so_far) { return contains(so_far, dropped); }, [](pid_t child) { ::kill(child, SIGTERM); }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, kept)) << output;
+  EXPECT_TRUE(contains(output, dropped)) << output;
+}
+
+// The node's own key holding and registry, as the root wires them to the
+// admin API: it is never asked to retire or forget itself, nor forgets a node
+// not in the roster; a registry record is bound only to a member, checked as
+// its registry checks entries, added once and kept after.
+TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
+  FaultyNode node("daemon-admin-wiring");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string nodes, retire_self, forget_self, forget_stranger, stranger, unchecked, added, again, listed, removed;
+  std::tie(status, output) =
+      node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+                     [&](pid_t) {
+                       nodes = node.admin_ask("GET", "/api/v1/nodes", {}, {});
+                       const auto at = nodes.find(R"("id":")");
+                       const std::string self = at == std::string::npos ? std::string(32, '0') : nodes.substr(at + 6, 32);
+                       const std::string other(32, 'c');
+                       // These routes take no body.
+                       retire_self = node.admin_ask("POST", "/api/v1/nodes/" + self + "/retire", {}, {});
+                       forget_self = node.admin_ask("POST", "/api/v1/nodes/" + self + "/forget", {}, {});
+                       forget_stranger = node.admin_ask("POST", "/api/v1/nodes/" + other + "/forget", {}, {});
+                       const auto record = [&](const std::string& id, const std::string& body) {
+                         return node.admin_post("/api/v1/upstreams/aws_route53/records", R"({"node":")" + id + R"(","record":)" + body + "}");
+                       };
+                       stranger = record(other, R"({"name":"b.example.com","hosted_zone_id":"Z1"})");
+                       unchecked = record(self, R"({"name":"b.example.com"})");
+                       added = record(self, R"({"name":"b.example.com","hosted_zone_id":"Z1"})");
+                       again = record(self, R"({"name":"b.example.com","hosted_zone_id":"Z1"})");
+                       // Listed, then removed: the node deletes it at its registry once its service no longer keeps it.
+                       listed = node.admin_ask("GET", "/api/v1/upstreams", {}, {});
+                       const auto digest_at = added.find(R"("digest":")");
+                       const std::string digest = digest_at == std::string::npos ? std::string("none") : added.substr(digest_at + 10, 64);
+                       removed = node.admin_ask("DELETE", "/api/v1/upstreams/aws_route53/records/" + digest, {}, {});
+                     }},
+                    {[](const std::string& so_far) { return contains(so_far, "settled 1 removed records at their registries"); },
+                     [](pid_t child) { ::kill(child, SIGTERM); }}});
+  EXPECT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(nodes, R"("id":")")) << nodes;
+  EXPECT_TRUE(contains(retire_self, "409 ") && contains(retire_self, "this_node")) << retire_self;
+  EXPECT_TRUE(contains(forget_self, "409 ") && contains(forget_self, "this_node")) << forget_self;
+  EXPECT_TRUE(contains(forget_stranger, "409 ") && contains(forget_stranger, "not_a_member")) << forget_stranger;
+  EXPECT_TRUE(contains(stranger, "400 ") && contains(stranger, "not a member")) << stranger;
+  EXPECT_TRUE(contains(unchecked, "400 ") && contains(unchecked, "invalid_record")) << unchecked;
+  EXPECT_TRUE(contains(added, "201 ")) << added << "\n" << output;
+  EXPECT_TRUE(contains(again, "200 ")) << again;
+  EXPECT_TRUE(contains(listed, "200 ") && contains(listed, "b.example.com")) << listed;
+  EXPECT_TRUE(contains(removed, "204 ")) << removed;
+  EXPECT_TRUE(contains(output, "settled 1 removed records at their registries")) << output;
 }
 
 // A zone's access list reaches the node's transfers (Decision 108): once the

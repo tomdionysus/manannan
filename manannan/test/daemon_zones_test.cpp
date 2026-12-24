@@ -3135,6 +3135,36 @@ TEST(Materialise, WritesASetOnlyAfterTwoPassesAgreeAndTransfersServeIt) {
   EXPECT_EQ(*zones.served_serial("example.com"), before + 1);
 }
 
+// A service's set is stored as its members answer, with each member's host
+// beside an SRV; one that no node offers is stored as resolving to nothing,
+// which is not the same as never resolved.
+TEST(Materialise, StoresAServiceSetWithItsHostsAndOneNoNodeOffersAsNothing) {
+  Journalled j;
+  dannan::test::SteppedTime time;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  RecordSet web{"_web._tcp.example.com.", "SRV", 60, {}};
+  web.service = ServiceBinding{"web", true, 443, 10, 5};
+  zones.put_record_set("example.com", web);
+  RecordSet none{"none.example.com.", "A", 60, {}};
+  none.service = ServiceBinding{"absent"};
+  zones.put_record_set("example.com", none);
+  auto bindings = bound_to(7, j.wall);
+  bindings.nodes[bound_node].adverts = {{"web", ""}};
+  zones.materialise(bindings, time.now(), interval);
+  zones.materialise(bindings, time.now(), interval);
+  const auto values = zones.values("rrset/", Zones::Bound{});
+  const auto stored = decode_record_set(web.owner, web.type, values.at("rrset/example.com./_web._tcp.example.com./SRV"));
+  EXPECT_EQ(stored.resolved, std::optional<std::vector<std::string>>(std::vector<std::string>{"10 5 443 bbbbbbbbbbbb._web._tcp.example.com."}));
+  EXPECT_EQ(stored.hosts, std::vector<std::string>{"bbbbbbbbbbbb._web._tcp.example.com. A 192.0.2.7"});
+  const auto empty = decode_record_set(none.owner, none.type, values.at("rrset/example.com./none.example.com./A"));
+  EXPECT_EQ(empty.resolved, std::optional<std::vector<std::string>>(std::vector<std::string>{}));
+  // One write for each set: the service set and the one stored as nothing.
+  EXPECT_EQ(zones.materialised_writes(), 2u);
+}
+
 TEST(Materialise, TwoNodesWhoseViewsDisagreeWriteOnceAnIntervalAndARestoreIsCounted) {
   Journalled j;
   dannan::test::SteppedTime time;
@@ -4481,6 +4511,64 @@ TEST(Zones, TwoNodesDueTogetherMakeOneRefreshAndServeTheSameSignatures) {
   for (const auto& [owner, type] : std::vector<std::pair<std::string, std::uint16_t>>{{"www.example.com.", rr_type::a}, {"example.com.", rr_type::soa}})
     EXPECT_EQ(rrsig_over(ask_signed(on_first, owner, type).answers, type), rrsig_over(ask_signed(on_second, owner, type).answers, type)) << owner;
   EXPECT_EQ(SignedJournalled::at_build(on_first) + SignedJournalled::at_build(on_second), 0u);
+}
+
+TEST(Zones, ARefreshPastTheEntryBoundHalvesItsBatchAndOneAlonePastItIsSaid) {
+  Refreshing j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  zones.put_record_set("example.com", mail);
+  (void)j.load(zones);
+  const auto due = Refreshing::signatures(zones).size();
+  ASSERT_GE(due, 4u);
+  // The largest entry that refreshes one signature, measured by refreshing each alone.
+  j.past_half(Refreshing::interval.count());
+  std::uint64_t one = 0;
+  for (std::size_t passes = 0; j.refresh(zones, "a", 1) > 0; ++passes) {
+    ASSERT_LT(passes, due);
+    one = std::max(one, entry_size(zones, j.served(zones)));
+  }
+  ASSERT_GT(one, 0u);
+  // Due again; under a bound one signature's entry fits and two do not, the batch is halved to fit.
+  j.wall.advance(std::chrono::seconds(7 * 86400));
+  std::vector<std::string> warned;
+  j.entry_octets = one;
+  Zones bounded(zones_store, std::chrono::seconds(30), [&](const std::string& line) { warned.push_back(line); }, {}, Zones::default_tries, j.signed_journal());
+  bounded.open();
+  // A fresh instance serves the zone once it has read the journal.
+  bounded.converge();
+  bounded.settle("example.com");
+  (void)j.load(bounded);
+  const auto signed_again = j.refresh(bounded, "a", due);
+  EXPECT_GE(signed_again, 1u);
+  EXPECT_LT(signed_again, due);
+  EXPECT_EQ(bounded.refreshed_signatures(), signed_again);
+  EXPECT_TRUE(warned.empty());
+  // Under a bound no single signature's entry fits: nothing is written, and that is said.
+  j.entry_octets = 64;
+  Zones tight(zones_store, std::chrono::seconds(30), [&](const std::string& line) { warned.push_back(line); }, {}, Zones::default_tries, j.signed_journal());
+  tight.open();
+  tight.converge();
+  tight.settle("example.com");
+  (void)j.load(tight);
+  const auto serial = j.served(tight);
+  EXPECT_EQ(j.refresh(tight, "a", due), 0u);
+  EXPECT_EQ(j.served(tight), serial);
+  EXPECT_TRUE(std::any_of(warned.begin(), warned.end(),
+                          [](const std::string& line) { return line == "cannot refresh example.com.'s signatures: one alone passes the entry bound"; }));
+}
+
+TEST(Zones, ARecordSetInALaterWireFormIsRefused) {
+  const std::string later("\0W\3", 3);
+  try {
+    (void)manannan::daemon::decode_record_set("www.example.com.", "A", later + std::string(8, '\0'));
+    ADD_FAILURE() << "a later wire form was read";
+  } catch (const std::runtime_error& refused) {
+    EXPECT_EQ(std::string(refused.what()), "the record set www.example.com. A is of a later wire form");
+  }
 }
 
 TEST(Zones, AChangeAtTheEntryBoundIsWrittenAndOnePastItRefused) {

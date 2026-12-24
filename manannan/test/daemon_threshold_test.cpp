@@ -1523,6 +1523,81 @@ TEST_F(Decode, AnUnreadableKeyIsSaidOnceAPassAndNothingIsSigned) {
   EXPECT_FALSE(signs("example.com."));
 }
 
+// An ask that cannot be read is lifted, and a retirement that cannot be read
+// retires nobody: neither ends the step or the reading of the retired.
+TEST_F(Decode, AnUnreadableAskIsLiftedAndAnUnreadableRetirementRetiresNobody) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"retire-asked/" + members[2].node, "["}, {"retired/" + members[1].node, "["}});
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  const auto lines = steps(1);
+  EXPECT_TRUE(says(lines, "the ask to retire " + members[2].node + " is lifted: it cannot be read"));
+  EXPECT_TRUE(members[0].threshold->retire_asks().empty());
+}
+
+// A node's own report of the holders gone that cannot be read is written again.
+TEST_F(Decode, AnUnreadableReportOfTheGoneIsWrittenAgain) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"gone/" + members[0].node, "["}});
+  Threshold::Wanted w = whole();
+  w.gone = {members[2].node};
+  members[0].threshold->step(w);
+  const auto got = nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), "gone/" + members[0].node, std::chrono::seconds(10));
+  ASSERT_TRUE(got.finished && got.value);
+  const std::string report(got.value->value.begin(), got.value->value.end());
+  EXPECT_NE(report.find(members[2].node), std::string::npos) << report;
+}
+
+// A fence that cannot be read holds no epoch: a retirement under the lease passes it.
+TEST_F(Decode, AnUnreadableFenceHoldsNoEpoch) {
+  start(3);
+  make_key();
+  put_raw(*nodes[0], {{"fence/retire", "["}});
+  EXPECT_TRUE(members[0].threshold->retire(lease, {members[2].node}));
+  EXPECT_EQ(members[0].threshold->retired(), std::set<std::string>{members[2].node});
+}
+
+// The operator's ask for a holder already retired is lifted as retired, not left to wait.
+TEST_F(Laws, AnAskForAHolderRetiredIsLiftedAsRetired) {
+  start(3);
+  make_key();
+  ask(0, 2);
+  put_raw(*nodes[0], {{"retired/" + members[2].node, "{epoch: " + std::to_string(lease.epoch) + "}"}});
+  Threshold::Wanted w = whole();
+  w.absent = {members[2].node};
+  w.coordinator_epoch = lease.epoch;
+  w.lease = lease;
+  EXPECT_TRUE(says(members[0].threshold->step(w), "the ask to retire " + members[2].node + " is lifted: it is retired"));
+  EXPECT_TRUE(members[0].threshold->retire_asks().empty());
+}
+
+// An ask answered by enough holders is not retired, and stands, when the
+// coordinator's lease no longer stands: the fenced write refuses it.
+TEST_F(Laws, AnAskAnsweredUnderALeaseNoLongerStandingIsNotRetired) {
+  start(3);
+  make_key();
+  ask(0, 2);
+  auto stale = lease;
+  ++stale.epoch;
+  std::vector<std::string> lines;
+  for (int round = 0; round < 3; ++round)
+    for (std::size_t i = 0; i < 2; ++i) {
+      Threshold::Wanted w = whole();
+      w.absent = {members[2].node};
+      w.gone = {members[2].node};
+      if (i == 0) {
+        w.coordinator_epoch = stale.epoch;
+        w.lease = stale;
+      }
+      const auto said = members[i].threshold->step(w);
+      lines.insert(lines.end(), said.begin(), said.end());
+    }
+  EXPECT_TRUE(says(lines, "not retired, the lease no longer standing: " + members[2].node));
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  EXPECT_EQ(members[0].threshold->retire_asks().size(), 1u);
+}
+
 TEST_F(Decode, AnUnreadableCeremonyIsEnded) {
   start(3);
   put_raw(*nodes[0], {{"ceremony", "["}});
