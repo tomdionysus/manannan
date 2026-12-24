@@ -57,8 +57,8 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   and G5 read in the code and on the live nodes 2026-12-24: G1 and G5
   closed, G2 and G3 are gaps, G4 needs its test. Next: the names of the
   other domains, from Tom. The apt repository is ours and not in the plan.
-  Peers: Anghammarad holds the mail draft until the MX names are settled
-  (only macnessa takes mail; a second exchange waits on Dagda 0.9.0).
+  Peers: mail for tomcully.com, below (only macnessa takes mail; a second
+  mail node waits on Anghammarad's store across nodes, on Dagda 0.9.0).
   Ilmarinen: tell it when 0.6.0 is on every node, so ramaroja can join
   git.tomcully.com's answer (F3, fixed on the 0.6.0 branch only).
 - Decision 148 into 0.6.0: DONE, 696c640 on feature/updater-store; 0.6.0
@@ -72,22 +72,22 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   and does not count for it.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
-- tomcully.com mail: see below; Anghammarad drafts the diff for LDC and Tom.
-  Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
+- Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
   dns2), dunfaire 80.5.51.143 (web, no 53), ramaroja 79.117.35.241 (dns3).
   Apex/www/cv are hand-kept until they are sets bound to the web nodes.
 
 RESUME (2026-12-24, late):
-- 0.6.0 is code-complete on feature/bound-set-repairs (32d9eef, pushed to
-  origin and forge): gates (2) to (5) done (COMPLETED), CHANGELOG and
+- 0.6.0 is code-complete on feature/updater-store (696c640, pushed to
+  origin and forge; it holds feature/bound-set-repairs 32d9eef): gates (2) to (5) done (COMPLETED), CHANGELOG and
   LLMS.yaml rationalised. Tom said "Yes, tag 0.6.0" (via LDC). The CUT
   WAITS on Dagda 0.9.0 being tagged and staged (newest Dagda tag 0.8.6; our
   pin 574fbe1 is past it; 0.9.0 is held at Tom's word on keep-both). LDC
   has us in its waits table and tells us when. Then, in order: repin
   CMakeLists and debian/control to the tag; bump to 0.6.0 and date the
   changelog's "Not yet released"; squash onto develop; release build and
-  suite on the bumped commit (the full matrix ran across b5d2c46, 1084ba7
-  and 512fa9a; rerun asan, tsan, fuzz and tidy too if code moved); merge to
+  suite on the bumped commit, and asan, tsan, fuzz, coverage and tidy once
+  more (the full matrix ran across b5d2c46, 1084ba7 and 512fa9a, before the
+  updater work, and the Dagda pin moves too); merge to
   main, tag 0.6.0 (annotated, local; pushes are Tom's); build-deb.sh from a
   fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the

@@ -18,7 +18,7 @@ gathered, before that move.
 - Service names are Manannan sets, "Manannan's version of AWS aliases": a
   name such as the apex of tomcully.com answers with the addresses of the
   nodes that can serve it now.
-- Mail has more than one exchange: one MX record per mail node, so another
+- Mail has more than one exchange, every mail node behind one MX, so another
   takes over when one is down.
 
 ## The target
@@ -29,7 +29,7 @@ gathered, before that move.
 | NS of every other domain | the registrar | Tom, once per domain |
 | every other zone | Manannan's cluster store | administrators, through the API |
 | apex, www, cv and other service names | Manannan service sets | nobody: they follow the nodes |
-| MX | one record per mail node, in our zone | administrators, when a mail node is added or retired |
+| MX | one record at an alias, a node-bound set of the mail nodes (Decision 152) | administrators, when a mail node is added or retired |
 | ACME challenge names | in our zones, by TSIG update | each node's certbot, as now |
 
 Why macha.network cannot move too: a zone's name servers must be found
@@ -53,7 +53,7 @@ From the coordinator, to cross-check Ilmarinen's list:
 | Authoritative DNS | macnessa, inverbeg, ramaroja | dns1-3 | Route 53 for dns1-3 and the delegations | Manannan |
 | The forge | the live nodes | git.tomcully.com, delegated to dns1-3 | Route 53 for the delegation | Ilmarinen |
 | Mail for athenasip.org | macnessa only | mail.athenasip.org (web), mx.athenasip.org (port 25); the zone is served by Manannan already | none known | Anghammarad; Lugh is its identity provider |
-| Mail for tomcully.com | Google Workspace | MX in Route 53 | Google, Route 53 | Anghammarad holds the cut-over, on hold for the naming |
+| Mail for tomcully.com | Google Workspace | MX in Route 53 | Google, Route 53 | Anghammarad drafts the cut-over; Tom gives the go for each step (Decision 152) |
 
 Domains named by the coordinator: tomcully.com, athenasip.org,
 macha.network, "and any others". Registrars: not held by the coordinator.
@@ -131,7 +131,7 @@ Read in the 0.6.0 branch and Dannan 0.15.0, and on the live nodes,
 | G3 | Is the order of a set's addresses varied between answers? | GAP. A dynamic set's addresses are sorted, and nothing in the DNS code shuffles or limits them. | Vary the order in each answer; above a set size, answer a selection. |
 | G4 | Does a dynamic set work at a zone's apex, signed and unsigned, and through a transfer? | OPEN. No apex test found. | One forcing test, then the fix it shows. |
 | G5 | Is ramaroja a full member? | CLOSED. Active, serving, and it answers every zone. | None. |
-| G6 | MX from a service set. | Service sets answer A, AAAA and SRV. | Not needed: static MX per mail node. A later feature. |
+| G6 | MX from a service set. | Service sets answer A, AAAA and SRV. | Not needed: a static MX may name an alias (Decision 152). |
 | G7 | What does a set answer when no node qualifies? | A node-bound set falls back to its nodes' last known addresses. A service set is dropped, so the name has no address. Service sets also do not test an address's age. | For an apex, node-bound is the safer kind today. Decide the service set's behaviour with G2. |
 
 So the web names can follow the nodes on 0.6.0 without waiting for G2, as
@@ -181,7 +181,7 @@ domain, one at a time.
 | --- | --- | --- | --- |
 | Authoritative DNS | Manannan, except macha.network | as now | Manannan |
 | Web (apex, www, cv) | hand-kept addresses | a set bound to the web nodes on 0.6.0; a service set once G2 is closed | Manannan (the set), the front end's owner (the advert, G2) |
-| Mail | Google | Anghammarad: one MX per mail node, SPF, DKIM, DMARC, MTA-STS in our zone | Anghammarad; Manannan writes the records |
+| Mail | Google | Anghammarad: one MX at an alias of the mail nodes, SPF, DKIM, DMARC, MTA-STS in our zone | Anghammarad; Manannan writes the records |
 | Certificates | ACME through our zones | as now | each service |
 | `niki` (CloudFront) | removed from our zone 2026-12-24, with its validation CNAME | gone | done |
 | Anything else the coordinator lists | | | |
