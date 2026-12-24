@@ -72,9 +72,9 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   IN PROGRESS: that merge is open, resolved on Decision 151 and staged but
   uncommitted in the main checkout (/Users/tom/devroot/manannan,
   feature/tir-admin-kit at 8effcf9); the screen, its client methods, the
-  stand-in and five browser tests are written beside it. NOTHING of it is
-  built or run yet. In order: (1) on neptune, one core, /root/mn-kit/admin:
-  typecheck, plugin build, browser tests; (2) on jupiter, two cores,
+  stand-in and five browser tests are written beside it. DONE on neptune:
+  typecheck, plugin build, browser tests 22 of 22, the five new ones each
+  seen red. The C++ side is NOT built or run yet. In order: (2) on jupiter, two cores,
   /root/mn-kit/build against the 0160b pair: build, the admin and daemon
   tests, then the suite once; each new test seen red once; (3) commit the
   merge, then the screen on its own; push; tell LDC. The board keeps one
