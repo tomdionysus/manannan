@@ -76,7 +76,14 @@ RESUME (2026-12-24, late):
   (iii) DONE: 696e83f and 9672e4a (see COMPLETED); LDC told. The kit
   branch now builds only on the 0160b pair (/root/dagda-0160b/{prefix,
   dagda-prefix}/usr; jupiter's build dir /root/mn-kit/build is on it,
-  neptune's still on 0160). NEXT: 5b DurableStore.
+  neptune's still on 0160). IN HAND (LDC, owed under the forcing rule): a
+  test that forces the readiness race 9672e4a fixed: preload/node_faults.cpp
+  delays one listener's bind (port from an env var); a FaultyNode test
+  asserts no "admin API is ready" line before "serving the admin API", and
+  that /ready is not ready until it serves; red on 696e83f's node.cpp, then
+  green, then the suite once on the pair. With it, a CHANGELOG line: existing
+  sessions end at the upgrade and administrators sign on again. NEXT: 5b
+  DurableStore.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
