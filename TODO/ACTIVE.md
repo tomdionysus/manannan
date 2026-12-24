@@ -94,6 +94,14 @@ recorded in COMPLETED.
    heal, every member still holds enough shares of the surviving generation
    to sign; red once on today's code, or tell LDC what it shows instead
    before the mend.
+4c. FINDING (tidy, 2026-12-24): tools/keycheck/keycheck.cpp no longer
+   compiles (3 errors: Threshold, Zones constructors, read_update_keys);
+   no ci.sh step sets MANANNAN_BUILD_KEYCHECK, and running.md's 0.6
+   upgrade and layout-20 migration use it. LDC: in 0.6.0 after the
+   coverage mend: port it; build it in release and coverage; a test runs
+   it on a pre-layout-20 copy and a current one of a sim node's state,
+   counts checked, red with it absent. Survey sent: it is the only
+   option-gated target no step builds. Tidy is otherwise clean.
 4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
    priority; ahead of 5b): bring the admin API to tir-admin's
    docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
