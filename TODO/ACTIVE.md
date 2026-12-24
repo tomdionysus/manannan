@@ -68,14 +68,16 @@ RESUME (2026-12-24, late):
   admin_mount_test rewritten over kit::Api with a fake Verifier (new:
   scope 403, step-up 401, bearer sessions, openapi). Kit facts: error_body
   maps 404/405 not_found, 503 busy, 500 internal, else invalid; 413 is
-  "invalid". A daemon-only compile was running on mars (claim "kit",
-  /root/mn-kit, daemon.log). Next: fix compile errors; red pass (in the
-  Pi copy only: drop create_zone's limit check, the audit filter and
-  acr_values in mount.cpp; run the new asserts, see them fail); then the
-  true tree, whole suite once, 0 warnings; clang-format; docs
-  running.md 857-862 (session is a bearer token in the body, no cookie,
-  no CSRF; scopes; limits; tokens; step-up) and configuration.md's admin
-  table (the five new settings); CHANGELOG; commit and push.
+  "invalid". The daemon compiles clean (-Werror) on mars. Docs
+  (configuration.md admin table and scopes, running.md bearer sessions
+  and codes) and CHANGELOG "Unreleased (after 0.6.0)" written. The red
+  copy on mars (/root/mn-kit) has five guards broken: routes.cpp 166
+  create limit, 387 audit filter, 754 zone reach; mount.cpp 127
+  acr_values, 163 session lookup. Next: build tests there, run the new
+  asserts and see them fail; rsync the true tree, whole suite once, 0
+  warnings; clang-format; commit and push. Decisions to record: bodies by
+  read_whole, not read_json (our Reader checks fields); test "editor" is
+  {read, records.write} over example.com.
   Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
