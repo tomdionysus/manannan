@@ -66,18 +66,33 @@ ORDER for 0.6.0 from here:
          needed and members, the 409 no_majority body as in 4a below.
          LDC: wanted.majority, set and unread, is a finding: (iii) reads it
          or removes it, in the same commit, with the reason.
-         DESIGN (in hand): the port is a function returning a Majority
-         {bool ok; size_t reachable, needed, members} built in node.cpp from
-         Dannan's membership::Partition (majority, voting, reachable,
-         members; needed = voting / 2 + 1), injected into the admin write
-         paths (update-key changes and rolls: updates.cpp, key_roll.cpp;
-         upstream targets, records, removal markers: upstream.cpp), which
-         answer 409 no_majority with that evidence and write nothing.
-         Threshold reads wanted.majority: no coordinator write (ceremony,
-         ksk, sign/, rrsig/) on the minority side, a line saying so. Tests:
-         one forcing test per write path with a fake port saying minority,
-         red first; a Threshold test, coordinator on the minority side
-         writes nothing.
+         IN PROGRESS, code written, UNCOMMITTED in the Mac tree (synced to
+         mars for reading; no claim yet, a wait queued for 2 cores, task
+         bo3u59alf): daemon/majority.h (Majority {ok, reachable, needed =
+         voting/2+1, members}, majority_of(Partition), NoMajority,
+         require_majority); Upstream takes std::function<Majority()> (3rd
+         ctor arg) and gates put, remove, import (only when it has ops),
+         remove_record, add_record (before commit) and settle (before the
+         registry is asked); NodeSources.majority gates StoreBackend's
+         create/remove_update_key, stage/commit/abort_roll; dispatch maps
+         daemon::NoMajority to 409 no_majority with evidence; Threshold:
+         coordinating = coordinator_epoch && majority, else a line "holds
+         the coordinator's lease but is not on the majority side"; node.cpp
+         Majority majority() from partition(), wired to all three.
+         daemon_threshold_test.cpp: majority = true set beside every
+         coordinator_epoch (perl on mars, copied back). STILL TO DO: the
+         other Upstream ctors (upstream_test 7, owed_writes_test 1; add
+         bool on_majority to UpstreamPair), NodeSources.majority in
+         admin_store_test sources() and daemon_zones_test; four forcing
+         tests: UpstreamPair.WritesNothingOffTheMajoritySide (all six
+         paths, remover never asked, record() still goes),
+         AdminStore no-majority (five calls, keys unchanged), a dispatch
+         409 body test, Laws.ACoordinatorOffTheMajoritySideWritesNothing
+         (14 manual rounds no ceremony, then run_views opens it); red by
+         one break (require_majority a no-op and coordinating ignoring
+         majority, scratch copy), green, suite once; docs (running.md: what
+         an operator sees; configuration or API notes; CHANGELOG); commit,
+         push, report to LDC.
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
