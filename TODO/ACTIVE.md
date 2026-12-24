@@ -65,7 +65,8 @@ ORDER for 0.6.0 from here:
      d7bcf05 the openapi evidence.
  (4) DONE 512fa9a keycheck, 192749b the admin-listener race (suite
      697/697, 0 warnings, saturn; reported to LDC). NEXT: (5).
- (5) the matrix again where the code changed (coverage, the package and
+ (5) RUNNING on saturn at 512fa9a (task br6u0bee4; logs /root/mn-5-coverage.log,
+     /root/mn-5-package.log): the matrix again where the code changed (coverage, the package and
      installed-tree check); then 0.6.0 is Tom's to tag.
  (6) the Tir Admin plugin (4b), then DurableStore (5b).
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
