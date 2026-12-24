@@ -55,10 +55,10 @@ RESUME (2026-12-24, late):
   sessions (Session holds a Principal, no CSRF, no cookie; old records
   decode to none); mount.h written (mount on admin::Api, is_route,
   SessionVerifier, mount_sessions as open routes, error_responses wrapping
-  the kit's error_body). Left: mount.cpp to mount.h (expose kit_code in
-  routes.h for the session routes); config (admin.limits and admin.tokens
-  as Kind::node, admin.cors_origins, admin.step_up checked by is_route,
-  admin.step_up_acr); node.cpp (Api with _time, _wall, io executor,
+  the kit's error_body). mount.cpp written (kit_code now in routes.h);
+  the settings admin.tokens, admin.limits (limits_from), admin.cors_origins,
+  admin.step_up (checked by is_route) and admin.step_up_acr added to
+  node.cpp. Not yet built. Left: node.cpp wiring (Api with _time, _wall, io executor,
   logger; TokenVerifier over a ConfiguredTokens TokenStore in the root;
   SessionVerifier; api.install(router); error_responses); tests (admin_test
   codes to kit_code's, identities to scopes; mount and sessions tests over
