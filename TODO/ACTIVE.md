@@ -65,14 +65,17 @@ recorded in COMPLETED.
    in the suite (677 run), each seen red once by its stated fault on mars
    (/root/mn-060/reds.log). Coverage once after them: 98.0% (12884/13152),
    677/677. 89 of the 268 uncovered lines are bare "}" (g++ 14 unwind
-   landing pads; function hit, last statement counted): asked LDC to add
-   `--filter brace` to ci.sh's lcov capture (would give ~98.6%; ~49 lines
-   then owed by tests). Four more tests written, unbuilt (queued for mars,
-   claim-board wait b1vsma3ig): Zones.ARefreshPastTheEntryBound...,
-   Zones.ARecordSetInALaterWireFormIsRefused, the wiring test extended to
-   list/remove an upstream record ("settled 1 removed records"), and
-   Daemon.KeepsTheCertbotInisItCanRewriteAndSaysWhichItCannot (FaultyNode
-   took a `more` config argument). Uncovered list: mars /tmp/mn-unc.txt,
+   landing pads; function hit, last statement counted). LDC AGREED
+   `--filter brace` (Decision 142): applied in ci.sh (unfiltered.info and
+   the filtered coverage.info, both summaries printed) and in
+   docs/building.md; owed on the next coverage run: both figures recorded
+   here, and lcov's filter count = exactly the 89 braces (else say what).
+   Four more tests built on mars: the wiring test (upstream list/remove,
+   "settled 1 removed records") and Zones.ARecordSetInALaterWireForm pass;
+   the certbot-ini test failed on key names (logs say "acme.example.com.",
+   fixed) and the refresh-bound test signed 0 on a fresh Zones (now
+   converge + settle before load); rebuild and rerun them, then reds.
+   Uncovered list: mars /tmp/mn-unc.txt,
    braces /tmp/mn-braces.txt. Cheap non-brace targets left: node.cpp
    load_zones catches, cloudflare_trace source (1812-1815), serve rebuild
    failure (1965-1969); zones.cpp snapshot/entry parse errors, settle_to;
@@ -1038,6 +1041,13 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+142. The coverage gate judges lcov's `--filter brace` figure (LDC,
+   2026-12-24); the pass mark is unchanged and is reached by tests, not
+   markers. Why: g++ 14 puts a function's unwind landing pad on its closing
+   brace, so a function that ran shows that line missed; both figures are
+   printed by one run and recorded once, so the filtered one is never read
+   as a raised figure.
 
 141. keycheck is built by every gate (LDC, 2026-12-24): release and
    coverage set MANANNAN_BUILD_KEYCHECK, and a test runs it on a
