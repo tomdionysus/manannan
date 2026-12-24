@@ -60,24 +60,35 @@ RESUME (2026-12-24, late):
   0 failed, 1 disabled; each new guard seen red once (create limit, audit
   narrowing, zone reach, step-up acr, session lookup). Merge to develop
   only once Dannan 0.16.0 is tagged (the branch builds on the shared pair
-  5ad4c7ea). Next: (iv)(b) the plugin module: an ES module on tir-admin-ui 0.1.7
-  (~/devroot/tir-admin-ui, docs/plugins.md in tir-admin: manifest
-  {contract: 1, version, entry}), served by an http::StaticSite under a
-  module_prefix, then Common (CommonOptions{cluster_id, node_id, version,
-  manifest, module_prefix}, ready/checks from context.readiness(),
-  cluster ListSource from admin_nodes()) built before install, and
-  Common::install(router) after. cluster_id is still to decide. (iv)(a)
-  DannanRoutes is done at 5ba5748. Common answers the manifest 200
-  always; the 404 with no plugin is one of the Dannan 0.16.0 kit asks
-  (LDC), so Common goes in with the module.
-  Model: tir-admin spike/service (screens.tsx: one route table, the
-  library's Overview and dannanRoutes beside our own; plugin.tsx: the
-  mount). Source in admin/, built in tools/build-deb.sh as Anghammarad
-  does (npm ci, npm run build), shipped in the deb. Open (asked LDC): how
-  a Pi's npm ci gets tir-admin-ui (locked git+ssh to GitHub at 091f620a;
-  the Pis have no GitHub and no mirror). Screens: zones and records
-  (ETag), keys (SecretOnce on create and roll), nodes (retire, forget),
-  upstream records, status.
+  5ad4c7ea). Next, in order:
+  (iv)(c) NOW: the lists onto the contract (Decision 145). Our lists
+  answer {zones|record_sets|entries, next_cursor}, take no sort, filter
+  or q, and nodes and keys are unpaged; tir-admin docs/admin-api.md
+  "Lists" (normative) wants {items, next} with sort, filter[f], q on
+  every list. The kit has it: dannan/admin/lists.h ListSpec<T>{fields
+  (ListField + getter), id, to_json, default_sort}, ListSource<T>
+  (store-backed: read in order after query.after, filtered, never whole),
+  VectorSource, page(call, spec, source), add_list(api, pattern, scope,
+  spec, source, options). Routes: zones, recordsets, audit (store-backed
+  ListSource), nodes, keys, upstreams (VectorSource). openapi.json, docs,
+  CHANGELOG and daemon tests follow; one red each. Testable on the Pis
+  now (no npm).
+  (iv)(b) the plugin module, then Common. Model: tir-admin
+  spike/service (screens.tsx one route table with the library's
+  Overview and dannanRoutes; plugin.tsx the mount); library docs at
+  tir-admin-ui 091f620 docs/components.md (DataTable+useCursorPages,
+  useLoad, useAct, useConfirm, SecretOnce, Messages; ApiClient send/
+  change with etag). Source in admin/, built in tools/build-deb.sh (npm
+  ci, npm run build) as Anghammarad does, shipped in the deb. Screens:
+  zones and record sets (changes batch, DNSSEC DS), keys (SecretOnce on
+  create and external roll; roll stage/commit/abort), nodes (retire,
+  forget), upstreams, audit, status. BLOCKED for running: tir-admin-ui is
+  locked git+ssh to GitHub (091f620a); the Pis cannot fetch it. LDC is
+  setting one cluster way with Tir Admin and Anghammarad (no copy, no
+  way of our own); the Mac is out (no builds there). Write it, run when
+  LDC says. Common: answers the manifest 200 always; the 404 with no
+  plugin is a Dannan 0.16.0 kit ask (LDC); goes in with the module.
+  (iv)(a) DannanRoutes done at 5ba5748.
   Then (iii) PasswordSignOn once a pair
   past c9ec9fd3 is named; then 5b DurableStore.
   Then: the routes onto dannan::admin::Api per Decisions
@@ -226,6 +237,13 @@ Anghammarad's package. ACME TSIG inis on macnessa
 (capability principle): a key cannot hold several grants (subtree +
 types) as BIND's update-policy can; fix in 0.6.x, then fold each node's
 two mx keys into one.
+
+145. The admin API's lists move onto the contract's form through the kit's
+    lists (dannan::admin ListSpec, ListSource, add_list): {items, next},
+    sort, filter and q on every list, nodes and keys paged too (mine,
+    2026-12-24, under 4b). Reason: tir-admin docs/admin-api.md is
+    normative and the library's useCursorPages and DataTable read that
+    form; the kit already does it, so we do not write a second copy.
 
 Open questions: the offline KSK, kept or
 descoped (Tom).
