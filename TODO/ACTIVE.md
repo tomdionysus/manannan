@@ -80,7 +80,18 @@ RESUME (2026-12-24, late):
   pair too). Readiness forcing test DONE: 8effcf9 (see COMPLETED); LDC
   told. Storage-law audit (Tom's order via LDC, 2026-12-24) sent to LDC;
   no code changes until LDC and Tom sequence them. NEXT: 5b
-  DurableStore.
+  DurableStore. Found so far: the seam exists (NodePorts::serials_store in
+  daemon/node.h, a function of the io executor; node.cpp serves
+  serials_space from it, else _journal_off says why), but daemon/main.cpp
+  calls run_node(argc, argv) with no ports, so no node serves the space.
+  5b = build dagda::agree::DurableStore (dagda/agree/durable_store.h in the
+  0160b Dagda: Parts{key = the node-local StorageKey, the node's AEAD and
+  KDF, ...}, Codec, DurableStoreOptions{fresh only for a node id that never
+  voted}) in the composition root and hand it in; caught_up() before it
+  votes. Read the Parts struct first (durable_store.h lines 90-117), and the
+  existing serials test fixture (manannan_serials_daemon) for how tests
+  hand one in. Pair-only (Dagda 48b105b7c); builds on jupiter or neptune
+  build-0160b.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
