@@ -77,36 +77,19 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   DELETE refused while records remain; (d) the screen on the kit branch;
   (e) docs running.md "The registries in the store", configuration.md,
   CHANGELOG, an upgrade note.
-  WRITTEN, uncommitted, UNBUILT, in $S/upd only (no build or test run yet):
-  (a) whole; settle(node, remover), F4's test
-  OnlyTheBoundNodeSettlesEvenOnceItIsGone. (b) in the code: import() founds
-  targets, adds secret keys and reports `ignored`; imported() and its mark
-  are gone; node.cpp's import_at_start warns "record R of P is in the
-  configuration but not in the store for this node, so it is not published:
-  add it with POST ...". (b) in daemon_upstream_test.cpp (seed() helper,
-  FoundsARegistryAndPutsNoRecordInTheStore) and daemon_owed_writes_test.cpp.
-  STILL OWED for (b), all in daemon_node_test.cpp, where a sign or an
-  expectation still rests on the import putting a record in the store ("put
-  1 records", "in the store, bound to this node", "set aws_route53:..."):
-  FoundsTheStoreFromItsConfiguration, JoinsAClusterAndKeepsOnlyItsOwnRecords,
-  FoundsAClusterWithTheKeyItMadeAlone, OpensTheStoreWithKeyCustody,
-  StartsOverAStoreThatRefusesItsFirstWrites (its landing),
-  RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites and
-  FaultyNode::make_signed_zone_back. Each adds the record through the admin
-  API (node id from GET /nodes, POST /upstreams/aws_route53/records, as
-  WiresRetirement... does), then waits for "set aws_route53:"; with no
-  record kept a cycle logs nothing at info.
-  Then (c): beside admin/routes.cpp 381-449 and 696-698, Backend in
-  routes.h 138-145, StoreBackend's Sources in store_backend.h 83-88, wired
-  in node.cpp near 1174-1199 (registry_schema(plugin) there gives the
-  schema: aws::schema()), openapi.json 315-407, fixtures/memory_backend.h
-  142-158, tests beside admin_test.cpp 1023-1180. Then docs: running.md
-  "The registries in the store" (its import paragraphs, and "any node does"
-  for a lost node's deletion, are now wrong), and its lines 890 and 963.
+  STATE: (a), (b) and (c) written with their tests, and (e) written
+  (running.md, configuration.md, CHANGELOG with the upgrade note), all in
+  $S/upd and copied to jupiter /root/mn-upd (build-574, 0.6.0's pins).
+  UNPROVEN until its build and named tests end; no gate count yet.
+  NEXT, in order: the named tests once (upstream, owed writes, admin
+  routes and store, Route 53, whole daemon); the reds below; the whole
+  suite once; commit; push by name to origin and forge; tell LDC; then (d)
+  on feature/tir-admin-kit.
   Red checks, once each: F4 with the condition back to
-  `if (!listed.owed) continue;`; the import test with a record put.
+  `if (!listed.owed) continue;`; the import test with a record put;
+  one for the settings tests.
   A 0.5.5 cluster's records are in its store already, so an upgrade loses
-  none. Cores: queued with claim-board wait (any Pi, 2 cores).
+  none.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
@@ -185,14 +168,14 @@ RESUME (2026-12-24, late):
   (ProgramSpec: settings, configure, before_start, commands, prepare,
   unprepare; --init-custody exits inside Dannan). Raised (b) with LDC
   (2026-12-24); LDC sent it to Dannan, inside or beside its placement
-  design; Tom ruled Dannan 0.16.0 waits for placement, so the hook comes
-  in 0.16.0 at the earliest. Agreed (Tom, via LDC): Dannan 0.16.0 adds
+  design. On Dannan's develop at 098c2934 (2026-12-24, gate 3135 of 3135),
+  untagged; ships in 0.16.0, which waits for placement (Tom). Agreed (Tom, via LDC): Dannan 0.16.0 adds
   ProgramSpec::custody_created(settings, node config, node id), called once
   on --init-custody after the custody and id exist; a throw makes the init
   exit 1. 5b: in it, open the zone-serial DurableStore with fresh=true and
   close it; every real start opens with fresh=false and recovers when not
-  ready. Build 5b ahead once Dannan says the member is on develop. Does not
-  block 0.6.0.
+  ready. 5b can be built ahead now, against develop or the next 0160b pair;
+  not merged against an untagged pin (LDC). Does not block 0.6.0.
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
@@ -1231,6 +1214,14 @@ D. Docs: running.md's retirement passage, configuration.md's
    plugin-wide settings are adminable; the admin screens show them.
    Why: an address is only true from the node that observed it, and a
    credential authorises only its own node's names.
+   Settled while coding it: settings are PUT whole and the last write wins;
+   a registry's DELETE is refused only while records remain, not while
+   removals are owed (one bound to a node that has gone is owed for ever and
+   would block it for good); a registry deleted through the API is founded
+   again at the start of any node whose configuration still has its block
+   (the block is that node's statement that it wants the registry); a record
+   added in a race with the registry's deletion stays, without shared
+   settings until they are PUT again (harmless and visible).
 
 142. The coverage gate judges lcov's `--filter brace` figure (LDC,
    2026-12-24); the pass mark is unchanged and is reached by tests, not
