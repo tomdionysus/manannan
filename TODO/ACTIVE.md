@@ -124,7 +124,10 @@ RESUME (2026-12-24, late):
   serial 1798142147; all three nodes, Route 53's four servers and three
   public resolvers checked. macnessa accepts mail@, postmaster@,
   hostmaster@, dmarc@ and abuse@ (checked from inverbeg); mail@ is the only
-  address in use. Inbound test owed (Anghammarad, Tom sends). Way back:
+  address in use. Inbound test passed: two messages from
+  Gmail (SPF and DMARC pass, DKIM neutral). Asked Anghammarad why DKIM is
+  neutral (forwarded mail from p=reject domains rests on it) and what the
+  two deliveries out to gmail.com were. Way back:
   /root/mail-mx-20261224 on macnessa (change.sh needs a fresh recordsets
   read as BEFORE). Left: step 1b (mail.tomcully.com, per-node ACME names,
   mx.tomcully.com on port 25's certificate, before any MTA-STS policy);
