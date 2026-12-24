@@ -634,6 +634,12 @@ NEXT, in order (when Tom resumes):
 2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
    when tagged; the wrap diff; the release gate (above); the v2-refused
    test.
+   Dagda 0.9.0's leases (develop 73c2c9e16, contract version 9) say how an
+   answer settled (`settled`, `proposed`). Read against our one lease, the
+   key coordinator's (node.cpp, threshold.cpp): it acts only on held or
+   taken, never reads `why`, tries again at its next pass, and retire()
+   fences its write, so no change of behaviour is needed. At the repin,
+   check only that what builds or fakes an Acquisition or Release compiles.
 3. The deploy runbook ACCEPTED by the coordinator: docs/running.md "From
    0.5 to 0.6: the whole cluster at once" (feature/tir-laws bf4dcaf; step 2 opens the custody through its
    credential with systemd-run and removes only its own directory), twelve
