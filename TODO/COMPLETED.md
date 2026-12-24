@@ -1,5 +1,16 @@
 # Manannan: the record
 
+- (iii) PasswordSignOn on feature/tir-admin-kit (2026-12-24): 696e83f signs
+  the local administrator on through Dannan's PasswordSignOn (Decision 148):
+  Sessions, SessionVerifier, mount_sessions and the Attempts limiter gone;
+  LocalAdministrator is the UserStore; POST /session 200 with a dss_ token,
+  401 when refused or admin.local is off; sessions per node. 9672e4a: the
+  "admin API is ready" line and manannan.admin readiness wait for every admin
+  listener to serve (check_admin could run before the bind; the first full
+  run caught it: 705 passed, 1 failed). Gate on the 0160b pair (Dannan
+  23b3ca39, Dagda 48b105b7c), jupiter, one run: 706 passed, 0 failed, 1
+  disabled; the four new tests seen red against three faults first.
+
 - (iv)(c) The admin API's lists on the Tir contract (Decision 145), da25cd9
   on feature/tir-admin-kit: {items, next} with sort, filter[f], filter[f][op]
   and q through Dannan's ListSchema/list_query for zones, record sets, update

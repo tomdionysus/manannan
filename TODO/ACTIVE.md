@@ -73,26 +73,10 @@ RESUME (2026-12-24, late):
   (dannan/admin/sign_on.h: PasswordSignOn, UserStore, users_from, FirstOf
   with the "dss_" prefix ahead of the token verifiers); it builds against
   the pair when it lands.
-  (iii) WRITTEN, uncommitted on feature/tir-admin-kit, not yet built (it
-  needs the 0160b pair): sessions.* renamed to local_administrator.*;
-  Sessions, SessionVerifier, mount_sessions, sign_in_locally and the
-  Attempts limiter removed. LocalAdministrator (UserStore): the store's
-  record as one user, subject local:<name>, every scope; none while
-  admin.local is off or before the store is first read, then it throws so
-  the sign-on keeps its users. node.cpp: a 1-thread thread_pool for
-  hashing (stopped and joined in stop_admin after the server),
-  PasswordSignOn (unknown_cost = local_administrator_cost) built under
-  _administrator_mutex, FirstOf{sign_on "dss_", tokens}, add_routes,
-  reload_sign_on() under the lock at each check_admin and after
-  take_local_administrator, manifest "password": "/session" when
-  admin.local is on. openapi.json drops /session and Session. Tests:
-  admin_local_administrator_test (3 new), admin_mount_test's WithSignOn
-  fixture and two sign-on tests, daemon tests on POST /session (200; off
-  401), route table. Docs: running.md, CHANGELOG. WHEN LDC SAYS READY:
-  CMAKE_PREFIX_PATH to /root/dagda-0160b/{prefix,dagda-prefix}/usr on
-  neptune, build, see the new tests red once (revert the one line each
-  forces), then the whole suite once; commit, push origin and forge, tell
-  LDC. Then 5b DurableStore.
+  (iii) DONE: 696e83f and 9672e4a (see COMPLETED); LDC told. The kit
+  branch now builds only on the 0160b pair (/root/dagda-0160b/{prefix,
+  dagda-prefix}/usr; jupiter's build dir /root/mn-kit/build is on it,
+  neptune's still on 0160). NEXT: 5b DurableStore.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
