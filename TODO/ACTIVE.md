@@ -66,8 +66,13 @@ RESUME (2026-12-24, late):
   Anghammarad. Flagged: _dmarc already p=reject strict (keep it); apex,
   www, cv A sets have no Manannan writer; dns3 matches no apex address.
   Proposed: delegate mail.tomcully.com to our servers (as git.tomcully.com)
-  with a node-bound A set and _acme-challenge inside it. Waits on which
-  nodes take mail on 25.
+  with a node-bound A set and _acme-challenge inside it. Anghammarad
+  accepted; macnessa alone takes mail. Draft sent (2026-12-24): Route 53
+  UPSERT mail NS 60 dns1-3; zone mail.tomcully.com with A 60 bound to
+  macnessa; key macnessa.acme.mail.tomcully.com (subtree
+  _acme-challenge.mail, ini /root/mail.tomcully.com-rfc2136.ini); checks
+  per step. Flagged: only dns1 (macnessa) is known to answer 53 from
+  outside. Waits on LDC and Tom's go per step; nothing written.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
