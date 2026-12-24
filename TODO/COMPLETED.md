@@ -5,7 +5,10 @@
   21:24:52Z); zone _acme-challenge.forestquest.tomcully.com with key
   macnessa.acme.forestquest.tomcully.com, its ini on macnessa (mode 600).
   The A read right on our three DNS nodes and Route 53's four servers. The
-  key has not yet made an update. Undo: /root/forestquest-dns-20261224.
+  key issued the certificate (ECDSA, to ISRG Root X2). Forest Quest's
+  HAProxy change, reviewed by us, went in by a reload the same day; backup
+  /etc/haproxy/haproxy.cfg.bak-20261224-212820-forestquest. DNS undo:
+  /root/forestquest-dns-20261224.
 
 - tomcully.com's mail, step 1 and the MX (Decision 152, 2026-12-24), in
   both copies on Tom's direct yes to each. Step 1, our serial 1798140899:

@@ -11,11 +11,7 @@ State, 2026-12-24. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS
-- forestquest.tomcully.com (Decision 153): the DNS, the challenge zone and
-  its key are DONE. Forest Quest writes the HAProxy change on macnessa and
-  sends us the candidate's path and diff; we REVIEW it before it goes in.
-  The certificate and the reload need Tom's go to Forest Quest.
+IN PROGRESS: nothing. The next step waits on Dagda 0.9.0 (1, below).
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
