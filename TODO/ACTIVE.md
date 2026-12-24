@@ -105,14 +105,24 @@ RESUME (2026-12-24, late):
   (B) departed members still count in the majority gate: ours, design
   after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
   on Dagda L2 and Dannan 0.17.0, low urgency.
-- tomcully.com mail: write nothing yet. Anghammarad's draft 3 (the aliases
-  of Decision 152, both starting with macnessa alone) goes to LDC, then Tom
-  gives the go for each step. Before writing: check the draft's values, and
-  read the live records again against it. Our side: the sets mx and mail
-  (TTL 60, A), one ACME key per node per name, DKIM, SPF (a:mx.tomcully.com,
-  then mx), DMARC rua, TLS-RPT; the MX last. ramaroja can join a set only
-  once 0.6.0 is on every node. Route 53's copy changes only by Tom or on
-  his explicit word for that change; from 2026-12-27 it no longer matters.
+- tomcully.com mail: step 1 DONE 2026-12-24, both copies, on Tom's direct
+  yes (AskUserQuestion): mx (A, TTL 60), macnessa's two DKIM keys,
+  _smtp._tls, SPF with a:mx.tomcully.com, DMARC rua to mail@. Our serial
+  1798140899; all three nodes and Route 53's four servers checked. mx is a
+  STATIC A: 0.5.5 refuses every node-bound set (F3), so mx and mail are
+  edited by hand and bound only once 0.6.0 is on every node. Undo batches,
+  the before copies and change.sh (posts under If-Match) are on macnessa in
+  /root/mail-step1-20261224. Anghammarad runs the after-checks. Step 1b
+  (mail, its ACME key per node), the MX and the web A each wait for Tom's
+  own go, asked by us directly: a relayed go is not enough. Read the live
+  records again before each. Route 53's copy changes only by Tom or on his
+  explicit word for that change; from 2026-12-27 it no longer matters.
+- G2 design (service adverts), with Anghammarad, for the release after
+  0.6.0; no code yet. Our position, sent 2026-12-24: our node runs the
+  check from a declaration; the set names the service (as it does today);
+  what a set answers with no member is chosen per set, last known for mail.
+  Open: the declaration as a local file, or in the store by API (Tom's
+  ruling for the updater was the store).
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
@@ -1167,6 +1177,8 @@ D. Docs: running.md's retirement passage, configuration.md's
    Replaces the same day's CNAME to macnessa with a lone MX, and refines
    149's one MX per node for this domain. Service sets, which would follow
    each service's own health, wait on G2.
+   Until 0.6.0 is on every node both are static A sets: 0.5.5's API
+   refuses a bound set (F3), found when step 1 was written.
 151. On the kit branch the registries are a list of their own, `GET
    /api/v1/registries`, and `GET /api/v1/upstreams` stays the paged list of
    records (2026-12-24). The Lists contract gives one kind of item a page

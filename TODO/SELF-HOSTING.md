@@ -127,7 +127,7 @@ Read in the 0.6.0 branch and Dannan 0.15.0, and on the live nodes,
 | # | Question | Finding | What follows |
 | --- | --- | --- | --- |
 | G1 | Do home nodes behind a router's port forwards count as reachable? | CLOSED. Dannan calls a node public when its advertised cluster address can be dialled, so a forwarded 7449 is enough. All four live nodes report active and public. | Only node-bound sets use this test; service sets do not. "Public" speaks for the cluster port, never for 53, 80 or 443. |
-| G2 | What puts a service advert ("web", "mx") on a node's roster record? | GAP. Manannan advertises only its own names, and no setting adds one for another service. | A way for a node to say it offers a service, tied to a local check that the service answers. Until then use node-bound sets. |
+| G2 | What puts a service advert ("web", "mx") on a node's roster record? | GAP. Manannan advertises only its own names, and no setting adds one for another service. | A way for a node to say it offers a service, tied to a local check that the service answers. Until then use node-bound sets, which themselves need 0.6.0 on every node (F3). |
 | G3 | Is the order of a set's addresses varied between answers? | GAP. A dynamic set's addresses are sorted, and nothing in the DNS code shuffles or limits them. | Vary the order in each answer; above a set size, answer a selection. |
 | G4 | Does a dynamic set work at a zone's apex, signed and unsigned, and through a transfer? | OPEN. No apex test found. | One forcing test, then the fix it shows. |
 | G5 | Is ramaroja a full member? | CLOSED. Active, serving, and it answers every zone. | None. |
