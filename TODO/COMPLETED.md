@@ -1,5 +1,14 @@
 # Manannan: the record
 
+- (iv)(c) The admin API's lists on the Tir contract (Decision 145), da25cd9
+  on feature/tir-admin-kit: {items, next} with sort, filter[f], filter[f][op]
+  and q through Dannan's ListSchema/list_query for zones, record sets, update
+  keys, nodes, the change log and the registry records (one list with a
+  state); record sets' filter[name]/filter[type] normalised; the kit's
+  OpenAPI names each list's parameters (red seen with the schema dropped);
+  static openapi.json, docs/running.md and the changelog updated. Gate on
+  mars against the shared pair: 700 passed, 0 failed, 1 disabled.
+
 Newest first. Each entry: what landed, the commit, and its gate counts (tests
 run and passed, sanitizers run). Each session leaves a handoff here.
 
