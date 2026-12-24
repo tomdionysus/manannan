@@ -63,8 +63,21 @@ recorded in COMPLETED.
    ORDER for 0.6.0 from here: (1) coverage mend: 7 tests added (working
    tree, uncommitted: daemon_{zones,threshold,node}_test.cpp), all green
    in the suite (677 run), each seen red once by its stated fault on mars
-   (/root/mn-060/reds.log); next coverage once, report to LDC with the
-   LCOV_EXCL list; (2) 4a gate (Decision 139) incl. coordinator writes,
+   (/root/mn-060/reds.log). Coverage once after them: 98.0% (12884/13152),
+   677/677. 89 of the 268 uncovered lines are bare "}" (g++ 14 unwind
+   landing pads; function hit, last statement counted): asked LDC to add
+   `--filter brace` to ci.sh's lcov capture (would give ~98.6%; ~49 lines
+   then owed by tests). Four more tests written, unbuilt (queued for mars,
+   claim-board wait b1vsma3ig): Zones.ARefreshPastTheEntryBound...,
+   Zones.ARecordSetInALaterWireFormIsRefused, the wiring test extended to
+   list/remove an upstream record ("settled 1 removed records"), and
+   Daemon.KeepsTheCertbotInisItCanRewriteAndSaysWhichItCannot (FaultyNode
+   took a `more` config argument). Uncovered list: mars /tmp/mn-unc.txt,
+   braces /tmp/mn-braces.txt. Cheap non-brace targets left: node.cpp
+   load_zones catches, cloudflare_trace source (1812-1815), serve rebuild
+   failure (1965-1969); zones.cpp snapshot/entry parse errors, settle_to;
+   threshold 424-426/1274; updates 275-276/499/507; upstream 469/504/546.
+   Report to LDC once at the end: count, figure, LCOV_EXCL list; (2) 4a gate (Decision 139) incl. coordinator writes,
    the previous-share note to LDC first, the forced stranding test;
    (3) timed_out mapping (Decision 140); (4) keycheck (4c, Decision 141);
    (5) coverage and the package check again; then 0.6.0 is Tom's to tag.
