@@ -88,9 +88,10 @@ ORDER for 0.6.0 from here:
      retirement; TCP bounds against 0.5.5) and LLMS.yaml. Louhi's TLS group
      check: nothing served joins the hybrid and X25519 (admin listener is
      the Suite's X25519MLKEM768 alone; Route 53's client join only).
-     OWED to LDC: one message with the (i) report, the headlines, the TLS
-     finding and the groups request timed out unconfirmed; send it once
-     more, whole, at the next contact.
+     0.6.0 CUT BLOCKED (2026-12-24): Tom said yes via LDC, but Dagda 0.9.0
+     is not tagged (Dagda's newest tag is 0.8.6; our pin 574fbe1 is past
+     it, on Dannan 0.15) and not in the apt tree, so a package would depend
+     on an unpublished libdagda (plan step 6: both tags first). Told LDC.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
@@ -1088,8 +1089,9 @@ D. Docs: running.md's retirement passage, configuration.md's
    routes ask step-up being a setting (admin.step_up), so a cluster with no
    Lugh still commits. Zone limits stay Manannan's own table, after the
    kit, by subject only: the kit's Principal carries no groups (develop
-   e48f8793), so a group row is refused at load until Dannan and Lugh
-   give groups (asked). A limit binds anyone named, admin included; a
+   e48f8793) and never will: a Lugh access token carries none (LDC,
+   2026-12-24, on Lugh's evidence; the ask withdrawn). A group row is
+   refused at load; what a group grants reaches us as a scope from Lugh. A limit binds anyone named, admin included; a
    caller with no row reaches every zone (today's unlimited grant). Past
    a limit: a single zone not visible is 404, as a missing one; a zone
    visible but not changeable, a create outside the limit (never
