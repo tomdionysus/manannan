@@ -6,9 +6,8 @@ Newest first.
 
 Not yet released. Upgrade every node of a cluster together: a 0.5 node and a
 0.6 node take no part in each other's key signing (docs/running.md,
-Upgrading). Two defaults change to Knot's: `dns.tcp_timeout` from 30 s to
-10 s (tcp-idle-timeout), and `dns.tcp_per_client` from 8 to 16; a setting in
-the configuration keeps its own value.
+Upgrading). A holder of the key-signing key that goes and does not return
+is no longer retired by itself: an operator asks for it (docs/running.md).
 
 - `manannan-keycheck`, the upgrade steps' check of a copy of a node's
   state, builds again against 0.6's store, and every gate builds it; its
@@ -63,10 +62,13 @@ the configuration keeps its own value.
   in node-id order, up or not; a node refusing `dnssec.sign` never holds. Any
   t of them sign, t always
   fewer than the holders (1 of 2, 2 of 3, 3 of 5), so losing one node never
-  stops signing. A holder unheard for `dnssec.retire_after` (24 hours) is
-  retired, from the key and the cluster's roster, by the majority's view
-  alone, under the coordinator's lease; one that returns joins as new. A
-  live 2 of 2 key is re-shared to 1 of 2. Shares of a past generation are
+  stops signing. No node retires a holder by itself: an operator asks any
+  node to (`POST /api/v1/nodes/<node>/retire`), and the coordinator retires
+  it, from the key and the cluster's roster under its lease, only once more
+  than half of the holders answer that they have not heard from it for
+  `dnssec.retire_after` (24 hours); neither side of an even split retires
+  the other, and one that returns joins as new. A live 2 of 2 key is
+  re-shared to 1 of 2. Shares of a past generation are
   deleted from every node. A node keeps the share before a re-share beside
   its new one until a read answered by more than half of the cluster's
   members shows the new key naming it: a node cut off from that majority
@@ -129,9 +131,10 @@ the configuration keeps its own value.
   message holds, where 1024 was the most; `dns.update_records` sets fewer.
   The updates waiting for their thread (`dns.update_queue`, 64) and the
   queries waiting for recursion (`resolver.queue`, 256) are settings.
-- DNS over TCP waits 30 seconds for an idle connection's next query, where
-  it waited 10. Its bounds are settings: `dns.tcp_connections` (256),
-  `dns.tcp_per_client` (8) and `dns.tcp_timeout`.
+- DNS over TCP's bounds are settings: `dns.tcp_connections` (256),
+  `dns.tcp_per_client` (16, where 8 was fixed, so a secondary is never
+  refused below Knot's or BIND's own transfer limits) and `dns.tcp_timeout`
+  (10 s, Knot's tcp-idle-timeout, as before).
 - How often a change to a zone that another change overtakes is tried
   again before it is given up is a setting, `dns.change_tries` (8).
 - How long a change to a zone may take, an UPDATE's from its arrival and
