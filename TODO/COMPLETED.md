@@ -8,6 +8,20 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 gate 4a (i): the previous share kept until a majority read (f9432d9)
+
+Decision 139 amended (LDC): a member drops the share before a re-share
+only when Dagda's fresh caught-up answers, (peers_compared + 1) * 2 >
+agreed_members (the strict count: Dagda's holders leave out members where
+the space is not open; peers_compared counts peers only), and the ksk read
+then shows this generation naming the node; else it keeps both and logs
+why. Store::caught_up is new on the store port; Wanted.agreed_members is
+set from the roster. Tests: AMemberCutOffFromTheMajorityKeepsItsPreviousShare
+UntilAMajorityRead and AReadCaughtUpAmongTheOpenMembersAloneKeepsThePrevious
+Share, red once on the old rule (mars), green; suite 687/687 (mars,
+release). Docs: running.md and the changelog state the bound (one sealed
+share in the node's own register). Reported to LDC.
+
 ## 0.6.0 coverage mend (3fb2a1b, 58a80d3)
 
 Coverage on b5d2c46 was 97.6% of lines. The mend added 18 tests: 7, then 4

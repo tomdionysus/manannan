@@ -44,36 +44,21 @@ ORDER for 0.6.0 from here:
      cannot be built today: open needs every holder present, retirement a
      majority of the key's holders, dealing t old holders, close every
      share). LDC's three points, in order:
-     (i) the drop rule (Decision 139 amended): drop "previous" only after a
-         read answered by a majority of the agreed members shows the ksk at
-         this generation naming this node; until then keep both. DONE
-         f9432d9 (red on the old rule, suite 687/687 on mars, reported): Store::caught_up(space, wait) is Dagda's fresh
-         caught-up (dagda_store.h waits on a promise answered on
-         boost::asio::system_executor; recording_store.h and the three test
-         decorators forward it). threshold.cpp ~1232 drops only when the
-         answer is caught up AND (peers_compared + 1) * 2 > agreed_members
-         (LDC's strict count: Dagda's holders leave out members where the
-         space is not open; peers_compared counts peers only, checked in
-         Dagda's heads_caught_up_test) AND get("ksk") shows this generation
-         naming this node; else the line "this node keeps its share of the
-         generation before N: ...". Wanted.agreed_members is new, set from
-         view.members in wanted_from; 0 means no read is a majority's.
-         Tests (Laws fixture; start(count, bare) adds roster nodes that never
-         open the space; reshare_leaving_previous(agreed) has a and b make
-         the key, re-shares to all with b stepping only until it holds
-         previous, and waits for b to see gen 2):
-         AMemberCutOffFromTheMajorityKeepsItsPreviousShareUntilAMajorityRead
-         (4 members, c and d stopped: keeps and says so; restarted: drops);
-         AReadCaughtUpAmongTheOpenMembersAloneKeepsThePreviousShare (3
-         members + 3 bare: Dagda's read asserted caught up, keeps). The size
-         bound is in docs/running.md and the changelog. NEXT: (ii).
-     (ii) the four-rules guard test: split after open and before the
-         shares, and after every share; seen green; one break in a scratch
-         copy (drop the every-holder-present check at open), red once, not
-         kept; its comment says it guards the four rules and is not a
-         stranding red. Split means: Dagda's cluster fixture has no link
-         blocking (only Interpose on requests and stop/restart); find
-         the way to hold two sides apart before writing it.
+     (i) DONE f9432d9: the drop rule with the strict count (COMPLETED).
+     (ii) the four-rules guard test: WRITTEN, GREEN, the suite running on
+         saturn (claimed to 04:44Z), then commit and push, report to LDC.
+         Laws/Splits.AReshareSplitAtAnyPointKeepsTheKey/0..5: a and b make
+         the key (t 1); c, no old holder, opens the re-share to all four;
+         the shares are taken dealer first (the dealer is the first of the
+         key's holders in its own order, random by node id); split at
+         0 before open, 1 opened, k+1 after k shares: c and d stopped
+         (stop_member/start_member end and rebuild a member so its space
+         reopens), a coordinates with c, d absent; checked: a and b hold a
+         share each round, no ceremony opens at 0, a close only at 5; healed:
+         completes to four holders, group key kept, every member holds, the
+         key signs. Green 6/6 on saturn; the break (no present() check at
+         open, scratch copy, not kept) red once at point 0 only. Its comment
+         says it guards the four rules and is no stranding red.
      (iii) the gate on coordinator writes and on update-key, roll and
          upstream writes, per Decision 139, red first. No majority gate
          exists in the code yet (only wanted.majority set in node.cpp:1529,
