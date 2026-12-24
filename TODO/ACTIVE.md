@@ -105,21 +105,16 @@ RESUME (2026-12-24, late):
   (B) departed members still count in the majority gate: ours, design
   after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
   on Dagda L2 and Dannan 0.17.0, low urgency.
-- tomcully.com mail (Anghammarad drafts the diff, LDC sees it, Tom gives
-  the go for each step). Nothing written. The zone is ours (Decision 150);
-  the names are Decision 152. Order, as Anghammarad relays Tom ("Both
-  together"): the MX switches only once the web client is ready, on or
-  after 2026-12-27. Steps: DKIM, SPF (a:d0fb940a6284.mx.athenasip.org
-  beside Google's include), DMARC rua, TLS-RPT; then mail.tomcully.com, the
-  zone _acme-challenge.mail.tomcully.com and key
-  macnessa.acme.mail.tomcully.com; the MX last. Proposed to Anghammarad, a
-  step of its own: bind d0fb940a6284.mx.athenasip.org's A, static today, to
-  macnessa first. Before 2026-12-27 each change also goes into Route 53,
-  by Tom or on his explicit word for that change. The diff, with every
-  value: ~/devroot/anghammarad/build/live/tomcully-mail-dns.md (draft 2,
-  values checked). Asked of Anghammarad: does mail@ exist at Google now
-  (reports go there before the MX moves), and does the node accept every
-  address Workspace does.
+- tomcully.com mail: ON HOLD, write nothing. Tom rejected draft 2's single
+  node (2026-12-24, relayed by Anghammarad: "The whole point of the cluster
+  mail system is if a node dies, MX still works."). Anghammarad redraws once
+  Tom has chosen how a second node takes mail; the switch waits until at
+  least two nodes take and keep the mail. The names are Decision 152. Sent
+  to Anghammarad: ramaroja can join a bound set only once 0.6.0 is on every
+  node; a bound set does not see a dead web client on a live node (G7); one
+  ACME key per serving node. Then: LDC sees the diff, Tom gives the go per
+  step, and we check its values first. Route 53's copy changes only by Tom
+  or on his explicit word for that change.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
@@ -1159,13 +1154,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
-152. tomcully.com's MX is each mail node's existing exchange name,
-   `<id12>.mx.athenasip.org` (macnessa: d0fb940a6284), one MX per node;
-   mail.tomcully.com is a CNAME to macnessa.macha.network for the web
-   client (2026-12-24, mine: Anghammarad relays Tom's "Manannan decides").
-   Why: Tom ruled that name on 2026-12-20 and HELO, port 25's certificate
-   and its keys already follow it, so a name in tomcully.com would only add
-   a second of each. Cost: tomcully.com's mail also depends on
+152. tomcully.com's MX is one record per mail node, at least two, each at
+   that node's exchange name `<id12>.mx.athenasip.org`; mail.tomcully.com
+   is an A set bound to every node serving the web client (2026-12-24; the
+   names mine, the many nodes Tom's: "The whole point of the cluster mail
+   system is if a node dies, MX still works."). Replaces the same day's
+   CNAME to macnessa and lone MX, which failed with that one node. Why
+   these names: Tom ruled them on 2026-12-20, and HELO and port 25's
+   certificate follow them. Cost: tomcully.com's mail also depends on
    athenasip.org's registration.
 151. On the kit branch the registries are a list of their own, `GET
    /api/v1/registries`, and `GET /api/v1/upstreams` stays the paged list of
