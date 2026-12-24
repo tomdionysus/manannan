@@ -77,7 +77,11 @@ ORDER for 0.6.0 from here:
      the kit but not PasswordSignOn (Dannan c9ec9fd3, past it): (i) and (ii)
      go on the shared prefix; (iii) needs the coordinator to move the pair.
      Our 574fbe1 probe on e48f8793 failed (41 errors) as Dagda's port
-     expects: never patch the pin. NEXT: 4b (i) on the shared prefix.
+     expects: never patch the pin. (i) DONE 2026-12-24 on jupiter: 512fa9a
+     unchanged but for the two version asks (0.16.0, 0.8.6) builds with
+     warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
+     logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
+     feature/tir-admin-kit off feature/bound-set-repairs.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
