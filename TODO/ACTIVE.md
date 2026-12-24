@@ -55,17 +55,35 @@ RESUME (2026-12-24, late):
   (iv)(c) DONE: da25cd9 (see COMPLETED). Dannan develop 9fec587b has the
   kit's asks (error evidence, demand_scope/demand_step_up, OpenAPI fields,
   HEAD, manifest 404); take them when LDC names the next shared pair.
-  NOW (iv)(b) the plugin module, then Common. Model: tir-admin spike/service
-  (screens.tsx, plugin.tsx); library tir-admin-ui 091f620
-  docs/components.md (DataTable+useCursorPages, useLoad, useAct,
-  useConfirm, SecretOnce, Messages; ApiClient with etag). Source in
-  admin/, built by tools/build-deb.sh (npm ci, npm run build), shipped in
-  the deb. Screens: zones and record sets (batches, DNSSEC DS), keys
-  (SecretOnce; roll stage/commit/abort), nodes (retire, forget),
-  upstreams, audit, status. Running it WAITS on LDC's cluster way for
-  tir-admin-ui (git+ssh to GitHub; the Pis cannot fetch it; no copy, no
-  way of our own, no Mac). Common goes in with the module (its manifest
-  404 with no plugin is a Dannan 0.16.0 kit ask).
+  NOW (iv)(b) the plugin module, then Common. UNBLOCKED (LDC): npm 11
+  fetches tir-admin-ui's locked commit as a codeload tarball over https; no
+  key, nothing to install. Run npm ci, build, typecheck and vitest on a
+  claimed saturn, jupiter or neptune (mars is down); a failure goes to LDC
+  as the first error in the npm log. Next shared pair: /root/dagda-0160b
+  at Dannan 23b3ca39, after Dagda's keep-both; LDC says when.
+  Design (mine): top-level admin/ copied in shape from tir-admin
+  build/ilmarinen/admin (package.json with the same pins and tir-admin-ui
+  github:tomdionysus/tir-admin-ui#0.1.7, vite.config.ts plugin mode only:
+  no standalone page until (iii) gives a sign-on, tsconfig,
+  vitest.config.ts, test/stand.ts with a stand-in API plus a console page,
+  test/admin.test.ts in Playwright chromium). app/api.ts ManannanApi
+  (send with `?listParams`+cursor), app/plugin.tsx (as Ilmarinen's),
+  app/screens.tsx: Overview + dannanRoutes("manannan"); Zones (useCursorPages,
+  create, delete with confirm), Zone (record sets with filter[type] and q;
+  UPSERT and DELETE through /changes with the zone's ETag; DNSSEC DS panel;
+  keys: make with SecretOnce, delete, roll stage (external gives SecretOnce),
+  commit, abort; roll all), Nodes (retire ask and its answers, forget,
+  both confirmed danger), Upstreams (state, remove), Audit, Status. Scopes
+  imply nothing (Decision 143): each section names its own. Library
+  sources read at ~/devroot/tir-admin-ui (src unchanged since 091f620;
+  never check out there: it is Tir Admin's tree).
+  Then Common (C++): dannan::admin::Common(CommonOptions{cluster_id,
+  node_id, version, manifest read from the installed tir-admin.json,
+  module_prefix "/admin/"}, api, time, ready, checks, a ListSource of
+  ClusterMember over the nodes, an http::StaticSite over
+  /usr/share/manannan/admin/plugin), built in node.cpp's root; install()
+  on the router; tests; tools/build-deb.sh runs npm ci and npm run build
+  and installs build/plugin.
   (iii) PasswordSignOn once a pair past Dagda c9ec9fd3 is named.
 - Then 5b (DurableStore as the AcceptorStore; Dagda 991539310 is past our
   pin).
