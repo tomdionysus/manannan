@@ -68,14 +68,13 @@ RESUME (2026-12-24, late):
   limit cut to ceiling, repeated limit invalid), reseed listing, nodes,
   audit (+sort id, filter[action]), record sets, type forms, keys,
   upstreams (one list). The neptune copy /root/mn-kit has an older rsync.
-  STILL TO DO: an admin_mount_test check that the zones GET in the kit's
-  /api/v1/openapi.json names a `sort` parameter (print the path entry on
-  failure); rsync; build (claim 2 on a Pi; neptune holds the configured
-  build); fix compile errors; red: one new assertion per list seen red
-  (e.g. revert mount's bounds.list for the OpenAPI check; the rest are red
-  against the old shape by construction); one whole-suite run; then
-  openapi.json (static file, installed; AdminRouteTable test compares its
-  routes and x-scope only) to {items, next} + sort/filter/q params;
+  DONE, uncommitted: the mount test's `sort` check, rsync to neptune, the
+  static openapi.json (Page and UpstreamRecord schemas, shared sort and q
+  parameters, a filter deepObject per list naming its fields).
+  STILL TO DO: build (queued for 2 cores on neptune or mars; neptune holds
+  the configured build); fix compile errors; red: one per list (revert
+  mount's bounds.list for the OpenAPI check; the rest are red against the
+  old shape by construction); one whole-suite run; clang-format;
   docs/running.md or the API doc; CHANGELOG (Unreleased: lists change
   shape, a breaking API change); commit, push origin and forge.
   (iv)(b) the plugin module, then Common. Model: tir-admin spike/service
