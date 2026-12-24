@@ -67,6 +67,9 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   (Decision 147). Records in TODO/COMPLETED.md. Neptune's
   /root/mn-kit/admin holds a deliberately broken build/plugin: rebuild it
   before any web test there.
+  KIT RELEASE GATE (LDC): the 22 browser tests run once on the final tip,
+  after Dannan 0.16.0; the 22 of 22 so far predates the tip's last change
+  and does not count for it.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad drafts the diff for LDC and Tom.
