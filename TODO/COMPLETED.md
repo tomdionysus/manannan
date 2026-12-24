@@ -8,6 +8,13 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 4b (ii): the admin API on Dannan's admin kit (449761a, feature/tir-admin-kit)
+
+Routes at four scopes with admin.limits; contract error codes; bearer
+sessions before admin.tokens; admin.cors_origins, step_up, step_up_acr;
+plugin auth interface removed; openapi.json on scopes. Gate on mars:
+0 warnings, 699 passed, 0 failed, 1 disabled; five guards seen red.
+
 ## 0.6.0 (4): manannan-keycheck built and tested by every gate (512fa9a)
 
 Decision 141. The report moved to manannan/daemon/keycheck.{h,cpp}

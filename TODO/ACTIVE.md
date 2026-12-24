@@ -55,27 +55,14 @@ RESUME (2026-12-24, late):
   sessions (Session holds a Principal, no CSRF, no cookie; old records
   decode to none); mount.h written (mount on admin::Api, is_route,
   SessionVerifier, mount_sessions as open routes, error_responses wrapping
-  the kit's error_body). In the tree, uncommitted on feature/tir-admin-kit: mount.cpp
-  (kit_code in routes.h); settings admin.tokens, admin.limits
-  (limits_from), admin.cors_origins, admin.step_up (is_route),
-  admin.step_up_acr; node.cpp wiring (ConfiguredTokens TokenStore,
-  TokenVerifier over _sha3_256, SessionVerifier, Api "manannan",
-  install, error_responses over api.error_body(); members declared
-  before _admin_server); plugin.h's auth types and PLUGINS.md's text
-  removed; tests ported: admin_test codes mapped by kit_code, identities
-  to scopes/limits, new AdminScopes test, audit narrowing and
-  create-outside-limit asserts; admin_sessions_test to principals;
-  admin_mount_test rewritten over kit::Api with a fake Verifier (new:
-  scope 403, step-up 401, bearer sessions, openapi). Kit facts: error_body
-  maps 404/405 not_found, 503 busy, 500 internal, else invalid; 413 is
-  "invalid". The daemon compiles clean (-Werror) on mars. Docs
-  (configuration.md admin table and scopes, running.md bearer sessions
-  and codes) and CHANGELOG "Unreleased (after 0.6.0)" written. The red
-  copy on mars (/root/mn-kit) has five guards broken: routes.cpp 166
-  create limit, 387 audit filter, 754 zone reach; mount.cpp 127
-  acr_values, 163 session lookup. Next: build tests there, run the new
-  asserts and see them fail; rsync the true tree, whole suite once, 0
-  warnings; clang-format; commit and push.
+  the kit's error_body). 4b (ii) done: 449761a on feature/tir-admin-kit, pushed (origin and
+  forge). Gate on mars: release build 0 warnings, whole suite 699 passed,
+  0 failed, 1 disabled; each new guard seen red once (create limit, audit
+  narrowing, zone reach, step-up acr, session lookup). Merge to develop
+  only once Dannan 0.16.0 is tagged (the branch builds on the shared pair
+  5ad4c7ea). Next: (iv) Common, DannanRoutes, manifest, the plugin
+  module on tir-admin-ui 0.1.7; then (iii) PasswordSignOn once a pair
+  past c9ec9fd3 is named; then 5b DurableStore.
   Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
