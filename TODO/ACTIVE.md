@@ -46,9 +46,8 @@ ORDER for 0.6.0 from here:
      share). LDC's three points, in order:
      (i) the drop rule (Decision 139 amended): drop "previous" only after a
          read answered by a majority of the agreed members shows the ksk at
-         this generation naming this node; until then keep both. WRITTEN,
-         UNBUILT (Mac working tree, synced to mars /root/mn-060; queued on
-         the board): Store::caught_up(space, wait) is Dagda's fresh
+         this generation naming this node; until then keep both. DONE
+         f9432d9 (red on the old rule, suite 687/687 on mars, reported): Store::caught_up(space, wait) is Dagda's fresh
          caught-up (dagda_store.h waits on a promise answered on
          boost::asio::system_executor; recording_store.h and the three test
          decorators forward it). threshold.cpp ~1232 drops only when the
@@ -66,10 +65,8 @@ ORDER for 0.6.0 from here:
          AMemberCutOffFromTheMajorityKeepsItsPreviousShareUntilAMajorityRead
          (4 members, c and d stopped: keeps and says so; restarted: drops);
          AReadCaughtUpAmongTheOpenMembersAloneKeepsThePreviousShare (3
-         members + 3 bare: Dagda's read asserted caught up, keeps). Next:
-         build, both red once on the old rule (scratch copy), green, the
-         suite once; limits doc: the kept share's size bound (one sealed
-         share, one per node register); commit and push.
+         members + 3 bare: Dagda's read asserted caught up, keeps). The size
+         bound is in docs/running.md and the changelog. NEXT: (ii).
      (ii) the four-rules guard test: split after open and before the
          shares, and after every share; seen green; one break in a scratch
          copy (drop the every-holder-present check at open), red once, not
