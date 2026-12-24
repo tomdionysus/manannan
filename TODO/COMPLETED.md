@@ -1,5 +1,15 @@
 # Manannan: the record
 
+- Readiness forced (LDC, under the forcing rule): 8effcf9 on
+  feature/tir-admin-kit. manannan.admin is set not ready before the first
+  admin listener binds; preload/node_faults.cpp holds one port's bind until
+  a file appears (MANANNAN_TEST_HOLD_BIND); Daemon.SaysTheAdminApiIsReady
+  OnlyOnceEveryListenerServes makes a zone through the first listener while
+  the second is held. Red on 696e83f's node.cpp on all three counts (one
+  run), green on the fix (one run). Whole suite on neptune, the 0160b pair,
+  one run: 707 passed, 0 failed, 1 disabled. CHANGELOG: sessions end at the
+  upgrade.
+
 - (iii) PasswordSignOn on feature/tir-admin-kit (2026-12-24): 696e83f signs
   the local administrator on through Dannan's PasswordSignOn (Decision 148):
   Sessions, SessionVerifier, mount_sessions and the Attempts limiter gone;
