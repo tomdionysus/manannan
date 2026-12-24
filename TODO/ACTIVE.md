@@ -75,9 +75,7 @@ RESUME (2026-12-24, late):
   create limit, 387 audit filter, 754 zone reach; mount.cpp 127
   acr_values, 163 session lookup. Next: build tests there, run the new
   asserts and see them fail; rsync the true tree, whole suite once, 0
-  warnings; clang-format; commit and push. Decisions to record: bodies by
-  read_whole, not read_json (our Reader checks fields); test "editor" is
-  {read, records.write} over example.com.
+  warnings; clang-format; commit and push.
   Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
@@ -1138,6 +1136,11 @@ D. Docs: running.md's retirement passage, configuration.md's
    first in (iii). map_groups and the roles go (no group table was ever configurable). Why: the kit is the contract every Tir console speaks;
    reusing the table keeps the routes' logic and tests; a cookie cannot
    reach the kit, which reads only a bearer.
+   Bodies are read with exchange()->read_whole(limit), not
+   Call::read_json: read_json refuses unknown fields and non-object bodies
+   before our Reader can name the field (manannan.unknown_field,
+   missing_field), and the batch route takes a list; the cost is that the
+   kit's deadline runs while a body arrives, bounded by body_limit.
 
 140. Unknown outcome is timed_out (LDC and Tir Admin's contract,
    2026-12-24): an admin write whose commit outcome is unknown answers
