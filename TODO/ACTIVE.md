@@ -73,8 +73,8 @@ recorded in COMPLETED.
    AND majority write accepted and read on all nodes after the heal, for
    the update-key change, the roll, upstream targets, records, removal
    markers; (b) the 409 carries evidence (nodes seen, needed), nothing
-   half-written on the refused side; the body, ruled by Tir Admin and
-   final (a shared code, never prefixed): 409 {"error":{"code":
+   half-written on the refused side; the body, Tir Admin's PROPOSAL
+   pending LDC (write that part last): 409 {"error":{"code":
    "no_majority","message":"...","evidence":{"reachable":n,"needed":k,
    "members":m}}}; other codes take manannan. with the plugin work, or the
    contract table's code where one means the same (a refused roll leaves store and ini
