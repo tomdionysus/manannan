@@ -119,13 +119,16 @@ RESUME (2026-12-24, late):
   own go, asked by us directly: a relayed go is not enough. Read the live
   records again before each. Route 53's copy changes only by Tom or on his
   explicit word for that change; from 2026-12-27 it no longer matters.
-- tomcully.com MX: HELD on addresses (Tom, 2026-12-24, asked directly:
-  "Addresses first"). macnessa refused postmaster@ and dmarc@. Anghammarad
-  adds postmaster@, hostmaster@ and dmarc@ (Tom: mail@ is the only address
-  in use, no aliases) and says when; then RCPT-check all four from inverbeg and write MX 10
-  mx.tomcully.com (TTL 300) in BOTH copies: Tom's answer covers that write,
-  no second ask. Batches, before copies, undo and change.sh are on macnessa
-  in /root/mail-mx-20261224; read the live MX again first.
+- tomcully.com MX: SWITCHED 2026-12-24 19:55Z in both copies on Tom's
+  direct word ("Addresses first", met): MX 10 mx.tomcully.com, TTL 300, our
+  serial 1798142147; all three nodes, Route 53's four servers and three
+  public resolvers checked. macnessa accepts mail@, postmaster@,
+  hostmaster@, dmarc@ and abuse@ (checked from inverbeg); mail@ is the only
+  address in use. Inbound test owed (Anghammarad, Tom sends). Way back:
+  /root/mail-mx-20261224 on macnessa (change.sh needs a fresh recordsets
+  read as BEFORE). Left: step 1b (mail.tomcully.com, per-node ACME names,
+  mx.tomcully.com on port 25's certificate, before any MTA-STS policy);
+  step 3 (Google out of SPF). Each waits for Tom's go.
 - G2 design (service adverts), with Anghammarad, for the release after
   0.6.0; no code yet. Our position, sent 2026-12-24: our node runs the
   check from a declaration; the set names the service (as it does today);

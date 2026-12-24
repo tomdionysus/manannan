@@ -53,7 +53,7 @@ From the coordinator, to cross-check Ilmarinen's list:
 | Authoritative DNS | macnessa, inverbeg, ramaroja | dns1-3 | Route 53 for dns1-3 and the delegations | Manannan |
 | The forge | the live nodes | git.tomcully.com, delegated to dns1-3 | Route 53 for the delegation | Ilmarinen |
 | Mail for athenasip.org | macnessa only | mail.athenasip.org (web), mx.athenasip.org (port 25); the zone is served by Manannan already | none known | Anghammarad; Lugh is its identity provider |
-| Mail for tomcully.com | Google Workspace | MX in Route 53 | Google, Route 53 | Anghammarad drafts the cut-over; Tom gives the go for each step (Decision 152) |
+| Mail for tomcully.com | Anghammarad on macnessa, since 2026-12-24 | MX 10 mx.tomcully.com, in our zone | none for incoming mail; Google stays in SPF until step 3 | a second mail node; the web client's name (Decision 152) |
 
 Domains named by the coordinator: tomcully.com, athenasip.org,
 macha.network, "and any others". Registrars: not held by the coordinator.
