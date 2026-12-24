@@ -82,11 +82,15 @@ ORDER for 0.6.0 from here:
      warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
      logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
      feature/tir-admin-kit off feature/bound-set-repairs, to Decision 143.
-     Asked LDC (pending): when the shared pair moves to a Dannan with
-     PasswordSignOn.
-     OWED to LDC: the (i) green report was dropped (its inbox full); fold it
-     into the next message to LDC, with: ask Dannan and Lugh for the
-     caller's groups in admin::Principal (Decision 143).
+     LDC (2026-12-24): (i), (ii), (iv) on the current pair; (iii) on a new
+     pair Dagda builds at a new path past c9ec9fd3, when Dagda names it.
+     Release check for 0.6.0 done: 32d9eef fixed CHANGELOG (operator-asked
+     retirement; TCP bounds against 0.5.5) and LLMS.yaml. Louhi's TLS group
+     check: nothing served joins the hybrid and X25519 (admin listener is
+     the Suite's X25519MLKEM768 alone; Route 53's client join only).
+     OWED to LDC: one message with the (i) report, the headlines, the TLS
+     finding and the groups request timed out unconfirmed; send it once
+     more, whole, at the next contact.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
