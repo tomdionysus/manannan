@@ -73,44 +73,30 @@ RESUME (2026-12-24, late):
   (dannan/admin/sign_on.h: PasswordSignOn, UserStore, users_from, FirstOf
   with the "dss_" prefix ahead of the token verifiers); it builds against
   the pair when it lands.
-  (iii) IN PROGRESS, uncommitted on feature/tir-admin-kit: sessions.{h,cpp}
-  and admin_sessions_test renamed to local_administrator.*; Sessions,
-  SessionVerifier, mount_sessions, sign_in_locally and the Attempts limiter
-  removed (mount.{h,cpp} done). LocalAdministrator (UserStore): the store's
+  (iii) WRITTEN, uncommitted on feature/tir-admin-kit, not yet built (it
+  needs the 0160b pair): sessions.* renamed to local_administrator.*;
+  Sessions, SessionVerifier, mount_sessions, sign_in_locally and the
+  Attempts limiter removed. LocalAdministrator (UserStore): the store's
   record as one user, subject local:<name>, every scope; none while
-  admin.local is off or before the admin space is first read. Still to do:
-  node.cpp (a 1-thread boost::asio::thread_pool for hashing, made in
-  start_admin, stopped and joined in stop_admin after the server;
-  PasswordSignOn with unknown_cost = local_administrator_cost, built under
-  _administrator_mutex; FirstOf{sign_on "dss_", token verifier}; add_routes;
-  reload under the lock in check_admin each call and after
-  take_local_administrator puts a record; manifest "password": "/session"
-  when admin.local is on); openapi.json drops /session and Session; tests
-  (adapter unit tests; the mount fixture on PasswordSignOn; daemon tests:
-  POST /session gives 200, admin.local off gives 401 not 403; route table);
-  docs (running.md, configuration.md, CHANGELOG). Decision 148 below.
+  admin.local is off or before the store is first read, then it throws so
+  the sign-on keeps its users. node.cpp: a 1-thread thread_pool for
+  hashing (stopped and joined in stop_admin after the server),
+  PasswordSignOn (unknown_cost = local_administrator_cost) built under
+  _administrator_mutex, FirstOf{sign_on "dss_", tokens}, add_routes,
+  reload_sign_on() under the lock at each check_admin and after
+  take_local_administrator, manifest "password": "/session" when
+  admin.local is on. openapi.json drops /session and Session. Tests:
+  admin_local_administrator_test (3 new), admin_mount_test's WithSignOn
+  fixture and two sign-on tests, daemon tests on POST /session (200; off
+  401), route table. Docs: running.md, CHANGELOG. WHEN LDC SAYS READY:
+  CMAKE_PREFIX_PATH to /root/dagda-0160b/{prefix,dagda-prefix}/usr on
+  neptune, build, see the new tests red once (revert the one line each
+  forces), then the whole suite once; commit, push origin and forge, tell
+  LDC. Then 5b DurableStore.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
   until Tir Admin says Lugh's directory is near; our staged review first.
-  NOW Common. Facts: node.cpp builds the Api at about line 1285 (ApiOptions
-  service "manannan", version manannan::version), mounts, mount_sessions,
-  DannanRoutes, then `_admin_api->install(router)` at about 1316: Common
-  must be made before install and its install(router) called after.
-  _node_id (line 840); readiness through _program.context().readiness()
-  ("manannan.admin" item); nodes from admin_nodes() (line 1421, NodeInfo);
-  _files is a PosixFileSystem member. openapi.json installs to
-  share/manannan (CMakeLists 75, debian/manannan.install 6): the plugin
-  goes to share/manannan/admin, a setting admin.plugin naming the
-  directory (no tir-admin.json there: no module, module_prefix empty).
-  Then Common (C++): dannan::admin::Common(CommonOptions{cluster_id,
-  node_id, version, manifest read from the installed tir-admin.json,
-  module_prefix "/admin/"}, api, time, ready, checks, a ListSource of
-  ClusterMember over the nodes, an http::StaticSite over
-  /usr/share/manannan/admin/plugin), built in node.cpp's root; install()
-  on the router; tests; tools/build-deb.sh runs npm ci and npm run build
-  and installs build/plugin.
-  (iii) PasswordSignOn once a pair past Dagda c9ec9fd3 is named.
 - Then 5b (DurableStore as the AcceptorStore; Dagda 991539310 is past our
   pin).
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
