@@ -60,17 +60,19 @@ std::string hex(const std::vector<std::uint8_t>& octets) {
   return out;
 }
 
-// Certbot inis in memory; one path's writes, or reads, refused.
+// Certbot inis in memory; one path's reads and writes refused, or its writes alone.
 class FakeFiles final : public SecretFiles {
  public:
   std::map<std::filesystem::path, std::string> files;
   std::set<std::filesystem::path> refuse;
+  std::set<std::filesystem::path> refuse_writes;
   std::string read(const std::filesystem::path& path) override {
     if (refuse.count(path)) throw SecretFileRefused("the file is writable by its group");
     return files.at(path);
   }
   void replace(const std::filesystem::path& path, const std::string& text) override {
     if (refuse.count(path)) throw SecretFileRefused("the file is writable by its group");
+    if (refuse_writes.count(path)) throw SecretFileRefused("the disk is full");
     files[path] = text;
   }
 };
@@ -356,6 +358,35 @@ TEST_F(Roll, AnAbortWaitsForEveryIniThatTookTheNextSecret) {
   EXPECT_EQ(report.outstanding.size(), 1u);
   EXPECT_TRUE(report.outstanding.count(b));
   EXPECT_TRUE(key().next);
+  step(b);
+  step(a);
+  EXPECT_FALSE(key().next);
+  EXPECT_EQ(ini(b), ini_with(current));
+}
+
+// An ini that took the next secret and cannot be written back on an abort is
+// said, keeps the abort waiting, and is put back once it can be written.
+TEST_F(Roll, AnIniThatCannotBePutBackIsSaidAndTheAbortWaitsForIt) {
+  claim_ini(*zones, name, a);
+  claim_ini(*zones, name, b);
+  claim_ini(*zones, name, c);  // silent: the roll cannot commit
+  stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  ASSERT_TRUE(key().next);
+  const auto next = next_secret();
+  step(a);
+  step(b);
+  ASSERT_EQ(ini(b), ini_with(next));
+  abort_roll(*zones, "example.com", name);
+  files.refuse_writes.insert("/b.ini");
+  const auto lines = step(b);
+  EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const std::string& line) {
+    return line.find("cannot be put back: the disk is full") != std::string::npos;
+  })) << testing::PrintToString(lines);
+  EXPECT_EQ(ini(b), ini_with(next));
+  step(a);
+  step(a);
+  EXPECT_TRUE(key().next);
+  files.refuse_writes.clear();
   step(b);
   step(a);
   EXPECT_FALSE(key().next);

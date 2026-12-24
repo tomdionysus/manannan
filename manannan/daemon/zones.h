@@ -490,6 +490,30 @@ struct ZoneChange {
   std::set<std::string> resign{};
 };
 
+// The journal's text forms (Decision 100). A snapshot is a zone's whole
+// content at a serial: its registers in key order, each with its expiry and
+// stamp, so the same registers give the same text; its first line names the
+// entry it is the state after, or "seed" for one a seeded change chains to.
+// An entry is what was applied before it and what it writes. Each parse
+// throws std::runtime_error naming what cannot be read.
+struct SnapshotBody {
+  std::optional<std::string> after;
+  std::map<std::string, dagda::heads::Register> registers;
+};
+std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& registers, const std::optional<std::string>& after);
+SnapshotBody parse_snapshot(const std::string& body);
+
+struct JournalEntry {
+  std::optional<std::string> prev;  // the entry before it; none: seeded
+  enum class Zone { keep, remove, put } zone = Zone::keep;
+  std::string settings;  // for put: the zone's register
+  std::vector<dagda::heads::RegisterOp> ops;
+  std::set<std::string> keep;  // the puts that keep the stamp their register holds (Decision 122)
+};
+// Throws std::invalid_argument for an op with objects or a condition: a journalled change names neither.
+std::string entry_body(const std::optional<std::string>& prev, const ZoneChange& change);
+JournalEntry parse_entry(const std::string& body);
+
 // The registers an update's changes write in the zone `origin`: each record
 // set put to expire at `expires_ns` (wall nanoseconds), or removed. Throws
 // RecordSetTooLarge when any set put would pass the store's bound (stored_value, with `wire`).

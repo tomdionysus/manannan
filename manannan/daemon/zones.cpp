@@ -489,10 +489,8 @@ std::optional<EntryName> snapshot_of_key(const std::string& zone, const std::str
   return parse_entry_name(rest.substr(0, 20) + " " + rest.substr(21, 64));
 }
 
-// A zone's whole content at a serial: its registers in key order, each with
-// its expiry and stamp. The same registers give the same text.
-// The first line names the entry it is the state after, or "seed" for one a
-// seeded change chains to (its prev names it).
+}  // namespace
+
 std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& registers, const std::optional<std::string>& after) {
   std::string body = std::string(snapshot_magic) + (after ? " after " + *after : std::string(" seed")) + "\n";
   for (const auto& [key, held] : registers)
@@ -501,15 +499,14 @@ std::string snapshot_body(const std::map<std::string, dagda::heads::Register>& r
   return body;
 }
 
+namespace {
+
 // An entry or snapshot whose parts do not hash to its name.
 struct Damaged : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-struct SnapshotBody {
-  std::optional<std::string> after;
-  std::map<std::string, dagda::heads::Register> registers;
-};
+}  // namespace
 
 SnapshotBody parse_snapshot(const std::string& body) {
   const auto bad = [](const std::string& why) { return std::runtime_error("a snapshot cannot be read: " + why); };
@@ -554,15 +551,6 @@ SnapshotBody parse_snapshot(const std::string& body) {
   return parsed;
 }
 
-// One entry: what was applied before it, and what it writes.
-struct Entry {
-  std::optional<std::string> prev;  // the entry before it; none: seeded
-  enum class Zone { keep, remove, put } zone = Zone::keep;
-  std::string settings;  // for put: the zone's register
-  std::vector<dagda::heads::RegisterOp> ops;
-  std::set<std::string> keep;  // the puts that keep the stamp their register holds (Decision 122)
-};
-
 std::string entry_body(const std::optional<std::string>& prev, const ZoneChange& change) {
   using dagda::heads::RegisterOp;
   std::string body = std::string(entry_magic) + "\n";
@@ -585,7 +573,7 @@ std::string entry_body(const std::optional<std::string>& prev, const ZoneChange&
   return body;
 }
 
-Entry parse_entry(const std::string& body) {
+JournalEntry parse_entry(const std::string& body) {
   using dagda::heads::RegisterOp;
   const auto bad = [](const std::string& why) { return std::runtime_error("a journal entry cannot be read: " + why); };
   std::vector<std::string> lines;
@@ -596,7 +584,7 @@ Entry parse_entry(const std::string& body) {
     at = end + 1;
   }
   if (lines.size() < 3 || lines[0] != entry_magic) throw bad("not one");
-  Entry entry;
+  JournalEntry entry;
   if (!lines[1].starts_with("prev ")) throw bad("no prev");
   if (lines[1] != "prev none") entry.prev = lines[1].substr(5);
   const auto hex_text = [&](const std::string& hex) {
@@ -605,11 +593,11 @@ Entry parse_entry(const std::string& body) {
     return std::string(octets->begin(), octets->end());
   };
   if (lines[2] == "zone keep")
-    entry.zone = Entry::Zone::keep;
+    entry.zone = JournalEntry::Zone::keep;
   else if (lines[2] == "zone remove")
-    entry.zone = Entry::Zone::remove;
+    entry.zone = JournalEntry::Zone::remove;
   else if (lines[2].starts_with("zone put ")) {
-    entry.zone = Entry::Zone::put;
+    entry.zone = JournalEntry::Zone::put;
     entry.settings = hex_text(lines[2].substr(9));
   } else
     throw bad(lines[2]);
@@ -641,8 +629,6 @@ Entry parse_entry(const std::string& body) {
   }
   return entry;
 }
-
-}  // namespace
 
 std::string signature_key(const std::string& origin, const std::string& view, const std::string& owner, const std::string& type) {
   return sig_prefix + origin + "/" + view + "/" + owner + "/" + type;
@@ -2819,7 +2805,7 @@ bool Zones::on_chain(const Bound& bound, const std::string& zone, const std::str
 std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const std::string& name, const std::string& body) {
   using dagda::heads::RegisterOp;
   const auto named = parse_entry_name(name);
-  const Entry entry = parse_entry(body);
+  const JournalEntry entry = parse_entry(body);
   const auto stamped = [&](dagda::store::Bytes value, std::optional<std::int64_t> expires) {
     dagda::heads::Register held;
     held.value = std::move(value);
@@ -2845,9 +2831,9 @@ std::size_t Zones::apply_in_memory(const std::string& zone, Served& state, const
       state.registers.erase(op.key);
   }
   const std::string key = zone_prefix + zone;
-  if (entry.zone == Entry::Zone::put)
+  if (entry.zone == JournalEntry::Zone::put)
     state.registers.insert_or_assign(key, stamped(bytes(entry.settings), std::nullopt));
-  else if (entry.zone == Entry::Zone::remove)
+  else if (entry.zone == JournalEntry::Zone::remove)
     state.registers.erase(key);
   else if (const auto found = state.registers.find(key); found != state.registers.end())
     found->second.stamp = named->serial;  // written again, so a change read before it is stale

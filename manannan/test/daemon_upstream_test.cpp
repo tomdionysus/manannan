@@ -569,6 +569,86 @@ TEST_F(UpstreamPair, AddsARecordAndClearsItsTombstone) {
   EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_b}, {"two", node_b}}));
 }
 
+// The store port with its commits refused, not conflicted, once `refuse` is set.
+class RefusedCommits final : public manannan::daemon::Store {
+ public:
+  explicit RefusedCommits(Store& store) : _store(store) {}
+
+  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
+  dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
+    if (!refuse) return _store.commit(space, std::move(ops), wait);
+    dagda::RegisterEvidence refused;
+    refused.mutation.why = "the store is closing";
+    return refused;
+  }
+  dagda::RegisterRead get(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    return _store.get(space, key, wait);
+  }
+  dagda::RegisterRead get_register(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
+    return _store.get_register(space, key, wait);
+  }
+  dagda::RegisterList list(const dagda::heads::SpaceId& space, const std::string& prefix, dannan::sched::Cursor<std::string> from, std::size_t operations,
+                           std::chrono::milliseconds wait) override {
+    return _store.list(space, prefix, std::move(from), operations, wait);
+  }
+  dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
+    return _store.read_head(space, how, wait);
+  }
+  dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
+                         std::function<void(dagda::heads::HeadMoved)> notice) override {
+    return _store.watch(space, std::move(executor), std::move(notice));
+  }
+  void unwatch(const dagda::heads::SpaceId& space, std::uint64_t token) override { _store.unwatch(space, token); }
+  dagda::lease::Acquisition acquire_lease(const std::string& scope, const std::string& name, std::chrono::milliseconds wait) override {
+    return _store.acquire_lease(scope, name, wait);
+  }
+  std::optional<dagda::lease::Lease> read_lease(const std::string& scope, const std::string& name) const override { return _store.read_lease(scope, name); }
+  dagda::lease::Standing standing(const std::string& scope, const std::string& name, const dagda::lease::Lease& mine) const override {
+    return _store.standing(scope, name, mine);
+  }
+
+  bool refuse = false;
+
+ private:
+  Store& _store;
+};
+
+// A record's removal, its addition and the settling of a removal, each
+// refused by the store (not a conflict): said with the store's reason.
+TEST(Upstream, SaysTheStoresReasonWhenARecordsWriteIsRefused) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const manannan::test::Sha256Ports ports;
+  manannan::daemon::DagdaStore real(a.api());
+  RefusedCommits store(real);
+  Upstream upstream(store, ports.sha256);
+  upstream.open();
+  const Target target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
+  ASSERT_EQ(upstream.import(node_a, {target}).at(0).added, 2u);
+  ASSERT_TRUE(upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
+  store.refuse = true;
+  const auto says = [](const std::function<void()>& call, const std::string& what) {
+    try {
+      call();
+      ADD_FAILURE() << "not refused: " << what;
+    } catch (const std::runtime_error& error) {
+      EXPECT_EQ(std::string(error.what()), what);
+    }
+  };
+  says([&] { (void)upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: two}"))); },
+       "cannot remove the upstream record: the store is closing");
+  says([&] { (void)upstream.add_record("aws_route53", node_a, yaml("{name: three}")); }, "cannot add the upstream record: the store is closing");
+  says(
+      [&] {
+        (void)upstream.settle(node_a, {node_a}, [](const Target&, const manannan::daemon::NodeAddresses&) {
+          return manannan::Removal{manannan::Removal::Outcome::removed, "deleted"};
+        });
+      },
+      "cannot record the removal of aws_route53/" + digest_of("aws_route53", yaml("{name: one}")) + ": the store is closing");
+}
+
 TEST(Upstream, EncodesATombstoneAndBack) {
   using manannan::daemon::Tombstone;
   const Tombstone tomb{"aws_route53", std::string(64, 'c'), node_a, yaml("{name: one}"), false, "differs", "A one. 198.51.100.7"};

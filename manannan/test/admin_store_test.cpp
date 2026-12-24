@@ -339,6 +339,15 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   EXPECT_THROW(backend.abort_roll("example.com.", "k.example.com."), manannan::daemon::RollRefused);
   backend.remove_update_key("example.com.", "k.example.com.");
   EXPECT_TRUE(backend.update_keys().empty());
+  // A zone removed takes its update keys with it, and leaves another zone's.
+  backend.create_zone("example.org", example);
+  backend.create_update_key(made);
+  backend.create_update_key({"k.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}});
+  ASSERT_EQ(backend.update_keys().size(), 2u);
+  backend.remove_zone("example.com", backend.zone("example.com")->stamp);
+  const auto left = backend.update_keys();
+  ASSERT_EQ(left.size(), 1u);
+  EXPECT_EQ(left.begin()->first, "k.example.org.");
 }
 
 TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {

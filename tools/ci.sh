@@ -164,8 +164,15 @@ case "$step" in
     ignore=inconsistent,inconsistent,mismatch,negative,unused
     lcov --quiet --capture --directory "$out/coverage" --ignore-errors "$ignore" --output-file "$out/all.info"
     lcov --quiet --extract "$out/all.info" "$top/$PROJECT/*" "$top/plugins/*" --ignore-errors "$ignore" --output-file "$out/project.info"
-    lcov --quiet --remove "$out/project.info" "$top/$PROJECT/test/*" "$top/$PROJECT/fuzz/*" --ignore-errors "$ignore" --output-file "$out/coverage.info"
+    lcov --quiet --remove "$out/project.info" "$top/$PROJECT/test/*" "$top/$PROJECT/fuzz/*" --ignore-errors "$ignore" --output-file "$out/unfiltered.info"
+    # g++ puts a function's unwind landing pad on its closing brace, a line no
+    # normal return reaches; the brace filter drops such a line only in a
+    # function that ran. The gate is judged on the filtered figure.
+    lcov --quiet --filter brace --add-tracefile "$out/unfiltered.info" --ignore-errors "$ignore" --output-file "$out/coverage.info"
     rm "$out/all.info" "$out/project.info"
+    echo "unfiltered:"
+    lcov --summary "$out/unfiltered.info" --ignore-errors "$ignore"
+    echo "filtered (brace), the gate's figure:"
     lcov --summary "$out/coverage.info" --ignore-errors "$ignore"
     ;;
   fuzz)

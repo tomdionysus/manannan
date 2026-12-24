@@ -353,6 +353,26 @@ TEST(Daemon, RetriesEveryRecordOnReload) {
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
 }
 
+// The root builds the cloudflare_trace source the configuration names, with
+// its own client; nothing answers its trace URL, so no record is set, and
+// the node runs on.
+TEST(Daemon, RunsWithTheCloudflareTraceSource) {
+  Quiet quiet;
+  const Services services;
+  const auto config =
+      configuration("daemon-trace",
+                    "manannan:\n  cadence: 1h\n  source: cloudflare_trace\n  registries: [aws_route53]\nsource:\n  cloudflare_trace:\n    endpoint: "
+                    "https://127.0.0.1:1/cdn-cgi/trace\n"
+                    "registry:\n  aws_route53:\n    endpoint: " +
+                        services.route53.url() +
+                        "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n    records: [{name: a.example.com, hosted_zone_id: Z1}]\n");
+  const auto [status, output] = run_daemon({"--config", config.string(), "--cluster-state", (config.parent_path() / "state").string(), "--node-seconds", "2"});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "managing aws_route53:a.example.com")) << output;
+  EXPECT_FALSE(contains(output, "unknown source")) << output;
+  EXPECT_FALSE(contains(output, "set aws_route53:a.example.com")) << output;
+}
+
 TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

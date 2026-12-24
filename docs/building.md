@@ -184,6 +184,15 @@ runner as on a build machine:
 | `coverage` | the tests in a coverage build, with an lcov report |
 | `fuzz` | each fuzz target for `FUZZ_SECONDS` (default 60) |
 
+The `coverage` step prints two line figures from one run: unfiltered, and
+with lcov's `brace` filter, which is the one the gate judges. g++ puts a
+function's unwind landing pad on its closing brace, so a function that ran
+can still show that line as missed; the filter drops only such a brace, in a
+function that ran, and the pass mark is the same for both. On the run that
+brought the filter in, lines were 98.4% (12947 of 13152) unfiltered and
+99.0% (12594 of 12721) filtered: the filter dropped 431 lines, every one a
+bare closing brace, 78 of them missed.
+
 Hosted CI runs `check`, `release`, `package` and `coverage`; the others run on
 a build machine.
 

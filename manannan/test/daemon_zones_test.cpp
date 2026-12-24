@@ -4216,6 +4216,28 @@ TEST(Zones, NothingIsStoredWhileAMemberCannotReadStoredSignatures) {
   EXPECT_GE(snapshot.signed_at_build.count("none stored") ? snapshot.signed_at_build.at("none stored") : 0u, 2u);
 }
 
+// A stored signature that does not decode is as none stored: the set is
+// signed at build, and the build goes on.
+TEST(Zones, AStoredSignatureThatCannotBeReadIsSignedAgainAtBuild) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.put_record_set("example.com", www);
+  auto version = zones.version("example.com", j.served(zones));
+  ASSERT_TRUE(version);
+  const auto key = manannan::daemon::signature_key("example.com.", "", "www.example.com.", "A");
+  const auto held = std::find_if(version->registers.begin(), version->registers.end(), [&](const auto& r) { return r.key == key; });
+  ASSERT_NE(held, version->registers.end());
+  // As stored, it is served: nothing for www is signed at build.
+  EXPECT_EQ(SignedJournalled::at_build(build_snapshot(version->registers, j.now(), j.signed_set.keys)), 0u);
+  held->value = "damaged";
+  const auto snapshot = build_snapshot(version->registers, j.now(), j.signed_set.keys);
+  EXPECT_TRUE(signed_by(ask_signed(snapshot, "www.example.com.", rr_type::a).answers, rr_type::a, j.dnskey(), j.dnssec.ed25519));
+  EXPECT_GE(snapshot.signed_at_build.count("none stored") ? snapshot.signed_at_build.at("none stored") : 0u, 1u);
+}
+
 TEST(Zones, ADecisionTakenAgainSignsAgainAndOnlyTheCommittedSignaturesAreServed) {
   SignedJournalled j;
   manannan::daemon::DagdaStore first_store(j.a.api());
@@ -4569,6 +4591,48 @@ TEST(Zones, ARecordSetInALaterWireFormIsRefused) {
   } catch (const std::runtime_error& refused) {
     EXPECT_EQ(std::string(refused.what()), "the record set www.example.com. A is of a later wire form");
   }
+}
+
+// The journal's text forms read back what they wrote, an expiry included,
+// and each body that is not one is refused, naming what cannot be read.
+TEST(Journal, ItsTextFormsReadBackAndRefuseWhatIsNotOne) {
+  using dagda::heads::RegisterOp;
+  const auto refused = [](const std::function<void()>& parse) {
+    try {
+      parse();
+    } catch (const std::runtime_error& error) {
+      return std::string(error.what());
+    }
+    return std::string("not refused");
+  };
+  dagda::heads::Register held;
+  held.value = {0x76};
+  held.stamp = 7;
+  held.expires_ns = 5000;
+  const auto snapshot = manannan::daemon::parse_snapshot(manannan::daemon::snapshot_body({{"k", held}}, std::nullopt));
+  EXPECT_FALSE(snapshot.after);
+  ASSERT_EQ(snapshot.registers.count("k"), 1u);
+  EXPECT_EQ(snapshot.registers.at("k").expires_ns, std::optional<std::int64_t>(5000));
+  EXPECT_EQ(snapshot.registers.at("k").stamp, 7u);
+  EXPECT_EQ(refused([] { (void)manannan::daemon::parse_snapshot("a list\n"); }), "a snapshot cannot be read: not one");
+
+  manannan::daemon::ZoneChange change;
+  change.ops.push_back(RegisterOp::put("k", {0x76}, {}, 5000));
+  change.ops.push_back(RegisterOp::remove("gone"));
+  const auto entry = manannan::daemon::parse_entry(manannan::daemon::entry_body(std::nullopt, change));
+  EXPECT_FALSE(entry.prev);
+  EXPECT_EQ(entry.zone, manannan::daemon::JournalEntry::Zone::keep);
+  ASSERT_EQ(entry.ops.size(), 2u);
+  EXPECT_EQ(entry.ops[0].expires_ns, std::optional<std::int64_t>(5000));
+  EXPECT_EQ(entry.ops[1].kind, RegisterOp::Kind::remove);
+  // A journalled change names no condition.
+  manannan::daemon::ZoneChange conditioned;
+  conditioned.ops.push_back(RegisterOp::put("k", {0x76}, {}, {}, dagda::heads::RegisterExpect::absent()));
+  EXPECT_THROW((void)manannan::daemon::entry_body(std::nullopt, conditioned), std::invalid_argument);
+  const std::string head = "manannan-journal 1\nprev none\n";
+  EXPECT_EQ(refused([] { (void)manannan::daemon::parse_entry("a list\nof\nthings\n"); }), "a journal entry cannot be read: not one");
+  EXPECT_EQ(refused([&] { (void)manannan::daemon::parse_entry(head + "zone moved\n"); }), "a journal entry cannot be read: zone moved");
+  EXPECT_EQ(refused([&] { (void)manannan::daemon::parse_entry(head + "zone keep\nput 6b\n"); }), "a journal entry cannot be read: not a write");
 }
 
 TEST(Zones, AChangeAtTheEntryBoundIsWrittenAndOnePastItRefused) {
