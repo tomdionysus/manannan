@@ -96,7 +96,9 @@ On each joining node, one at a time:
 At that start it puts its configuration's registries in the cluster's store,
 bound to itself, as any node does (below). Check that its log says `the store
 is open` and that the admin API's node list (`GET /api/v1/nodes`) shows every
-node before going on to the next. Once all have joined, name the other nodes in each one's
+node before going on to the next. Dannan's own view of the same node, its
+members, peers, partition and clock, is at `GET /api/v1/dannan/members`,
+`/peers`, `/partition` and `/clock`, under `manannan:read`. Once all have joined, name the other nodes in each one's
 `bootstrap`, the founder's included, so that any of them can restart while
 another is down.
 

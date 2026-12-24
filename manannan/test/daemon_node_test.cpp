@@ -1694,6 +1694,29 @@ TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
   EXPECT_TRUE(contains(output, "settled 1 removed records at their registries")) << output;
 }
 
+// Dannan's own routes are mounted on the admin API (the kit's DannanRoutes):
+// the members list names this node, and the clock route carries the node's
+// clock offset bound, as the node was configured.
+TEST(Daemon, ServesDannansRoutesOnTheAdminApi) {
+  FaultyNode node("daemon-admin-dannan");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string nodes, members, clock;
+  std::tie(status, output) = node.run(30, {{[](const std::string& so_far) { return contains(so_far, "serving the admin API over HTTPS"); },
+                                            [&](pid_t child) {
+                                              nodes = node.admin_ask("GET", "/api/v1/nodes", {}, {});
+                                              members = node.admin_ask("GET", "/api/v1/dannan/members", {}, {});
+                                              clock = node.admin_ask("GET", "/api/v1/dannan/clock", {}, {});
+                                              ::kill(child, SIGTERM);
+                                            }}});
+  EXPECT_EQ(status, 0) << output;
+  const auto at = nodes.find(R"("id":")");
+  ASSERT_NE(at, std::string::npos) << nodes;
+  const std::string self = nodes.substr(at + 6, 32);
+  EXPECT_TRUE(contains(members, "200 ") && contains(members, self)) << members;
+  EXPECT_TRUE(contains(clock, "200 ") && contains(clock, R"("offset_bound_ms":2000)")) << clock;
+}
+
 // A zone's access list reaches the node's transfers (Decision 108): once the
 // zone is served, an IXFR over UDP from the network a rule allows is
 // answered, its SOA for TCP to follow, where without the rules it was

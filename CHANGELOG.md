@@ -21,6 +21,8 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   `admin.limits`, `admin.cors_origins`, `admin.step_up` and
   `admin.step_up_acr`. `GET /api/v1/openapi.json` describes the API.
 - The unused authentication plugin interface is removed.
+- Dannan's own view of the node, at `manannan:read`:
+  `GET /api/v1/dannan/members`, `/peers`, `/partition` and `/clock`.
 
 ## 0.6.0
 

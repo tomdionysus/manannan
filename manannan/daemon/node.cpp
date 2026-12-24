@@ -12,6 +12,7 @@
 #include <dagda/node.h>
 #include <dagda/store/local_store_files.h>
 #include <dannan/admin/api.h>
+#include <dannan/admin/dannan_routes.h>
 #include <dannan/admin/tokens.h>
 #include <dannan/agree/registers.h>
 #include <dannan/config/config.h>
@@ -246,6 +247,8 @@ struct AdminSettings {
   std::vector<std::string> cors_origins;
   std::vector<std::string> step_up;
   std::vector<std::string> step_up_acr;
+  // The node's NodeConfig::clock_offset_bound, for the kit's clock route.
+  std::chrono::milliseconds clock_offset_bound{};
 };
 
 // admin.tokens as the kit's TokenStore: the configured list, fixed for the
@@ -1304,6 +1307,11 @@ class Serving {
     session_options.now_ns = now_ns;
     session_options.warn = [this](const std::string& line) { _program.logger("manannan").warn(line); };
     admin::mount_sessions(*_admin_api, std::move(session_options));
+    // Dannan's own view of the node (members, peers, partition, clock), at manannan:read.
+    auto& context = _program.context();
+    _dannan_routes = std::make_unique<dannan::admin::DannanRoutes>(
+        *_admin_api, context.nodes(), context.hlc(), context.time().source(), _wall, [this] { return _program.node().votes(); },
+        _admin_settings.clock_offset_bound);
     dannan::http::Router router;
     _admin_api->install(router);
 
@@ -2186,6 +2194,7 @@ class Serving {
   std::unique_ptr<dannan::admin::TokenVerifier> _token_verifier;
   std::unique_ptr<admin::SessionVerifier> _session_verifier;
   std::unique_ptr<dannan::admin::Api> _admin_api;
+  std::unique_ptr<dannan::admin::DannanRoutes> _dannan_routes;  // holds _admin_api: declared after it
   std::unique_ptr<dannan::http::Server> _admin_server;
   std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
   std::unique_ptr<Upstream> _upstream;
@@ -2252,6 +2261,7 @@ int run_node(int argc, char** argv, NodePorts ports) {
     admin = admin_settings(settings);
     if (node.state_path.empty()) node.state_path = MANANNAN_DEFAULT_STATE;
     admin.state = node.state_path;
+    admin.clock_offset_bound = node.clock_offset_bound;
     auto key_file = cluster_of_one(settings, node);
     node.agreement_genesis = agreement_genesis(settings, node, key_file.has_value(), files, suite.entropy);
     if (key_file) {
