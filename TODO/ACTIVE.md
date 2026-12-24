@@ -60,8 +60,13 @@ RESUME (2026-12-24, late):
   tir-admin.json; lockfile copied from Ilmarinen's, same pins). Gate on
   neptune: npm ci, build, typecheck clean; vitest 17/17 in Chromium, one
   run (the DNSSEC test seen red: DetailPanel's section has no name, so the
-  screen wraps it in a named region). LDC told; asked whether 0.6.0 waits
-  for the kit (the lists' CHANGELOG entry sits under Unreleased).
+  screen wraps it in a named region). LDC accepted it, and answered
+  (Decision 147): 0.6.0 does not wait for the kit. Tell LDC when the kit
+  branch's gate passes on the 0160b pair (Ilmarinen's next minor and ours
+  both land on Dannan 0.16).
+  Common IN PROGRESS (uncommitted): mount.h/.cpp have the pure parts,
+  cluster_members, readiness_of, checks_of and plugin_manifest; node.cpp's
+  wiring, the admin.plugin setting, install rules and build-deb.sh next.
   NOW Common. Facts: node.cpp builds the Api at about line 1285 (ApiOptions
   service "manannan", version manannan::version), mounts, mount_sessions,
   DannanRoutes, then `_admin_api->install(router)` at about 1316: Common
@@ -227,6 +232,7 @@ two mx keys into one.
     The audit log is read whole for a sort, filter or q: it is bounded by
     its 90-day retention and holds API changes only.
 146. The admin screens are a Tir Admin plugin only, with no standalone page on the node: a browser has no sign-on to the node of its own until (iii) PasswordSignOn, and a page that could only take a pasted bearer token would teach operators to copy tokens. The page can come with (iii).
+147. 0.6.0 is cut on Dagda 0.9.0 with the bound-set repairs and does not wait for the admin kit (LDC, 2026-12-24): the kit can merge only after Dannan 0.16.0, which comes later. The kit's breaking list changes stay under "Unreleased (after 0.6.0)" and go into the minor after it.
 
 Open questions: the offline KSK, kept or
 descoped (Tom).
