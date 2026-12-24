@@ -101,6 +101,10 @@ recorded in COMPLETED.
    heal, every member still holds enough shares of the surviving generation
    to sign; red once on today's code, or tell LDC what it shows instead
    before the mend.
+4d. Dagda 0.9.0 keep-both (design: Dagda feature/upgrade-check
+   TODO/2026-12-24-keep-both-design-2.md): sent Dagda Manannan's row (all
+   five spaces keep_both by reform at the 0.9.0 stop; settle rules per
+   key). Owed: confirm it key by key after the gate, incl. admin_log.cpp:72.
 4c. FINDING (tidy, 2026-12-24): tools/keycheck/keycheck.cpp no longer
    compiles (3 errors: Threshold, Zones constructors, read_update_keys);
    no ci.sh step sets MANANNAN_BUILD_KEYCHECK, and running.md's 0.6
