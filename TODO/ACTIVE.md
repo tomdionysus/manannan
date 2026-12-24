@@ -87,7 +87,9 @@ RESUME (2026-12-24, late):
   host opens its stores with fresh=true there. No host hook exists
   (ProgramSpec: settings, configure, before_start, commands, prepare,
   unprepare; --init-custody exits inside Dannan). Raised (b) with LDC
-  (2026-12-24); 5b waits on it. Does not block 0.6.0.
+  (2026-12-24); LDC sent it to Dannan, inside or beside its placement
+  design; Tom ruled Dannan 0.16.0 waits for placement, so the hook comes
+  in 0.16.0 at the earliest. 5b waits on it. Does not block 0.6.0.
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
