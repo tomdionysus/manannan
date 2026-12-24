@@ -38,6 +38,23 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## Domains moved to our nodes (2026-12-24, production, on Tom's go)
+
+No build or test: production changes through the admin API on 0.5.5, no
+restarts, nothing changed in Route 53. Tom changed the registrars.
+
+- athenasip.org: primary and ns PATCHed from dns1-3.tomcully.com to the
+  macha.network names; 19 sets unchanged; the registry lists the three.
+- tomcully.com: zone created with 14 sets from Route 53's copy (change
+  32e3092290bc...). Against a Route 53 server, 13 names, a missing name and
+  an apex CNAME query: 0 mismatches on all three nodes. After the registrar
+  move three registry servers list the three names; no DS.
+- niki.tomcully.com (change 480e8de5e507...) and the ACM validation CNAME
+  deleted: NXDOMAIN on all three; the zone holds 12 sets.
+- git.tomcully.com, the three _acme-challenge zones and athenasip.com
+  PATCHed to the same primary and ns; checked on all three nodes, and git
+  and the apex ACME zone at 8.8.8.8 and 9.9.9.9.
+
 ## Tir admin kit (iv)(a): Dannan's routes (5ba5748)
 
 DannanRoutes mounted at manannan:read (members, peers, partition,

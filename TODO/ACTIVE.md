@@ -32,51 +32,59 @@ Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
 RESUME (2026-12-24, latest; supersedes the order below where they differ):
-- NOW: Decision 148 into 0.6.0 (Tom: "Into 0.6.0 now"). Branch
+- DOMAINS (Decisions 149, 150): athenasip.org and tomcully.com are served
+  from our nodes; every zone on the cluster has primary macnessa and ns
+  macnessa, inverbeg, ramaroja.macha.network. The record of the move is in
+  TODO/COMPLETED.md. athenasip.com is kept for later use (Tom: "we'll use
+  it later, it should stay with us"); its registry delegation still fails,
+  which is not urgent.
+- WAITING FOR 2026-12-27 (the .com registry's NS TTL is two days): leave
+  Route 53's tomcully.com zone and dns1-3 as they are, and make any record
+  change in both places. The way back until then: the registrar's four
+  Route 53 servers.
+- REMIND TOM from 2026-12-27 ("we can remove those after christmas. Remind
+  me then."): a one-shot reminder in the session for 2026-12-28 09:07, and
+  memory remind-retire-dns-names. On his go: (1) DELETE dns1, dns2, dns3 A
+  from our tomcully.com zone; (2) take dns1 (macnessa), dns3 (ramaroja) and
+  the athenasip.com lines that fail every cycle with HTTP 404 (macnessa,
+  inverbeg) out of /etc/manannan/config.yaml, one node at a time; (3) the
+  Route 53 zone is his to delete.
+- STATIC until 0.6.0 is on every node: apex, www, cv and dns1-3 in
+  tomcully.com, and the A records in athenasip.org and .com. A site
+  address change needs a hand edit.
+- SELF-HOSTING (Decision 149): the plan Tom asked for is
+  TODO/SELF-HOSTING.md (commit and push: Tom, 2026-12-24). G1-G3
+  and G5 read in the code and on the live nodes 2026-12-24: G1 and G5
+  closed, G2 and G3 are gaps, G4 needs its test. Next: the names of the
+  other domains, from Tom. The apt repository is ours and not in the plan.
+  Peers: Anghammarad holds the mail draft until the MX names are settled
+  (only macnessa takes mail; a second exchange waits on Dagda 0.9.0).
+  Ilmarinen: tell it when 0.6.0 is on every node, so ramaroja can join
+  git.tomcully.com's answer (F3, fixed on the 0.6.0 branch only).
+- IN PROGRESS: Decision 148 into 0.6.0 (Tom, 2026-12-24: resume it).
+  His answer "API only" stands (config never seeds records). Branch
   feature/updater-store from feature/bound-set-repairs 32d9eef, worktree
-  $S/upd (S = this session's scratchpad). Builds: <Pi>:/root/mn-s2/manannan
-  build-574 (0.6.0's pins) on neptune or jupiter; check its CMakeCache
-  first. Steps, design before code (send LDC the design):
-  DESIGN sent to LDC (2026-12-24): (a) Upstream::settle (upstream.cpp
-  522-523): drop the "any node settles one that is gone" branch; only the
-  bound node, ever; departed node's records stay listed and owed. (b)
-  Upstream::import removed (each start and join); config lends secrets
-  only; records only by POST /upstreams/{plugin}/records; upgrade note for
-  post-first-start config records (dns2, dns3). (c) GET/PUT/DELETE
-  /api/v1/upstreams/{plugin} for non-secret plugin settings via
-  Upstream::put/remove, schema-checked, secrets refused, DELETE refused
-  while records remain. (d) screen on the kit branch. Branch copied to
-  neptune /root/mn-upd (configure a build there against 0.6.0's pins, as
-  mn-s2/build-574's CMakeCache has them).
-  STATE (2026-12-24, later): Tom answered "API only" (config never seeds
-  records; note "Dis.", and then opened a discussion: "The nodes should ONLY
-  update dns[1-3].tomcully.com", services (web, mx, cv) get fan-out and
-  failover another way). HOLD the import removal until that discussion
-  settles. Done, uncommitted, unbuilt, in the upd worktree only (not yet
-  rsynced to neptune): settle(node, remover) without `active` (upstream.h,
-  upstream.cpp, node.cpp settle_removals) and its tests in
-  daemon_upstream_test.cpp (F4 renamed OnlyTheBoundNodeSettlesEvenOnceItIsGone;
-  two settle calls near lines 612 and 655 still pass {node_a}: fix). Red
-  check for F4: the condition back to `if (!listed.owed) continue;`.
-  Import removal, when resumed: Upstream::import founds targets and lends
-  secrets only, Imported = {plugin, ignored}; node.cpp warns of ignored
-  config records; tests seed with add_record (a seed helper); whole-daemon
-  tests (daemon_node_test.cpp 380-420, 500-575) must add records through
-  the admin API. Proposal put to Tom: Route 53 dynamic writes only for
-  dns1-3; services as 0.6.0 service/bound sets in delegated zones, CNAMEs
-  in Route 53 written once; apex by weighted alias to dnsN or hand-kept.
-  (1) read admin/routes.cpp 462-521, 772-774 (upstreams list/add/remove)
-      and the import and tombstone code (grep "put .* records", "owed",
-      "lost node" in daemon/); (2) remove "a departed node's record is
-      deleted by any node" (only the bound node writes or deletes,
-      forever; left listed and owed); (3) the config seeds secrets only
-      once the store holds the registry (Tom: not config files); decide
-      with LDC how a fresh cluster's first records arrive (API only, or a
-      one-time first-start import, as 0.5); (4) an API for the plugin-wide
-      settings (ttl, timeout_seconds, source?) and record edit; (5) admin
-      screen (kit branch, admin/); (6) forcing tests, one per fault, red
-      then green, suite once; docs running.md "The registries in the
-      store", configuration.md, CHANGELOG.
+  $S/upd (S = this session's scratchpad); a copy WITHOUT the edits below
+  on neptune /root/mn-upd (repo root; configure a build against 0.6.0's
+  pins as <Pi>:/root/mn-s2/manannan/build-574's CMakeCache has them).
+  Design (sent to LDC): (a) only the bound node settles, ever; (b)
+  Upstream::import founds targets and lends secrets only, Imported =
+  {plugin, ignored}, node.cpp warns of ignored config records, tests seed
+  with add_record (a seed helper), whole-daemon tests
+  (daemon_node_test.cpp 380-420, 500-575) add records through the admin
+  API; (c) GET/PUT/DELETE /api/v1/upstreams/{plugin} for non-secret
+  settings via Upstream::put/remove, schema-checked, secrets refused,
+  DELETE refused while records remain; (d) the screen on the kit branch;
+  (e) docs running.md "The registries in the store", configuration.md,
+  CHANGELOG, an upgrade note.
+  Done of (a), uncommitted, unbuilt, in $S/upd only: settle(node, remover)
+  without `active` (upstream.h, upstream.cpp, node.cpp settle_removals),
+  and in daemon_upstream_test.cpp the F4 test renamed
+  OnlyTheBoundNodeSettlesEvenOnceItIsGone. Still to fix there: two settle
+  calls near lines 612 and 655 pass {node_a}. Red check for F4: the
+  condition back to `if (!listed.owed) continue;`, once.
+  Under Decision 149 the updater's records shrink to one per node
+  (<node>.macha.network); dns2/dns3 in tomcully.com are then not added.
 - After the 0.6.0 upgrade: add dns2.tomcully.com (inverbeg) and
   dns3.tomcully.com (ramaroja), zone Z02702842310PTF95U3ZU, through the
   API. ramaroja's config already lists dns3 (backup
@@ -1171,6 +1179,27 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+150. tomcully.com and athenasip.org are served from our nodes now, on
+   0.5.5, like for like with static records, ahead of 0.6.0 (Tom,
+   2026-12-24: "go for tomcully.com and tell me when to move the registrar
+   NS"; he changed both registrars himself). Registrar NS are the nodes'
+   macha.network names at once, not dns1-3.tomcully.com ("I thought we
+   were just using the <site>.macha.network as the ragistrar NS
+   records?"). athenasip.com is kept for later use, not dropped ("we'll
+   use it later, it should stay with us"). Why now: 0.5.5 already serves
+   nested zones, the apex was kept by hand at Route 53 anyway, and it
+   removes Route 53 from every domain but macha.network. This supersedes
+   the earlier answer that tomcully.com must stay on Route 53.
+149. Self-hosting (Tom, 2026-12-24): as little AWS as possible. Only
+   macha.network stays on Route 53, as the anchor; every other domain and
+   function moves to our own systems. Each node writes upstream exactly
+   one record, its own `<node>.macha.network` A; registrars' NS records
+   name those for the nodes serving 53; service names (apex, www, cv) are
+   Manannan service sets, "Manannan's version of AWS aliases"; MX is one
+   record per mail node. Why: an address is only true from the node that
+   observed it, one updated record per node is the least to write, and an
+   alias we answer ourselves needs no outside host. Plan:
+   TODO/SELF-HOSTING.md (draft).
 148. The IP updater's records live in the cluster store and are
    administered through the API, in 0.6.0 (Tom, 2026-12-24: "a bug", and
    "Into 0.6.0 now"). Each record is valid for exactly one node: the one
