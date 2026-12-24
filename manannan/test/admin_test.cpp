@@ -27,6 +27,7 @@
 #include "manannan/admin/roles.h"
 #include "manannan/admin/routes.h"
 #include "manannan/daemon/majority.h"
+#include "manannan/daemon/store.h"
 
 namespace {
 using namespace manannan::admin;
@@ -845,6 +846,13 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(evidence.at("members").to_number<std::size_t>(), 3u);
   EXPECT_EQ(backend.roll_calls.size(), rolls_before);
 
+  // A write whose outcome is unknown (Decision 140): 503 timed_out, never
+  // unavailable, which says nothing was written.
+  backend.before_write = [] { throw manannan::daemon::OutcomeUnknown("cannot write the update key: the deadline passed"); };
+  const auto unknown = call("POST", "/{zone}/keys/{name}/roll", key);
+  EXPECT_EQ(unknown.status, 503);
+  EXPECT_EQ(code(unknown), "timed_out");
+
   // Every key at once: the refused named with why, the others staged, no
   // secret.
   backend.roll_refusal.reset();
@@ -862,6 +870,20 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(keys[1].at("why"), "a roll of host.example.com. is staged");
   EXPECT_EQ(backend.roll_calls, std::vector<std::string>{"stage example.com. acme.example.com."});
   EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, "{}")), "unexpected_body");
+
+  // A failure before any key is staged says what it is; after one is
+  // staged, something was written: timed_out (Decision 140).
+  backend.rolls.clear();
+  backend.roll_refusal.reset();
+  backend.before_write = [] { throw std::runtime_error("the store is not answering"); };
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll")), "unavailable");
+  backend.before_write = [] { throw manannan::daemon::NoMajority("the roll of acme.example.com.", {false, 1, 2, 3}); };
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll")), "no_majority");
+  backend.before_write = [this] { backend.before_write = [] { throw std::runtime_error("the store is not answering"); }; };
+  const auto halfway = call("POST", "/api/v1/keys/roll");
+  EXPECT_EQ(halfway.status, 503);
+  EXPECT_EQ(code(halfway), "timed_out");
+  EXPECT_EQ(std::string(halfway.body.at("error").at("message").as_string()), "the roll of every key stopped with 1 staged: the store is not answering");
 
   // An administrator's alone.
   const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};

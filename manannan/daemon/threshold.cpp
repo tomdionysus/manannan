@@ -378,7 +378,7 @@ std::map<std::string, Threshold::Stored> Threshold::read_all() {
 
 void Threshold::write(std::vector<dagda::heads::RegisterOp> ops, const std::string& what) {
   const auto written = _store.commit(_space, std::move(ops), _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": " + written.mutation.why);
 }
 
 namespace {

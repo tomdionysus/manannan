@@ -37,6 +37,7 @@
 #include "manannan/dns/engine.h"
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/writer.h"
+#include "manannan/test/fixtures/refused_commits.h"
 
 namespace {
 using namespace manannan::daemon;
@@ -879,6 +880,32 @@ TEST_F(OvertakenUpdate, AKeysWriteKeepsTheSettingsWrittenMeanwhile) {
   EXPECT_GT(zones->zone("example.com")->stamp, stamp);
   EXPECT_EQ(zones->values("serial/example.com.", Zones::Bound{}), count);
   EXPECT_THROW(create_update_key(*zones, stored()), AlreadyExists);
+}
+
+// A zone's write and an update key's, left unfinished by the store (its
+// deadline passed; not a conflict), may yet land: each throws OutcomeUnknown
+// (Decision 140), not a plain error, which the admin API would call nothing
+// written.
+TEST(Updates, AnUnfinishedKeyWriteMayYetLand) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  manannan::daemon::DagdaStore real(a.api());
+  manannan::test::RefusedCommits store(real);
+  Zones zones(store);
+  zones.open();
+  const ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
+  zones.put_zone("example.com", settings);
+  const std::string node(32, 'a');
+  const UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node, "00"}}};
+  store.refuse = true;
+  EXPECT_THROW(zones.put_zone("example.net", settings), OutcomeUnknown);
+  EXPECT_THROW(create_update_key(zones, made), OutcomeUnknown);
+  store.refuse = false;
+  create_update_key(zones, made);
+  store.refuse = true;
+  EXPECT_THROW(remove_update_key(zones, "example.com.", "k.example.com."), OutcomeUnknown);
 }
 
 }  // namespace

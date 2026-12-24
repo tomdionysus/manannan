@@ -299,7 +299,7 @@ void Upstream::put(const Target& target) {
   for (const auto& [key, value] : list(record_prefix + target.plugin + "/"))
     if (!kept.contains(key)) ops.push_back(dagda::heads::RegisterOp::remove(key));
   const auto written = _store.commit(_upstream, std::move(ops), _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot write the upstream target " + target.plugin + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write the upstream target " + target.plugin + ": " + written.mutation.why);
 }
 
 void Upstream::remove(const std::string& plugin) {
@@ -308,7 +308,7 @@ void Upstream::remove(const std::string& plugin) {
   std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(target_prefix + plugin)};
   for (const auto& [key, value] : list(record_prefix + plugin + "/")) ops.push_back(dagda::heads::RegisterOp::remove(key));
   const auto written = _store.commit(_upstream, std::move(ops), _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
 }
 
 bool Upstream::imported(const std::string& node) {
@@ -369,7 +369,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
     require_majority(_majority(), "this node's import of its registries");
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return report;
-    if (!written.conflict) throw std::runtime_error("cannot import this node's registries: " + written.mutation.why);
+    if (!written.conflict) throw OutcomeUnknown("cannot import this node's registries: " + written.mutation.why);
     // A key changed since it was read here: read again.
   }
   throw std::runtime_error("cannot import this node's registries: the upstream targets kept changing");  // LCOV_EXCL_LINE
@@ -470,7 +470,7 @@ bool Upstream::remove_record(const std::string& plugin, const std::string& diges
     require_majority(_majority(), "the removal of the upstream record " + plugin + "/" + digest);
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return true;
-    if (!written.conflict) throw std::runtime_error("cannot remove the upstream record: " + written.mutation.why);
+    if (!written.conflict) throw OutcomeUnknown("cannot remove the upstream record: " + written.mutation.why);
     // The record changed since it was read here: read again.
   }
   throw std::runtime_error("cannot remove the upstream record: it kept changing");  // LCOV_EXCL_LINE
@@ -506,7 +506,7 @@ AddedRecord Upstream::add_record(const std::string& plugin, const std::string& n
     require_majority(_majority(), "the addition of an upstream record of " + plugin);
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return {digest, true, tombstone.value.has_value()};
-    if (!written.conflict) throw std::runtime_error("cannot add the upstream record: " + written.mutation.why);
+    if (!written.conflict) throw OutcomeUnknown("cannot add the upstream record: " + written.mutation.why);
     // The record or its removal changed since it was read here: read again.
   }
   throw std::runtime_error("cannot add the upstream record: it kept changing");  // LCOV_EXCL_LINE
@@ -550,7 +550,7 @@ std::size_t Upstream::settle(const std::string& node, const std::set<std::string
         _deadline);
     // Another node's word since: theirs stands.
     if (!written.mutation.finished && !written.conflict)
-      throw std::runtime_error("cannot record the removal of " + plugin + "/" + digest + ": " + written.mutation.why);
+      throw OutcomeUnknown("cannot record the removal of " + plugin + "/" + digest + ": " + written.mutation.why);
     if (written.mutation.finished && done) ++settled;
   }
   return settled;
@@ -558,7 +558,7 @@ std::size_t Upstream::settle(const std::string& node, const std::set<std::string
 
 void Upstream::record(const std::string& node, const NodeAddresses& addresses) {
   const auto written = _store.commit(_nodes, {dagda::heads::RegisterOp::put(node, bytes(encode_addresses(addresses)))}, _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot record the node's addresses: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot record the node's addresses: " + written.mutation.why);
 }
 
 std::optional<NodeAddresses> Upstream::addresses(const std::string& node) {

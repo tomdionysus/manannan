@@ -1822,7 +1822,7 @@ std::map<std::string, std::string> Zones::values(const std::string& prefix, cons
 void Zones::put_value(const std::string& key, const std::string& value) {
   const Bound bound;  // outside any change
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + key + ": " + written.mutation.why);
 }
 
 void Zones::write_values(const std::map<std::string, std::optional<std::string>>& writes) {
@@ -1831,7 +1831,7 @@ void Zones::write_values(const std::map<std::string, std::optional<std::string>>
   for (const auto& [key, value] : writes) ops.push_back(value ? dagda::heads::RegisterOp::put(key, bytes(*value)) : dagda::heads::RegisterOp::remove(key));
   if (ops.empty()) return;
   const auto written = _store.commit(_space, std::move(ops), wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + writes.begin()->first + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + writes.begin()->first + ": " + written.mutation.why);
 }
 
 std::optional<std::string> Zones::rollover(const std::string& node) {
@@ -1845,7 +1845,7 @@ std::optional<std::string> Zones::rollover(const std::string& node) {
 void Zones::save_rollover(const std::string& node, const std::string& state) {
   const Bound bound;  // outside any change
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put("rollover/" + node, bytes(state))}, wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot save this node's rollover: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot save this node's rollover: " + written.mutation.why);
 }
 
 void Zones::publish_keys(const std::string& node, const std::vector<std::vector<std::uint8_t>>& dnskeys) {
@@ -1877,7 +1877,7 @@ void Zones::publish_keys(const std::string& node, const std::vector<std::vector<
     if (before == value) return;  // published already
   }
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, bytes(value))}, wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot publish this node's key: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot publish this node's key: " + written.mutation.why);
 }
 
 std::uint32_t refresh_stagger(const std::string& node, const std::string& zone, std::chrono::milliseconds interval) {
@@ -2129,7 +2129,7 @@ std::size_t Zones::acknowledge(const std::string& node, const std::vector<std::s
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& key : owed) ops.push_back(dagda::heads::RegisterOp::put(key, bytes("1"), {}, expires));
   const auto written = _store.commit(_space, std::move(ops), wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot acknowledge the change batches: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot acknowledge the change batches: " + written.mutation.why);
   return owed.size();
 }
 
@@ -2178,7 +2178,7 @@ bool Zones::commit_zone(const Bound& bound, const std::string& zone, const std::
   const auto written = _store.commit(_space, std::move(change.ops), wait(bound));
   if (written.conflict) return false;
   // One that has not finished may land yet, so it is not tried again.
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": " + written.mutation.why);
   return true;
 }
 
@@ -2332,7 +2332,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
       if (decided->ops.empty()) return true;
       const auto written = _store.commit(_space, std::move(decided->ops), wait(bound));
       if (written.conflict) return false;
-      if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": " + written.mutation.why);
+      if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": " + written.mutation.why);
       made = Made::yes;
       return true;
     }
@@ -2412,7 +2412,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
     parts.push_back(dagda::heads::RegisterOp::put(entry_prefix(zone, ours) + padded(part, 6), bytes(body.substr(at, part_octets))));
   const auto commit_parts = [&](std::vector<dagda::heads::RegisterOp> ops) {
     const auto written = _store.commit(_space, std::move(ops), wait(bound));
-    if (!written.mutation.finished) throw std::runtime_error("cannot write " + what + ": its journal entry: " + written.mutation.why);
+    if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": its journal entry: " + written.mutation.why);
   };
   if (seeding) {
     // Each part a commit of its own, the last first and part 0 last, so the
@@ -2441,7 +2441,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
       if (!inside(op)) outside.push_back(op);
     if (outside.empty()) return;
     const auto committed = _store.commit(_space, std::move(outside), wait(after));
-    if (!committed.mutation.finished) throw std::runtime_error("cannot write " + what + ": what it writes outside the zone: " + committed.mutation.why);
+    if (!committed.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": what it writes outside the zone: " + committed.mutation.why);
   };
   // Agreed only while the agreed serial is still the entry it was decided at.
   const std::string mine = ours.text();
@@ -2876,7 +2876,7 @@ std::string Zones::write_snapshot(const Bound& bound, const std::string& zone, s
       if (!written_keys.count(key)) parts.push_back(dagda::heads::RegisterOp::remove(key));
   parts.push_back(dagda::heads::RegisterOp::put(snapshot_index_prefix + zone + "/" + padded(serial), bytes("1")));
   const auto written = _store.commit(_space, std::move(parts), wait(bound));
-  if (!written.mutation.finished) throw std::runtime_error("cannot write the zone " + zone + "'s snapshot: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write the zone " + zone + "'s snapshot: " + written.mutation.why);
   if (rewrite) {
     std::lock_guard lock(_served_mutex);
     if (const auto found = _damaged.find(zone); found != _damaged.end()) {

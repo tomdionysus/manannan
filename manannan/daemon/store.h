@@ -16,10 +16,21 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace manannan::daemon {
+
+// A commit that did not finish and was not refused on a condition (a
+// conflict commits nothing): Dagda cannot say whether it landed, as when
+// its deadline passed, so it may yet. Every such write throws this, and the
+// admin API answers it 503 timed_out, never unavailable, which says nothing
+// was written (Decision 140).
+class OutcomeUnknown : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
 
 class Store {
  public:

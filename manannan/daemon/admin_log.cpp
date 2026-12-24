@@ -32,7 +32,7 @@ void AdminLog::append(const std::string& id, const std::string& value, std::int6
   const auto expires = now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(audit_retention).count();
   const auto written =
       _store.commit(_space, {dagda::heads::RegisterOp::put(audit_prefix + id, dagda::store::Bytes(value.begin(), value.end()), {}, expires)}, _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot write the change log: " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write the change log: " + written.mutation.why);
 }
 
 std::vector<std::pair<std::string, std::string>> AdminLog::entries(const std::optional<std::string>& before, std::size_t limit) {
@@ -70,12 +70,12 @@ void AdminLog::put(const std::string& key, const std::string& value, std::int64_
   std::optional<std::int64_t> expiry;
   if (expires_ns != 0) expiry = expires_ns;
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::put(key, dagda::store::Bytes(value.begin(), value.end()), {}, expiry)}, _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot write " + key + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + key + ": " + written.mutation.why);
 }
 
 void AdminLog::remove(const std::string& key) {
   const auto written = _store.commit(_space, {dagda::heads::RegisterOp::remove(key)}, _deadline);
-  if (!written.mutation.finished) throw std::runtime_error("cannot remove " + key + ": " + written.mutation.why);
+  if (!written.mutation.finished) throw OutcomeUnknown("cannot remove " + key + ": " + written.mutation.why);
 }
 
 }  // namespace manannan::daemon

@@ -23,6 +23,7 @@
 #include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/test/fixtures/crypto.h"
+#include "manannan/test/fixtures/refused_commits.h"
 
 namespace {
 using manannan::daemon::decode_addresses;
@@ -573,61 +574,17 @@ TEST_F(UpstreamPair, AddsARecordAndClearsItsTombstone) {
   EXPECT_EQ(bound, (std::map<std::string, std::string>{{"one", node_b}, {"two", node_b}}));
 }
 
-// The store port with its commits refused, not conflicted, once `refuse` is set.
-class RefusedCommits final : public manannan::daemon::Store {
- public:
-  explicit RefusedCommits(Store& store) : _store(store) {}
-
-  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
-  dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
-    if (!refuse) return _store.commit(space, std::move(ops), wait);
-    dagda::RegisterEvidence refused;
-    refused.mutation.why = "the store is closing";
-    return refused;
-  }
-  dagda::RegisterRead get(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
-    return _store.get(space, key, wait);
-  }
-  dagda::RegisterRead get_register(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) override {
-    return _store.get_register(space, key, wait);
-  }
-  dagda::RegisterList list(const dagda::heads::SpaceId& space, const std::string& prefix, dannan::sched::Cursor<std::string> from, std::size_t operations,
-                           std::chrono::milliseconds wait) override {
-    return _store.list(space, prefix, std::move(from), operations, wait);
-  }
-  dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
-    return _store.read_head(space, how, wait);
-  }
-  dagda::CaughtUp caught_up(const dagda::heads::SpaceId& space, std::chrono::milliseconds wait) override { return _store.caught_up(space, wait); }
-  dagda::HeadWatch watch(const dagda::heads::SpaceId& space, boost::asio::any_io_executor executor,
-                         std::function<void(dagda::heads::HeadMoved)> notice) override {
-    return _store.watch(space, std::move(executor), std::move(notice));
-  }
-  void unwatch(const dagda::heads::SpaceId& space, std::uint64_t token) override { _store.unwatch(space, token); }
-  dagda::lease::Acquisition acquire_lease(const std::string& scope, const std::string& name, std::chrono::milliseconds wait) override {
-    return _store.acquire_lease(scope, name, wait);
-  }
-  std::optional<dagda::lease::Lease> read_lease(const std::string& scope, const std::string& name) const override { return _store.read_lease(scope, name); }
-  dagda::lease::Standing standing(const std::string& scope, const std::string& name, const dagda::lease::Lease& mine) const override {
-    return _store.standing(scope, name, mine);
-  }
-
-  bool refuse = false;
-
- private:
-  Store& _store;
-};
-
-// A record's removal, its addition and the settling of a removal, each
-// refused by the store (not a conflict): said with the store's reason.
-TEST(Upstream, SaysTheStoresReasonWhenARecordsWriteIsRefused) {
+// Every write left unfinished by the store (its deadline passed; not a
+// conflict) may yet land: each throws OutcomeUnknown with the store's reason
+// (Decision 140), so the admin API answers timed_out.
+TEST(Upstream, SaysAnUnfinishedWriteMayYetLand) {
   dagda::test::Cluster cluster;
   auto& a = cluster.add("a");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore real(a.api());
-  RefusedCommits store(real);
+  manannan::test::RefusedCommits store(real);
   Upstream upstream(store, ports.sha256, whole_side);
   upstream.open();
   const Target target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
@@ -638,20 +595,26 @@ TEST(Upstream, SaysTheStoresReasonWhenARecordsWriteIsRefused) {
     try {
       call();
       ADD_FAILURE() << "not refused: " << what;
-    } catch (const std::runtime_error& error) {
+    } catch (const manannan::daemon::OutcomeUnknown& error) {
       EXPECT_EQ(std::string(error.what()), what);
     }
   };
+  says([&] { upstream.put(Target{"aws_route53", yaml("{ttl: 120}"), {}, {"credentials"}}); },
+       "cannot write the upstream target aws_route53: the deadline passed");
+  says([&] { upstream.remove("aws_route53"); }, "cannot remove the upstream target aws_route53: the deadline passed");
+  says([&] { (void)upstream.import(node_b, {Target{"aws_route53", yaml("{ttl: 60}"), {{node_b, yaml("{name: four}")}}, {"credentials"}}}); },
+       "cannot import this node's registries: the deadline passed");
   says([&] { (void)upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: two}"))); },
-       "cannot remove the upstream record: the store is closing");
-  says([&] { (void)upstream.add_record("aws_route53", node_a, yaml("{name: three}")); }, "cannot add the upstream record: the store is closing");
+       "cannot remove the upstream record: the deadline passed");
+  says([&] { (void)upstream.add_record("aws_route53", node_a, yaml("{name: three}")); }, "cannot add the upstream record: the deadline passed");
   says(
       [&] {
         (void)upstream.settle(node_a, {node_a}, [](const Target&, const manannan::daemon::NodeAddresses&) {
           return manannan::Removal{manannan::Removal::Outcome::removed, "deleted"};
         });
       },
-      "cannot record the removal of aws_route53/" + digest_of("aws_route53", yaml("{name: one}")) + ": the store is closing");
+      "cannot record the removal of aws_route53/" + digest_of("aws_route53", yaml("{name: one}")) + ": the deadline passed");
+  says([&] { upstream.record(node_a, {"192.0.2.1", "", 5}); }, "cannot record the node's addresses: the deadline passed");
 }
 
 TEST(Upstream, EncodesATombstoneAndBack) {

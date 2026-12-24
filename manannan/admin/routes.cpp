@@ -17,6 +17,7 @@
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 #include "manannan/daemon/majority.h"
+#include "manannan/daemon/store.h"
 #include "manannan/dns/zone_file.h"
 
 namespace manannan::admin {
@@ -628,24 +629,35 @@ Reply roll_every_key(const Call& call, Backend& backend) {
   json::array keys;
   json::array skipped;
   std::map<std::string, std::optional<std::uint64_t>> pending;  // zone to its reseed's serial, read once each
-  for (const auto& [name, key] : backend.update_keys()) {
-    auto found = pending.find(key.zone);
-    if (found == pending.end()) {
-      const auto zone = backend.zone(key.zone);
-      found = pending.emplace(key.zone, zone ? zone->reseed_pending : std::nullopt).first;
-      if (found->second) skipped.emplace_back(json::object{{"zone", key.zone}, {"reason", "reseed pending"}, {"reseed_pending", *found->second}});
+  // Once a key is staged, a failure no longer means nothing was written: it
+  // is answered as an outcome unknown (Decision 140), and the keys read again.
+  std::size_t staged = 0;
+  try {
+    for (const auto& [name, key] : backend.update_keys()) {
+      auto found = pending.find(key.zone);
+      if (found == pending.end()) {
+        const auto zone = backend.zone(key.zone);
+        found = pending.emplace(key.zone, zone ? zone->reseed_pending : std::nullopt).first;
+        if (found->second) skipped.emplace_back(json::object{{"zone", key.zone}, {"reason", "reseed pending"}, {"reseed_pending", *found->second}});
+      }
+      if (found->second) continue;
+      json::object one{{"key", name}, {"zone", key.zone}};
+      try {
+        backend.stage_roll(key.zone, name, false);
+        ++staged;
+        note(call, backend, "key.roll", key.zone, name);
+        one["outcome"] = "staged";
+      } catch (const daemon::RollRefused& refused) {
+        one["outcome"] = "refused";
+        one["why"] = refused.what();
+      }
+      keys.emplace_back(std::move(one));
     }
-    if (found->second) continue;
-    json::object one{{"key", name}, {"zone", key.zone}};
-    try {
-      backend.stage_roll(key.zone, name, false);
-      note(call, backend, "key.roll", key.zone, name);
-      one["outcome"] = "staged";
-    } catch (const daemon::RollRefused& refused) {
-      one["outcome"] = "refused";
-      one["why"] = refused.what();
-    }
-    keys.emplace_back(std::move(one));
+  } catch (const daemon::OutcomeUnknown&) {
+    throw;
+  } catch (const std::exception& error) {
+    if (staged == 0) throw;
+    throw daemon::OutcomeUnknown("the roll of every key stopped with " + std::to_string(staged) + " staged: " + error.what());
   }
   return {200, json::object{{"keys", std::move(keys)}, {"skipped", std::move(skipped)}}};
 }
@@ -722,6 +734,9 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return failed(409, error.code, error.what());
   } catch (const daemon::RollRefused& error) {
     return failed(409, "roll_refused", error.what());
+  } catch (const daemon::OutcomeUnknown& error) {
+    // Written or not, nobody can say yet (Decision 140): read before trying again.
+    return failed(503, "timed_out", error.what());
   } catch (const std::invalid_argument& error) {
     return failed(400, "invalid", error.what());
   } catch (const std::exception& error) {

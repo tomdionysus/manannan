@@ -891,6 +891,12 @@ on serving, and its own writes of the same kind (a starting node's import of
 its registries, a removed record's deletion at its registry) wait, logged,
 until it is back on the majority side.
 
+A change whose write the store did not finish in time answers 503
+`timed_out`: it may have been made, and may yet land on the other nodes.
+Read what it changed before trying again (a fresh ETag tells), rather than
+sending it blind. Rolling every key at once answers `timed_out` too when it
+fails after a key is staged. A 503 `unavailable` says nothing was written.
+
 Past 256 requests at once the server answers 503 with `Retry-After: 1`, and
 the node logs `admin API: answered 503: the server is busy`, once a minute
 at most, with how many more there were since the last such line. A request

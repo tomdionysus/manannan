@@ -17,6 +17,10 @@ the configuration keeps its own value.
   `reachable`, `needed` and `members`; the node's own writes wait, logged,
   until it is back. Before, a write made on each side of a split could be
   dropped unflagged when the cluster healed.
+- An admin API change whose write the store did not finish in time answers
+  503 `timed_out`, as may have been made, where it answered `unavailable`,
+  which says nothing was written; so does rolling every key when it fails
+  after a key is staged.
 - Each zone keeps who may transfer it, as an ordered access list of
   networks and keys (first match decides), its NOTIFY targets, and whether
   IXFR is offered, through the admin API. A zone key made with
