@@ -2139,3 +2139,12 @@ ORDER for 0.6.0 from here:
      it, on Dannan 0.15) and not in the apt tree, so a package would depend
      on an unpublished libdagda (plan step 6: both tags first). Told LDC.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
+
+- 4b (iv)(b) Common, 2026-12-24: 9abd738 "Serve the kit's fixed routes and
+  the admin screens" and 2b9403d "Install Node.js and npm for the package
+  builds" on feature/tir-admin-kit (pushed origin and forge). /health,
+  /ready, the Tir Admin manifest and the screens' module (admin.plugin,
+  share/manannan/admin), whoami, node, cluster (id: the cluster key's or
+  the CA's). Five new tests seen red (node.cpp without Common, functions
+  stubbed), then green. Gate on neptune, shared pair (Dannan 5ad4c7ea):
+  705 passed, 0 failed, 1 disabled, one run.
