@@ -73,6 +73,22 @@ RESUME (2026-12-24, late):
   ListSource), nodes, keys, upstreams (VectorSource). openapi.json, docs,
   CHANGELOG and daemon tests follow; one red each. Testable on the Pis
   now (no npm).
+  Found (reading only, nothing edited): the handlers are in
+  manannan/admin/routes.cpp on our own Call/Reply (check_query,
+  page_limit, query_value), run on a worker by mount.cpp's `run`:
+  list_zones (~line 127: backend.origins() then backend.zone() each,
+  may_reach per zone, cursor = origin), list_record_sets (~210: zone.sets
+  in memory, name/type query, cursor = hex(place)), audit (~375:
+  backend.audit(before, limit+1), newest first, a limited caller's pages
+  read until full, cursor = entry id); nodes, keys, upstreams answer
+  whole. Bridge to decide: synchronous, inside the worker job, use the
+  kit's list_query(schema, query multimap, paging, &why) and ListSpec's
+  passes/after/before/key with cursor_of to build {items, next} (what
+  VectorSource+read_page do), so routes.cpp keeps its shape; Call must
+  carry the raw query multimap and the kit's Paging (check mount.cpp).
+  Zones and record sets are in memory already; audit sorted by another
+  field needs the whole log: check whether the log is bounded first,
+  else allow only its default order (id descending) and say so.
   (iv)(b) the plugin module, then Common. Model: tir-admin
   spike/service (screens.tsx one route table with the library's
   Overview and dannanRoutes; plugin.tsx the mount); library docs at
