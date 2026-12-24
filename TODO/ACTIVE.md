@@ -80,19 +80,19 @@ ORDER for 0.6.0 from here:
          the coordinator's lease but is not on the majority side"; node.cpp
          Majority majority() from partition(), wired to all three.
          daemon_threshold_test.cpp: majority = true set beside every
-         coordinator_epoch (perl on mars, copied back). STILL TO DO: the
-         other Upstream ctors (upstream_test 7, owed_writes_test 1; add
-         bool on_majority to UpstreamPair), NodeSources.majority in
-         admin_store_test sources() and daemon_zones_test; four forcing
-         tests: UpstreamPair.WritesNothingOffTheMajoritySide (all six
-         paths, remover never asked, record() still goes),
-         AdminStore no-majority (five calls, keys unchanged), a dispatch
-         409 body test, Laws.ACoordinatorOffTheMajoritySideWritesNothing
-         (14 manual rounds no ceremony, then run_views opens it); red by
-         one break (require_majority a no-op and coordinating ignoring
-         majority, scratch copy), green, suite once; docs (running.md: what
-         an operator sees; configuration or API notes; CHANGELOG); commit,
-         push, report to LDC.
+         coordinator_epoch. Fixtures DONE (upstream_test whole_side and
+         UpstreamPair.on_majority, owed_writes_test, admin_store_test
+         sources(); daemon_zones_test needs none). Four forcing tests
+         WRITTEN: UpstreamPair.WritesNothingOffTheMajoritySide,
+         AdminStore (five calls in its update-key test, keys unchanged),
+         admin_test's roll test 409 no_majority body (before_write throws),
+         Laws.ACoordinatorOffTheMajoritySideWritesNothing. Docs DONE
+         (running.md admin API and coordinator paragraphs, CHANGELOG).
+         NOW: break build on saturn (claim 2 cores until 05:50Z; originals
+         of majority.h, threshold.cpp, routes.cpp in /root/mn-keep-*;
+         the break: require_majority no-op, coordinating ignores majority,
+         dispatch rethrows NoMajority), red once; restore, green, suite
+         once (693 + 3 new); commit, push, report to LDC.
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
