@@ -60,9 +60,10 @@ recorded in COMPLETED.
    mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
    one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
    without Tom.
-   ORDER for 0.6.0 from here: (1) coverage mend: release+suite running on
-   mars (b8u9sgn08, /root/mn-060/release.log; tree synced with .git), then
-   each new test red once, then coverage once, report to LDC with the
+   ORDER for 0.6.0 from here: (1) coverage mend: 7 tests added (working
+   tree, uncommitted: daemon_{zones,threshold,node}_test.cpp), all green
+   in the suite (677 run), each seen red once by its stated fault on mars
+   (/root/mn-060/reds.log); next coverage once, report to LDC with the
    LCOV_EXCL list; (2) 4a gate (Decision 139) incl. coordinator writes,
    the previous-share note to LDC first, the forced stranding test;
    (3) timed_out mapping (Decision 140); (4) keycheck (4c, Decision 141);
