@@ -73,7 +73,11 @@ recorded in COMPLETED.
    AND majority write accepted and read on all nodes after the heal, for
    the update-key change, the roll, upstream targets, records, removal
    markers; (b) the 409 carries evidence (nodes seen, needed), nothing
-   half-written on the refused side (a refused roll leaves store and ini
+   half-written on the refused side; the body, ruled by Tir Admin and
+   final (a shared code, never prefixed): 409 {"error":{"code":
+   "no_majority","message":"...","evidence":{"reachable":n,"needed":k,
+   "members":m}}}; other codes take manannan. with the plugin work, or the
+   contract table's code where one means the same (a refused roll leaves store and ini
    untouched: tested); (c) docs and changelog say what an operator sees
    and does; (d) counted in the coverage floor. 0.5.5: no patch (LDC's
    word, told to Tom). LDC also put into 0.6.0 (after the coverage mend):
