@@ -60,8 +60,24 @@ RESUME (2026-12-24, late):
   0 failed, 1 disabled; each new guard seen red once (create limit, audit
   narrowing, zone reach, step-up acr, session lookup). Merge to develop
   only once Dannan 0.16.0 is tagged (the branch builds on the shared pair
-  5ad4c7ea). Next: (iv) Common, DannanRoutes, manifest, the plugin
-  module on tir-admin-ui 0.1.7; then (iii) PasswordSignOn once a pair
+  5ad4c7ea). Next: (iv), in progress (reading only, no code
+  yet). Two commits: (a) daemon: dannan::admin::Common(CommonOptions
+  {cluster_id, node_id, version, manifest json, module_prefix "/admin/"
+  or empty}, *_admin_api, _time, ready fn, checks fn,
+  ListSource<ClusterMember>&, const http::StaticSite* module) and
+  DannanRoutes(*_admin_api, _program.context().nodes(),
+  _program.context().hlc(), _time, _wall, [&]{return
+  _program.node().votes();}, NodeConfig::clock_offset_bound), both built
+  before _admin_api->install(router), Common::install(router) after;
+  ready/checks from _program.context().readiness() (health(), checks():
+  CheckState{name, health, reason}); cluster members from admin_nodes()
+  (node.cpp ~1413). Headers: dannan/admin/{common,dannan_routes,lists}.h
+  in the shared prefix. cluster_id: Tir Admin's example is the service's
+  cluster name ("lir"); Manannan has none: decide (likely "manannan" or
+  a setting). Manifest: tir-admin docs/plugins.md and admin-api.md line
+  19 (404 not_found with no plugin). (b) the plugin module (ES module on
+  tir-admin-ui 0.1.7, ~/devroot/tir-admin-ui), served by a StaticSite.
+  Then (iii) PasswordSignOn once a pair
   past c9ec9fd3 is named; then 5b DurableStore.
   Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
