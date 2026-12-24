@@ -46,92 +46,42 @@ RESUME (2026-12-24, late):
   fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
   hand-started workflow (Tom).
-- IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (from 32d9eef;
-  3fa047c asks Dannan 0.16.0 and Dagda 0.8.6, pushed). In the tree, uncommitted, not yet built: roles.h/.cpp (scopes,
-  Limit, Identity{subject, name, scopes, optional zones}, identity_from,
-  may_reach, reaches_cluster, holds; exact scopes, none implying another);
-  routes.cpp (table on Need{scope, Reach}, dispatch checks scope then reach,
-  kit_code mapping, create_zone 403 outside a limit, audit narrowed);
-  sessions (Session holds a Principal, no CSRF, no cookie; old records
-  decode to none); mount.h written (mount on admin::Api, is_route,
-  SessionVerifier, mount_sessions as open routes, error_responses wrapping
-  the kit's error_body). 4b (ii) done: 449761a on feature/tir-admin-kit, pushed (origin and
-  forge). Gate on mars: release build 0 warnings, whole suite 699 passed,
-  0 failed, 1 disabled; each new guard seen red once (create limit, audit
-  narrowing, zone reach, step-up acr, session lookup). Merge to develop
-  only once Dannan 0.16.0 is tagged (the branch builds on the shared pair
-  5ad4c7ea). Next, in order:
-  (iv)(c) NOW: the lists onto the contract (Decision 145). Our lists
-  answer {zones|record_sets|entries, next_cursor}, take no sort, filter
-  or q, and nodes and keys are unpaged; tir-admin docs/admin-api.md
-  "Lists" (normative) wants {items, next} with sort, filter[f], q on
-  every list. The kit has it: dannan/admin/lists.h ListSpec<T>{fields
-  (ListField + getter), id, to_json, default_sort}, ListSource<T>
-  (store-backed: read in order after query.after, filtered, never whole),
-  VectorSource, page(call, spec, source), add_list(api, pattern, scope,
-  spec, source, options). Routes: zones, recordsets, audit (store-backed
-  ListSource), nodes, keys, upstreams (VectorSource). openapi.json, docs,
-  CHANGELOG and daemon tests follow; one red each. Testable on the Pis
-  now (no npm).
-  Found (reading only, nothing edited): the handlers are in
-  manannan/admin/routes.cpp on our own Call/Reply (check_query,
-  page_limit, query_value), run on a worker by mount.cpp's `run`:
-  list_zones (~line 127: backend.origins() then backend.zone() each,
-  may_reach per zone, cursor = origin), list_record_sets (~210: zone.sets
-  in memory, name/type query, cursor = hex(place)), audit (~375:
-  backend.audit(before, limit+1), newest first, a limited caller's pages
-  read until full, cursor = entry id); nodes, keys, upstreams answer
-  whole. Bridge to decide: synchronous, inside the worker job, use the
-  kit's list_query(schema, query multimap, paging, &why) and ListSpec's
-  passes/after/before/key with cursor_of to build {items, next} (what
-  VectorSource+read_page do), so routes.cpp keeps its shape; Call must
-  carry the raw query multimap and the kit's Paging (check mount.cpp).
-  Zones and record sets are in memory already; audit sorted by another
-  field needs the whole log: it is bounded (daemon/admin_log.h:
-  audit_retention 90 days, API changes only), so read it whole for a
-  sort, filter or q, and keep backend.audit's indexed newest-first path
-  for the default order. Call (routes.h:30) has the query multimap; add
-  `dannan::admin::Paging paging` filled from call->paging() in mount.cpp
-  (~line 135). One helper in routes.cpp: list_page<T>(call, spec, items)
-  -> {items, next}, 400 invalid with list_query's why.
-  Handlers in routes.cpp: list_zones 127, list_record_sets 212 (its own
-  name/type query become filter[name], filter[type]), list_nodes 303,
-  list_audit 374, list_upstreams 402, list_update_keys 489. check_query
-  (line 40) refuses unknown names: the list routes stop using it (the
-  kit's list_query passes over route names). Our 400s are
-  invalid_parameter/unknown_parameter/repeated_parameter today; a list's
-  refusal is the contract's `invalid` (kit::Code::invalid(), as
-  mount.cpp:56 uses), so see how ApiError reaches kit_code. Upstreams:
-  one list, id "<plugin>/<digest>", state kept|removed, owed, outcome
-  and evidence null when kept (adding a record clears its removal, so no
-  id is both).
-  (iv)(b) the plugin module, then Common. Model: tir-admin
-  spike/service (screens.tsx one route table with the library's
-  Overview and dannanRoutes; plugin.tsx the mount); library docs at
-  tir-admin-ui 091f620 docs/components.md (DataTable+useCursorPages,
-  useLoad, useAct, useConfirm, SecretOnce, Messages; ApiClient send/
-  change with etag). Source in admin/, built in tools/build-deb.sh (npm
-  ci, npm run build) as Anghammarad does, shipped in the deb. Screens:
-  zones and record sets (changes batch, DNSSEC DS), keys (SecretOnce on
-  create and external roll; roll stage/commit/abort), nodes (retire,
-  forget), upstreams, audit, status. BLOCKED for running: tir-admin-ui is
-  locked git+ssh to GitHub (091f620a); the Pis cannot fetch it. LDC is
-  setting one cluster way with Tir Admin and Anghammarad (no copy, no
-  way of our own); the Mac is out (no builds there). Write it, run when
-  LDC says. Common: answers the manifest 200 always; the 404 with no
-  plugin is a Dannan 0.16.0 kit ask (LDC); goes in with the module.
-  (iv)(a) DannanRoutes done at 5ba5748.
-  Then (iii) PasswordSignOn once a pair
-  past c9ec9fd3 is named; then 5b DurableStore.
-  Then: the routes onto dannan::admin::Api per Decisions
-  143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
-  Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
-  /root/dagda-0160/dagda-prefix/usr). (i) is green: 512fa9a builds with
-  warnings as errors and passes 697/697 on that pair. Kit headers copied
-  to the scratchpad kit/ (api.h, tokens.h, common.h, lists.h,
-  dannan_routes.h). (iii) waits on the new pair Dagda builds past
-  c9ec9fd3 (PasswordSignOn). (iv) after (ii). Merge only after Dannan
-  0.16.0 is tagged.
+- IN PROGRESS: 4b on feature/tir-admin-kit, HEAD 5ba5748 (pushed to
+  origin and forge; (ii) 449761a and (iv)(a) DannanRoutes 5ba5748 are in
+  COMPLETED). Builds only on the shared pair (Dannan 5ad4c7ea, Dagda at
+  /root/dagda-0160/{prefix,dagda-prefix}/usr); merge to develop only once
+  Dannan 0.16.0 is tagged. Last gate: 700 passed, 0 failed, 1 disabled.
+  Next, in order:
+  (iv)(c) NOW, the lists onto the contract (Decision 145): {items, next},
+  sort, filter[f], filter[f][op], q on every list. Nothing edited yet.
+  Design: the handlers stay in manannan/admin/routes.cpp (list_zones 127,
+  list_record_sets 212, list_nodes 303, list_audit 374, list_upstreams
+  402, list_update_keys 489), synchronous on the worker. Call (routes.h:30)
+  already has the query multimap; add `dannan::admin::Paging paging`,
+  filled in mount.cpp (~135). One helper, list_page<T>(call, spec, items)
+  -> {items, next}, on the kit's list_query/passes/compare_keys
+  (lists.h, list_schema.h: FieldKind string|number|boolean|time|
+  enumeration); a refusal is ApiError(400, "invalid", why), which kit_code
+  passes as `invalid`. The list routes drop check_query (list_query passes
+  over route names); record sets' name/type become filter[name],
+  filter[type]. Audit: the default order keeps backend.audit's indexed
+  newest-first path; a sort, filter or q reads the log whole (bounded by
+  audit_retention, 90 days). Upstreams become one list: id
+  "<plugin>/<digest>", state kept|removed, owed/outcome/evidence null when
+  kept. Then openapi.json, the daemon and admin tests, docs, CHANGELOG;
+  one red each; one whole-suite gate on a claimed Pi.
+  (iv)(b) the plugin module, then Common. Model: tir-admin spike/service
+  (screens.tsx, plugin.tsx); library tir-admin-ui 091f620
+  docs/components.md (DataTable+useCursorPages, useLoad, useAct,
+  useConfirm, SecretOnce, Messages; ApiClient with etag). Source in
+  admin/, built by tools/build-deb.sh (npm ci, npm run build), shipped in
+  the deb. Screens: zones and record sets (batches, DNSSEC DS), keys
+  (SecretOnce; roll stage/commit/abort), nodes (retire, forget),
+  upstreams, audit, status. Running it WAITS on LDC's cluster way for
+  tir-admin-ui (git+ssh to GitHub; the Pis cannot fetch it; no copy, no
+  way of our own, no Mac). Common goes in with the module (its manifest
+  404 with no plugin is a Dannan 0.16.0 kit ask).
+  (iii) PasswordSignOn once a pair past Dagda c9ec9fd3 is named.
 - Then 5b (DurableStore as the AcceptorStore; Dagda 991539310 is past our
   pin).
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
