@@ -105,13 +105,23 @@ RESUME (2026-12-24, late):
   root-owned thread, stopped after the agreement), completions (io), a
   logger, the Suite: all are inside the running node, so the seam becomes a
   function of a parts struct, and main.cpp hands one that builds the
-  DurableStore. Open: `fresh`. False is safe only if Agreement::recover()
-  runs when the store is not ready (it needs enough ready replicas, so a
-  genesis where every store says not ready never founds). Candidate rule: a
-  replicated register acceptor/<node> written before this node first
-  votes; fresh only when the directory is empty and, after a caught-up
-  read, no such register names this node. Asked Dagda how Mimir decides it
-  (2026-12-24); wait for the answer before coding.
+  DurableStore. `fresh` (Dagda's answer, 2026-12-24, taken as the design):
+  from the node id, no marker. In run_node, before the program draws or
+  loads its id (Dannan load_or_create_node_id), call
+  dannan::identity::load_node_id(state, fs) (node_identity.h:42-44):
+  nothing means the id is drawn now, fresh = true; else false, whatever the
+  directory holds (DurableStore ignores fresh for a directory with any
+  write, and WARNs when it honours it). Open the store straight after the
+  id is made (a crash between leaves fresh false: safe, may stall a
+  genesis where every node crashed there). When ready() is false, call
+  Agreement::recover() with a deadline, again until the Outcome is
+  committed; never call caught_up() (recover does). recover needs enough
+  ready replicas of each slot. A node back under a new id: retire the old
+  one (Nodes::retire()), availability only. Check first where Manannan's
+  program loads the id (Dannan's Program may do it inside), so the
+  load_node_id read comes before it. Dagda's examples/agreement.cpp:58-65,
+  126-145 show a host passing the bool. A shared helper, if wanted, is
+  Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
