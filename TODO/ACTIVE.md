@@ -77,23 +77,36 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   DELETE refused while records remain; (d) the screen on the kit branch;
   (e) docs running.md "The registries in the store", configuration.md,
   CHANGELOG, an upgrade note.
-  Done of (a), uncommitted, unbuilt, in $S/upd only: settle(node, remover)
-  without `active` (upstream.h, upstream.cpp, node.cpp settle_removals),
-  and in daemon_upstream_test.cpp the F4 test renamed
-  OnlyTheBoundNodeSettlesEvenOnceItIsGone. Still to fix there: two settle
-  calls near lines 612 and 655 pass {node_a}. Red check for F4: the
-  condition back to `if (!listed.owed) continue;`, once.
-  Read 2026-12-24, the places (b) touches: node.cpp own_targets() and
-  import_at_start() (its clash and removed-for-good lines go; one warning
-  names the config records the store does not hold, and the API route);
-  Upstream::import and imported() in upstream.h/.cpp; the import tests
-  ImportsEachNodesNewRecordsAtEachStart and RemovesARecordForGood in
-  daemon_upstream_test.cpp, and its seeds by import; daemon_owed_writes_test
-  lines 106-123 (import and imported()); running.md lines 174-215 and 890,
-  963. (c) goes beside admin/routes.cpp 381-449 and 696-698, Backend in
+  WRITTEN, uncommitted, UNBUILT, in $S/upd only (no build or test run yet):
+  (a) whole; settle(node, remover), F4's test
+  OnlyTheBoundNodeSettlesEvenOnceItIsGone. (b) in the code: import() founds
+  targets, adds secret keys and reports `ignored`; imported() and its mark
+  are gone; node.cpp's import_at_start warns "record R of P is in the
+  configuration but not in the store for this node, so it is not published:
+  add it with POST ...". (b) in daemon_upstream_test.cpp (seed() helper,
+  FoundsARegistryAndPutsNoRecordInTheStore) and daemon_owed_writes_test.cpp.
+  STILL OWED for (b), all in daemon_node_test.cpp, where a sign or an
+  expectation still rests on the import putting a record in the store ("put
+  1 records", "in the store, bound to this node", "set aws_route53:..."):
+  FoundsTheStoreFromItsConfiguration, JoinsAClusterAndKeepsOnlyItsOwnRecords,
+  FoundsAClusterWithTheKeyItMadeAlone, OpensTheStoreWithKeyCustody,
+  StartsOverAStoreThatRefusesItsFirstWrites (its landing),
+  RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites and
+  FaultyNode::make_signed_zone_back. Each adds the record through the admin
+  API (node id from GET /nodes, POST /upstreams/aws_route53/records, as
+  WiresRetirement... does), then waits for "set aws_route53:"; with no
+  record kept a cycle logs nothing at info.
+  Then (c): beside admin/routes.cpp 381-449 and 696-698, Backend in
   routes.h 138-145, StoreBackend's Sources in store_backend.h 83-88, wired
-  in node.cpp near 1174-1199. A 0.5.5 cluster's records are in its store
-  already, so an upgrade loses none.
+  in node.cpp near 1174-1199 (registry_schema(plugin) there gives the
+  schema: aws::schema()), openapi.json 315-407, fixtures/memory_backend.h
+  142-158, tests beside admin_test.cpp 1023-1180. Then docs: running.md
+  "The registries in the store" (its import paragraphs, and "any node does"
+  for a lost node's deletion, are now wrong), and its lines 890 and 963.
+  Red checks, once each: F4 with the condition back to
+  `if (!listed.owed) continue;`; the import test with a record put.
+  A 0.5.5 cluster's records are in its store already, so an upgrade loses
+  none. Cores: queued with claim-board wait (any Pi, 2 cores).
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
