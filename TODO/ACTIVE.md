@@ -82,7 +82,12 @@ RESUME (2026-12-24, late):
   --init-custody, cleared at the first node start; (b) a run_node_program
   hook; (c) a majority marker register (sound only with
   RegisterOptions::majority finished writes and by_majority reads). (a) and
-  (b) are Dannan's, through LDC. No fresh=true guess.
+  (b) are Dannan's, through LDC. No fresh=true guess. Dagda backs (b):
+  the init path calls back "this id was drawn by this program" and the
+  host opens its stores with fresh=true there. No host hook exists
+  (ProgramSpec: settings, configure, before_start, commands, prepare,
+  unprepare; --init-custody exits inside Dannan). Raised (b) with LDC
+  (2026-12-24); 5b waits on it. Does not block 0.6.0.
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
