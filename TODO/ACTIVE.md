@@ -69,6 +69,15 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   feature/updater-store into it: list registries and records with their
   node, set settings, add and remove a record, show owed removals. It
   ships with the kit, after 0.6.0 (Decision 147), and does not hold it.
+  IN PROGRESS: that merge is open and uncommitted in the main checkout
+  (/Users/tom/devroot/manannan, feature/tir-admin-kit at 8effcf9), with
+  docs/running.md, admin/openapi.json and admin/routes.cpp conflicted;
+  nothing of it is built or tested. In order: resolve them on Decision 151;
+  admin_test.cpp's ARegistrysSettingsAreSetAndRemoved to the kit's Identity
+  (scopes::read) and the new list, and the route count to 32; build and run
+  the admin and daemon tests against the 0160b pair; then admin/app/api.ts,
+  the Upstreams screen, admin/test/stand.ts (its preflight must allow PUT)
+  and admin.test.ts; the suite and the web gate once each.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
@@ -1157,6 +1166,13 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+151. On the kit branch the registries are a list of their own, `GET
+   /api/v1/registries`, and `GET /api/v1/upstreams` stays the paged list of
+   records (2026-12-24). The Lists contract gives one kind of item a page
+   with a cursor, so 0.6.0's `/upstreams`, which answers registries, records
+   and removals in one object, has no place in it. One registry is still
+   read, set and removed at `/api/v1/upstreams/{plugin}`. Reading takes
+   manannan:read, a change manannan:admin.
 150. tomcully.com and athenasip.org are served from our nodes now, on
    0.5.5, like for like with static records, ahead of 0.6.0 (Tom,
    2026-12-24: "go for tomcully.com and tell me when to move the registrar
