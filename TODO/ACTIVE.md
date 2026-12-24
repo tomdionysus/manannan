@@ -46,8 +46,13 @@ RESUME (2026-12-24, late):
   fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
   hand-started workflow (Tom).
-- IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (made from 32d9eef,
-  nothing committed yet): the routes onto dannan::admin::Api per Decisions
+- IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (from 32d9eef;
+  3fa047c asks Dannan 0.16.0 and Dagda 0.8.6, pushed). Order: (a) roles.h
+  gains the scope names and identity_from(Principal, limits), with tests
+  red first; (b) mount.cpp adds the table to admin::Api, error codes to
+  the table; (c) sessions answer a bearer, our Verifier; (d) node.cpp wires
+  Api, the settings admin.limits, admin.cors_origins, admin.step_up and
+  admin.tokens; (e) openapi.json and docs. Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
   /root/dagda-0160/dagda-prefix/usr). (i) is green: 512fa9a builds with
