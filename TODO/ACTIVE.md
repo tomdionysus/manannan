@@ -86,6 +86,8 @@ ORDER for 0.6.0 from here:
      proposal: kit scopes per route, zone limits a Manannan table after the
      kit (403 past it on changes, filtered or 404 on reads). Asked LDC
      (pending): when the shared pair moves to a Dannan with PasswordSignOn.
+     OWED to LDC: the (i) green report was dropped (its inbox full); fold it
+     into the next message to LDC.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
