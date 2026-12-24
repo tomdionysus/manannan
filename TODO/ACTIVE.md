@@ -66,6 +66,18 @@ ORDER for 0.6.0 from here:
          needed and members, the 409 no_majority body as in 4a below.
          LDC: wanted.majority, set and unread, is a finding: (iii) reads it
          or removes it, in the same commit, with the reason.
+         DESIGN (in hand): the port is a function returning a Majority
+         {bool ok; size_t reachable, needed, members} built in node.cpp from
+         Dannan's membership::Partition (majority, voting, reachable,
+         members; needed = voting / 2 + 1), injected into the admin write
+         paths (update-key changes and rolls: updates.cpp, key_roll.cpp;
+         upstream targets, records, removal markers: upstream.cpp), which
+         answer 409 no_majority with that evidence and write nothing.
+         Threshold reads wanted.majority: no coordinator write (ceremony,
+         ksk, sign/, rrsig/) on the minority side, a line saying so. Tests:
+         one forcing test per write path with a fake port saying minority,
+         red first; a Threshold test, coordinator on the minority side
+         writes nothing.
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
