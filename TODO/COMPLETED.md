@@ -2051,3 +2051,68 @@ Tom on the nodes). The workflow actions are on their latest majors
 through floating tags); the image is debian:trixie. There is no audit tool
 for C++ with no package manager; no fixed CVE is reachable through the tree.
 LDC accepted this.
+
+## 0.6.0 gates (2) to (5) and the 4b probe (2026-12-24)
+
+RESUME (2026-12-24): branch feature/bound-set-repairs at 58a80d3, pushed
+to origin and forge. R1, S4, Decision 138 and the coverage mend are done
+(COMPLETED). The 0.6.0 matrix so far: release 670/670 with 0 warnings
+(saturn, b5d2c46); fuzz 10/10 (mars); asan and tsan 670/670 on 1084ba7
+(jupiter, clang 19); coverage 685/685, 99.0% filtered (58a80d3). Trees in
+/root/mn-060 on neptune, jupiter, mars and saturn. No tag, bump or deploy
+without Tom; the 0.9.0 one-way stop (Decision 135) is planned with him.
+ORDER for 0.6.0 from here:
+ (2) IN PROGRESS: gate 4a (Decision 139, item 4a below), with coordinator
+     writes. The previous-share note went to LDC and was ACCEPTED (stranding
+     cannot be built today: open needs every holder present, retirement a
+     majority of the key's holders, dealing t old holders, close every
+     share). LDC's three points, in order:
+     (i) DONE f9432d9: the drop rule with the strict count (COMPLETED).
+     (ii) DONE bf859f4 (suite 693/693 on saturn, reported to LDC): the
+         four-rules guard test.
+         Laws/Splits.AReshareSplitAtAnyPointKeepsTheKey/0..5: a and b make
+         the key (t 1); c, no old holder, opens the re-share to all four;
+         the shares are taken dealer first (the dealer is the first of the
+         key's holders in its own order, random by node id); split at
+         0 before open, 1 opened, k+1 after k shares: c and d stopped
+         (stop_member/start_member end and rebuild a member so its space
+         reopens), a coordinates with c, d absent; checked: a and b hold a
+         share each round, no ceremony opens at 0, a close only at 5; healed:
+         completes to four holders, group key kept, every member holds, the
+         key signs. Green 6/6 on saturn; the break (no present() check at
+         open, scratch copy, not kept) red once at point 0 only. Its comment
+         says it guards the four rules and is no stranding red.
+     (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
+         LDC).
+ (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
+     d7bcf05 the openapi evidence.
+ (4) DONE 512fa9a keycheck, 192749b the admin-listener race (suite
+     697/697, 0 warnings, saturn; reported to LDC). NEXT: (5).
+ (5) DONE at 512fa9a on saturn: coverage 99.0% filtered (12730/12858;
+     98.4% unfiltered), 697/697, keycheck built; package and installed-tree
+     check green. NEXT: 0.6.0 is Tom's to tag (CMakeLists still says 0.5.3:
+     the bump is release step 1). Meanwhile (6).
+ (6) the Tir Admin plugin (4b, the port onto Dannan develop's kit: its How),
+     then DurableStore (5b). 4b prefix (Dagda, 2026-12-24): the shared
+     /root/dagda-0160/{prefix,dagda-prefix} on every Pi holds Dannan
+     develop 5ad4c7ea + Dagda feature/dannan-0160 c32134309 (the coordinator
+     holds that pair; Hearth, Mimir, Aonbharr, Epona build on it). It has
+     the kit but not PasswordSignOn (Dannan c9ec9fd3, past it): (i) and (ii)
+     go on the shared prefix; (iii) needs the coordinator to move the pair.
+     Our 574fbe1 probe on e48f8793 failed (41 errors) as Dagda's port
+     expects: never patch the pin. (i) DONE 2026-12-24 on jupiter: 512fa9a
+     unchanged but for the two version asks (0.16.0, 0.8.6) builds with
+     warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
+     logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
+     feature/tir-admin-kit off feature/bound-set-repairs, to Decision 143.
+     LDC (2026-12-24): (i), (ii), (iv) on the current pair; (iii) on a new
+     pair Dagda builds at a new path past c9ec9fd3, when Dagda names it.
+     Release check for 0.6.0 done: 32d9eef fixed CHANGELOG (operator-asked
+     retirement; TCP bounds against 0.5.5) and LLMS.yaml. Louhi's TLS group
+     check: nothing served joins the hybrid and X25519 (admin listener is
+     the Suite's X25519MLKEM768 alone; Route 53's client join only).
+     0.6.0 CUT BLOCKED (2026-12-24): Tom said yes via LDC, but Dagda 0.9.0
+     is not tagged (Dagda's newest tag is 0.8.6; our pin 574fbe1 is past
+     it, on Dannan 0.15) and not in the apt tree, so a package would depend
+     on an unpublished libdagda (plan step 6: both tags first). Told LDC.
+     5b note: DurableStore (Dagda 991539310) is past our Dagda pin.

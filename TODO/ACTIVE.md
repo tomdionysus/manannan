@@ -31,68 +31,33 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-24): branch feature/bound-set-repairs at 58a80d3, pushed
-to origin and forge. R1, S4, Decision 138 and the coverage mend are done
-(COMPLETED). The 0.6.0 matrix so far: release 670/670 with 0 warnings
-(saturn, b5d2c46); fuzz 10/10 (mars); asan and tsan 670/670 on 1084ba7
-(jupiter, clang 19); coverage 685/685, 99.0% filtered (58a80d3). Trees in
-/root/mn-060 on neptune, jupiter, mars and saturn. No tag, bump or deploy
-without Tom; the 0.9.0 one-way stop (Decision 135) is planned with him.
-ORDER for 0.6.0 from here:
- (2) IN PROGRESS: gate 4a (Decision 139, item 4a below), with coordinator
-     writes. The previous-share note went to LDC and was ACCEPTED (stranding
-     cannot be built today: open needs every holder present, retirement a
-     majority of the key's holders, dealing t old holders, close every
-     share). LDC's three points, in order:
-     (i) DONE f9432d9: the drop rule with the strict count (COMPLETED).
-     (ii) DONE bf859f4 (suite 693/693 on saturn, reported to LDC): the
-         four-rules guard test.
-         Laws/Splits.AReshareSplitAtAnyPointKeepsTheKey/0..5: a and b make
-         the key (t 1); c, no old holder, opens the re-share to all four;
-         the shares are taken dealer first (the dealer is the first of the
-         key's holders in its own order, random by node id); split at
-         0 before open, 1 opened, k+1 after k shares: c and d stopped
-         (stop_member/start_member end and rebuild a member so its space
-         reopens), a coordinates with c, d absent; checked: a and b hold a
-         share each round, no ceremony opens at 0, a close only at 5; healed:
-         completes to four holders, group key kept, every member holds, the
-         key signs. Green 6/6 on saturn; the break (no present() check at
-         open, scratch copy, not kept) red once at point 0 only. Its comment
-         says it guards the four rules and is no stranding red.
-     (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
-         LDC).
- (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
-     d7bcf05 the openapi evidence.
- (4) DONE 512fa9a keycheck, 192749b the admin-listener race (suite
-     697/697, 0 warnings, saturn; reported to LDC). NEXT: (5).
- (5) DONE at 512fa9a on saturn: coverage 99.0% filtered (12730/12858;
-     98.4% unfiltered), 697/697, keycheck built; package and installed-tree
-     check green. NEXT: 0.6.0 is Tom's to tag (CMakeLists still says 0.5.3:
-     the bump is release step 1). Meanwhile (6).
- (6) the Tir Admin plugin (4b, the port onto Dannan develop's kit: its How),
-     then DurableStore (5b). 4b prefix (Dagda, 2026-12-24): the shared
-     /root/dagda-0160/{prefix,dagda-prefix} on every Pi holds Dannan
-     develop 5ad4c7ea + Dagda feature/dannan-0160 c32134309 (the coordinator
-     holds that pair; Hearth, Mimir, Aonbharr, Epona build on it). It has
-     the kit but not PasswordSignOn (Dannan c9ec9fd3, past it): (i) and (ii)
-     go on the shared prefix; (iii) needs the coordinator to move the pair.
-     Our 574fbe1 probe on e48f8793 failed (41 errors) as Dagda's port
-     expects: never patch the pin. (i) DONE 2026-12-24 on jupiter: 512fa9a
-     unchanged but for the two version asks (0.16.0, 0.8.6) builds with
-     warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
-     logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
-     feature/tir-admin-kit off feature/bound-set-repairs, to Decision 143.
-     LDC (2026-12-24): (i), (ii), (iv) on the current pair; (iii) on a new
-     pair Dagda builds at a new path past c9ec9fd3, when Dagda names it.
-     Release check for 0.6.0 done: 32d9eef fixed CHANGELOG (operator-asked
-     retirement; TCP bounds against 0.5.5) and LLMS.yaml. Louhi's TLS group
-     check: nothing served joins the hybrid and X25519 (admin listener is
-     the Suite's X25519MLKEM768 alone; Route 53's client join only).
-     0.6.0 CUT BLOCKED (2026-12-24): Tom said yes via LDC, but Dagda 0.9.0
-     is not tagged (Dagda's newest tag is 0.8.6; our pin 574fbe1 is past
-     it, on Dannan 0.15) and not in the apt tree, so a package would depend
-     on an unpublished libdagda (plan step 6: both tags first). Told LDC.
-     5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
+RESUME (2026-12-24, late):
+- 0.6.0 is code-complete on feature/bound-set-repairs (32d9eef, pushed to
+  origin and forge): gates (2) to (5) done (COMPLETED), CHANGELOG and
+  LLMS.yaml rationalised. Tom said "Yes, tag 0.6.0" (via LDC). The CUT
+  WAITS on Dagda 0.9.0 being tagged and staged (newest Dagda tag 0.8.6; our
+  pin 574fbe1 is past it; 0.9.0 is held at Tom's word on keep-both). LDC
+  has us in its waits table and tells us when. Then, in order: repin
+  CMakeLists and debian/control to the tag; bump to 0.6.0 and date the
+  changelog's "Not yet released"; squash onto develop; release build and
+  suite on the bumped commit (the full matrix ran across b5d2c46, 1084ba7
+  and 512fa9a; rerun asan, tsan, fuzz and tidy too if code moved); merge to
+  main, tag 0.6.0 (annotated, local; pushes are Tom's); build-deb.sh from a
+  fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
+  stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
+  hand-started workflow (Tom).
+- IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (made from 32d9eef,
+  nothing committed yet): the routes onto dannan::admin::Api per Decisions
+  143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
+  Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
+  /root/dagda-0160/dagda-prefix/usr). (i) is green: 512fa9a builds with
+  warnings as errors and passes 697/697 on that pair. Kit headers copied
+  to the scratchpad kit/ (api.h, tokens.h, common.h, lists.h,
+  dannan_routes.h). (iii) waits on the new pair Dagda builds past
+  c9ec9fd3 (PasswordSignOn). (iv) after (ii). Merge only after Dannan
+  0.16.0 is tagged.
+- Then 5b (DurableStore as the AcceptorStore; Dagda 991539310 is past our
+  pin).
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
 0.9.0 stop, athenasip.com (the zone is gone; its ACME TXT is owed before
@@ -1112,6 +1077,35 @@ D. Docs: running.md's retirement passage, configuration.md's
    the build: release and coverage build the tool, and removing the report
    breaks both. The pre-layout-20 copy waits for Dagda's layout 20: no
    such store exists yet, so today's copy is the only one there is.
+
+144. The admin API's port onto dannan::admin (4b (ii), 2026-12-24, mine):
+   routes stay a table over Backend, each added to admin::Api with a scope
+   in place of Need: zone and record reads, nodes, status, audit and
+   upstream reads manannan:read; POST changes manannan:records.write; zone
+   create, patch and delete manannan:zones.write; GET keys and rolls
+   manannan:keys.read; key create, delete and roll stage, commit and abort
+   manannan:keys.write (commit and roll-every-key with step-up where
+   admin.step_up names them; empty by default); retire, forget, roll every
+   key and upstream changes manannan:admin. manannan:admin passes every
+   route. Identity comes from the Principal: its scopes, and its zones from
+   admin.limits ([{subject, zones}], Decision 143); a limited caller reads
+   no cluster route (403 forbidden), as a zone grant today. Errors go to
+   the contract's table: unauthenticated to unauthorized, 428 to
+   if_match_required, 412 to changed, exists to duplicate, every 404 to
+   not_found, 400 and 413 refusals to invalid (the message says which);
+   what the table cannot say becomes manannan.<code> at its status
+   (no_majority 409, reseed_pending, record_bound, roll_refused, the retire
+   refusals, signed_type 400, no_sealing_key 503). The kit's deadline,
+   CORS (admin.cors_origins, empty), no-store, body bounds (admin.body_limit,
+   admin.batch_limit per route) and openapi.json (generated) replace ours.
+   Blocking work still runs on the worker pool from the handler. Sign-in
+   until (iii): POST /api/v1/session answers a bearer token (no cookie, no
+   CSRF) resolved by our own Verifier over Sessions, chained before a
+   TokenVerifier over admin.tokens; PasswordSignOn replaces both halves'
+   first in (iii). The group table (admin groups) goes: a group row is
+   refused at load. Why: the kit is the contract every Tir console speaks;
+   reusing the table keeps the routes' logic and tests; a cookie cannot
+   reach the kit, which reads only a bearer.
 
 140. Unknown outcome is timed_out (LDC and Tir Admin's contract,
    2026-12-24): an admin write whose commit outcome is unknown answers
