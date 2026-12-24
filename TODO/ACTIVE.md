@@ -114,7 +114,12 @@ RESUME (2026-12-24, late):
   zone _acme-challenge.mail.tomcully.com and key
   macnessa.acme.mail.tomcully.com; the MX last. Proposed to Anghammarad, a
   step of its own: bind d0fb940a6284.mx.athenasip.org's A, static today, to
-  macnessa first. Before 2026-12-27 each change also goes into Route 53.
+  macnessa first. Before 2026-12-27 each change also goes into Route 53,
+  by Tom or on his explicit word for that change. The diff, with every
+  value: ~/devroot/anghammarad/build/live/tomcully-mail-dns.md (draft 2,
+  values checked). Asked of Anghammarad: does mail@ exist at Google now
+  (reports go there before the MX moves), and does the node accept every
+  address Workspace does.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
