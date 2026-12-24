@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -248,6 +249,51 @@ void mount_sessions(kit::Api& api, SessionOptions options) {
     });
     if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
   });
+}
+
+std::vector<kit::ClusterMember> cluster_members(const std::vector<NodeInfo>& nodes, const std::string& self, const std::string& version) {
+  using dannan::status::Health;
+  std::vector<kit::ClusterMember> out;
+  out.reserve(nodes.size());
+  for (const auto& node : nodes) {
+    const auto health = static_cast<Health>(node.health);
+    const char* state = health == Health::draining ? "leaving" : node.active && health != Health::not_ready ? "up" : "down";
+    out.push_back({node.id, node.ipv4.empty() ? node.ipv6 : node.ipv4, state, node.id == self ? version : std::string()});
+  }
+  return out;
+}
+
+kit::Readiness readiness_of(dannan::status::Health health, const std::vector<dannan::status::CheckState>& checks) {
+  using dannan::status::Health;
+  if (health == Health::ready || health == Health::degraded) return {};
+  std::string held;
+  for (const auto& check : checks)
+    if (check.health != Health::ready && check.health != Health::degraded) held += (held.empty() ? "" : ", ") + check.name;
+  return {false, held.empty() ? "the node is starting" : "held by " + held};
+}
+
+std::vector<kit::Check> checks_of(const std::vector<dannan::status::CheckState>& checks) {
+  using dannan::status::Health;
+  std::vector<kit::Check> out;
+  out.reserve(checks.size());
+  for (const auto& check : checks)
+    out.push_back({check.name, check.health == Health::ready || check.health == Health::degraded,
+                   check.reason.empty() ? std::nullopt : std::optional<std::string>(check.reason)});
+  return out;
+}
+
+json::object plugin_manifest(const std::string& text) {
+  const auto parsed = json::parse(text);
+  if (!parsed || !parsed->is_object()) throw std::invalid_argument("the plugin's tir-admin.json is not a JSON object");
+  const auto& manifest = parsed->as_object();
+  const auto* contract = manifest.if_contains("contract");
+  if (!contract || !contract->is_int64() || contract->as_int64() != 1) throw std::invalid_argument("the plugin's tir-admin.json is not of contract 1");
+  const auto* version = manifest.if_contains("version");
+  if (!version || !version->is_string() || version->as_string().empty()) throw std::invalid_argument("the plugin's tir-admin.json names no version");
+  const auto* entry = manifest.if_contains("entry");
+  if (!entry || !entry->is_string() || !entry->as_string().starts_with("/admin/") || entry->as_string().find("..") != std::string::npos)
+    throw std::invalid_argument("the plugin's tir-admin.json names no entry module under /admin/");
+  return manifest;
 }
 
 std::function<http::Response(http::Status, const std::string&)> error_responses(std::function<http::Response(http::Status, const std::string&)> body,

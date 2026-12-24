@@ -222,6 +222,7 @@ makes, serves or accepts an RSA key of its own. Forwarded answers are passed on 
 | `cors_origins` | none | The origins a browser may call the API from, such as a console's |
 | `step_up` | none | Routes, `METHOD pattern` as in the API's description, that take only a credential signed on with one of `step_up_acr` |
 | `step_up_acr` | none | The sign-on assurance (OIDC `acr`) values `step_up`'s routes take; needed with `step_up` |
+| `plugin` | the packaged screens (`/usr/share/manannan/admin`) | The directory holding the admin screens, a Tir Admin plugin, with its `tir-admin.json`; with none there, no screens are served |
 
 With no `listen` there is no admin API, and it needs the store (key
 custody), as the zones do. The local administrator is one username and
@@ -253,6 +254,14 @@ as not there (404 `not_found`), creating one outside them and every route
 of the cluster as a whole are refused (403 `forbidden`), and the zone list
 and the change log hold its zones alone. A subject it does not name reaches
 every zone. A change to either list takes a restart.
+
+The admin screens are a Tir Admin plugin, not a page of their own: a Tir
+Admin console loads them from the node, which serves their manifest at
+`/.well-known/tir-admin.json` and their module under `/admin/`, open, as
+static files. The console's origin goes in `cors_origins`. A `plugin`
+directory whose `tir-admin.json` cannot be read means no screens (logged at
+the start); one that is not of contract 1, or names its module outside
+`/admin/`, stops the node with the reason.
 
 Without `certificate` and `key` the node makes its own: an ECDSA P-256 key
 and a self-signed certificate for the host's name, `localhost` and the

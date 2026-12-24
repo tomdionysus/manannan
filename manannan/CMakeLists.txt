@@ -92,7 +92,8 @@ target_link_libraries(manannan_admin PUBLIC manannan_core PRIVATE manannan_warni
 # the node that serves it is a library of its own).
 add_library(manannan_node STATIC daemon/node.cpp)
 target_compile_definitions(manannan_node PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAKE_INSTALL_FULL_SYSCONFDIR}/manannan/config.yaml"
-                                                 MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan")
+                                                 MANANNAN_DEFAULT_STATE="${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/manannan"
+                                                 MANANNAN_DEFAULT_PLUGIN="${CMAKE_INSTALL_FULL_DATADIR}/manannan/admin")
 # The kinds it builds by name from the configuration (plugins/).
 target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core manannan_source_amazon_check_ip manannan_source_cloudflare_trace
                                            manannan_registry_aws_route53 PRIVATE manannan_warnings)

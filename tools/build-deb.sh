@@ -9,7 +9,7 @@
 # Debian trixie from a git checkout, natively for the machine's architecture.
 # The packages are written to build-deb/.
 #
-#   sudo apt install dpkg-dev && sudo apt build-dep ./
+#   sudo apt install dpkg-dev nodejs npm && sudo apt build-dep ./
 #   tools/build-deb.sh [dpkg-buildpackage options]
 #
 # The version comes from `git describe`: the tag 0.4.0 gives 0.4.0, and a
@@ -49,6 +49,10 @@ manannan ($version) trixie; urgency=medium
 
  -- tomdionysus <tomdionysus@users.noreply.github.com>  $(date -R)
 END
+
+# The admin screens, a Tir Admin plugin, are built first, from the lockfile
+# (Node.js 20.19 or later, and npm; npm ci fetches the packages it names).
+(cd admin && npm ci --no-audit --no-fund && npm run build)
 
 dpkg-buildpackage -us -uc -b "$@"
 

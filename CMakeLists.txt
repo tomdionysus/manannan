@@ -20,6 +20,7 @@ endif()
 
 option(MANANNAN_BUILD_TESTING "Build manannan_tests (GoogleTest)" OFF)
 option(MANANNAN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(MANANNAN_ADMIN_SCREENS "Install the admin screens, built first into admin/build/plugin (npm ci && npm run build)" OFF)
 option(MANANNAN_BUILD_FUZZING "Build each fuzz target as its own binary (clang and libFuzzer)" OFF)
 
 find_package(yaml-cpp 0.6 CONFIG REQUIRED)
@@ -73,6 +74,13 @@ install(TARGETS manannan RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/manannan.8 DESTINATION ${CMAKE_INSTALL_MANDIR}/man8)
 # The admin API's description, beside the dashboard (spec 11.2 and 11.3).
 install(FILES manannan/admin/openapi.json DESTINATION ${CMAKE_INSTALL_DATADIR}/manannan)
+# The admin screens, a Tir Admin plugin the admin API serves (admin.plugin's default).
+if(MANANNAN_ADMIN_SCREENS)
+  if(NOT EXISTS ${PROJECT_SOURCE_DIR}/admin/build/plugin/tir-admin.json)
+    message(FATAL_ERROR "MANANNAN_ADMIN_SCREENS: build them first: cd admin && npm ci && npm run build")
+  endif()
+  install(DIRECTORY admin/build/plugin/ DESTINATION ${CMAKE_INSTALL_DATADIR}/manannan/admin)
+endif()
 # Never overwrite an existing configuration: it holds the site's records. The
 # template is installed only on a fresh install. The secrets file is never
 # installed: the package's postinst creates it, and a source install by hand.

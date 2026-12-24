@@ -22,7 +22,8 @@ endif
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
-		-DMANANNAN_BUILD_TESTING=$(TESTS)
+		-DMANANNAN_BUILD_TESTING=$(TESTS) \
+		-DMANANNAN_ADMIN_SCREENS=ON
 
 # The test binary rather than ctest. Every request the tests make goes to a
 # server of their own on the loopback interface; the cluster tests' nodes

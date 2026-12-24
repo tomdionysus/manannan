@@ -29,6 +29,12 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   place of `records` and `removed`; a record set's `name` and `type`
   parameters are now `filter[name]` and `filter[type]`; update keys and
   nodes are paged too.
+- The kit's fixed routes: `GET /health` and `/ready` (open),
+  `GET /api/v1/whoami`, `/node` and `/cluster` (at `manannan:read`).
+- The admin screens, a Tir Admin plugin (the `admin/` tree, packaged in
+  `/usr/share/manannan/admin`): the node serves their manifest at
+  `/.well-known/tir-admin.json` and their module under `/admin/`. New
+  setting `admin.plugin`. Building the packages needs Node.js and npm.
 
 ## 0.6.0
 

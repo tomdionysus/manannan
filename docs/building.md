@@ -12,6 +12,8 @@ other distributions and architectures, or to work on Manannan.
 - A C++20 compiler, CMake 3.24+, pkg-config, yaml-cpp 0.7+, OpenSSL 3.5+,
   zlib and libsodium; GoogleTest 1.12+ for the tests.
 - Dannan and Dagda, installed: see [below](#dannan-and-dagda).
+- For the admin screens only: Node.js 20.19+ and npm (`admin/`; the packages
+  build them, a source build may leave them out).
 
 ```sh
 # Debian, Raspberry Pi OS
@@ -98,6 +100,7 @@ paths, so they stay consistent under any prefix or libdir layout.
 | --- | --- |
 | Daemon | `/usr/local/bin/manannan` |
 | Manual page | `/usr/local/share/man/man8/manannan.8` |
+| Admin screens (with `MANANNAN_ADMIN_SCREENS`) | `/usr/local/share/manannan/admin` |
 | Configuration | `/usr/local/etc/manannan/config.yaml` |
 | Secrets (you create them) | `/usr/local/etc/manannan/secrets.yaml` |
 | systemd unit | `/usr/local/lib/systemd/system/manannan.service` |
@@ -167,6 +170,7 @@ source install has to go first.
 | `MANANNAN_BUILD_TESTING` | `OFF` | Build `manannan_tests` (GoogleTest) |
 | `MANANNAN_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `MANANNAN_BUILD_FUZZING` | `OFF` | Build each fuzz target (clang and libFuzzer) |
+| `MANANNAN_ADMIN_SCREENS` | `OFF` | Install the admin screens to `share/manannan/admin`; build them first with `cd admin && npm ci && npm run build` |
 | `MANANNAN_BUILD_KEYCHECK` | `OFF` | Build `manannan-keycheck`, the upgrade steps' check of a copy of a node's state; never installed |
 
 `tools/ci.sh <step>` runs one CI step on Debian trixie, the same in GitHub's

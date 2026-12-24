@@ -1393,6 +1393,9 @@ class FaultyNode {
     return ask_https(_admin, path, method, body, token, if_match);
   }
 
+  // A GET to the admin listener with no credential: the answer.
+  std::string open_ask(const std::string& path) const { return ask_https(_admin, path); }
+
   // A POST to the admin API, signed in as the administrator: the last answer.
   std::string admin_post(const std::string& path, const std::string& body) const { return admin_ask("POST", path, body, {}); }
 
@@ -1715,6 +1718,41 @@ TEST(Daemon, ServesDannansRoutesOnTheAdminApi) {
   const std::string self = nodes.substr(at + 6, 32);
   EXPECT_TRUE(contains(members, "200 ") && contains(members, self)) << members;
   EXPECT_TRUE(contains(clock, "200 ") && contains(clock, R"("offset_bound_ms":2000)")) << clock;
+}
+
+// The kit's fixed routes (dannan::admin::Common): with admin.plugin naming
+// the screens' directory, the manifest and the module are served open, as
+// are /health and /ready, and cluster and node behind the sign-in, both
+// naming this node, the cluster's id the one key's.
+TEST(Daemon, ServesTheKitsFixedRoutesAndTheScreens) {
+  const auto plugin = work_directory("daemon-admin-plugin");
+  write_file(plugin / "tir-admin.json", R"({"contract":1,"version":"9.8.7","entry":"/admin/plugin-x1.js"})");
+  write_file(plugin / "plugin-x1.js", "export function mount() {}\n");
+  FaultyNode node("daemon-admin-common", "admin:\n  plugin: " + plugin.string() + "\n");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+  std::string manifest, module, health, ready, cluster, self;
+  std::tie(status, output) = node.run(30, {{[](const std::string& so_far) { return contains(so_far, "serving the admin API over HTTPS"); },
+                                            [&](pid_t child) {
+                                              manifest = node.open_ask("/.well-known/tir-admin.json");
+                                              module = node.open_ask("/admin/plugin-x1.js");
+                                              health = node.open_ask("/health");
+                                              ready = node.open_ask("/ready");
+                                              cluster = node.admin_ask("GET", "/api/v1/cluster", {}, {});
+                                              self = node.admin_ask("GET", "/api/v1/node", {}, {});
+                                              ::kill(child, SIGTERM);
+                                            }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(manifest, "200 ") && contains(manifest, R"("entry":"/admin/plugin-x1.js")")) << manifest;
+  EXPECT_TRUE(contains(module, "200 ") && contains(module, "export function mount()") && contains(module, "immutable")) << module;
+  EXPECT_TRUE(contains(health, "200 ")) << health;
+  EXPECT_TRUE(contains(ready, "200 ") || contains(ready, "503 ")) << ready;
+  const auto at = self.find(R"("id":")");
+  ASSERT_NE(at, std::string::npos) << self;
+  const std::string id = self.substr(at + 6, 32);
+  EXPECT_TRUE(contains(self, "200 ") && contains(self, std::string(R"("version":")") + manannan::version + "\"")) << self;
+  EXPECT_TRUE(contains(cluster, "200 ") && contains(cluster, R"("id":")" + id + R"(")") && contains(cluster, R"("state":"up")")) << cluster;
+  EXPECT_FALSE(contains(cluster, R"({"id":"")")) << "the cluster has an id: " << cluster;
 }
 
 // A zone's access list reaches the node's transfers (Decision 108): once the

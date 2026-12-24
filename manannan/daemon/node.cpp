@@ -12,6 +12,7 @@
 #include <dagda/node.h>
 #include <dagda/store/local_store_files.h>
 #include <dannan/admin/api.h>
+#include <dannan/admin/common.h>
 #include <dannan/admin/dannan_routes.h>
 #include <dannan/admin/tokens.h>
 #include <dannan/agree/registers.h>
@@ -24,7 +25,9 @@
 #include <dannan/crypto/openssl/standard.h>
 #include <dannan/crypto/relaxation.h>
 #include <dannan/dns/resolver.h>
+#include <dannan/encoding/base.h>
 #include <dannan/http/server.h>
+#include <dannan/http/static_site.h>
 #include <dannan/identity/cluster_key.h>
 #include <dannan/identity/key_custody.h>
 #include <dannan/identity/node_id.h>
@@ -167,6 +170,8 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.batch_limit", Kind::value, "the most body a change batch may carry, in octets, 1024 to 1073741824 (default 1048576)");
   add(reader, "dnssec.retire_after", Kind::value,
       "how long a key-signing key holder goes unheard before the majority retires it for good: a number with ms, s, m or h (default 24h)");
+  add(reader, "admin.plugin", Kind::value,
+      "the directory holding the admin screens' Tir Admin plugin and its tir-admin.json (default the packaged one; none there: no screens)");
   add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true)");
   reader.settings.push_back({"admin.tokens", Kind::node, "", "", "bearer tokens for automation: a list of {subject, name, sha3_256, scopes}"});
   reader.settings.push_back({"admin.limits", Kind::node, "", "", "callers limited to some zones: a list of {subject, zones}"});
@@ -249,6 +254,9 @@ struct AdminSettings {
   std::vector<std::string> step_up_acr;
   // The node's NodeConfig::clock_offset_bound, for the kit's clock route.
   std::chrono::milliseconds clock_offset_bound{};
+  // The Tir Admin plugin's directory (the screens), and the cluster's id, 32 hex digits, for /api/v1/cluster.
+  std::filesystem::path plugin = MANANNAN_DEFAULT_PLUGIN;
+  std::string cluster_id;
 };
 
 // admin.tokens as the kit's TokenStore: the configured list, fixed for the
@@ -334,6 +342,7 @@ AdminSettings admin_settings(const dannan::config::Settings& settings) {
   for (const auto& route : admin.step_up)
     if (!admin::is_route(route)) throw settings.refuse("admin.step_up", "admin routes as \"METHOD pattern\": no route " + route);
   admin.step_up_acr = settings.list("admin.step_up_acr");
+  if (const auto plugin = settings.path_of("admin.plugin")) admin.plugin = *plugin;
   if (!admin.step_up.empty() && admin.step_up_acr.empty()) throw settings.refuse("admin.step_up_acr", "the acr values admin.step_up's routes take");
   return admin;
 }
@@ -1312,8 +1321,35 @@ class Serving {
     _dannan_routes = std::make_unique<dannan::admin::DannanRoutes>(
         *_admin_api, context.nodes(), context.hlc(), context.time().source(), _wall, [this] { return _program.node().votes(); },
         _admin_settings.clock_offset_bound);
+    // The kit's fixed routes, and the screens as a Tir Admin plugin when they are installed.
+    dannan::admin::CommonOptions common;
+    common.cluster_id = _admin_settings.cluster_id;
+    common.node_id = _node_id;
+    common.version = manannan::version;
+    const auto manifest_file = _admin_settings.plugin / "tir-admin.json";
+    if (std::ifstream in{manifest_file, std::ios::binary}) {
+      try {
+        common.manifest = admin::plugin_manifest(std::string(std::istreambuf_iterator<char>(in), {}));
+      } catch (const std::invalid_argument& error) {
+        throw std::runtime_error(manifest_file.string() + ": " + error.what());
+      }
+      common.module_prefix = "/admin/";
+      dannan::http::StaticSiteOptions site;
+      site.root = _admin_settings.plugin;
+      site.immutable_prefix = "/plugin-";  // the module's names carry their content's hash
+      _admin_module = std::make_unique<dannan::http::StaticSite>(std::move(site), _files);
+    } else {
+      log.info("no admin screens: " + manifest_file.string() + " cannot be read (admin.plugin)");
+    }
+    _cluster_members = std::make_unique<dannan::admin::VectorSource<dannan::admin::ClusterMember>>(
+        _cluster_spec, [this] { return admin::cluster_members(admin_nodes(), _node_id, manannan::version); });
+    _admin_common = std::make_unique<dannan::admin::Common>(
+        std::move(common), *_admin_api, context.time().source(),
+        [this] { return admin::readiness_of(_program.context().readiness().health(), _program.context().readiness().checks()); },
+        [this] { return admin::checks_of(_program.context().readiness().checks()); }, *_cluster_members, _admin_module.get());
     dannan::http::Router router;
     _admin_api->install(router);
+    _admin_common->install(router);
 
     // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
     dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
@@ -2195,6 +2231,10 @@ class Serving {
   std::unique_ptr<admin::SessionVerifier> _session_verifier;
   std::unique_ptr<dannan::admin::Api> _admin_api;
   std::unique_ptr<dannan::admin::DannanRoutes> _dannan_routes;  // holds _admin_api: declared after it
+  const dannan::admin::ListSpec<dannan::admin::ClusterMember> _cluster_spec = dannan::admin::cluster_spec();
+  std::unique_ptr<dannan::http::StaticSite> _admin_module;  // the screens; none when not installed
+  std::unique_ptr<dannan::admin::VectorSource<dannan::admin::ClusterMember>> _cluster_members;
+  std::unique_ptr<dannan::admin::Common> _admin_common;  // holds the three above and _admin_api: declared after them
   std::unique_ptr<dannan::http::Server> _admin_server;
   std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
   std::unique_ptr<Upstream> _upstream;
@@ -2268,6 +2308,13 @@ int run_node(int argc, char** argv, NodePorts ports) {
       node.key = cluster_key_v2(files, *key_file);
     } else {
       key_file = settings.path_of("cluster.key");
+    }
+    // One cluster key, or one CA, is one cluster: its id is the one the handshake proves.
+    if (node.key) {
+      admin.cluster_id = dannan::encoding::hex(node.key->cluster_id());
+    } else if (node.ca_certificate) {
+      admin.cluster_id =
+          dannan::encoding::hex(dannan::identity::cluster_id_of(*node.ca_certificate, dannan::crypto::openssl::EvpHash(dannan::crypto::algorithm::sha384)));
     }
     packaged_custody(node, files, environment);
     if (node.custody) custody_at.emplace(node.state_path, *node.custody);

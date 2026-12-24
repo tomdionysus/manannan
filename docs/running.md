@@ -844,6 +844,14 @@ read is what brings a node's first head of the space, so the line comes at the
 first read that succeeds, at most about a minute after the store can serve
 one.
 
+Beside the API, without a credential, the node answers `GET /health` (200
+while it runs), `GET /ready` (200 while its readiness is `ready` or
+`degraded`, 503 otherwise, naming the checks that hold it), and the admin
+screens' manifest and module (`admin.plugin`). At `manannan:read`,
+`GET /api/v1/whoami` names the caller, `GET /api/v1/node` this node (its id,
+version, start and checks) and `GET /api/v1/cluster` the cluster's id and
+its members, each `up`, `down` or `leaving`.
+
 To set the local administrator, on any node:
 
 ```sh

@@ -12,6 +12,7 @@
 
 #include <dannan/admin/api.h>
 #include <dannan/status/log.h>
+#include <dannan/status/readiness.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -510,5 +511,81 @@ TEST(AdminMount, LogsTheServersOwnRefusalsOnceAMinute) {
   EXPECT_EQ(open.ask("GET", "/api/v1/zones").result_int(), 200);
   EXPECT_TRUE(open.warned().empty());
 }
+
+// The fixed routes' view of the node (dannan::admin::Common).
+namespace fixed {
+namespace admin = manannan::admin;
+using dannan::status::CheckState;
+using dannan::status::Health;
+
+// A member is up while active and not draining or worse, leaving while
+// draining, down otherwise; reached at its IPv4 address before its IPv6;
+// only this node's version is known.
+TEST(AdminCommon, ShowsTheRosterAsTheClustersMembers) {
+  const std::vector<admin::NodeInfo> nodes{
+      {.id = "a", .ipv4 = "192.0.2.1", .ipv6 = "2001:db8::1", .active = true, .health = 1},
+      {.id = "b", .ipv6 = "2001:db8::2", .active = true, .health = 2},
+      {.id = "c", .active = true, .health = 3},
+      {.id = "d", .ipv4 = "192.0.2.4", .health = 0},
+  };
+  const auto members = admin::cluster_members(nodes, "a", "1.2.3");
+  ASSERT_EQ(members.size(), 4u);
+  EXPECT_EQ(members[0].state, "up");
+  EXPECT_EQ(members[0].address, "192.0.2.1");
+  EXPECT_EQ(members[0].version, "1.2.3");
+  EXPECT_EQ(members[1].state, "leaving");
+  EXPECT_EQ(members[1].address, "2001:db8::2");
+  EXPECT_EQ(members[1].version, "");
+  EXPECT_EQ(members[2].state, "down");
+  EXPECT_EQ(members[3].state, "down");
+  EXPECT_EQ(members[3].id, "d");
+}
+
+// Ready while ready or degraded; otherwise not, naming the checks that hold
+// it and never their reasons (/ready is open).
+TEST(AdminCommon, SaysReadyOrNamesWhatHoldsIt) {
+  const std::vector<CheckState> checks{{.name = "dannan.clock", .health = Health::degraded, .reason = "drift"},
+                                       {.name = "manannan.store", .health = Health::not_ready, .reason = "/var/lib/secret"},
+                                       {.name = "manannan.admin", .health = Health::draining, .reason = ""}};
+  EXPECT_TRUE(admin::readiness_of(Health::degraded, checks).ready);
+  const auto held = admin::readiness_of(Health::not_ready, checks);
+  EXPECT_FALSE(held.ready);
+  EXPECT_EQ(held.why, "held by manannan.store, manannan.admin");
+  EXPECT_EQ(admin::readiness_of(Health::not_ready, {}).why, "the node is starting");
+}
+
+// A check passes while ready or degraded, its reason the detail.
+TEST(AdminCommon, ShowsEachCheck) {
+  const auto checks = admin::checks_of({{.name = "x", .health = Health::degraded, .reason = "short"}, {.name = "y", .health = Health::draining, .reason = ""}});
+  ASSERT_EQ(checks.size(), 2u);
+  EXPECT_TRUE(checks[0].ok);
+  EXPECT_EQ(checks[0].detail, std::optional<std::string>("short"));
+  EXPECT_FALSE(checks[1].ok);
+  EXPECT_EQ(checks[1].detail, std::nullopt);
+}
+
+// The manifest the build writes is taken; anything else is refused, saying why.
+TEST(AdminCommon, TakesOnlyAContractOneManifest) {
+  const auto manifest = admin::plugin_manifest(R"({"contract":1,"version":"0.6.1","entry":"/admin/plugin-a.js"})");
+  EXPECT_EQ(manifest.at("entry").as_string(), "/admin/plugin-a.js");
+  const auto refused = [](const std::string& text) {
+    try {
+      (void)admin::plugin_manifest(text);
+    } catch (const std::invalid_argument& error) {
+      return std::string(error.what());
+    }
+    return std::string("taken");
+  };
+  EXPECT_EQ(refused("[1]"), "the plugin's tir-admin.json is not a JSON object");
+  EXPECT_EQ(refused("{"), "the plugin's tir-admin.json is not a JSON object");
+  EXPECT_EQ(refused(R"({"contract":2,"version":"1","entry":"/admin/a.js"})"), "the plugin's tir-admin.json is not of contract 1");
+  EXPECT_EQ(refused(R"({"version":"1","entry":"/admin/a.js"})"), "the plugin's tir-admin.json is not of contract 1");
+  EXPECT_EQ(refused(R"({"contract":1,"version":"","entry":"/admin/a.js"})"), "the plugin's tir-admin.json names no version");
+  EXPECT_EQ(refused(R"({"contract":1,"version":1,"entry":"/admin/a.js"})"), "the plugin's tir-admin.json names no version");
+  EXPECT_EQ(refused(R"({"contract":1,"version":"1","entry":"/other/a.js"})"), "the plugin's tir-admin.json names no entry module under /admin/");
+  EXPECT_EQ(refused(R"({"contract":1,"version":"1","entry":"/admin/../a.js"})"), "the plugin's tir-admin.json names no entry module under /admin/");
+  EXPECT_EQ(refused(R"({"contract":1,"version":"1"})"), "the plugin's tir-admin.json names no entry module under /admin/");
+}
+}  // namespace fixed
 
 }  // namespace

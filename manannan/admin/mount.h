@@ -13,13 +13,16 @@
 // ETag and Location.
 #pragma once
 #include <dannan/admin/api.h>
+#include <dannan/admin/common.h>
 #include <dannan/http/server.h>
+#include <dannan/status/readiness.h>
 
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "manannan/admin/model.h"
 #include "manannan/admin/routes.h"
 #include "manannan/admin/sessions.h"
 
@@ -96,5 +99,24 @@ void mount_sessions(dannan::admin::Api& api, SessionOptions options);
 std::function<dannan::http::Response(dannan::http::Status, const std::string&)> error_responses(
     std::function<dannan::http::Response(dannan::http::Status, const std::string&)> body, std::function<void(const std::string&)> warn,
     std::function<std::int64_t()> now_ns);
+
+// What the kit's fixed routes (dannan::admin::Common) say of the node.
+//
+// The roster's nodes as /api/v1/cluster's members: draining is leaving, an
+// active node not draining or worse is up, every other down; where it is
+// reached, the address it was last observed at; `version` for `self`, and
+// none for the others, whose versions are not advertised.
+std::vector<dannan::admin::ClusterMember> cluster_members(const std::vector<NodeInfo>& nodes, const std::string& self, const std::string& version);
+// /ready: ready while the node's health is ready or degraded; otherwise
+// not, saying which checks hold it, by name only (an open route: a check's
+// reason stays behind a credential).
+dannan::admin::Readiness readiness_of(dannan::status::Health health, const std::vector<dannan::status::CheckState>& checks);
+// /api/v1/node's checks: each passes while ready or degraded, its reason the
+// detail.
+std::vector<dannan::admin::Check> checks_of(const std::vector<dannan::status::CheckState>& checks);
+// The installed plugin's tir-admin.json, as the build writes it: contract 1,
+// a version, and an entry module under /admin/.
+// @throws std::invalid_argument saying what is wrong.
+json::object plugin_manifest(const std::string& text);
 
 }  // namespace manannan::admin
