@@ -480,7 +480,7 @@
       "UpdateKeyMade": {
         "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "As long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
-      "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}}}}},
+      "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "object", "required": ["code", "message"], "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "evidence": {"type": "object", "description": "With 409 no_majority alone: this node's side of the cluster", "properties": {"reachable": {"type": "integer", "description": "Voting members this node reaches, itself counted"}, "needed": {"type": "integer", "description": "More than half of the voting members"}, "members": {"type": "integer", "description": "The cluster's members"}}}}}}},
       "Zone": {
         "type": "object",
         "properties": {
