@@ -13,16 +13,22 @@
 //                                ".refuse" added exists. Each refusal adds a
 //                                line to the one with ".refused" added.
 //   MANANNAN_TEST_CLOCK_BACK     seconds; the wall clock reads that far back.
+//   MANANNAN_TEST_HOLD_BIND      PORT:FILE; a bind to that port waits until
+//                                the file exists, for a minute at most.
 //
 // The calls go to the kernel and not to the next definition, so the library
 // keeps no state and works under the sanitizers' own interceptors.
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <string>
 
@@ -40,6 +46,30 @@ bool refused(const char* to) {
   ::close(log);
   return true;
 }
+
+void hold(const sockaddr* address) {
+  const char* told = std::getenv("MANANNAN_TEST_HOLD_BIND");
+  if (!told || !address) return;
+  const std::string value(told);
+  const auto colon = value.find(':');
+  if (colon == std::string::npos) return;
+  in_port_t port = 0;
+  if (address->sa_family == AF_INET) {
+    sockaddr_in in{};
+    std::memcpy(&in, address, sizeof in);
+    port = in.sin_port;
+  } else if (address->sa_family == AF_INET6) {
+    sockaddr_in6 in6{};
+    std::memcpy(&in6, address, sizeof in6);
+    port = in6.sin6_port;
+  } else {
+    return;
+  }
+  if (ntohs(port) != std::atoi(value.substr(0, colon).c_str())) return;
+  const std::string file = value.substr(colon + 1);
+  const timespec pause{0, 20'000'000};
+  for (int waited = 0; waited < 3000 && ::access(file.c_str(), F_OK) != 0; ++waited) ::syscall(SYS_nanosleep, &pause, nullptr);
+}
 }  // namespace
 
 extern "C" {
@@ -49,6 +79,11 @@ int rename(const char* from, const char* to) noexcept {
     return -1;
   }
   return static_cast<int>(::syscall(SYS_renameat, AT_FDCWD, from, AT_FDCWD, to));
+}
+
+int bind(int socket, const sockaddr* address, socklen_t length) noexcept {
+  hold(address);
+  return static_cast<int>(::syscall(SYS_bind, socket, address, length));
 }
 
 int clock_gettime(clockid_t clock, timespec* now) noexcept {

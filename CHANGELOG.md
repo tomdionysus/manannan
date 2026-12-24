@@ -13,7 +13,11 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   "name", "scopes", "expires_unix_ms"}`; `DELETE /session` signs out. A
   session is held by the node that made it. A refused sign-in is 401,
   `admin.local` off included (was 403). The session cookie and the CSRF
-  token are gone.
+  token are gone. Sessions are not kept across the upgrade: every
+  administrator signs on again.
+- The admin API reads as not ready in `/ready` (the check `manannan.admin`)
+  until every `admin.listen` address serves and its store can be read, and
+  logs that it is ready only then.
 - Roles give way to four scopes, none implying another: `manannan:read`,
   `manannan:records.write`, `manannan:keys.write` and `manannan:admin`.
   `admin.limits` holds a subject to some zones: another zone reads as 404

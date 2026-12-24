@@ -836,8 +836,9 @@ on one reaches the others through the store.
 
 The API listens before the node can read its store. Until it can, the
 local administrator cannot sign in (401 `unauthorized`). The node logs "the admin API is ready: its store
-can be read" once that changes. In the node's readiness, the check
-`manannan.admin` reads `not_ready` until then and `ready` after. A script
+can be read" once it can and every `admin.listen` address serves. In the
+node's readiness, the check `manannan.admin` reads `not_ready` from before
+the first address listens until then, and `ready` after. A script
 waits for that line or that check before signing in. The node tries a read
 at each zone load (at least once a minute) and after each service cycle. A
 read is what brings a node's first head of the space, so the line comes at the

@@ -1329,6 +1329,13 @@ class FaultyNode {
                       in_turn(std::move(acts)));
   }
 
+  // As run, the admin API on `second` too, bound after its own port.
+  std::pair<int, std::string> run_with_second_admin(int seconds, int second, std::vector<Act> acts) {
+    return run_daemon(arguments({"--node-seconds", std::to_string(seconds), "--dns-listen", "127.0.0.1:" + std::to_string(_dns), "--admin-listen",
+                                 "127.0.0.1:" + std::to_string(_admin), "--admin-listen", "127.0.0.1:" + std::to_string(second)}),
+                      in_turn(std::move(acts)));
+  }
+
   // As run, with no DNS listener: a member that serves nothing.
   std::pair<int, std::string> run_without_dns(int seconds, std::vector<Act> acts) {
     return run_daemon(arguments({"--node-seconds", std::to_string(seconds), "--admin-listen", "127.0.0.1:" + std::to_string(_admin)}),
@@ -1423,6 +1430,48 @@ class FaultyNode {
   int _dns = free_port();
   int _admin = free_port();
 };
+
+// Ready means serving: while the second admin listener's bind is held, a zone
+// made through the first is loaded, and that load reads the store, yet the
+// admin API is not said to be ready, by the log or by /ready, until every
+// listener serves.
+TEST(Daemon, SaysTheAdminApiIsReadyOnlyOnceEveryListenerServes) {
+  FaultyNode node("daemon-admin-ready-held");
+  auto [status, output] = node.make();
+  ASSERT_EQ(status, 0) << output;
+
+  const int second = free_port();
+  const auto released = work_directory("daemon-admin-ready-held-release") / "released";
+  const ScopedEnvironment hold("MANANNAN_TEST_HOLD_BIND", std::to_string(second) + ":" + released.string());
+  const std::string admin_up = "the admin API is ready: its store can be read";
+  const std::string second_serving = "serving the admin API over HTTPS on 127.0.0.1 port " + std::to_string(second);
+  std::string zone, held, served;
+  std::tie(status, output) =
+      node.run_with_second_admin(60, second,
+                                 {{[](const std::string& so_far) {
+                                     return contains(so_far, "the local administrator is now admin") && contains(so_far, "serving the admin API over HTTPS");
+                                   },
+                                   [&](pid_t) { zone = node.make_zone("example.com.", false); }},
+                                  {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); },
+                                   [&](pid_t) {
+                                     held = node.open_ask("/ready");
+                                     write_file(released, "");
+                                   }},
+                                  {[&](const std::string& so_far) { return contains(so_far, second_serving) && contains(so_far, admin_up); },
+                                   [&](pid_t child) {
+                                     served = node.open_ask("/ready");
+                                     ::kill(child, SIGTERM);
+                                   }}});
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(zone, "201 ")) << zone;
+  EXPECT_TRUE(contains(held, "503 ") && contains(held, "manannan.admin")) << held;
+  EXPECT_FALSE(contains(served, "manannan.admin")) << served;
+  const auto serving_at = output.find(second_serving);
+  const auto ready_at = output.find(admin_up);
+  ASSERT_NE(serving_at, std::string::npos) << output;
+  ASSERT_NE(ready_at, std::string::npos) << output;
+  EXPECT_GT(ready_at, serving_at) << output;
+}
 
 TEST(Daemon, StartsOverAStoreThatRefusesItsFirstWrites) {
   FaultyNode node("daemon-refused-start");

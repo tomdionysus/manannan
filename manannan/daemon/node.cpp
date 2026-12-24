@@ -1369,6 +1369,8 @@ class Serving {
     server_options.error_body = admin::error_responses(_admin_api->error_body(), warn, now_ns);
     server_options.time = &_time;
     _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router), nullptr, log);
+    // Not ready from before the first listener binds: ready means serving, on every address.
+    _program.context().readiness().set("manannan.admin", dannan::status::Health::not_ready, "the admin API is not serving on every address yet");
     for (const auto& text : _admin_settings.listen) {
       const auto [host, port] = parse_listen(text);
       dannan::listen::ListenerConfig config;
