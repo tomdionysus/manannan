@@ -8,6 +8,26 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 gate 4a (iii): the partition-majority gate on cluster-kept writes (8ea4c98)
+
+Decision 139, LDC's point (iii). daemon/majority.h: Majority {ok,
+reachable, needed = voting/2+1, members} from the Dannan partition,
+NoMajority, require_majority. Gated: Upstream put, remove, import (with
+ops), remove_record, add_record, settle (before the registry is asked);
+StoreBackend create/remove_update_key, stage/commit/abort_roll (so the
+roll-every-key route too); Threshold coordinates only with
+coordinator_epoch AND wanted.majority (the field LDC flagged as unread is
+now read), and logs that it holds the lease but is off the majority side.
+Upstream::record (the node's own addresses) and zone deletes are not
+gated. The admin API answers 409 no_majority with evidence {reachable,
+needed, members}. Forcing tests: UpstreamPair.WritesNothingOffTheMajoritySide,
+Laws.ACoordinatorOffTheMajoritySideWritesNothing, and checks added to
+AdminStore.UpdateKeysInTheStore and AdminRoutes'
+AnUpdateKeysRollIsStagedReportedCommittedAndAborted; all four red once on
+one break (require_majority a no-op, coordinating ignoring majority,
+dispatch rethrowing), green after. Suite 695/695, 0 warnings, saturn.
+Docs: running.md (admin API, coordinator), CHANGELOG.
+
 ## 0.6.0 gate 4a (i): the previous share kept until a majority read (f9432d9)
 
 Decision 139 amended (LDC): a member drops the share before a re-share

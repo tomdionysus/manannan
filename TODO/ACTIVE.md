@@ -46,7 +46,7 @@ ORDER for 0.6.0 from here:
      share). LDC's three points, in order:
      (i) DONE f9432d9: the drop rule with the strict count (COMPLETED).
      (ii) DONE bf859f4 (suite 693/693 on saturn, reported to LDC): the
-         four-rules guard test. NEXT: (iii).
+         four-rules guard test.
          Laws/Splits.AReshareSplitAtAnyPointKeepsTheKey/0..5: a and b make
          the key (t 1); c, no old holder, opens the re-share to all four;
          the shares are taken dealer first (the dealer is the first of the
@@ -59,40 +59,8 @@ ORDER for 0.6.0 from here:
          key signs. Green 6/6 on saturn; the break (no present() check at
          open, scratch copy, not kept) red once at point 0 only. Its comment
          says it guards the four rules and is no stranding red.
-     (iii) the gate on coordinator writes and on update-key, roll and
-         upstream writes, per Decision 139, red first. No majority gate
-         exists in the code yet (only wanted.majority set in node.cpp:1529,
-         unused): design it as an injected port function giving reachable,
-         needed and members, the 409 no_majority body as in 4a below.
-         LDC: wanted.majority, set and unread, is a finding: (iii) reads it
-         or removes it, in the same commit, with the reason.
-         IN PROGRESS, code written, UNCOMMITTED in the Mac tree (synced to
-         mars for reading; no claim yet, a wait queued for 2 cores, task
-         bo3u59alf): daemon/majority.h (Majority {ok, reachable, needed =
-         voting/2+1, members}, majority_of(Partition), NoMajority,
-         require_majority); Upstream takes std::function<Majority()> (3rd
-         ctor arg) and gates put, remove, import (only when it has ops),
-         remove_record, add_record (before commit) and settle (before the
-         registry is asked); NodeSources.majority gates StoreBackend's
-         create/remove_update_key, stage/commit/abort_roll; dispatch maps
-         daemon::NoMajority to 409 no_majority with evidence; Threshold:
-         coordinating = coordinator_epoch && majority, else a line "holds
-         the coordinator's lease but is not on the majority side"; node.cpp
-         Majority majority() from partition(), wired to all three.
-         daemon_threshold_test.cpp: majority = true set beside every
-         coordinator_epoch. Fixtures DONE (upstream_test whole_side and
-         UpstreamPair.on_majority, owed_writes_test, admin_store_test
-         sources(); daemon_zones_test needs none). Four forcing tests
-         WRITTEN: UpstreamPair.WritesNothingOffTheMajoritySide,
-         AdminStore (five calls in its update-key test, keys unchanged),
-         admin_test's roll test 409 no_majority body (before_write throws),
-         Laws.ACoordinatorOffTheMajoritySideWritesNothing. Docs DONE
-         (running.md admin API and coordinator paragraphs, CHANGELOG).
-         NOW: break build on saturn (claim 2 cores until 05:50Z; originals
-         of majority.h, threshold.cpp, routes.cpp in /root/mn-keep-*;
-         the break: require_majority no-op, coordinating ignores majority,
-         dispatch rethrows NoMajority), red once; restore, green, suite
-         once (693 + 3 new); commit, push, report to LDC.
+     (iii) DONE 8ea4c98 (suite 695/695, 0 warnings, saturn; reported to
+         LDC). NEXT: (3).
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
