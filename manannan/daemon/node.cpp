@@ -14,6 +14,7 @@
 #include <dannan/admin/api.h>
 #include <dannan/admin/common.h>
 #include <dannan/admin/dannan_routes.h>
+#include <dannan/admin/sign_on.h>
 #include <dannan/admin/tokens.h>
 #include <dannan/agree/registers.h>
 #include <dannan/config/config.h>
@@ -47,6 +48,7 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/asio/thread_pool.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -69,6 +71,7 @@
 #include "amazon_check_ip.h"
 #include "aws_route53.h"
 #include "cloudflare_trace.h"
+#include "manannan/admin/local_administrator.h"
 #include "manannan/admin/mount.h"
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_certificate.h"
@@ -1283,21 +1286,30 @@ class Serving {
       return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
     };
     _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
-    _sessions = std::make_unique<admin::Sessions>(*_admin_store, now_ns, _entropy, _sha256);
     _start_writes.make("the local administrator's password cannot be put in the store", [this] { take_local_administrator(); });
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 
-    // The kit (Decision 144): a session's bearer first, then admin.tokens.
+    // The kit (Decisions 144 and 148): the local administrator's sessions (dss_), then admin.tokens.
     _admin_tokens = std::make_unique<ConfiguredTokens>(_admin_settings.tokens);
     _token_verifier = std::make_unique<dannan::admin::TokenVerifier>(*_admin_tokens, _sha3_256);
-    _session_verifier = std::make_unique<admin::SessionVerifier>(*_sessions, *_token_verifier, run);
+    _local_administrator = std::make_unique<admin::LocalAdministrator>(*_admin_store, _admin_settings.local);
+    _hashing = std::make_unique<boost::asio::thread_pool>(1);  // passwords are hashed here, never on the server's executor
+    dannan::admin::SignOnOptions sign_on;
+    sign_on.unknown_cost = admin::local_administrator_cost;
+    {
+      const std::lock_guard lock(_administrator_mutex);  // the users are read under it, as take_local_administrator writes them
+      _sign_on = std::make_unique<dannan::admin::PasswordSignOn>(std::move(sign_on), *_local_administrator, _argon2id, _sha3_256, _entropy, _time, _wall,
+                                                                 _hashing->get_executor(), _program.logger("manannan"));
+    }
+    _admin_verifier = std::make_unique<dannan::admin::FirstOf>(
+        std::vector<dannan::admin::FirstOf::Entry>{{*_sign_on, std::string(dannan::admin::session_prefix)}, {*_token_verifier, {}}});
     dannan::admin::ApiOptions api_options;
     api_options.service = "manannan";
     api_options.version = manannan::version;
     api_options.cors_origins = _admin_settings.cors_origins;
     api_options.body_bytes = _admin_settings.body_limit;
-    _admin_api = std::make_unique<dannan::admin::Api>(std::move(api_options), *_session_verifier, _time, _wall, _program.io().get_executor(),
-                                                      _program.logger("manannan"));
+    _admin_api =
+        std::make_unique<dannan::admin::Api>(std::move(api_options), *_admin_verifier, _time, _wall, _program.io().get_executor(), _program.logger("manannan"));
     admin::MountOptions options;
     options.run = run;
     options.now_ns = now_ns;
@@ -1307,15 +1319,7 @@ class Serving {
     options.step_up = _admin_settings.step_up;
     options.step_up_acr = _admin_settings.step_up_acr;
     admin::mount(*_admin_api, *_admin_backend, std::move(options));
-    admin::SessionOptions session_options;
-    session_options.sessions = _sessions.get();
-    session_options.local = _admin_store.get();
-    session_options.passwords = &_argon2id;
-    session_options.local_enabled = [local = _admin_settings.local] { return local; };
-    session_options.run = run;
-    session_options.now_ns = now_ns;
-    session_options.warn = [this](const std::string& line) { _program.logger("manannan").warn(line); };
-    admin::mount_sessions(*_admin_api, std::move(session_options));
+    _sign_on->add_routes(*_admin_api);
     // Dannan's own view of the node (members, peers, partition, clock), at manannan:read.
     auto& context = _program.context();
     _dannan_routes = std::make_unique<dannan::admin::DannanRoutes>(
@@ -1334,6 +1338,7 @@ class Serving {
         throw std::runtime_error(manifest_file.string() + ": " + error.what());
       }
       common.module_prefix = "/admin/";
+      if (_admin_settings.local) common.manifest["password"] = "/session";  // where the page signs on
       dannan::http::StaticSiteOptions site;
       site.root = _admin_settings.plugin;
       site.immutable_prefix = "/plugin-";  // the module's names carry their content's hash
@@ -1410,11 +1415,23 @@ class Serving {
     }
     _admin_store->put(admin::local_administrator_key, record, 0);
     std::filesystem::remove(file);
+    reload_sign_on();
     log.info("the local administrator is now " + std::string(name->as_string()) + ", for every node");
   }
 
+  // The sign-on's users read again from the store, with _administrator_mutex held: a store that
+  // cannot be read leaves the users it had.
+  void reload_sign_on() {
+    if (!_admin_store || !_sign_on) return;
+    try {
+      _sign_on->reload();
+    } catch (const std::exception& error) {
+      _program.logger("manannan").warn(std::string("cannot read the local administrator: ") + error.what());
+    }
+  }
+
   // The admin API listens before its store may be read (its space has no decoded head yet): until
-  // a read of it succeeds, sign-in answers 503. Read at each load of the zones (a minute apart at
+  // a read of it succeeds, the sign-on has no user and answers 401. Read at each load of the zones (a minute apart at
   // most) and after each cycle of the service until one succeeds, which is logged once;
   // "manannan.admin" in the node's readiness, not_ready from the listening, says which holds.
   void check_admin() {
@@ -1422,13 +1439,16 @@ class Serving {
     {
       const std::lock_guard lock(_administrator_mutex);
       if (!_admin_store) return;
+      const bool was_readable = _admin_readable;
       if (!_admin_readable) try {
           (void)_admin_store->get(admin::local_administrator_key);
           _admin_readable = true;
-          _program.logger("manannan").info("the admin API is ready: its store can be read");
         } catch (const std::exception& error) {
           why = std::string("the admin API cannot read its store yet: ") + error.what();
         }
+      // The local administrator read again, so a password set at another node signs on here too.
+      if (_admin_readable) reload_sign_on();
+      if (_admin_readable && !was_readable) _program.logger("manannan").info("the admin API is ready: its store can be read");
     }
     if (why.empty()) _program.context().readiness().set("manannan.admin", dannan::status::Health::ready);
   }
@@ -1440,10 +1460,15 @@ class Serving {
       stopped->get_future().wait_for(std::chrono::seconds(5));
     }
     for (auto& listener : _admin_listeners) listener->stop();
+    // No hash runs past here; the sign-on itself lives as long as the API it added routes to.
+    if (_hashing) {
+      _hashing->stop();
+      _hashing->join();
+    }
+    _hashing.reset();
     _admin_server.reset();
     _admin_listeners.clear();
     _admin_backend.reset();
-    _sessions.reset();
     {
       const std::lock_guard lock(_administrator_mutex);
       _admin_store.reset();
@@ -2224,11 +2249,13 @@ class Serving {
   std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
   bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded
-  std::unique_ptr<admin::Sessions> _sessions;
   // The admin API's verifiers and the kit, declared before the server that calls them.
   std::unique_ptr<ConfiguredTokens> _admin_tokens;
   std::unique_ptr<dannan::admin::TokenVerifier> _token_verifier;
-  std::unique_ptr<admin::SessionVerifier> _session_verifier;
+  std::unique_ptr<admin::LocalAdministrator> _local_administrator;  // reads _admin_store, under _administrator_mutex
+  std::unique_ptr<dannan::admin::PasswordSignOn> _sign_on;
+  std::unique_ptr<boost::asio::thread_pool> _hashing;  // the sign-on's: stopped and joined before it goes
+  std::unique_ptr<dannan::admin::FirstOf> _admin_verifier;
   std::unique_ptr<dannan::admin::Api> _admin_api;
   std::unique_ptr<dannan::admin::DannanRoutes> _dannan_routes;  // holds _admin_api: declared after it
   const dannan::admin::ListSpec<dannan::admin::ClusterMember> _cluster_spec = dannan::admin::cluster_spec();

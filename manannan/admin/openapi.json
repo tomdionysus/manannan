@@ -3,41 +3,11 @@
   "info": {
     "title": "Manannan admin API",
     "version": "1",
-    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. The codes are the Tir admin contract's (not_found, duplicate, changed, if_match_required, forbidden, invalid, unauthorized, step_up_required, rate_limited, busy, unavailable, timed_out), no_majority, and Manannan's own as manannan.<code>. x-scope is the scope each route needs, none implying another; a caller held to some zones (admin.limits) reads any other as not_found and is refused the cluster's routes. none marks the session's own routes. Every credential is a bearer token: a configured token (admin.tokens) or the local administrator's session. The served description, generated, is GET /api/v1/openapi.json."
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. The codes are the Tir admin contract's (not_found, duplicate, changed, if_match_required, forbidden, invalid, unauthorized, step_up_required, rate_limited, busy, unavailable, timed_out), no_majority, and Manannan's own as manannan.<code>. x-scope is the scope each route needs, none implying another; a caller held to some zones (admin.limits) reads any other as not_found and is refused the cluster's routes. Every credential is a bearer token: a configured token (admin.tokens) or a session's token from the kit's password sign-on (POST /session, outside /api/v1). The served description, generated, is GET /api/v1/openapi.json."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"bearer": []}],
   "paths": {
-    "/session": {
-      "post": {
-        "summary": "Sign the local administrator in: the answer's token is the session's bearer token",
-        "x-scope": "none",
-        "security": [],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "format": "password"}}}}}},
-        "responses": {
-          "201": {"description": "Signed in", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
-          "default": {"$ref": "#/components/responses/Error"}
-        }
-      },
-      "get": {
-        "summary": "The session's identity",
-        "x-scope": "none",
-        "security": [{"bearer": []}],
-        "responses": {
-          "200": {"description": "The session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
-          "default": {"$ref": "#/components/responses/Error"}
-        }
-      },
-      "delete": {
-        "summary": "Sign out: the session ends",
-        "x-scope": "none",
-        "security": [{"bearer": []}],
-        "responses": {
-          "204": {"description": "Signed out"},
-          "default": {"$ref": "#/components/responses/Error"}
-        }
-      }
-    },
     "/zones": {
       "get": {
         "summary": "List the zones the caller may read (Lists: sorted, filtered and searched by name)",
@@ -422,7 +392,7 @@
   },
   "components": {
     "securitySchemes": {
-      "bearer": {"type": "http", "scheme": "bearer", "description": "A configured token (admin.tokens) or a session's token"}
+      "bearer": {"type": "http", "scheme": "bearer", "description": "A configured token (admin.tokens) or a session's token (dss_...)"}
     },
     "parameters": {
       "zone": {"name": "zone", "in": "path", "required": true, "schema": {"type": "string"}},
@@ -450,15 +420,6 @@
           "plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"},
           "record": {"type": "string", "description": "the record as one line of YAML flow"}, "state": {"enum": ["kept", "removed"]},
           "owed": {"type": "boolean"}, "outcome": {"type": "string", "enum": ["", "removed", "absent", "differs", "failed"]}, "evidence": {"type": "string"}
-        }
-      },
-      "Session": {
-        "type": "object",
-        "properties": {
-          "subject": {"type": "string"}, "name": {"type": "string"},
-          "scopes": {"type": "array", "items": {"enum": ["manannan:read", "manannan:records.write", "manannan:keys.write", "manannan:admin"]}},
-          "token": {"type": "string", "description": "The session's bearer token: in the sign-in's answer alone"},
-          "expires_unix_ms": {"type": "integer", "description": "When the session ends at the latest: in the sign-in's answer alone"}
         }
       },
       "UpdateKeyRequest": {

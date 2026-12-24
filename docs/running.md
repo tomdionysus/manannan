@@ -156,8 +156,8 @@ what you expect and remove again what should not be there:
   backup's. Set it again.
 
 The change log (kept 90 days) names the zones and keys removed; on a restored
-cluster of one it is the backup's too. Sessions and the records that updates
-write keep their own expiry and do not outlive it. Do not empty a store
+cluster of one it is the backup's too. The records that updates write keep
+their own expiry and do not outlive it; admin sessions are not in the store. Do not empty a store
 that is still there to avoid any of this.
 
 ## The registries in the store
@@ -834,8 +834,8 @@ node serves the admin API over HTTPS under `/api/v1/`, described by
 `/usr/share/manannan/openapi.json`. Every node serves it, and a change made
 on one reaches the others through the store.
 
-The API listens before the node can read its store. Until it can, sign-in
-answers 503 `unavailable`. The node logs "the admin API is ready: its store
+The API listens before the node can read its store. Until it can, the
+local administrator cannot sign in (401 `unauthorized`). The node logs "the admin API is ready: its store
 can be read" once that changes. In the node's readiness, the check
 `manannan.admin` reads `not_ready` until then and `ready` after. A script
 waits for that line or that check before signing in. The node tries a read
@@ -865,15 +865,21 @@ directory; the node takes it into the store at its next start or reload,
 logs `the local administrator is now admin`, and removes the file. Setting
 it again replaces it, for every node.
 
-Sign in with `POST /api/v1/session` and `{"username", "password"}`: the
-answer gives `{"token", "subject", "name", "scopes", "expires_unix_ms"}`,
-and the token is sent as `Authorization: Bearer TOKEN` on every request,
-as a configured token is (see `admin.tokens` in
-[configuration.md](configuration.md)). There is no cookie. `GET
-/api/v1/session` reads the session and `DELETE /api/v1/session` ends it. A
-session ends after 30 minutes idle or 12 hours in all, and works on any
-node. Ten failed sign-ins from one address are refused for 15 minutes
-(429 `rate_limited`), and each is logged.
+Sign in with `POST /session` (outside `/api/v1/`) and `{"username",
+"password"}`: the answer, 200, gives `{"token", "token_type", "subject",
+"name", "scopes", "expires_unix_ms"}`, and the token (`dss_...`) is sent as
+`Authorization: Bearer TOKEN` on every request, as a configured token is
+(see `admin.tokens` in [configuration.md](configuration.md)). There is no
+cookie. `DELETE /session` with the token ends it. A wrong name or password
+is 401 `unauthorized`, as is any sign-in while `admin.local` is off. A
+session ends after 30 minutes idle or 12 hours in all, and is held by the
+node that made it alone: sign in again at another node, or after a restart.
+The local administrator set at any node signs in at every node once that
+node next reads its store (at least once a minute). Failed sign-ins back
+off, doubling from one second, up to five minutes for an address and 30
+seconds for a username (429 `rate_limited` with `Retry-After`), and each is
+logged. The admin screens' manifest names `/session` as the place to sign
+in.
 
 The API follows the Tir admin contract: errors are `{"error": {"code",
 "message"}}`, with the contract's codes (`invalid`, `unauthorized`,

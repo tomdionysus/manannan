@@ -980,7 +980,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
 
 // Signed in on the admin API at `port` as the local administrator: the session's bearer token, empty when refused.
 std::string admin_session(int port) {
-  const auto session = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+  const auto session = ask_https(port, "/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
   const auto between = [&](const std::string& from, char to) {
     const auto at = session.find(from);
     if (at == std::string::npos) return std::string();
@@ -1177,7 +1177,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
       asked = true;
       nobody = ask_https(port, "/api/v1/zones");
-      signed_in = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      signed_in = ask_https(port, "/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
       const auto at = signed_in.find(R"("token":")");
       if (at != std::string::npos) {
         const auto value = signed_in.substr(at + 9);
@@ -1195,7 +1195,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
   EXPECT_TRUE(contains(nobody, "401 ")) << nobody;
   EXPECT_TRUE(contains(nobody, "\"unauthorized\"")) << nobody;
-  EXPECT_TRUE(contains(signed_in, "201 ")) << signed_in;
+  EXPECT_TRUE(contains(signed_in, "200 ")) << signed_in;
   EXPECT_TRUE(contains(signed_in, "\"subject\":\"local:admin\"")) << signed_in;
   // Signed in, the cluster as this node sees it: its status, and itself among the nodes.
   EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
@@ -1218,7 +1218,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   std::tie(status, output) = run_daemon(run, [&, asked = false, reloaded = false](pid_t child, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
       asked = true;
-      off = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+      off = ask_https(port, "/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
       ::kill(child, SIGHUP);
     }
     if (!reloaded && contains(so_far, "reload: retrying every record now")) {
@@ -1229,8 +1229,8 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
   EXPECT_TRUE(contains(output, "the local administrator's sign-in is off")) << output;
-  EXPECT_TRUE(contains(off, "403 ")) << off;
-  EXPECT_TRUE(contains(off, "\"forbidden\"")) << off;
+  EXPECT_TRUE(contains(off, "401 ")) << off;
+  EXPECT_TRUE(contains(off, "\"unauthorized\"")) << off;
   EXPECT_TRUE(contains(output, "admin-password: set it again with manannan admin-password")) << output;
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
   std::filesystem::remove(std::filesystem::path(state) / "admin-password");
@@ -1381,7 +1381,7 @@ class FaultyNode {
 
   // A request to the admin API, signed in as the administrator, with `if_match` when it is given: the last answer.
   std::string admin_ask(const std::string& method, const std::string& path, const std::string& body, const std::string& if_match) const {
-    const auto session = ask_https(_admin, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
+    const auto session = ask_https(_admin, "/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
     const auto between = [&](const std::string& from, char to) {
       const auto at = session.find(from);
       if (at == std::string::npos) return std::string();

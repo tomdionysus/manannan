@@ -7,10 +7,11 @@
 // The admin API mounted on Dannan's admin kit (spec 11.2, Decision 144), on
 // loopback: the caller's bearer verified by the kit, each route at its scope,
 // JSON bodies only, If-Match and the ETag and Location headers carried
-// through, the contract's error codes, and the local administrator's sessions
-// as bearer tokens. Every far end is a plain socket writing HTTP/1.1 by hand.
+// through, the contract's error codes, and the local administrator signed on
+// through the kit's password sign-on. Every far end is a plain socket writing HTTP/1.1 by hand.
 
 #include <dannan/admin/api.h>
+#include <dannan/admin/sign_on.h>
 #include <dannan/status/log.h>
 #include <dannan/status/readiness.h>
 #include <gtest/gtest.h>
@@ -38,6 +39,7 @@
 #include "fixtures/crypto.h"
 #include "fixtures/memory_backend.h"
 #include "fixtures/memory_store.h"
+#include "manannan/admin/local_administrator.h"
 #include "manannan/admin/mount.h"
 
 namespace {
@@ -181,11 +183,10 @@ struct Mounted {
   }
 };
 
-// The API with the local administrator's sessions over an in-memory store,
-// its administrator "admin" with "correct horse battery"; a bearer that is no
-// session goes to the test's Verifier.
-// The fixture's clock as the kit's wall clock, so a session's end is read on
-// the same clock as it was made by.
+// The API behind the kit's password sign-on over the local administrator, in
+// an in-memory store: "admin" with "correct horse battery". A bearer that is
+// no session goes to the test's Verifier. The fixture's clock is the kit's
+// wall clock, so a session's end is read on it.
 class Wall final : public dannan::contract::WallClock {
  public:
   explicit Wall(const std::atomic<std::int64_t>& now_ns) : _now_ns(now_ns) {}
@@ -195,49 +196,43 @@ class Wall final : public dannan::contract::WallClock {
   const std::atomic<std::int64_t>& _now_ns;
 };
 
-struct WithSessions {
+struct WithSignOn {
   manannan::test::MemoryBackend backend;
   manannan::test::MemoryStore store;
-  manannan::admin::KeyValue local = store.key_value();
+  KeyValue records = store.key_value();
   std::atomic<std::int64_t> now{1'000'000'000'000};
   manannan::test::CountingEntropy entropy;
-  manannan::test::Sha256Ports crypto;
   manannan::test::PasswordPorts passwords;
-  Sessions sessions{store.key_value(), [this] { return now.load(); }, entropy, crypto.sha256};
-  std::atomic<bool> local_on{true};
-  std::atomic<bool> full{false};
-  std::vector<std::string> warnings;
+  dannan::crypto::openssl::EvpHash sha3_256{dannan::crypto::algorithm::sha3_256};
   asio::thread_pool workers{2};
+  asio::thread_pool hashing{1};
   dannan::contract::SteadyTimeSource time;
   Wall wall{now};
   Verifier next;
-  std::function<bool(std::function<void()>)> run = [this](std::function<void()> job) {
-    if (full) return false;
-    asio::post(workers, std::move(job));
-    return true;
-  };
-  SessionVerifier verifier{sessions, next, run};
+  LocalAdministrator local;
+  std::unique_ptr<kit::PasswordSignOn> sign_on;
+  std::unique_ptr<kit::FirstOf> verifier;
   Io io;
   std::unique_ptr<kit::Api> api;
   dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
-  WithSessions() {
+  explicit WithSignOn(bool enabled = true) : local(records, enabled) {
     store.local_administrator("admin", "correct horse battery", passwords.argon2id);
-    api = std::make_unique<kit::Api>(api_options(), verifier, time, wall, io.context.get_executor(), quiet());
-    MountOptions options;
-    options.run = run;
-    options.now_ns = [this] { return now.load(); };
-    mount(*api, backend, std::move(options));
-    SessionOptions session_options;
-    session_options.sessions = &sessions;
-    session_options.local = &local;
-    session_options.passwords = &passwords.argon2id;
-    session_options.local_enabled = [this] { return local_on.load(); };
-    session_options.run = run;
-    session_options.now_ns = [this] { return now.load(); };
-    session_options.warn = [this](const std::string& line) { warnings.push_back(line); };
-    mount_sessions(*api, std::move(session_options));
+    kit::SignOnOptions options;
+    options.unknown_cost = {64, 1, 1};  // the record's own cost (tests only)
+    sign_on =
+        std::make_unique<kit::PasswordSignOn>(std::move(options), local, passwords.argon2id, sha3_256, entropy, time, wall, hashing.get_executor(), quiet());
+    verifier = std::make_unique<kit::FirstOf>(std::vector<kit::FirstOf::Entry>{{*sign_on, std::string(kit::session_prefix)}, {next, {}}});
+    api = std::make_unique<kit::Api>(api_options(), *verifier, time, wall, io.context.get_executor(), quiet());
+    MountOptions mount_options;
+    mount_options.run = [this](std::function<void()> job) {
+      asio::post(workers, std::move(job));
+      return true;
+    };
+    mount_options.now_ns = [this] { return now.load(); };
+    mount(*api, backend, std::move(mount_options));
+    sign_on->add_routes(*api);
     http::Router router;
     api->install(router);
     http::ServerOptions server_options;
@@ -246,11 +241,12 @@ struct WithSessions {
     server = std::make_unique<http::Server>(io.context.get_executor(), std::move(server_options), std::move(router), nullptr, quiet());
     server->serve(listener);
   }
-  ~WithSessions() {
+  ~WithSignOn() {
     std::promise<void> stopped;
     server->stop([&] { stopped.set_value(); });
     stopped.get_future().wait_for(10s);
     listener.stop();
+    hashing.join();
     workers.join();
   }
 
@@ -369,85 +365,46 @@ TEST(AdminMount, AsksForAStrongerSignOnWhereTheOperatorSays) {
   EXPECT_FALSE(is_route("DELETE /api/v1/zones/{name}"));
 }
 
-TEST(AdminMount, SignsTheLocalAdministratorInWithABearerSession) {
-  WithSessions mounted;
-  const std::string sign_in = R"({"username":"admin","password":"correct horse battery"})";
-  const auto made = mounted.ask("POST", "/api/v1/session", sign_in);
-  ASSERT_EQ(made.result_int(), 201) << made.body();
-  EXPECT_EQ(made.count(bhttp::field::set_cookie), 0u);
+TEST(AdminMount, SignsTheLocalAdministratorOnThroughTheKitsPasswordSignOn) {
+  WithSignOn mounted;
+  const std::string sign_on = R"({"username":"admin","password":"correct horse battery"})";
+  const auto made = mounted.ask("POST", "/session", sign_on);
+  ASSERT_EQ(made.result_int(), 200) << made.body();
   const auto body = json::parse(made.body());
   ASSERT_TRUE(body);
   EXPECT_EQ(body->at("subject"), "local:admin");
   EXPECT_EQ(body->at("name"), "admin");
   EXPECT_EQ(body->at("scopes").as_array().size(), 4u);
-  EXPECT_EQ(body->at("expires_unix_ms").to_number<std::int64_t>(), (mounted.now + std::int64_t{12} * 3600 * 1'000'000'000) / 1'000'000);
   const std::string token(body->at("token").as_string());
+  EXPECT_TRUE(token.starts_with(kit::session_prefix)) << token;
   const std::string bearer = "Authorization: Bearer " + token + "\r\n";
 
-  // The session's token is the bearer, for reads and changes alike.
+  // The session's token is the bearer, for reads and changes alike, and each change records who made it.
   EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, bearer).result_int(), 200);
   EXPECT_EQ(mounted.ask("POST", "/api/v1/zones", zone_body, bearer).result_int(), 201);
-  // Each change records who made it.
   ASSERT_FALSE(mounted.backend.log.empty());
   EXPECT_EQ(mounted.backend.log.back().who, "local:admin");
-  // A bearer that is no session goes on to the next verifier; one it does not know, or none, is nobody.
+  // Another bearer goes on to the next verifier; a session token this node does not hold goes nowhere else.
   EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, "Authorization: Bearer admin\r\n").result_int(), 200);
   EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, "Authorization: Bearer other\r\n").result_int(), 401);
-  EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, "Authorization: Bearer " + std::string(64, 'a') + "\r\n").result_int(), 401);
-
-  // The console, loaded again, reads its session.
-  const auto again = mounted.ask("GET", "/api/v1/session", {}, bearer);
-  ASSERT_EQ(again.result_int(), 200);
-  EXPECT_EQ(json::parse(again.body())->at("subject"), "local:admin");
-  EXPECT_EQ(mounted.ask("GET", "/api/v1/session").result_int(), 401);
+  EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, "Authorization: Bearer dss_admin\r\n").result_int(), 401);
 
   // Signing out ends it.
-  EXPECT_EQ(mounted.ask("DELETE", "/api/v1/session").result_int(), 401);
-  EXPECT_EQ(mounted.ask("DELETE", "/api/v1/session", {}, bearer).result_int(), 204);
+  EXPECT_EQ(mounted.ask("DELETE", "/session", {}, bearer).result_int(), 204);
   EXPECT_EQ(mounted.ask("GET", "/api/v1/zones", {}, bearer).result_int(), 401);
-
-  // Idle past thirty minutes, a session ends.
-  const auto later = mounted.ask("POST", "/api/v1/session", sign_in);
-  const std::string later_bearer = "Authorization: Bearer " + std::string(json::parse(later.body())->at("token").as_string()) + "\r\n";
-  mounted.now += std::int64_t{31} * 60 * 1'000'000'000;
-  EXPECT_EQ(mounted.ask("GET", "/api/v1/session", {}, later_bearer).result_int(), 401);
 }
 
-TEST(AdminMount, RefusesSignInsThatAreWrongTooManyOrOff) {
-  WithSessions mounted;
-  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/session", R"({"username":"admin"})")), "manannan.missing_field");
-  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/session", R"({"username":"a","password":"b","extra":1})")), "manannan.unknown_field");
-  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/session", "{not json")), "invalid");
-  // Wrong, ten times from one address: then refused even when right, until fifteen minutes pass.
-  for (int i = 0; i < 10; ++i) {
-    const auto wrong = mounted.ask("POST", "/api/v1/session", R"({"username":"admin","password":"wrong"})");
-    ASSERT_EQ(wrong.result_int(), 401) << i;
+TEST(AdminMount, SignsNobodyOnWithAWrongPasswordOrWithTheLocalAdministratorOff) {
+  {
+    WithSignOn mounted;
+    const auto wrong = mounted.ask("POST", "/session", R"({"username":"admin","password":"wrong horse battery"})");
+    EXPECT_EQ(wrong.result_int(), 401);
     EXPECT_EQ(code_of(wrong), "unauthorized");
   }
-  EXPECT_EQ(mounted.warnings.size(), 10u);
-  const std::string right = R"({"username":"admin","password":"correct horse battery"})";
-  const auto many = mounted.ask("POST", "/api/v1/session", right);
-  EXPECT_EQ(many.result_int(), 429);
-  EXPECT_EQ(code_of(many), "rate_limited");
-  mounted.now += std::int64_t{16} * 60 * 1'000'000'000;
-  EXPECT_EQ(mounted.ask("POST", "/api/v1/session", right).result_int(), 201);
-
-  // Off: refused whatever the password.
-  mounted.local_on = false;
-  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/session", right)), "forbidden");
-  mounted.local_on = true;
-  // A store that does not answer, and a pool with no room.
-  mounted.store.unreachable = true;
-  const std::string unknown = "Authorization: Bearer " + std::string(64, 'a') + "\r\n";
-  EXPECT_EQ(code_of(mounted.ask("POST", "/api/v1/session", right)), "unavailable");
-  EXPECT_EQ(code_of(mounted.ask("GET", "/api/v1/session", {}, unknown)), "unavailable");
-  EXPECT_EQ(code_of(mounted.ask("DELETE", "/api/v1/session", {}, unknown)), "unavailable");
-  EXPECT_EQ(code_of(mounted.ask("GET", "/api/v1/zones", {}, unknown)), "unavailable");
-  mounted.store.unreachable = false;
-  mounted.full = true;
-  for (const auto* method : {"POST", "GET", "DELETE"})
-    EXPECT_EQ(code_of(mounted.ask(method, "/api/v1/session", std::string(method) == "POST" ? right : "")), "busy") << method;
-  EXPECT_EQ(code_of(mounted.ask("GET", "/api/v1/zones", {}, unknown)), "unavailable");
+  WithSignOn off(false);
+  const auto refused = off.ask("POST", "/session", R"({"username":"admin","password":"correct horse battery"})");
+  EXPECT_EQ(refused.result_int(), 401);
+  EXPECT_EQ(code_of(refused), "unauthorized");
 }
 
 // The bounds on a body are the operator's: a zone's whole change batch can be

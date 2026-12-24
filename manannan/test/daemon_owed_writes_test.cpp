@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "dagda/test/fixtures/cluster.h"
-#include "manannan/admin/sessions.h"
+#include "manannan/admin/local_administrator.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/owed_writes.h"

@@ -17,7 +17,7 @@
 #include <string>
 #include <utility>
 
-#include "manannan/admin/sessions.h"
+#include "manannan/admin/local_administrator.h"
 
 namespace manannan::test {
 

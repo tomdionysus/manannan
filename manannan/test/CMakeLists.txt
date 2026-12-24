@@ -10,7 +10,7 @@ find_package(OpenSSL REQUIRED)
 add_executable(manannan_tests
   admin_mount_test.cpp
   admin_store_test.cpp
-  admin_sessions_test.cpp
+  admin_local_administrator_test.cpp
   admin_test.cpp
   daemon_admin_certificate_test.cpp
   daemon_agreed_registers_test.cpp

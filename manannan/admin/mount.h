@@ -24,7 +24,6 @@
 
 #include "manannan/admin/model.h"
 #include "manannan/admin/routes.h"
-#include "manannan/admin/sessions.h"
 
 namespace manannan::admin {
 
@@ -53,43 +52,6 @@ void mount(dannan::admin::Api& api, Backend& backend, MountOptions options);
 // Whether `route` ("METHOD pattern") is one of routes(): what admin.step_up
 // may name.
 bool is_route(const std::string& route);
-
-// The kit's Verifier over sessions: a credential that is a session's token
-// resolves to its principal, until the session ends; any other goes to
-// `next` (the configured tokens). The store is read through `run`, off the
-// server's executor; a store that cannot be read fails the verdict (503),
-// never 401. `sessions` and `next` must outlive it.
-class SessionVerifier final : public dannan::admin::Verifier {
- public:
-  SessionVerifier(Sessions& sessions, dannan::admin::Verifier& next, std::function<bool(std::function<void()>)> run);
-  void verify(std::string credential, boost::asio::any_io_executor executor, std::function<void(dannan::admin::Verdict)> done) override;
-
- private:
-  Sessions& _sessions;
-  dannan::admin::Verifier& _next;
-  const std::function<bool(std::function<void()>)> _run;
-};
-
-struct SessionOptions {
-  Sessions* sessions = nullptr;
-  // The local administrator's record, and whether its sign-in is on.
-  KeyValue* local = nullptr;
-  // Its password's check (Argon2id).
-  const dannan::crypto::PasswordHash* passwords = nullptr;
-  std::function<bool()> local_enabled;
-  std::function<bool(std::function<void()>)> run;
-  std::function<std::int64_t()> now_ns;
-  std::function<void(const std::string&)> warn;
-};
-
-// /api/v1/session, open routes of `api`: POST {"username", "password"} signs
-// the local administrator in (201 {"token", "subject", "name", "scopes",
-// "expires_unix_ms"}: the token is the bearer credential; 401 unauthorized;
-// 429 rate_limited after ten failures from one address in fifteen minutes;
-// 403 forbidden while admin.local is off); GET, with the token as bearer,
-// gives the session's subject, name and scopes; DELETE, with it, signs out
-// (204).
-void mount_sessions(dannan::admin::Api& api, SessionOptions options);
 
 // ServerOptions::error_body for a node: `body` (the kit's Api::error_body),
 // with a line to `warn` when the core itself answers 503 (too many requests

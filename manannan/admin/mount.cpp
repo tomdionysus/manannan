@@ -7,10 +7,7 @@
 #include "manannan/admin/mount.h"
 
 #include <algorithm>
-#include <boost/asio/post.hpp>
 #include <cctype>
-#include <chrono>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -27,23 +24,12 @@ namespace http = dannan::http;
 namespace kit = dannan::admin;
 namespace field = boost::beast::http;
 
-// One of our codes as the contract's (kit_code), at its status.
-kit::Code code_of(int status, const std::string& code) { return kit::Code{kit_code(status, code), static_cast<http::Status>(status)}; }
-
 // A JSON media type: "application/json", any parameters after it.
 bool is_json(std::string_view type) {
   const auto end = type.find(';');
   type = type.substr(0, end);
   while (!type.empty() && type.back() == ' ') type.remove_suffix(1);
   return type.size() == 16 && std::equal(type.begin(), type.end(), "application/json", [](unsigned char a, char b) { return std::tolower(a) == b; });
-}
-
-// The bearer credential a request carries, or "".
-std::string bearer(const http::Exchange& exchange) {
-  const auto found = exchange.head().find(field::field::authorization);
-  if (found == exchange.head().end()) return {};
-  const std::string value(found->value());
-  return value.size() > 7 && value.compare(0, 7, "Bearer ") == 0 ? value.substr(7) : std::string();
 }
 
 // The body read whole, up to `limit`, and parsed: `done` gets none when the
@@ -71,46 +57,6 @@ void answer(kit::Call& call, const Reply& reply) {
   else
     call.respond(status, reply.body, std::move(headers));
 }
-
-json::object principal_json(const kit::Principal& principal) {
-  json::array scopes;
-  for (const auto& scope : principal.scopes) scopes.emplace_back(scope);
-  return {{"subject", principal.subject}, {"name", principal.name.value_or(principal.subject)}, {"scopes", std::move(scopes)}};
-}
-
-// Failed sign-ins by client address: past `most` in a window, refused until it passes.
-class Attempts {
- public:
-  bool allowed(const std::string& client, std::int64_t now_ns) {
-    std::lock_guard lock(_mutex);
-    const auto found = _failures.find(client);
-    if (found == _failures.end()) return true;
-    if (now_ns - found->second.first > window) {
-      _failures.erase(found);
-      return true;
-    }
-    return found->second.second < most;
-  }
-  void failed(const std::string& client, std::int64_t now_ns) {
-    std::lock_guard lock(_mutex);
-    auto& entry = _failures[client];
-    if (entry.second == 0 || now_ns - entry.first > window) entry = {now_ns, 0};
-    ++entry.second;
-    // A bound on what strangers can make it hold.
-    if (_failures.size() > 10000) _failures.clear();  // LCOV_EXCL_LINE
-  }
-  void succeeded(const std::string& client) {
-    std::lock_guard lock(_mutex);
-    _failures.erase(client);
-  }
-
-  static constexpr int most = 10;
-  static constexpr std::int64_t window = std::int64_t{15} * 60 * 1'000'000'000;
-
- private:
-  std::mutex _mutex;
-  std::map<std::string, std::pair<std::int64_t, int>> _failures;
-};
 
 }  // namespace
 
@@ -149,106 +95,6 @@ void mount(kit::Api& api, Backend& backend, MountOptions options) {
         },
         bounds);
   }
-}
-
-SessionVerifier::SessionVerifier(Sessions& sessions, kit::Verifier& next, std::function<bool(std::function<void()>)> run)
-    : _sessions(sessions), _next(next), _run(std::move(run)) {}
-
-void SessionVerifier::verify(std::string credential, boost::asio::any_io_executor executor, std::function<void(kit::Verdict)> done) {
-  const auto finish = [executor, done](kit::Verdict verdict) { boost::asio::post(executor, [done, verdict = std::move(verdict)] { done(verdict); }); };
-  const bool taken = _run([this, credential, executor, done, finish] {
-    std::optional<Session> session;
-    try {
-      session = _sessions.find(credential);
-    } catch (const std::exception& error) {
-      return finish({kit::Verdict::Kind::failed, {}, std::nullopt, std::string("the sessions cannot be read now: ") + error.what()});
-    }
-    if (!session) return _next.verify(credential, executor, done);
-    const auto ends_ns = session->created_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(session_lifetime).count();
-    finish({kit::Verdict::Kind::resolved, session->principal, static_cast<std::uint64_t>(ends_ns / 1'000'000), ""});
-  });
-  if (!taken) finish({kit::Verdict::Kind::failed, {}, std::nullopt, "the node has too much work queued"});
-}
-
-void mount_sessions(kit::Api& api, SessionOptions options) {
-  struct Shared {
-    SessionOptions options;
-    Attempts attempts;
-  };
-  const auto shared = std::make_shared<Shared>();
-  shared->options = std::move(options);
-  const std::string path = "/api/v1/session";
-  kit::RouteOptions bounds;
-  bounds.body_bytes = 4096;
-  bounds.summary = "Signs the local administrator in";
-
-  api.open(
-      field::verb::post, path,
-      [shared](std::shared_ptr<kit::Call> call) {
-        read_body(call, 4096, [shared, call](std::optional<json::value> body) {
-          const std::string client = call->exchange()->client().to_string();
-          const bool taken = shared->options.run([shared, call, client, value = std::move(*body)] {
-            const auto& o = shared->options;
-            const auto now = o.now_ns();
-            try {
-              if (!o.local_enabled || !o.local_enabled()) return (void)call->refuse(kit::Code::forbidden(), "the local administrator is off (admin.local)");
-              if (!shared->attempts.allowed(client, now))
-                return (void)call->refuse(kit::Code::rate_limited(), "too many failed sign-ins from this address: wait 15 minutes");
-              Reader reader(value, "the sign-in");
-              const auto username = reader.string("username");
-              const auto password = reader.string("password");
-              reader.done();
-              const auto principal = sign_in_locally(*o.local, *o.passwords, username, password);
-              if (!principal) {
-                shared->attempts.failed(client, now);
-                if (o.warn) o.warn("a local sign-in as " + username + " from " + client + " failed");
-                return (void)call->refuse(kit::Code::unauthorized(), "the username or password is wrong");
-              }
-              shared->attempts.succeeded(client);
-              auto [token, session] = o.sessions->open(*principal);
-              auto out = principal_json(session.principal);
-              out["token"] = token;
-              out["expires_unix_ms"] = (session.created_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(session_lifetime).count()) / 1'000'000;
-              call->respond(http::Status::created, out);
-            } catch (const ApiError& error) {
-              call->refuse(code_of(error.status(), error.code()), error.what());
-            } catch (const std::exception& error) {
-              call->refuse(kit::Code::unavailable(), std::string("cannot sign in now: ") + error.what());
-            }
-          });
-          if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
-        });
-      },
-      bounds);
-
-  // The session's subject, name and scopes, its token the bearer.
-  api.open(field::verb::get, path, [shared](std::shared_ptr<kit::Call> call) {
-    const bool taken = shared->options.run([shared, call] {
-      try {
-        const auto session = shared->options.sessions->find(bearer(*call->exchange()));
-        if (!session) return (void)call->refuse(kit::Code::unauthorized(), "no session: sign in");
-        call->respond(http::Status::ok, principal_json(session->principal));
-      } catch (const std::exception& error) {
-        call->refuse(kit::Code::unavailable(), std::string("cannot read the session now: ") + error.what());
-      }
-    });
-    if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
-  });
-
-  // Signs out: the session the bearer names ends.
-  api.open(field::verb::delete_, path, [shared](std::shared_ptr<kit::Call> call) {
-    const bool taken = shared->options.run([shared, call] {
-      try {
-        const std::string token = bearer(*call->exchange());
-        if (!shared->options.sessions->find(token)) return (void)call->refuse(kit::Code::unauthorized(), "no session: sign in");
-        shared->options.sessions->close(token);
-        call->respond_empty(http::Status::no_content);
-      } catch (const std::exception& error) {
-        call->refuse(kit::Code::unavailable(), std::string("cannot sign out now: ") + error.what());
-      }
-    });
-    if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
-  });
 }
 
 std::vector<kit::ClusterMember> cluster_members(const std::vector<NodeInfo>& nodes, const std::string& self, const std::string& version) {

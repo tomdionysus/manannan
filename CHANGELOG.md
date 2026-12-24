@@ -7,9 +7,13 @@ Newest first.
 The admin API speaks the Tir admin contract, through Dannan's admin kit
 (needs Dannan 0.16). Clients change:
 
-- Every credential is a bearer token. The local administrator's sign-in
-  answers `{"token", "subject", "name", "scopes", "expires_unix_ms"}`; the
-  session cookie and the CSRF token are gone.
+- Every credential is a bearer token. The local administrator signs in
+  through the kit's password sign-on, `POST /session` (in place of
+  `/api/v1/session`), answering 200 with `{"token", "token_type", "subject",
+  "name", "scopes", "expires_unix_ms"}`; `DELETE /session` signs out. A
+  session is held by the node that made it. A refused sign-in is 401,
+  `admin.local` off included (was 403). The session cookie and the CSRF
+  token are gone.
 - Roles give way to four scopes, none implying another: `manannan:read`,
   `manannan:records.write`, `manannan:keys.write` and `manannan:admin`.
   `admin.limits` holds a subject to some zones: another zone reads as 404
