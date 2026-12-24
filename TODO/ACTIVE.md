@@ -63,7 +63,21 @@ ORDER for 0.6.0 from here:
          LDC).
  (3) DONE 2818206 (suite 696/696, 0 warnings, saturn; reported to LDC);
      d7bcf05 the openapi evidence. NEXT: (4).
- (4) keycheck (4c, Decision 141); owed to LDC.
+ (4) IN PROGRESS, uncommitted in the Mac tree (saturn claimed to 07:11Z):
+     the report moved to manannan/daemon/keycheck.{h,cpp}
+     (manannan::daemon::keycheck, ostreams in), tools/keycheck/keycheck.cpp
+     its root over DagdaStore; ci.sh release, tidy and coverage set
+     MANANNAN_BUILD_KEYCHECK (release and coverage build the target);
+     RefusedCommits gains `unlisted`; test Keycheck.SaysWhatANodesStore
+     HoldsAndWhatOpensThere (daemon_threshold_test.cpp) red once on a break
+     (return result & 0, one page only), then green. The first suite run
+     had 1 failure, Daemon.RollsAnUpdateKeyThroughTheAdminApi: its trigger
+     "ceremony 1 closed" is logged just before the admin listener, so its
+     admin call raced it (connect refused); the 7 admin-calling triggers in
+     daemon_node_test.cpp now also wait for "serving the admin API over
+     HTTPS". Suite run 2 (task byn4ujt8l, /root/mn-4-suite2.log) pending.
+     Docs: building.md (option, steps), CHANGELOG. NEXT: commit two
+     concerns (keycheck; the test race), push, release saturn, LDC.
  (5) the matrix again where the code changed (coverage, the package and
      installed-tree check); then 0.6.0 is Tom's to tag.
  (6) the Tir Admin plugin (4b), then DurableStore (5b).
@@ -1041,6 +1055,12 @@ D. Docs: running.md's retirement passage, configuration.md's
    coverage set MANANNAN_BUILD_KEYCHECK, and a test runs it on a
    pre-layout-20 and a current copy. Why: a documented upgrade step that
    cannot be built is a release fault; it rotted because no step built it.
+   How (2026-12-24): the report is daemon library code, so the suite runs
+   what the tool prints, on a node of Dagda's test cluster restarted with
+   nothing else holding its spaces (as a copy is). "Red with it absent" is
+   the build: release and coverage build the tool, and removing the report
+   breaks both. The pre-layout-20 copy waits for Dagda's layout 20: no
+   such store exists yet, so today's copy is the only one there is.
 
 140. Unknown outcome is timed_out (LDC and Tir Admin's contract,
    2026-12-24): an admin write whose commit outcome is unknown answers
