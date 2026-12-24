@@ -95,11 +95,11 @@ recorded in COMPLETED.
    - Journal.ItsTextFormsReadBackAndRefuseWhatIsNotOne, after exposing
      zones.cpp's journal codecs in zones.h (Entry renamed JournalEntry).
    ALL 8 GREEN on mars; ALL RED by their faults in one build (mars
-   /root/mn-060/reds5.log, script $S/reds5.sh; faults use {} not ;, as
-   -Werror rejects an empty if body). COVERAGE RUN 3 running (mars
-   /root/mn-060/coverage3.log). Then: if filtered >= 99%, commit ci.sh,
-   docs/building.md (update its figures from run 3), the tests, push,
-   release mars, report to LDC once. The old notes below on the same
+   /root/mn-060/reds5.log). COVERAGE DONE (run 3): 685/685, filtered
+   99.0% (12594/12721), unfiltered 98.4% (12947/13152); brace filter
+   dropped 431, all bare braces (78 missed); LCOV_EXCL +0/-0 (150).
+   Committed 58a80d3, pushed origin and forge; reported to LDC. ITEM (1)
+   IS DONE: next is (2), gate 4a. The old notes below on the same
    targets are superseded by this list.
    - (superseded) after exposing zones.cpp's journal codecs (snapshot_body,
      parse_snapshot, entry_body, parse_entry; SnapshotBody, Entry renamed
