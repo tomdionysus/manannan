@@ -1,5 +1,15 @@
 # Manannan: the record
 
+- The updater's records in the store, by API alone (Decision 148,
+  2026-12-24): 696c640 on feature/updater-store. Only the bound node writes
+  or deletes a record upstream, gone or not; the configuration founds a
+  registry but puts no record; GET/PUT/DELETE /api/v1/upstreams/{plugin} for
+  the shared settings; docs, CHANGELOG and an upgrade note. Red once each
+  with the rule broken: OnlyTheBoundNodeSettlesEvenOnceItIsGone,
+  FoundsARegistryAndPutsNoRecordInTheStore,
+  PutsSettingsAndRemovesAnEmptyRegistry. Whole suite on jupiter, 0.6.0's
+  pins, release, one run: 700 passed, 0 failed, 1 disabled.
+
 - Readiness forced (LDC, under the forcing rule): 8effcf9 on
   feature/tir-admin-kit. manannan.admin is set not ready before the first
   admin listener binds; preload/node_faults.cpp holds one port's bind until

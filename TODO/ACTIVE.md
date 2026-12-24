@@ -61,35 +61,14 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   (only macnessa takes mail; a second exchange waits on Dagda 0.9.0).
   Ilmarinen: tell it when 0.6.0 is on every node, so ramaroja can join
   git.tomcully.com's answer (F3, fixed on the 0.6.0 branch only).
-- IN PROGRESS: Decision 148 into 0.6.0 (Tom, 2026-12-24: resume it).
-  His answer "API only" stands (config never seeds records). Branch
-  feature/updater-store from feature/bound-set-repairs 32d9eef, worktree
-  $S/upd (S = this session's scratchpad); a copy WITHOUT the edits below
-  on neptune /root/mn-upd (repo root; configure a build against 0.6.0's
-  pins as <Pi>:/root/mn-s2/manannan/build-574's CMakeCache has them).
-  Design (sent to LDC): (a) only the bound node settles, ever; (b)
-  Upstream::import founds targets and lends secrets only, Imported =
-  {plugin, ignored}, node.cpp warns of ignored config records, tests seed
-  with add_record (a seed helper), whole-daemon tests
-  (daemon_node_test.cpp 380-420, 500-575) add records through the admin
-  API; (c) GET/PUT/DELETE /api/v1/upstreams/{plugin} for non-secret
-  settings via Upstream::put/remove, schema-checked, secrets refused,
-  DELETE refused while records remain; (d) the screen on the kit branch;
-  (e) docs running.md "The registries in the store", configuration.md,
-  CHANGELOG, an upgrade note.
-  STATE: (a), (b) and (c) written with their tests, and (e) written
-  (running.md, configuration.md, CHANGELOG with the upgrade note), all in
-  $S/upd and copied to jupiter /root/mn-upd (build-574, 0.6.0's pins).
-  UNPROVEN until its build and named tests end; no gate count yet.
-  NEXT, in order: the named tests once (upstream, owed writes, admin
-  routes and store, Route 53, whole daemon); the reds below; the whole
-  suite once; commit; push by name to origin and forge; tell LDC; then (d)
-  on feature/tir-admin-kit.
-  Red checks, once each: F4 with the condition back to
-  `if (!listed.owed) continue;`; the import test with a record put;
-  one for the settings tests.
-  A 0.5.5 cluster's records are in its store already, so an upgrade loses
-  none.
+- Decision 148 into 0.6.0: DONE but its screen. 696c640 on
+  feature/updater-store (from feature/bound-set-repairs 32d9eef), pushed to
+  origin and forge; the record is in TODO/COMPLETED.md. 0.6.0 is squashed
+  from this branch, not feature/bound-set-repairs.
+  NEXT: (d) the registries screen, on feature/tir-admin-kit after merging
+  feature/updater-store into it: list registries and records with their
+  node, set settings, add and remove a record, show owed removals. It
+  ships with the kit, after 0.6.0 (Decision 147), and does not hold it.
   Under Decision 149 the updater's records shrink to one per node
   (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
 - tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
