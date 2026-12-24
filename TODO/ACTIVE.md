@@ -37,6 +37,17 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   $S/upd (S = this session's scratchpad). Builds: <Pi>:/root/mn-s2/manannan
   build-574 (0.6.0's pins) on neptune or jupiter; check its CMakeCache
   first. Steps, design before code (send LDC the design):
+  DESIGN sent to LDC (2026-12-24): (a) Upstream::settle (upstream.cpp
+  522-523): drop the "any node settles one that is gone" branch; only the
+  bound node, ever; departed node's records stay listed and owed. (b)
+  Upstream::import removed (each start and join); config lends secrets
+  only; records only by POST /upstreams/{plugin}/records; upgrade note for
+  post-first-start config records (dns2, dns3). (c) GET/PUT/DELETE
+  /api/v1/upstreams/{plugin} for non-secret plugin settings via
+  Upstream::put/remove, schema-checked, secrets refused, DELETE refused
+  while records remain. (d) screen on the kit branch. Branch copied to
+  neptune /root/mn-upd (configure a build there against 0.6.0's pins, as
+  mn-s2/build-574's CMakeCache has them).
   (1) read admin/routes.cpp 462-521, 772-774 (upstreams list/add/remove)
       and the import and tombstone code (grep "put .* records", "owed",
       "lost node" in daemon/); (2) remove "a departed node's record is
