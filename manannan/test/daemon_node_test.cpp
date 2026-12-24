@@ -88,6 +88,17 @@ Watch signal_on(std::string marker, int signal) {
   };
 }
 
+// What is done with a running daemon, in order: each act once the output so far shows its sign.
+struct Act {
+  std::function<bool(const std::string&)> sign;
+  std::function<void(pid_t)> act;
+};
+Watch in_turn(std::vector<Act> acts) {
+  return [acts = std::move(acts), next = std::size_t{0}](pid_t child, const std::string& output) mutable {
+    while (next < acts.size() && acts[next].sign(output)) acts[next++].act(child);
+  };
+}
+
 // Runs the built daemon with the given arguments; returns its exit status and
 // everything it wrote to standard output and standard error.
 // `daemon`: the binary, the daemon itself unless a test names its stand-in.
@@ -373,6 +384,27 @@ TEST(Daemon, RunsWithTheCloudflareTraceSource) {
   EXPECT_FALSE(contains(output, "set aws_route53:a.example.com")) << output;
 }
 
+int free_port();
+
+// Adds {name, hosted_zone_id: Z1} to aws_route53 through the admin API on
+// `port`, bound to the first node it lists, signed in as the administrator:
+// the answer.
+std::string add_registry_record(int port, const std::string& name);
+
+// Leaves the administrator's password for the node to take at its start.
+std::pair<int, std::string> leave_password(const std::filesystem::path& config, const std::string& state) {
+  return run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
+}
+
+// The admin API is served and the registry is founded, so a record can be added.
+bool takes_records(const std::string& output) {
+  return contains(output, "serving the admin API over HTTPS") && contains(output, "the upstream targets in the store: 1");
+}
+
+const std::string not_in_the_store = "of aws_route53 is in the configuration but not in the store for this node, so it is not published";
+
+// The configuration founds the registry in the store and puts no record
+// there (Decision 148): one is published once it is added through the API.
 TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
@@ -403,15 +435,24 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   auto [status, output] = run_daemon(init);
   ASSERT_EQ(status, 0) << output;
 
-  // The first run puts the registry in the store and keeps its records from there.
-  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state, "--node-seconds", "3"};
+  std::tie(status, output) = leave_password(config, state);
+  ASSERT_EQ(status, 0) << output;
+
+  // The first run puts the registry in the store, and keeps the record once it is added there.
+  const int admin = free_port();
+  std::vector<std::string> run{
+      "--config", config.string(), "--cluster-state", state, "--node-seconds", "30", "--admin-listen", "127.0.0.1:" + std::to_string(admin)};
   run.insert(run.end(), custody.begin(), custody.end());
-  std::tie(status, output) = run_daemon(run);
+  std::string added;
+  std::tie(status, output) = run_daemon(
+      run,
+      in_turn({{takes_records, [&](pid_t) { added = add_registry_record(admin, "home.example.com"); }},
+               {[](const std::string& so_far) { return contains(so_far, "set aws_route53:home.example.com"); }, [](pid_t child) { ::kill(child, SIGTERM); }}}));
   EXPECT_EQ(status, 0) << output;
-  EXPECT_TRUE(contains(output, "put 1 records of aws_route53 in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(added, "201 ")) << added;
+  EXPECT_TRUE(contains(output, not_in_the_store)) << output;
   EXPECT_TRUE(contains(output, "registry aws_route53 is kept in the store: its block in the configuration only lends its secrets")) << output;
   EXPECT_TRUE(contains(output, "the upstream targets changed: loading them again")) << output;
-  EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
   {
     std::lock_guard lock(mutex);
     EXPECT_EQ(registered, "203.0.113.9");
@@ -419,10 +460,10 @@ TEST(Daemon, FoundsTheStoreFromItsConfiguration) {
   // The credentials stayed in the node's files, and still sign its requests.
   for (const auto& request : route53.requests()) EXPECT_TRUE(contains(request.header("authorization"), "Credential=AKID/")) << request.header("authorization");
 
-  // The next run finds the store's targets at once.
-  std::tie(status, output) = run_daemon(run);
+  // The next run finds the store's record at once.
+  std::tie(status, output) = run_daemon(run, signal_on("managing aws_route53:home.example.com", SIGTERM));
   EXPECT_EQ(status, 0) << output;
-  EXPECT_FALSE(contains(output, "records of aws_route53 in the store")) << output;
+  EXPECT_FALSE(contains(output, not_in_the_store)) << output;
   EXPECT_TRUE(contains(output, "the upstream targets in the store: 1")) << output;
   EXPECT_TRUE(contains(output, "managing aws_route53:home.example.com")) << output;
 }
@@ -471,7 +512,7 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
   std::filesystem::permissions(key, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
   const auto port_a = free_port();
   const auto port_b = free_port();
-  // a founds the cluster with its record; b joins later, configured with the same record.
+  // a founds the cluster and keeps the record, added through its API; b joins later, configured with the same record.
   const auto node_config = [&](const std::string& name, int port, const std::string& bootstrap, const std::string& registries) {
     std::filesystem::create_directories(directory / name);
     return write_file(
@@ -495,27 +536,30 @@ TEST(Daemon, JoinsAClusterAndKeepsOnlyItsOwnRecords) {
     ASSERT_EQ(status, 0) << output;
   }
 
-  std::promise<void> founded;
-  auto a = std::async(std::launch::async, [&, told = false]() mutable {
-    return run_daemon(arguments(config_a, {"--node-seconds", "12"}), [&](pid_t, const std::string& output) {
-      if (!told && contains(output, "put 1 records of aws_route53 in the store")) {
-        told = true;
-        founded.set_value();
-      }
-    });
+  {
+    const auto [status, output] = leave_password(config_a, (config_a.parent_path() / "state").string());
+    ASSERT_EQ(status, 0) << output;
+  }
+
+  const int admin = free_port();
+  std::string added;
+  std::promise<void> kept;
+  auto a = std::async(std::launch::async, [&] {
+    return run_daemon(
+        arguments(config_a, {"--node-seconds", "20", "--admin-listen", "127.0.0.1:" + std::to_string(admin)}),
+        in_turn({{takes_records, [&](pid_t) { added = add_registry_record(admin, "a.example.com"); }},
+                 {[](const std::string& so_far) { return contains(so_far, "set aws_route53:a.example.com"); }, [&](pid_t) { kept.set_value(); }}}));
   });
-  ASSERT_EQ(founded.get_future().wait_for(std::chrono::seconds(60)), std::future_status::ready) << "a never founded the cluster";
+  ASSERT_EQ(kept.get_future().wait_for(std::chrono::seconds(60)), std::future_status::ready) << "a never kept its record: " << added;
   const auto [status_b, output_b] = run_daemon(arguments(config_b, {"--node-seconds", "8"}));
   const auto [status_a, output_a] = a.get();
   EXPECT_EQ(status_a, 0) << output_a;
   EXPECT_EQ(status_b, 0) << output_b;
-  // The record is one register, bound to one of the two: b found it a's, or, had b imported it
-  // before it heard of a's, the later of the two writes. Either way exactly one node lets it go.
-  const std::string let_go = "no record of aws_route53 is bound to this node";
-  EXPECT_NE(contains(output_a, let_go), contains(output_b, let_go)) << output_a << output_b;
-  if (contains(output_b, let_go)) {
-    EXPECT_TRUE(contains(output_b, "of aws_route53 is bound to node ")) << output_b;
-  }
+  // b holds the record as a's, says its configuration's is not published, and never keeps it.
+  EXPECT_TRUE(contains(output_b, "the upstream targets in the store: 1")) << output_b;
+  EXPECT_TRUE(contains(output_b, "no record of aws_route53 is bound to this node")) << output_b;
+  EXPECT_TRUE(contains(output_b, not_in_the_store)) << output_b;
+  EXPECT_FALSE(contains(output_b, "managing aws_route53")) << output_b;
   std::lock_guard lock(mutex);
   ASSERT_FALSE(posted.empty());
   for (const auto& name : posted) EXPECT_EQ(name, "a.example.com.");
@@ -538,9 +582,17 @@ TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone) {
   };
   auto [status, output] = run({"--init-custody"});
   ASSERT_EQ(status, 0) << output;
-  std::tie(status, output) = run({"--node-seconds", "3"});
+  std::tie(status, output) = leave_password(config, state.string());
   ASSERT_EQ(status, 0) << output;
-  ASSERT_TRUE(contains(output, "in the store, bound to this node")) << output;
+  const int admin = free_port();
+  std::string added;
+  std::tie(status, output) = run_daemon(
+      {"--config", config.string(), "--cluster-state", state.string(), "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY", "--node-seconds", "30",
+       "--admin-listen", "127.0.0.1:" + std::to_string(admin)},
+      in_turn({{takes_records, [&](pid_t) { added = add_registry_record(admin, "a.example.com"); }},
+               {[](const std::string& so_far) { return contains(so_far, "set aws_route53:a.example.com"); }, [](pid_t child) { ::kill(child, SIGTERM); }}}));
+  ASSERT_EQ(status, 0) << output;
+  ASSERT_TRUE(contains(output, "managing aws_route53:a.example.com")) << added << "\n" << output;
 
   const auto named = [&](const std::filesystem::path& key) {
     return run({"--cluster-key", key.string(), "--cluster-listen-address", "127.0.0.1", "--cluster-listen-port", std::to_string(free_port()),
@@ -550,7 +602,7 @@ TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone) {
   std::tie(status, output) = named(state / "cluster.key");
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "the store is open")) << output;
-  EXPECT_FALSE(contains(output, "in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "managing aws_route53:a.example.com")) << output;
 
   // Another cluster's key.
   const auto other = write_file(directory / "other.key", std::string(64, 'd') + "\n");
@@ -562,13 +614,14 @@ TEST(Daemon, FoundsAClusterWithTheKeyItMadeAlone) {
   // The refusal changes nothing: under its own key the store still opens.
   std::tie(status, output) = named(state / "cluster.key");
   EXPECT_EQ(status, 0) << output;
-  EXPECT_FALSE(contains(output, "in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(output, "managing aws_route53:a.example.com")) << output;
 
-  // As a node joining does: its own store set aside, its custody kept. It imports its records again.
+  // As a node joining does: its own store set aside, its custody kept. Its record stayed in that store.
   std::filesystem::rename(state / "store", directory / "store-alone");
   std::tie(status, output) = named(other);
   EXPECT_EQ(status, 0) << output;
-  EXPECT_TRUE(contains(output, "in the store, bound to this node")) << output;
+  EXPECT_TRUE(contains(output, not_in_the_store)) << output;
+  EXPECT_FALSE(contains(output, "managing aws_route53")) << output;
 }
 
 TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
@@ -625,7 +678,8 @@ TEST(Daemon, OpensTheStoreWithKeyCustody) {
   std::tie(status, output) = run_daemon(run);
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "the store is open")) << output;
-  EXPECT_TRUE(contains(output, "set aws_route53:a.example.com to 192.0.2.1")) << output;
+  EXPECT_TRUE(contains(output, not_in_the_store)) << output;
+  EXPECT_FALSE(contains(output, "set aws_route53:")) << output;
   EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "store"));
 }
 
@@ -1289,15 +1343,13 @@ int times(const std::string& text, const std::string& part) {
   return count;
 }
 
-// What is done with a running daemon, in order: each act once the output so far shows its sign.
-struct Act {
-  std::function<bool(const std::string&)> sign;
-  std::function<void(pid_t)> act;
-};
-Watch in_turn(std::vector<Act> acts) {
-  return [acts = std::move(acts), next = std::size_t{0}](pid_t child, const std::string& output) mutable {
-    while (next < acts.size() && acts[next].sign(output)) acts[next++].act(child);
-  };
+std::string add_registry_record(int port, const std::string& name) {
+  const auto token = admin_session(port);
+  const auto nodes = ask_https(port, "/api/v1/nodes", "GET", {}, token);
+  const auto at = nodes.find(R"("id":")");
+  if (at == std::string::npos) return nodes;
+  return ask_https(port, "/api/v1/upstreams/aws_route53/records", "POST",
+                   R"({"node":")" + nodes.substr(at + 6, 32) + R"(","record":{"name":")" + name + R"(","hosted_zone_id":"Z1"}})", token);
 }
 
 // A node as the daemon's root builds it, serving DNS and the admin API, with
@@ -1365,19 +1417,21 @@ class FaultyNode {
     const ScopedEnvironment back("MANANNAN_TEST_CLOCK_BACK", std::to_string(seconds));
     auto made = make();
     if (made.first != 0) return made;
-    std::string zone;
-    auto ran =
-        run(60, {{[](const std::string& so_far) {
-                    return contains(so_far, "ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS") &&
-                           contains(so_far, "set aws_route53:a.example.com");
-                  },
-                  [&](pid_t) { zone = make_zone("example.com.", true); }},
-                 {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
-                 {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
-                  [](pid_t child) { ::kill(child, SIGTERM); }}});
-    ran.second += "\nmaking the zone: " + zone;
+    std::string record, zone;
+    auto ran = run(
+        60,
+        {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && takes_records(so_far); },
+          [&](pid_t) { record = add_record("a.example.com"); }},
+         {[](const std::string& so_far) { return contains(so_far, "set aws_route53:a.example.com"); }, [&](pid_t) { zone = make_zone("example.com.", true); }},
+         {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
+         {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
+          [](pid_t child) { ::kill(child, SIGTERM); }}});
+    ran.second += "\nadding the record: " + record + "\nmaking the zone: " + zone;
     return ran;
   }
+
+  // Adds a record to its registry through the admin API: the answer.
+  std::string add_record(const std::string& name) const { return add_registry_record(_admin, name); }
 
   // Makes a zone through the admin API, signed in as the administrator: the last answer.
   std::string make_zone(const std::string& zone, bool dnssec) const {
@@ -1482,7 +1536,7 @@ TEST(Daemon, StartsOverAStoreThatRefusesItsFirstWrites) {
   const std::vector<std::string> warnings{"this node's sealing key cannot be published", "this node's zone-signing keys cannot be published",
                                           "the local administrator's password cannot be put in the store", registries};
   const std::vector<std::string> landings{"this node's zone-signing key is published", "the local administrator is now admin",
-                                          "put 1 records of aws_route53 in the store", "key-signing key: ceremony 1 closed"};
+                                          "the upstream targets in the store: 1", "key-signing key: ceremony 1 closed"};
   std::string while_refused, zone;
   int refusals = 0, empty = -1, served = -1;
   node.refuse();
@@ -1525,12 +1579,11 @@ TEST(Daemon, RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites) {
     const ScopedEnvironment back("MANANNAN_TEST_CLOCK_BACK", std::to_string(91 * 86400));
     std::tie(status, output) = node.make();
     ASSERT_EQ(status, 0) << output;
-    std::string signed_zone, unsigned_zone;
+    std::string record, signed_zone, unsigned_zone;
     std::tie(status, output) =
-        node.run(60, {{[](const std::string& so_far) {
-                         return contains(so_far, "ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS") &&
-                                contains(so_far, "set aws_route53:a.example.com");
-                       },
+        node.run(60, {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && takes_records(so_far); },
+                       [&](pid_t) { record = node.add_record("a.example.com"); }},
+                      {[](const std::string& so_far) { return contains(so_far, "set aws_route53:a.example.com"); },
                        [&](pid_t) { signed_zone = node.make_zone("example.com.", true); }},
                       // A cycle records the address, and the zones are loaded again: then the set is signed.
                       {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
@@ -1539,6 +1592,7 @@ TEST(Daemon, RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites) {
                        [&](pid_t) { unsigned_zone = node.make_zone("example.net.", false); }},
                       {[](const std::string& so_far) { return contains(so_far, "serving 2 zones"); }, [](pid_t child) { ::kill(child, SIGTERM); }}});
     ASSERT_EQ(status, 0) << output;
+    ASSERT_TRUE(contains(record, "201 ")) << record << "\n" << output;
     ASSERT_TRUE(contains(signed_zone, "201 ")) << signed_zone << "\n" << output;
     ASSERT_TRUE(contains(unsigned_zone, "201 ")) << unsigned_zone << "\n" << output;
     ASSERT_TRUE(contains(output, "serving 2 zones")) << output;
@@ -1703,7 +1757,8 @@ TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
   FaultyNode node("daemon-admin-wiring");
   auto [status, output] = node.make();
   ASSERT_EQ(status, 0) << output;
-  std::string nodes, retire_self, forget_self, forget_stranger, stranger, unchecked, added, again, listed, removed;
+  std::string nodes, retire_self, forget_self, forget_stranger, stranger, unchecked, added, again, listed, removed, settings, bad_settings, unknown,
+      kept_registry;
   std::tie(status, output) =
       node.run(40, {{[](const std::string& so_far) {
                        return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
@@ -1728,6 +1783,10 @@ TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
                        listed = node.admin_ask("GET", "/api/v1/upstreams", {}, {});
                        const auto digest_at = added.find(R"("digest":")");
                        const std::string digest = digest_at == std::string::npos ? std::string("none") : added.substr(digest_at + 10, 64);
+                       kept_registry = node.admin_ask("DELETE", "/api/v1/upstreams/aws_route53", {}, {});
+                       settings = node.admin_ask("PUT", "/api/v1/upstreams/aws_route53", R"({"settings":{"ttl":120}})", {});
+                       bad_settings = node.admin_ask("PUT", "/api/v1/upstreams/aws_route53", R"({"settings":{"ttl":0}})", {});
+                       unknown = node.admin_ask("PUT", "/api/v1/upstreams/nowhere", R"({"settings":{}})", {});
                        removed = node.admin_ask("DELETE", "/api/v1/upstreams/aws_route53/records/" + digest, {}, {});
                      }},
                     {[](const std::string& so_far) { return contains(so_far, "settled 1 removed records at their registries"); },
@@ -1743,6 +1802,10 @@ TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
   EXPECT_TRUE(contains(again, "200 ")) << again;
   EXPECT_TRUE(contains(listed, "200 ") && contains(listed, "b.example.com")) << listed;
   EXPECT_TRUE(contains(removed, "204 ")) << removed;
+  EXPECT_TRUE(contains(kept_registry, "409 ") && contains(kept_registry, "has_records")) << kept_registry;
+  EXPECT_TRUE(contains(settings, "200 ")) << settings;
+  EXPECT_TRUE(contains(bad_settings, "400 ") && contains(bad_settings, "'ttl' must be")) << bad_settings;
+  EXPECT_TRUE(contains(unknown, "400 ") && contains(unknown, "unknown registry")) << unknown;
   EXPECT_TRUE(contains(output, "settled 1 removed records at their registries")) << output;
 }
 

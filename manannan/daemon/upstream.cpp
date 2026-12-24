@@ -19,11 +19,10 @@ namespace manannan::daemon {
 namespace {
 
 constexpr const char* target_prefix = "target/";
-constexpr const char* imported_prefix = "imported/";
 constexpr const char* record_prefix = "record/";
 constexpr const char* removed_prefix = "removed/";
-// Imports made again because the targets changed under them, at most.
-constexpr int import_attempts = 8;
+// Writes made again because what they were read from changed, at most.
+constexpr int write_attempts = 8;
 // Keys visited per page of a list.
 constexpr std::size_t page_operations = 256;
 
@@ -311,21 +310,14 @@ void Upstream::remove(const std::string& plugin) {
   if (!written.mutation.finished) throw OutcomeUnknown("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
 }
 
-bool Upstream::imported(const std::string& node) {
-  converge(_upstream, upstream_space);
-  const auto read = _store.get(_upstream, imported_prefix + node, _deadline);
-  if (!read.finished) throw std::runtime_error("cannot read whether this node has imported: " + read.why);
-  return read.value.has_value();
-}
-
 std::vector<Imported> Upstream::import(const std::string& node, const std::vector<Target>& own) {
   const auto read = [&](const std::string& key) {
     auto held = _store.get(_upstream, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read the upstream targets: " + held.why);
     return held;
-  };  // LCOV_EXCL_LINE: imported() fails first on a space that cannot be read
-  for (int attempt = 0; attempt < import_attempts; ++attempt) {
-    const bool marked = imported(node);
+  };  // LCOV_EXCL_LINE: converge() fails first on a space that cannot be read
+  for (int attempt = 0; attempt < write_attempts; ++attempt) {
+    converge(_upstream, upstream_space);
     std::vector<dagda::heads::RegisterOp> ops;
     std::vector<Imported> report;
     for (const auto& mine : own) {
@@ -346,25 +338,14 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
         if (added)
           ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_target(target)), {}, {}, dagda::heads::RegisterExpect::at(there.value->version())));
       }
-      Imported result{mine.plugin, 0, {}, {}};
+      // The store's records are the API's alone to add (Decision 148): one the configuration lists only lends its secrets.
+      Imported result{mine.plugin, {}};
       for (const auto& record : mine.records) {
-        const auto record_at = record_key(_sha256, mine.plugin, record.record);
-        // A record removed for good stays removed, whatever a node's files say.
-        if (read(removed_prefix + record_at.substr(std::char_traits<char>::length(record_prefix))).value) {
-          result.removed.push_back(flow(record.record));
-          continue;
-        }
-        const auto held = read(record_at);
-        if (!held.value) {
-          ops.push_back(dagda::heads::RegisterOp::put(record_at, bytes(encode_record({node, record.record})), {}, {}, dagda::heads::RegisterExpect::absent()));
-          ++result.added;
-        } else if (const auto holder = decode_record(text(held.value->value)).node; holder != node) {
-          result.clashes.emplace_back(flow(record.record), holder);
-        }
+        const auto held = read(record_key(_sha256, mine.plugin, record.record));
+        if (!held.value || decode_record(text(held.value->value)).node != node) result.ignored.push_back(flow(record.record));
       }
       report.push_back(std::move(result));
     }
-    if (!marked) ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
     if (ops.empty()) return report;
     require_majority(_majority(), "this node's import of its registries");
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
@@ -457,7 +438,7 @@ bool Upstream::remove_record(const std::string& plugin, const std::string& diges
   check_plugin(plugin);
   if (!hex_of(digest, 64)) throw std::invalid_argument("a record's digest is 64 lowercase hex digits");
   const auto key = record_prefix + plugin + "/" + digest;
-  for (int attempt = 0; attempt < import_attempts; ++attempt) {
+  for (int attempt = 0; attempt < write_attempts; ++attempt) {
     converge(_upstream, upstream_space);
     const auto held = _store.get(_upstream, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read the upstream record: " + held.why);
@@ -476,6 +457,54 @@ bool Upstream::remove_record(const std::string& plugin, const std::string& diges
   throw std::runtime_error("cannot remove the upstream record: it kept changing");  // LCOV_EXCL_LINE
 }
 
+SettingsPut Upstream::put_settings(const std::string& plugin, const YAML::Node& settings, const std::vector<std::string>& secrets) {
+  check_plugin(plugin);
+  if (!settings.IsMap()) throw std::invalid_argument("settings must be a mapping");
+  if (settings["records"]) throw std::invalid_argument("settings: records are added one by one, each bound to its node");
+  if (canonical(without_secrets(settings, secrets)) != canonical(settings))
+    throw std::invalid_argument("settings: a secret is set in each node's configuration, not through the store");
+  const auto key = target_prefix + plugin;
+  for (int attempt = 0; attempt < write_attempts; ++attempt) {
+    converge(_upstream, upstream_space);
+    const auto held = _store.get(_upstream, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the upstream target " + plugin + ": " + held.why);
+    Target target{plugin, YAML::Clone(settings), {}, secrets};
+    auto expected = dagda::heads::RegisterExpect::absent();
+    if (held.value) {
+      const auto there = decode_target(plugin, text(held.value->value));
+      // A secret key a newer node knows of is kept.
+      for (const auto& secret : there.secrets)
+        if (std::find(target.secrets.begin(), target.secrets.end(), secret) == target.secrets.end()) target.secrets.push_back(secret);
+      if (canonical(there.settings) == canonical(settings) && there.secrets.size() == target.secrets.size()) return SettingsPut::kept;
+      expected = dagda::heads::RegisterExpect::at(held.value->version());
+    }
+    require_majority(_majority(), "the settings of the registry " + plugin);
+    const auto written = _store.commit(_upstream, {dagda::heads::RegisterOp::put(key, bytes(encode_target(target)), {}, {}, expected)}, _deadline);
+    if (written.mutation.finished) return held.value ? SettingsPut::replaced : SettingsPut::founded;
+    if (!written.conflict) throw OutcomeUnknown("cannot write the upstream target " + plugin + ": " + written.mutation.why);
+    // The settings changed since they were read here: read again.
+  }
+  throw std::runtime_error("cannot write the upstream target " + plugin + ": it kept changing");  // LCOV_EXCL_LINE
+}
+
+RegistryRemoval Upstream::remove_registry(const std::string& plugin) {
+  check_plugin(plugin);
+  const auto key = target_prefix + plugin;
+  for (int attempt = 0; attempt < write_attempts; ++attempt) {
+    converge(_upstream, upstream_space);
+    if (!list(record_prefix + plugin + "/").empty()) return RegistryRemoval::has_records;
+    const auto held = _store.get(_upstream, key, _deadline);
+    if (!held.finished) throw std::runtime_error("cannot read the upstream target " + plugin + ": " + held.why);
+    if (!held.value) return RegistryRemoval::absent;
+    require_majority(_majority(), "the removal of the registry " + plugin);
+    const auto written = _store.commit(_upstream, {dagda::heads::RegisterOp::remove(key, dagda::heads::RegisterExpect::at(held.value->version()))}, _deadline);
+    if (written.mutation.finished) return RegistryRemoval::removed;
+    if (!written.conflict) throw OutcomeUnknown("cannot remove the upstream target " + plugin + ": " + written.mutation.why);
+    // The settings changed since they were read here: read again.
+  }
+  throw std::runtime_error("cannot remove the upstream target " + plugin + ": it kept changing");  // LCOV_EXCL_LINE
+}
+
 AddedRecord Upstream::add_record(const std::string& plugin, const std::string& node, const YAML::Node& record) {
   check_plugin(plugin);
   if (!hex_of(node, 32)) throw std::invalid_argument("a node is named by its 32-digit lowercase hex id");
@@ -488,7 +517,7 @@ AddedRecord Upstream::add_record(const std::string& plugin, const std::string& n
     if (!held.finished) throw std::runtime_error("cannot read the upstream record: " + held.why);
     return held;
   };
-  for (int attempt = 0; attempt < import_attempts; ++attempt) {
+  for (int attempt = 0; attempt < write_attempts; ++attempt) {
     converge(_upstream, upstream_space);
     const auto target = read(target_prefix + plugin);
     if (!target.value) throw NoRegistry("no registry " + plugin + " in the store");
@@ -512,20 +541,20 @@ AddedRecord Upstream::add_record(const std::string& plugin, const std::string& n
   throw std::runtime_error("cannot add the upstream record: it kept changing");  // LCOV_EXCL_LINE
 }
 
-std::size_t Upstream::settle(const std::string& node, const std::set<std::string>& active, const Remover& remover) {
+std::size_t Upstream::settle(const std::string& node, const Remover& remover) {
   std::size_t settled = 0;
   std::map<std::string, Target> targets;
   for (auto& target : this->targets()) targets.emplace(target.plugin, std::move(target));
   for (const auto& [key, value] : list(removed_prefix)) {
     const auto [plugin, digest] = named(key.substr(std::char_traits<char>::length(removed_prefix)));
     const auto listed = decode_tombstone(plugin, digest, value);
-    // The bound node settles its own while it is a member; any node one that is gone.
-    if (!listed.owed || (listed.node != node && active.contains(listed.node))) continue;
+    // Only the bound node settles its own, never another's, gone or not.
+    if (!listed.owed || listed.node != node) continue;
     const auto held = _store.get(_upstream, key, _deadline);
     if (!held.finished) throw std::runtime_error("cannot read the removal of " + plugin + "/" + digest + ": " + held.why);
     if (!held.value) continue;  // LCOV_EXCL_LINE: a removal is never removed
     auto tombstone = decode_tombstone(plugin, digest, text(held.value->value));
-    if (!tombstone.owed) continue;  // LCOV_EXCL_LINE: settled by another node between the list and the read
+    if (!tombstone.owed) continue;  // LCOV_EXCL_LINE: cleared between the list and the read
     const auto found = targets.find(plugin);
     Target one{plugin, YAML::Node(YAML::NodeType::Map), {}, {}};
     if (found != targets.end()) one = {plugin, found->second.settings, {}, found->second.secrets};

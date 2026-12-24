@@ -36,7 +36,9 @@ The `manannan` block selects plugins, and each plugin reads its own block, at
 `source.<name>` or `registry.<name>`. A value written as `${NAME}` is taken
 from the environment.
 
-Usually only `records` needs editing in the packaged file. It is a conffile, so upgrades keep your
+Usually only `records` needs editing in the packaged file. On a node with key
+custody, records are added through the admin API instead, and one listed here
+is not published ([running.md](running.md), "The registries in the store"). It is a conffile, so upgrades keep your
 changes. It holds no secrets and is readable by everyone.
 
 ## Secrets

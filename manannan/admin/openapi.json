@@ -285,6 +285,17 @@
         }
       }
     },
+    "/registries": {
+      "get": {
+        "summary": "The registries in the store: each one's shared settings, and the names of the secret ones each node sets for itself",
+        "x-scope": "manannan:read",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them. Fields: plugin (q)", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
+        "responses": {
+          "200": {"description": "A page of registries", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Registry"}}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/upstreams": {
       "get": {
         "summary": "The registry records in the store, and those removed with where each deletion at the registry stands",
@@ -292,6 +303,37 @@
         "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them; filter[f][gt|gte|lt|lte]=v a range of a number. Fields: plugin, digest, node, record (q), state, owed", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
         "responses": {
           "200": {"description": "A page of registry records, kept and removed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UpstreamRecord"}}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/upstreams/{plugin}": {
+      "parameters": [
+        {"name": "plugin", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}}
+      ],
+      "get": {
+        "summary": "A registry's shared settings, and the names of the secret ones each node sets for itself",
+        "x-scope": "manannan:read",
+        "responses": {
+          "200": {"description": "The registry", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Registry"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "put": {
+        "summary": "Set a registry's shared settings, whole; its records stay. A secret or a record among them is refused",
+        "x-scope": "manannan:admin",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["settings"], "properties": {"settings": {"type": "object"}}}}}},
+        "responses": {
+          "200": {"description": "Replaced, or the same already", "content": {"application/json": {"schema": {"type": "object", "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}}}}}},
+          "201": {"description": "The registry is new to the store", "content": {"application/json": {"schema": {"type": "object", "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "delete": {
+        "summary": "Remove a registry from the store; refused while it has records",
+        "x-scope": "manannan:admin",
+        "responses": {
+          "204": {"description": "Removed"},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -406,6 +448,10 @@
       "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
     },
     "schemas": {
+      "Registry": {
+        "type": "object",
+        "properties": {"plugin": {"type": "string"}, "settings": {"type": "object"}, "secrets": {"type": "array", "items": {"type": "string"}}}
+      },
       "Page": {
         "type": "object",
         "description": "One page of a list (the Lists contract): its items, and the next page's cursor, null on the last",

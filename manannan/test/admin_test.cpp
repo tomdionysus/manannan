@@ -1196,6 +1196,53 @@ TEST_F(AdminRoutes, AMemberIsForgottenUnfencedWithTheSplitWarning) {
   EXPECT_EQ(backend.log.size(), logged + 1);
 }
 
+// Decision 148: a registry's shared settings are read, set whole and removed
+// through the API: a secret is refused, a change is recorded and the same
+// again is not, and a registry with records is not removed.
+TEST_F(AdminRoutes, ARegistrysSettingsAreSetAndRemoved) {
+  const std::string pattern = "/api/v1/upstreams/{plugin}";
+  const std::map<std::string, std::string> route53{{"plugin", "aws_route53"}};
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
+  const auto logged = backend.log.size();
+
+  EXPECT_EQ(code(call("GET", pattern, route53, std::nullopt, std::nullopt, reader)), "not_found");
+  EXPECT_EQ(call("PUT", pattern, route53, R"({"settings":{"ttl":60}})", std::nullopt, reader).status, 403);
+  EXPECT_EQ(call("DELETE", pattern, route53, std::nullopt, std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("PUT", pattern, {{"plugin", "Bad/One"}}, R"({"settings":{}})")), "manannan.invalid_registry");
+  for (const char* body : {"[]", "{}", R"({"settings":[]})", R"({"settings":{},"x":1})"})
+    EXPECT_EQ(code(call("PUT", pattern, route53, body)), "manannan.invalid_settings") << body;
+  const auto refused = call("PUT", pattern, route53, R"({"settings":{"credentials":{}}})");
+  EXPECT_EQ(code(refused), "manannan.invalid_settings");
+  EXPECT_EQ(refused.body.at("error").at("message").as_string(), "settings: credentials are set in each node's configuration, not through the store");
+  EXPECT_EQ(code(call("DELETE", pattern, route53)), "not_found");
+  EXPECT_EQ(backend.log.size(), logged);
+
+  EXPECT_EQ(call("PUT", pattern, route53, R"({"settings":{"ttl":60}})").status, 201);
+  EXPECT_EQ(call("PUT", pattern, route53, R"({"settings":{"ttl":60}})").status, 200);
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "upstreams.settings");
+  EXPECT_EQ(backend.log.back().target, "aws_route53");
+  EXPECT_EQ(backend.log.back().detail, R"({"ttl":60})");
+  EXPECT_EQ(call("PUT", pattern, route53, R"({"settings":{"ttl":120}})").status, 200);
+  EXPECT_EQ(backend.log.size(), logged + 2);
+
+  const auto shown = call("GET", pattern, route53, std::nullopt, std::nullopt, reader);
+  ASSERT_EQ(shown.status, 200);
+  EXPECT_EQ(shown.body, boost::json::parse(R"({"plugin":"aws_route53","settings":{"ttl":120},"secrets":["credentials"]})"));
+  EXPECT_EQ(call("GET", "/api/v1/registries", {}, std::nullopt, std::nullopt, reader).body.at("items").as_array().at(0), shown.body);
+
+  backend.registry.records.push_back({"aws_route53", std::string(64, 'a'), std::string(32, 'c'), "{name: one}"});
+  EXPECT_EQ(code(call("DELETE", pattern, route53)), "manannan.has_records");
+  EXPECT_EQ(backend.log.size(), logged + 2);
+  backend.registry.records.clear();
+  EXPECT_EQ(call("DELETE", pattern, route53).status, 204);
+  EXPECT_EQ(backend.log.back().action, "upstreams.forget");
+  EXPECT_EQ(call("GET", pattern, route53).status, 404);
+
+  backend.unreachable = true;
+  EXPECT_EQ(call("PUT", pattern, route53, R"({"settings":{}})").status, 503);
+}
+
 // F5: a record added to a registry in the store by an administrator, bound to
 // a node, recorded; added again it is kept; one bound to another node, a
 // registry not in the store and a record the node refuses are told apart.
@@ -1283,7 +1330,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 28u);
+  EXPECT_EQ(seen.size(), 32u);
 }
 
 }  // namespace

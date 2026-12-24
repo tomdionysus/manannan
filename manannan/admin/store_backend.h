@@ -80,10 +80,14 @@ struct NodeSources {
   // The nodes the threshold has retired, and the roll's settings.
   std::function<std::set<std::string>()> retired;
   daemon::RollSettings roll_settings{};
-  // The registry's records and removals as the API shows them (upstreams_of),
+  // The registries, records and removals as the API shows them (upstreams_of),
   // and a record removed for good (daemon::Upstream::remove_record).
   std::function<Upstreams()> upstreams;
   std::function<bool(const std::string& plugin, const std::string& digest)> remove_upstream_record;
+  // A registry's settings put, after the kind's check, and a registry removed
+  // (daemon::Upstream::put_settings and remove_registry).
+  std::function<PutUpstream(const std::string& plugin, const std::string& settings)> put_upstream;
+  std::function<RemovedUpstream(const std::string& plugin)> remove_upstream;
   // A record added (daemon::Upstream::add_record, after the node's checks).
   std::function<AddedUpstream(const std::string& plugin, const std::string& node, const std::string& record)> add_upstream_record;
   // The operator's ask to retire a holder, asked at `now` (Backend::ask_retire),
@@ -97,8 +101,9 @@ struct NodeSources {
   std::function<void(const std::string& line)> warn;
 };
 
-// The registry's records and removals as the API shows them.
-Upstreams upstreams_of(const std::vector<daemon::ListedRecord>& records, const std::vector<daemon::Tombstone>& removals);
+// The registries, records and removals as the API shows them.
+Upstreams upstreams_of(const std::vector<daemon::Target>& targets, const std::vector<daemon::ListedRecord>& records,
+                       const std::vector<daemon::Tombstone>& removals);
 
 // A batch's record, as stored, and read back. read_batch_record throws
 // std::runtime_error for a value that is not one.
@@ -148,6 +153,8 @@ class StoreBackend : public Backend {
   void abort_roll(const std::string& origin, const std::string& name) override;
   daemon::RollReport roll_report(const std::string& name, std::uint64_t now) override;
   Upstreams upstreams() override;
+  PutUpstream put_upstream(const std::string& plugin, const std::string& settings) override;
+  RemovedUpstream remove_upstream(const std::string& plugin) override;
   AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override;
   daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override;
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override;
