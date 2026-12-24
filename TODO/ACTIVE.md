@@ -81,7 +81,11 @@ ORDER for 0.6.0 from here:
      unchanged but for the two version asks (0.16.0, 0.8.6) builds with
      warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
      logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
-     feature/tir-admin-kit off feature/bound-set-repairs.
+     feature/tir-admin-kit off feature/bound-set-repairs. Asked Tir Admin
+     (pending): zone-limited grants under a scopes-only principal; my
+     proposal: kit scopes per route, zone limits a Manannan table after the
+     kit (403 past it on changes, filtered or 404 on reads). Asked LDC
+     (pending): when the shared pair moves to a Dannan with PasswordSignOn.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
