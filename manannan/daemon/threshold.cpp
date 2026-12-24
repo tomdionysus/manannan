@@ -799,10 +799,16 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   wanted_holders.erase(std::unique(wanted_holders.begin(), wanted_holders.end()), wanted_holders.end());
   const auto present = [&](const std::string& node) { return !wanted.absent.count(node); };
 
+  // The coordinator writes only on the majority side (Decision 139): a lease
+  // held across a split would let both sides write, and the heal keeps one.
+  const bool coordinating = wanted.coordinator_epoch && wanted.majority;
+  if (wanted.coordinator_epoch && !wanted.majority)
+    lines.push_back("this node holds the coordinator's lease but is not on the majority side of the cluster: it coordinates nothing until it is");
+
   // No node retires a holder by itself (Decision 132): the reports above are
   // shown, never acted on. Retirements written under an older lease are
   // weighed again, as new.
-  if (wanted.coordinator_epoch && wanted.lease) {
+  if (coordinating && wanted.lease) {
     std::set<std::string> standing;
     std::vector<dagda::heads::RegisterOp> lifted;
     for (const auto& [register_key, stored] : all) {
@@ -890,7 +896,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   };
 
   // The coordinator: opens and closes ceremonies, and asks for signatures.
-  if (wanted.coordinator_epoch) {
+  if (coordinating) {
     const std::uint64_t epoch = *wanted.coordinator_epoch;
     if (closed_before) {
       write(ending(all, closed_before->id), "a closed ceremony's removal");

@@ -749,7 +749,10 @@ loses one has no majority, so it neither coordinates nor retires: the node
 left keeps serving the DNSKEY sets already signed, whose signatures last
 thirty days, and new ones are signed once the other node is back or a
 third has joined. Give each node a bootstrap list that names every other
-node, so that any one of them can bring the cluster back.
+node, so that any one of them can bring the cluster back. Whichever node
+holds the coordinator's lease coordinates only on the majority side: cut
+off, it writes nothing for the key and logs that it is not on the majority
+side.
 
 Once the key is re-shared, the shares of the previous generation are
 deleted from every node, save the share of a node away at the time: the
@@ -875,6 +878,18 @@ A zone whose reseed is being decided on the node (see "Answering DNS")
 reads as `{"name", "reseed_pending"}` alone, with no ETag; every other route
 of the zone, and creating it again, answers 409 `reseed_pending`, naming
 the serial, until the reseed is decided. Try again once it is.
+
+On a node cut off from the majority of the cluster's members, the changes
+the cluster keeps as one are refused with nothing written: making or
+removing an update key, staging, committing or aborting a roll (one key or
+every key), and adding or removing a registry record. The answer is 409
+`no_majority`, its `evidence` giving how many voting members the node
+reaches (`reachable`), how many it needs (`needed`, more than half of those
+that vote) and how many members the cluster has (`members`). Make the change
+on a node on the majority side, or once the cluster is whole. The node goes
+on serving, and its own writes of the same kind (a starting node's import of
+its registries, a removed record's deletion at its registry) wait, logged,
+until it is back on the majority side.
 
 Past 256 requests at once the server answers 503 with `Retry-After: 1`, and
 the node logs `admin API: answered 503: the server is busy`, once a minute

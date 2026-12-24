@@ -54,6 +54,7 @@ NodeInfo serving_node(const std::string& id) {
 NodeSources sources(std::vector<NodeInfo>& roster, std::vector<std::string>& warnings) {
   NodeSources out;
   out.nodes = [&roster] { return roster; };
+  out.majority = [] { return manannan::daemon::Majority{true, 1, 1, 1}; };
   out.status = [] { return ClusterStatus{node_a, "0.5.0", {}, 0, {"a repair"}}; };
   out.key = [] { return std::nullopt; };
   out.signed_set = [](const std::string&) { return std::nullopt; };
@@ -312,6 +313,8 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   const manannan::test::Sha256Ports crypto;
   manannan::test::CountingEntropy entropy;
 
+  bool on_majority = true;
+  node_side.majority = [&on_majority] { return manannan::daemon::Majority{on_majority, 1, 2, 3}; };
   // A node side with no bindings source is refused at wiring, not served with empty bindings.
   auto unbound = node_side;
   unbound.bindings = nullptr;
@@ -348,6 +351,17 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   const auto left = backend.update_keys();
   ASSERT_EQ(left.size(), 1u);
   EXPECT_EQ(left.begin()->first, "k.example.org.");
+  // Off the majority side (Decision 139): no key made or removed, no roll
+  // staged, committed or aborted.
+  on_majority = false;
+  using manannan::daemon::NoMajority;
+  EXPECT_THROW(backend.create_update_key({"k2.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}}), NoMajority);
+  EXPECT_THROW(backend.remove_update_key("example.org.", "k.example.org."), NoMajority);
+  EXPECT_THROW(backend.stage_roll("example.org.", "k.example.org.", false), NoMajority);
+  EXPECT_THROW(backend.commit_roll("example.org.", "k.example.org."), NoMajority);
+  EXPECT_THROW(backend.abort_roll("example.org.", "k.example.org."), NoMajority);
+  EXPECT_EQ(backend.update_keys().size(), 1u);
+  EXPECT_EQ(staged.size(), 1u);
 }
 
 TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {

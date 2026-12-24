@@ -26,6 +26,7 @@
 #include "manannan/admin/reader.h"
 #include "manannan/admin/roles.h"
 #include "manannan/admin/routes.h"
+#include "manannan/daemon/majority.h"
 
 namespace {
 using namespace manannan::admin;
@@ -829,6 +830,20 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(refused.status, 409);
   EXPECT_EQ(code(refused), "roll_refused");
   EXPECT_EQ(std::string(refused.body.at("error").at("message").as_string()), *backend.roll_refusal);
+
+  // Off the majority side (Decision 139): 409 no_majority, the side's
+  // evidence in the body, nothing written.
+  backend.roll_refusal.reset();
+  const auto rolls_before = backend.roll_calls.size();
+  backend.before_write = [] { throw manannan::daemon::NoMajority("the roll of acme.example.com.", {false, 1, 2, 3}); };
+  const auto split = call("POST", "/{zone}/keys/{name}/roll", key);
+  EXPECT_EQ(split.status, 409);
+  EXPECT_EQ(code(split), "no_majority");
+  const auto& evidence = split.body.at("error").at("evidence");
+  EXPECT_EQ(evidence.at("reachable").to_number<std::size_t>(), 1u);
+  EXPECT_EQ(evidence.at("needed").to_number<std::size_t>(), 2u);
+  EXPECT_EQ(evidence.at("members").to_number<std::size_t>(), 3u);
+  EXPECT_EQ(backend.roll_calls.size(), rolls_before);
 
   // Every key at once: the refused named with why, the others staged, no
   // secret.

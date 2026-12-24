@@ -231,8 +231,8 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
   return document;
 }
 
-Upstream::Upstream(Store& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
-    : _store(store), _sha256(sha256), _deadline(deadline) {}
+Upstream::Upstream(Store& store, const dannan::crypto::Hash& sha256, std::function<Majority()> majority, std::chrono::milliseconds deadline)
+    : _store(store), _sha256(sha256), _majority(std::move(majority)), _deadline(deadline) {}
 
 Upstream::~Upstream() {
   unwatch();
@@ -286,6 +286,7 @@ std::vector<Target> Upstream::targets() {
 }
 
 void Upstream::put(const Target& target) {
+  require_majority(_majority(), "the write of the upstream target " + target.plugin);
   converge(_upstream, upstream_space);
   std::vector<dagda::heads::RegisterOp> ops;
   ops.push_back(dagda::heads::RegisterOp::put(target_prefix + target.plugin, bytes(encode_target({target.plugin, target.settings, {}, target.secrets}))));
@@ -302,6 +303,7 @@ void Upstream::put(const Target& target) {
 }
 
 void Upstream::remove(const std::string& plugin) {
+  require_majority(_majority(), "the removal of the upstream target " + plugin);
   converge(_upstream, upstream_space);
   std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::remove(target_prefix + plugin)};
   for (const auto& [key, value] : list(record_prefix + plugin + "/")) ops.push_back(dagda::heads::RegisterOp::remove(key));
@@ -364,6 +366,7 @@ std::vector<Imported> Upstream::import(const std::string& node, const std::vecto
     }
     if (!marked) ops.push_back(dagda::heads::RegisterOp::put(imported_prefix + node, bytes("imported"), {}, {}, dagda::heads::RegisterExpect::absent()));
     if (ops.empty()) return report;
+    require_majority(_majority(), "this node's import of its registries");
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return report;
     if (!written.conflict) throw std::runtime_error("cannot import this node's registries: " + written.mutation.why);
@@ -464,6 +467,7 @@ bool Upstream::remove_record(const std::string& plugin, const std::string& diges
     ops.push_back(dagda::heads::RegisterOp::remove(key, dagda::heads::RegisterExpect::at(held.value->version())));
     ops.push_back(dagda::heads::RegisterOp::put(removed_prefix + plugin + "/" + digest,
                                                 bytes(encode_tombstone({plugin, digest, bound.node, bound.record, true, {}, {}}))));
+    require_majority(_majority(), "the removal of the upstream record " + plugin + "/" + digest);
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return true;
     if (!written.conflict) throw std::runtime_error("cannot remove the upstream record: " + written.mutation.why);
@@ -499,6 +503,7 @@ AddedRecord Upstream::add_record(const std::string& plugin, const std::string& n
     std::vector<dagda::heads::RegisterOp> ops;
     ops.push_back(dagda::heads::RegisterOp::put(key, bytes(encode_record({node, YAML::Clone(record)})), {}, {}, dagda::heads::RegisterExpect::absent()));
     if (tombstone.value) ops.push_back(dagda::heads::RegisterOp::remove(removal, dagda::heads::RegisterExpect::at(tombstone.value->version())));
+    require_majority(_majority(), "the addition of an upstream record of " + plugin);
     const auto written = _store.commit(_upstream, std::move(ops), _deadline);
     if (written.mutation.finished) return {digest, true, tombstone.value.has_value()};
     if (!written.conflict) throw std::runtime_error("cannot add the upstream record: " + written.mutation.why);
@@ -525,6 +530,8 @@ std::size_t Upstream::settle(const std::string& node, const std::set<std::string
     Target one{plugin, YAML::Node(YAML::NodeType::Map), {}, {}};
     if (found != targets.end()) one = {plugin, found->second.settings, {}, found->second.secrets};
     one.records.push_back({node, tombstone.record});
+    // Not deleted at the registry while its outcome cannot be recorded.
+    require_majority(_majority(), "the settling of the removed record " + plugin + "/" + digest);
     const auto maintained = addresses(tombstone.node).value_or(NodeAddresses{});
     bool done = false;
     try {

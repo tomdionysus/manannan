@@ -350,9 +350,15 @@ std::vector<AuditEntry> StoreBackend::audit(const std::optional<std::string>& be
 
 std::map<std::string, daemon::UpdateKey> StoreBackend::update_keys() { return daemon::read_update_keys(_zones, daemon::Zones::Bound{}); }
 
-void StoreBackend::create_update_key(const daemon::UpdateKey& key) { daemon::create_update_key(_zones, key); }
+void StoreBackend::create_update_key(const daemon::UpdateKey& key) {
+  daemon::require_majority(_sources.majority(), "the update key " + key.name);
+  daemon::create_update_key(_zones, key);
+}
 
-void StoreBackend::remove_update_key(const std::string& origin, const std::string& name) { daemon::remove_update_key(_zones, origin, name); }
+void StoreBackend::remove_update_key(const std::string& origin, const std::string& name) {
+  daemon::require_majority(_sources.majority(), "the removal of the update key " + name);
+  daemon::remove_update_key(_zones, origin, name);
+}
 
 std::map<std::string, daemon::Sealer::Octets> StoreBackend::sealing_keys() { return _sources.sealing_keys(); }
 
@@ -367,12 +373,19 @@ std::vector<std::uint8_t> StoreBackend::random_octets(std::size_t size) {
 }  // LCOV_EXCL_LINE: nothing after the vector is made can throw
 
 std::optional<std::vector<std::uint8_t>> StoreBackend::stage_roll(const std::string& origin, const std::string& name, bool external) {
+  daemon::require_majority(_sources.majority(), "the roll of the update key " + name);
   return _sources.stage_roll(origin, name, external);
 }
 
-void StoreBackend::commit_roll(const std::string& origin, const std::string& name) { daemon::commit_roll(_zones, origin, name); }
+void StoreBackend::commit_roll(const std::string& origin, const std::string& name) {
+  daemon::require_majority(_sources.majority(), "the commit of the roll of the update key " + name);
+  daemon::commit_roll(_zones, origin, name);
+}
 
-void StoreBackend::abort_roll(const std::string& origin, const std::string& name) { daemon::abort_roll(_zones, origin, name); }
+void StoreBackend::abort_roll(const std::string& origin, const std::string& name) {
+  daemon::require_majority(_sources.majority(), "the abort of the roll of the update key " + name);
+  daemon::abort_roll(_zones, origin, name);
+}
 
 daemon::RollReport StoreBackend::roll_report(const std::string& name, std::uint64_t now) {
   return daemon::roll_report(_zones, name, _sources.retired(), now, _sources.roll_settings);

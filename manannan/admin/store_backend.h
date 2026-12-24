@@ -53,6 +53,10 @@ AuditEntry read_audit_entry(const std::string& id, const std::string& value);
 
 // What the node gives the backend beyond the stores.
 struct NodeSources {
+  // Which side of a split this node is on: an update key made or removed, and
+  // a roll staged, committed or aborted, throw daemon::NoMajority (409
+  // no_majority) on the minority side, with nothing written (Decision 139).
+  std::function<daemon::Majority()> majority;
   // The nodes the roster knows, with their addresses; a node serves when its
   // roster record carries daemon::serves_advert.
   std::function<std::vector<NodeInfo>()> nodes;

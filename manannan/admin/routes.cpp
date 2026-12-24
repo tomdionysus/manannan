@@ -16,6 +16,7 @@
 
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
+#include "manannan/daemon/majority.h"
 #include "manannan/dns/zone_file.h"
 
 namespace manannan::admin {
@@ -703,6 +704,12 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
     return route.handle(call, backend);
   } catch (const ApiError& error) {
     return failed(error.status(), error.code(), error.what());
+  } catch (const daemon::NoMajority& error) {
+    // A shared code, never prefixed (Decision 139), with the side's evidence.
+    auto body = error_body("no_majority", error.what());
+    const auto& seen = error.evidence();
+    body.as_object()["error"].as_object()["evidence"] = json::object{{"reachable", seen.reachable}, {"needed", seen.needed}, {"members", seen.members}};
+    return {409, std::move(body)};
   } catch (const daemon::NoZone& error) {
     return failed(404, "no_zone", error.what());
   } catch (const daemon::ZoneChanged& error) {

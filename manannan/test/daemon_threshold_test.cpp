@@ -89,7 +89,10 @@ bool run(std::vector<Member>& members, Threshold::Wanted wanted, std::uint64_t e
   for (int round = 0; round < rounds; ++round) {
     for (std::size_t i = 0; i < members.size(); ++i) {
       Threshold::Wanted mine = wanted;
-      if (i == 0) mine.coordinator_epoch = epoch;
+      if (i == 0) {
+        mine.coordinator_epoch = epoch;
+        mine.majority = true;
+      }
       members[i].threshold->step(mine);
     }
     if (done()) return true;
@@ -191,6 +194,7 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
   few.holders = {members[0].node, members[1].node};
   Threshold::Wanted coordinating = few;
   coordinating.coordinator_epoch = epoch;
+  coordinating.majority = true;
   // Four holders at t = 3: two present cannot re-share.
   const auto lines = members[0].threshold->step(coordinating);
   EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return l.find("waits for 3 of them; 2 are here") != std::string::npos; }))
@@ -201,7 +205,10 @@ TEST(Threshold, MakesSignsWithAndResharesAKeyNoNodeHolds) {
 void step_some(std::vector<Member>& members, const Threshold::Wanted& wanted, std::uint64_t epoch, const std::set<std::size_t>& which) {
   for (const auto i : which) {
     Threshold::Wanted mine = wanted;
-    if (i == 0) mine.coordinator_epoch = epoch;
+    if (i == 0) {
+      mine.coordinator_epoch = epoch;
+      mine.majority = true;
+    }
     members[i].threshold->step(mine);
   }
 }
@@ -407,6 +414,7 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   // The coordinator waits for the dealing.
   Threshold::Wanted coordinating = wanted;
   coordinating.coordinator_epoch = 1;
+  coordinating.majority = true;
   lines = threshold.step(coordinating);
   EXPECT_TRUE(says(lines, "ceremony 7 waits for a dealing from " + node)) << (lines.empty() ? "no lines" : lines.front());
 
@@ -453,6 +461,7 @@ TEST(Threshold, TakesUpNothingAlreadyClosed) {
   EXPECT_FALSE(held("deal/1/" + node));
   Threshold::Wanted coordinating = wanted;
   coordinating.coordinator_epoch = epoch;
+  coordinating.majority = true;
   put_raw(a, {{"deal/1/" + node, "{published: 00, shares: {}}"}});
   lines = threshold.step(coordinating);
   EXPECT_TRUE(says(lines, "ceremony 1 removed: the key is past it, at generation 1")) << (lines.empty() ? "no lines" : lines.front());
@@ -477,6 +486,7 @@ TEST(Threshold, TakesUpNothingAlreadyClosed) {
                                    "], inception: 10, expiration: 20, ttl: 3600, set: [], asked: 0}"}});
   coordinating = wanted;
   coordinating.coordinator_epoch = epoch;
+  coordinating.majority = true;
   for (int round = 0; round < 6; ++round) {
     threshold.step(coordinating);
     ASSERT_EQ(threshold.signed_set(zone)->expiration, good.expiration);
@@ -514,6 +524,7 @@ TEST(Threshold, KeepsTheKeyWhenAResharingIsAbandoned) {
   both.holders.push_back(members.back().node);
   Threshold::Wanted coordinating = both;
   coordinating.coordinator_epoch = epoch;
+  coordinating.majority = true;
   bool took = false;
   for (int round = 0; round < 6 && !took; ++round) took = says(threshold.step(coordinating), "this node holds its share");
   ASSERT_TRUE(took);
@@ -522,6 +533,7 @@ TEST(Threshold, KeepsTheKeyWhenAResharingIsAbandoned) {
   // It leaves: abandoned, and the key still signs.
   coordinating = alone;
   coordinating.coordinator_epoch = epoch;
+  coordinating.majority = true;
   EXPECT_TRUE(says(threshold.step(coordinating), "abandoned: a member is no longer here"));
   EXPECT_TRUE(threshold.holds_share());
   const std::string zone = "example.com.";
@@ -715,6 +727,7 @@ class Laws : public ::testing::Test {
         if (mine.agreed_members == 0) mine.agreed_members = members.size();
         if (i == 0) {
           mine.coordinator_epoch = lease.epoch;
+          mine.majority = true;
           mine.lease = lease;
         }
         members[i].threshold->step(mine);
@@ -754,6 +767,7 @@ class Laws : public ::testing::Test {
         Threshold::Wanted mine = all;
         if (i == 0) {
           mine.coordinator_epoch = lease.epoch;
+          mine.majority = true;
           mine.lease = lease;
         }
         members[i].threshold->step(mine);
@@ -775,6 +789,7 @@ class Laws : public ::testing::Test {
   std::vector<std::string> step_as(std::size_t i, Threshold::Wanted wanted, bool coordinating) {
     if (coordinating) {
       wanted.coordinator_epoch = lease.epoch;
+      wanted.majority = true;
       wanted.lease = lease;
     }
     return members[i].threshold->step(wanted);
@@ -828,6 +843,7 @@ TEST_F(Laws, ACeremonyWaitsForAnAbsentMember) {
   Threshold::Wanted wanted = whole();
   wanted.absent = {members[2].node};
   wanted.coordinator_epoch = lease.epoch;
+  wanted.majority = true;
   const auto lines = members[0].threshold->step(wanted);
   EXPECT_TRUE(says(lines, "waits for " + members[2].node + " to be here")) << (lines.empty() ? "no lines" : lines.front());
   EXPECT_FALSE(nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), "ceremony", std::chrono::seconds(10)).value);
@@ -1039,6 +1055,7 @@ TEST_F(Laws, AnAskIsLiftedWhenHeardOrPastItsTime) {
   const auto lines = members[0].threshold->step([&] {
     auto w = late(0);
     w.coordinator_epoch = lease.epoch;
+    w.majority = true;
     w.lease = lease;
     return w;
   }());
@@ -1184,6 +1201,7 @@ TEST_F(Laws, TwoSidesCeremoniesOfOneIdMakeNoKey) {
   put_raw(*nodes[0], {{"deal/1/" + members[0].node, *first_a}});
   Threshold::Wanted coordinating = whole();
   coordinating.coordinator_epoch = lease.epoch;
+  coordinating.majority = true;
   coordinating.lease = lease;
   const auto lines = members[0].threshold->step(coordinating);
   EXPECT_TRUE(says(lines, "ceremony 1 refused: its shares do not make one key")) << (lines.empty() ? "no lines" : lines.front());
@@ -1385,6 +1403,7 @@ TEST_F(Laws, AKeptPastShareNeitherSignsNorDeals) {
   // The coordinator asks for a signature; c, stepped alone, commits nothing.
   Threshold::Wanted coordinating = signing;
   coordinating.coordinator_epoch = lease.epoch;
+  coordinating.majority = true;
   coordinating.lease = lease;
   const auto asked = members[0].threshold->step(coordinating);
   std::string said;
@@ -1592,6 +1611,7 @@ TEST_F(Laws, ADealerRaisingTheThresholdIsRefused) {
       Threshold::Wanted w = whole();
       if (i == 0) {
         w.coordinator_epoch = lease.epoch;
+        w.majority = true;
         w.lease = lease;
       }
       const auto said = members[i].threshold->step(w);
@@ -1615,6 +1635,7 @@ TEST_F(Laws, FewerThanTPartsSignNothing) {
   // The request is asked and every holder commits; nobody is chosen yet.
   Threshold::Wanted coordinating = wanted;
   coordinating.coordinator_epoch = lease.epoch;
+  coordinating.majority = true;
   coordinating.lease = lease;
   members[0].threshold->step(coordinating);
   for (std::size_t i = 0; i < 3; ++i) members[i].threshold->step(wanted);
@@ -1669,6 +1690,7 @@ class Decode : public Laws {
         w.now = now;
         if (i == 0) {
           w.coordinator_epoch = lease.epoch;
+          w.majority = true;
           w.lease = lease;
         }
         try {
@@ -1696,6 +1718,7 @@ class Decode : public Laws {
   void open_ceremony() {
     Threshold::Wanted w = whole();
     w.coordinator_epoch = lease.epoch;
+    w.majority = true;
     w.lease = lease;
     ASSERT_TRUE(says(members[0].threshold->step(w), "ceremony 1 opened"));
   }
@@ -1758,6 +1781,7 @@ TEST_F(Laws, AnAskForAHolderRetiredIsLiftedAsRetired) {
   Threshold::Wanted w = whole();
   w.absent = {members[2].node};
   w.coordinator_epoch = lease.epoch;
+  w.majority = true;
   w.lease = lease;
   EXPECT_TRUE(says(members[0].threshold->step(w), "the ask to retire " + members[2].node + " is lifted: it is retired"));
   EXPECT_TRUE(members[0].threshold->retire_asks().empty());
@@ -1779,6 +1803,7 @@ TEST_F(Laws, AnAskAnsweredUnderALeaseNoLongerStandingIsNotRetired) {
       w.gone = {members[2].node};
       if (i == 0) {
         w.coordinator_epoch = stale.epoch;
+        w.majority = true;
         w.lease = stale;
       }
       const auto said = members[i].threshold->step(w);
@@ -1932,7 +1957,10 @@ class KeyRecords : public Laws {
     for (int round = 0; round < 14; ++round) {
       for (std::size_t i = 0; i < members.size(); ++i) {
         Threshold::Wanted mine = wanted;
-        if (i == coordinator) mine.coordinator_epoch = epoch;
+        if (i == coordinator) {
+          mine.coordinator_epoch = epoch;
+          mine.majority = true;
+        }
         members[i].threshold->step(mine);
       }
       const auto now = members[0].threshold->signed_set(zone);
@@ -2037,6 +2065,29 @@ TEST(SignedKeySets, AreOrderedByEpochAndRoundThenInceptionThenExpiration) {
   EXPECT_FALSE(signed_after(set(0, 0, 9, 9), set(1, 1, 0, 0)));
   EXPECT_TRUE(signed_after(set(0, 0, 6, 1), set(0, 0, 5, 9))) << "without rounds, inception first";
   EXPECT_TRUE(signed_after(set(0, 0, 5, 9), set(0, 0, 5, 8))) << "then expiration";
+}
+
+// Decision 139: the lease holder off the majority side opens no ceremony,
+// however long it steps, and says why; on the majority side it opens one.
+TEST_F(Laws, ACoordinatorOffTheMajoritySideWritesNothing) {
+  start(2);
+  const auto ceremony = [&] {
+    return nodes[0]->api().registers().get(nodes[0]->api().heads().id_of(Threshold::space), "ceremony", std::chrono::seconds(10)).value.has_value();
+  };
+  Threshold::Wanted minority = whole();
+  minority.majority = false;
+  bool said = false;
+  for (int round = 0; round < 14; ++round) {
+    Threshold::Wanted mine = minority;
+    mine.coordinator_epoch = lease.epoch;
+    mine.lease = lease;
+    said = says(members[0].threshold->step(mine), "not on the majority side") || said;
+    members[1].threshold->step(minority);
+  }
+  EXPECT_TRUE(said);
+  EXPECT_FALSE(ceremony());
+  EXPECT_FALSE(members[0].threshold->key());
+  EXPECT_TRUE(run_views({0, 1}, [&](std::size_t) { return whole(); }, ceremony));
 }
 
 }  // namespace

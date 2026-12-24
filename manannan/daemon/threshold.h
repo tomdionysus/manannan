@@ -133,7 +133,8 @@ class Threshold {
     std::set<std::string> absent;
     // The holders this node has not heard from for longer than the retirement window: its report.
     std::set<std::string> gone;
-    // Whether this node is on the majority side of the agreed roster.
+    // Whether this node is on the majority side of the agreed roster: off it,
+    // a coordinator_epoch writes nothing (Decision 139).
     bool majority = false;
     // How many members the agreed roster has: every majority is of them. None
     // known, none counted, so no read is a majority's.

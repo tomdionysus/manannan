@@ -775,7 +775,7 @@ class Serving {
       _store->open_store();
       // The store port, over this node's Dagda context: everything below reaches the store through it.
       _port.emplace(_store->context());
-      _upstream = std::make_unique<Upstream>(*_port, _sha256);
+      _upstream = std::make_unique<Upstream>(*_port, _sha256, [this] { return majority(); });
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");
@@ -1105,6 +1105,7 @@ class Serving {
     _admin_log = std::make_unique<AdminLog>(*_port);
     _admin_log->open();
     admin::NodeSources sources;
+    sources.majority = [this] { return majority(); };
     sources.nodes = [this] { return admin_nodes(); };
     sources.bindings = [this] { return bindings(); };
     sources.status = [this] {
@@ -1526,7 +1527,7 @@ class Serving {
     view.refusing = said.refusing;
     view.retired = _threshold->retired();
     Threshold::Wanted wanted = wanted_from(view);
-    wanted.majority = nodes.partition().majority;
+    wanted.majority = majority().ok;
     const auto lease = _port->acquire_lease(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(5));
     if (lease.lease && dannan::identity::to_string(lease.lease->holder) == _node_id &&
         (lease.outcome == dagda::lease::Acquisition::Outcome::held || lease.outcome == dagda::lease::Acquisition::Outcome::taken)) {
@@ -1889,6 +1890,9 @@ class Serving {
         _upstream->record(_node_id, {ipv4, ipv6, now});
       });
   }
+
+  // Which side of a split this node is on, for the majority gate (Decision 139).
+  Majority majority() { return majority_of(_program.context().nodes().partition()); }
 
   // Each removed record's deletion at its registry, owed by this node: its
   // own while it is a member, and any of a node no longer active. One this

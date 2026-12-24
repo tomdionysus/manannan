@@ -87,7 +87,7 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   manannan::daemon::DagdaStore threshold_store(a.api());
   manannan::daemon::Threshold threshold(threshold_store, node, sealer, frost, entropy, hashes.sha256);
   manannan::daemon::DagdaStore upstream_store(a.api());
-  manannan::daemon::Upstream upstream(upstream_store, hashes.sha256);
+  manannan::daemon::Upstream upstream(upstream_store, hashes.sha256, [] { return manannan::daemon::Majority{true, 1, 1, 1}; });
   manannan::daemon::DagdaStore log_store(a.api());
   manannan::daemon::AdminLog log(log_store);
   a.context().hlc().set_out_of_bounds(true);

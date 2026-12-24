@@ -10,6 +10,13 @@ Upgrading). Two defaults change to Knot's: `dns.tcp_timeout` from 30 s to
 10 s (tcp-idle-timeout), and `dns.tcp_per_client` from 8 to 16; a setting in
 the configuration keeps its own value.
 
+- A node cut off from the majority of the cluster writes nothing the
+  cluster keeps as one: update keys and their rolls, registry targets,
+  records and removals, and, for the lease holder, the key's ceremony and
+  signing. The admin API answers 409 `no_majority` with the node's
+  `reachable`, `needed` and `members`; the node's own writes wait, logged,
+  until it is back. Before, a write made on each side of a split could be
+  dropped unflagged when the cluster healed.
 - Each zone keeps who may transfer it, as an ordered access list of
   networks and keys (first match decides), its NOTIFY targets, and whether
   IXFR is offered, through the admin API. A zone key made with
