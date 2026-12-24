@@ -771,8 +771,28 @@ class Laws : public ::testing::Test {
     }
     ASSERT_TRUE(seen) << "b never saw the new key";
   }
-  std::optional<std::string> held(std::size_t on, const std::string& node) {
-    const auto got = nodes[on]->api().registers().get(nodes[on]->api().heads().id_of(Threshold::space), "held/" + node, std::chrono::seconds(10));
+  // Steps member `i` with `wanted`, as the coordinator under the lease when `coordinating`.
+  std::vector<std::string> step_as(std::size_t i, Threshold::Wanted wanted, bool coordinating) {
+    if (coordinating) {
+      wanted.coordinator_epoch = lease.epoch;
+      wanted.lease = lease;
+    }
+    return members[i].threshold->step(wanted);
+  }
+  // A member ends before its node stops, as a daemon's would.
+  void stop_member(std::size_t i) {
+    members[i].threshold.reset();
+    members[i].store.reset();
+    nodes[i]->stop();
+  }
+  // Its node starts again, and the member opens the keys space, as a daemon does at start.
+  void start_member(std::size_t i) {
+    nodes[i]->start();
+    members[i] = member(adapters, *nodes[i], members[i].node, static_cast<std::uint8_t>(40 + i), frost, entropy);
+  }
+  std::optional<std::string> held(std::size_t on, const std::string& node) { return reg(on, "held/" + node); }
+  std::optional<std::string> reg(std::size_t on, const std::string& name) {
+    const auto got = nodes[on]->api().registers().get(nodes[on]->api().heads().id_of(Threshold::space), name, std::chrono::seconds(10));
     EXPECT_TRUE(got.finished) << got.why;
     if (!got.value) return std::nullopt;
     return std::string(got.value->value.begin(), got.value->value.end());
@@ -1190,22 +1210,16 @@ TEST_F(Laws, AMemberCutOffFromTheMajorityKeepsItsPreviousShareUntilAMajorityRead
   const auto b = members[1].node;
   const auto all = whole();
 
-  // c and d gone: a and b are half the agreed members, not more. Their
-  // members end before their nodes stop, as a daemon's would.
-  for (const std::size_t i : {2u, 3u}) {
-    members[i].threshold.reset();
-    members[i].store.reset();
-    nodes[i]->stop();
-  }
+  // c and d gone: a and b are half the agreed members, not more.
+  stop_member(2);
+  stop_member(3);
   EXPECT_TRUE(says(members[1].threshold->step(all), "this node keeps its share of the generation before"));
   EXPECT_TRUE(has_previous(b)) << "a member cut off from the majority dropped the share before";
 
   // Healed: c and d start again and open the keys space, the read is a
   // majority's, and the share before goes.
-  for (const std::size_t i : {2u, 3u}) {
-    nodes[i]->start();
-    members[i] = member(adapters, *nodes[i], members[i].node, static_cast<std::uint8_t>(40 + i), frost, entropy);
-  }
+  start_member(2);
+  start_member(3);
   ASSERT_TRUE(cluster.converged());
   for (int round = 0; round < 20 && has_previous(b); ++round) {
     members[1].threshold->step(all);
@@ -1229,6 +1243,87 @@ TEST_F(Laws, AReadCaughtUpAmongTheOpenMembersAloneKeepsThePreviousShare) {
   for (int round = 0; round < 3; ++round) EXPECT_TRUE(says(members[1].threshold->step(all), "this node keeps its share of the generation before")) << round;
   EXPECT_TRUE(has_previous(b)) << "a read three of six members answered dropped the share before";
 }
+
+// A guard on the four rules that keep a re-share from stranding the key: a
+// ceremony opens only with every holder here, t old holders deal, it closes
+// only with every member's share, and a member no longer a holder abandons
+// it. Stranding cannot be built while they hold, so this is no stranding red:
+// it splits a re-share at every point (0 before it opens, 1 opened with no
+// share taken, k + 1 after k of the four shares) and checks each rule holds
+// on the side left, and that after the heal the key is whole and signs.
+class Splits : public Laws, public ::testing::WithParamInterface<int> {};
+
+TEST_P(Splits, AReshareSplitAtAnyPointKeepsTheKey) {
+  const int at = GetParam();
+  start(4);
+  Threshold::Wanted two;
+  two.holders = {members[0].node, members[1].node};
+  two.majority = true;
+  two.agreed_members = 4;
+  ASSERT_TRUE(run_views({0, 1}, [&](std::size_t) { return two; }, [&] { return members[0].threshold->key().has_value(); }));
+  const auto first = *members[0].threshold->key();
+  const auto all = whole();
+  if (at >= 1) {
+    // c, no old holder, opens it, and cannot deal.
+    EXPECT_TRUE(says(step_as(2, all, true), "opened")) << "c did not open the ceremony";
+    ASSERT_TRUE(reg(2, "ceremony"));
+  }
+  // The shares are taken one by one, the dealer first: the first of the key's holders, in its own order.
+  const std::size_t dealer = first.holders.front() == members[0].node ? 0 : 1;
+  const std::array<std::size_t, 4> order{dealer, 1 - dealer, 2, 3};
+  for (int k = 0; k + 1 < at; ++k) {
+    const auto i = order[static_cast<std::size_t>(k)];
+    bool took = false;
+    for (int round = 0; round < 40 && !took; ++round) {
+      took = says(step_as(i, all, false), "this node holds its share");
+      if (!took) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ASSERT_TRUE(took) << members[i].node << " never took its share";
+  }
+
+  // Split: c and d away; a coordinates the side left.
+  stop_member(2);
+  stop_member(3);
+  Threshold::Wanted cut = all;
+  cut.absent = {members[2].node, members[3].node};
+  for (int round = 0; round < 6; ++round) {
+    step_as(0, cut, true);
+    step_as(1, cut, false);
+    EXPECT_TRUE(members[0].threshold->holds_share()) << "a lost its share in round " << round;
+    EXPECT_TRUE(members[1].threshold->holds_share()) << "b lost its share in round " << round;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  if (at == 0) {
+    EXPECT_FALSE(reg(0, "ceremony")) << "a ceremony opened with holders away";
+  }
+  if (members[0].threshold->key()->generation > first.generation) {
+    EXPECT_EQ(at, 5) << "the ceremony closed without every member's share";
+  }
+
+  // Healed: the re-share completes, the group key kept, and the key signs.
+  start_member(2);
+  start_member(3);
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(run_views(
+      {0, 1, 2, 3}, [&](std::size_t) { return all; },
+      [&] {
+        const auto k = members[0].threshold->key();
+        return k && k->holders.size() == 4;
+      },
+      40))
+      << "the re-share never completed after the heal";
+  EXPECT_EQ(members[0].threshold->key()->group_key, first.group_key);
+  for (const auto& m : members) EXPECT_TRUE(m.threshold->holds_share()) << m.node;
+  const std::string zone = "example.org.";
+  const manannan::test::DnssecAdapters dnssec;
+  auto signing = all;
+  signing.key_sets[zone] = {manannan::dns::dnskey_rdata(256, 15, manannan::dns::Ed25519Key::generate(dnssec.ed25519_signer).public_key())};
+  signing.window = {1000, 0x7fffffff};
+  ASSERT_TRUE(run_views({0, 1, 2}, [&](std::size_t) { return signing; }, [&] { return members[0].threshold->signed_set(zone).has_value(); }));
+  EXPECT_TRUE(verifies(*members[0].threshold->signed_set(zone), zone, first.dnskey(), dnssec.ed25519));
+}
+
+INSTANTIATE_TEST_SUITE_P(Laws, Splits, ::testing::Range(0, 6));
 
 // Decision 138: a member is forgotten, unfenced, only when it has been unheard
 // for longer than retire_after and no ask to retire it can pass; while more
