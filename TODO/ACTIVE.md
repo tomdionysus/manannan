@@ -87,8 +87,13 @@ RESUME (2026-12-24, late):
   VectorSource+read_page do), so routes.cpp keeps its shape; Call must
   carry the raw query multimap and the kit's Paging (check mount.cpp).
   Zones and record sets are in memory already; audit sorted by another
-  field needs the whole log: check whether the log is bounded first,
-  else allow only its default order (id descending) and say so.
+  field needs the whole log: it is bounded (daemon/admin_log.h:
+  audit_retention 90 days, API changes only), so read it whole for a
+  sort, filter or q, and keep backend.audit's indexed newest-first path
+  for the default order. Call (routes.h:30) has the query multimap; add
+  `dannan::admin::Paging paging` filled from call->paging() in mount.cpp
+  (~line 135). One helper in routes.cpp: list_page<T>(call, spec, items)
+  -> {items, next}, 400 invalid with list_query's why.
   (iv)(b) the plugin module, then Common. Model: tir-admin
   spike/service (screens.tsx one route table with the library's
   Overview and dannanRoutes; plugin.tsx the mount); library docs at
@@ -260,6 +265,8 @@ two mx keys into one.
     2026-12-24, under 4b). Reason: tir-admin docs/admin-api.md is
     normative and the library's useCursorPages and DataTable read that
     form; the kit already does it, so we do not write a second copy.
+    The audit log is read whole for a sort, filter or q: it is bounded by
+    its 90-day retention and holds API changes only.
 
 Open questions: the offline KSK, kept or
 descoped (Tom).
