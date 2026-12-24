@@ -1391,6 +1391,11 @@ class Serving {
       log.info("serving the admin API over HTTPS on " + host + " port " + std::to_string(listener->port()));
     }
     _program.context().readiness().set("manannan.admin", dannan::status::Health::not_ready, "the admin API cannot read its store yet");
+    {
+      const std::lock_guard lock(_administrator_mutex);
+      _admin_serving = true;
+    }
+    check_admin();  // ready now if the store could already be read
   }
 
   // The record `manannan admin-password` left in the state directory, into
@@ -1431,14 +1436,15 @@ class Serving {
   }
 
   // The admin API listens before its store may be read (its space has no decoded head yet): until
-  // a read of it succeeds, the sign-on has no user and answers 401. Read at each load of the zones (a minute apart at
+  // a read of it succeeds, the sign-on has no user and answers 401. Nothing is read, and nothing
+  // said ready, before every listener serves (the end of start_admin). Read at each load of the zones (a minute apart at
   // most) and after each cycle of the service until one succeeds, which is logged once;
   // "manannan.admin" in the node's readiness, not_ready from the listening, says which holds.
   void check_admin() {
     std::string why;
     {
       const std::lock_guard lock(_administrator_mutex);
-      if (!_admin_store) return;
+      if (!_admin_store || !_admin_serving) return;
       const bool was_readable = _admin_readable;
       if (!_admin_readable) try {
           (void)_admin_store->get(admin::local_administrator_key);
@@ -2249,6 +2255,7 @@ class Serving {
   std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
   bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded
+  bool _admin_serving = false;   // under _administrator_mutex: every admin listener serves
   // The admin API's verifiers and the kit, declared before the server that calls them.
   std::unique_ptr<ConfiguredTokens> _admin_tokens;
   std::unique_ptr<dannan::admin::TokenVerifier> _token_verifier;
