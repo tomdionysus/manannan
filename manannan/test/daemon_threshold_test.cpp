@@ -20,22 +20,29 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "dagda/lease/lease.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dannan/identity/node_id.h"
 #include "manannan/daemon/dagda_store.h"
+#include "manannan/daemon/keycheck.h"
+#include "manannan/daemon/sealing.h"
 #include "manannan/daemon/threshold.h"
+#include "manannan/daemon/updates.h"
+#include "manannan/daemon/zones.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/frost/frost.h"
 #include "manannan/frost/frost_ed25519.h"
 #include "manannan/test/fixtures/crypto.h"
+#include "manannan/test/fixtures/refused_commits.h"
 
 namespace {
 using manannan::daemon::HybridSealer;
@@ -2088,6 +2095,115 @@ TEST_F(Laws, ACoordinatorOffTheMajoritySideWritesNothing) {
   EXPECT_FALSE(ceremony());
   EXPECT_FALSE(members[0].threshold->key());
   EXPECT_TRUE(run_views({0, 1}, [&](std::size_t) { return whole(); }, ceremony));
+}
+
+// manannan-keycheck's report, what the upgrade steps read on a copy of each
+// node's state (Decision 141): the space's records counted past one page, 0.5's
+// kinds named, the key and this node's share, each update key and whether its
+// sealing opens here, and the relaxations used. Exit 0 when all this node
+// should open opens, 3 when a share or a sealing does not, 1 when the space
+// cannot be listed.
+TEST(Keycheck, SaysWhatANodesStoreHoldsAndWhatOpensThere) {
+  dagda::test::Cluster cluster;
+  manannan::test::CountingEntropy entropy;
+  const manannan::frost::FrostEd25519 frost(entropy);
+  std::vector<dagda::test::ClusterNode*> nodes;
+  for (const char* name : {"a", "b", "c"}) nodes.push_back(&cluster.add(name));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const manannan::test::SealingAdapters adapters;
+  const std::string a(32, 'a');
+  const HybridSealer a_sealer = adapters.hybrid(1);
+  using Admitted = std::vector<std::pair<manannan::daemon::Sealing::Form, std::string>>;
+  struct Report {
+    int result;
+    std::string out;
+    std::string err;
+  };
+  // As the tool runs: node a's state opened afresh, nothing else holding its
+  // spaces, a report, and the node stopped; `unlisted`: its lists unfinished.
+  const auto report = [&](const Sealer& sealing, const Admitted& admitted, bool unlisted = false) {
+    std::ostringstream out;
+    std::ostringstream err;
+    int result = -1;
+    {
+      manannan::daemon::DagdaStore real(nodes[0]->api());
+      manannan::test::RefusedCommits store(real);
+      store.unlisted = unlisted;
+      result = manannan::daemon::keycheck(store, a, sealing, frost, entropy, adapters.sha256, admitted, out, err);
+    }
+    nodes[0]->restart();
+    EXPECT_TRUE(cluster.converged());
+    return Report{result, out.str(), err.str()};
+  };
+  const auto has = [](const Report& r, const std::string& text) { return r.out.find(text) != std::string::npos; };
+
+  const auto before = report(a_sealer, {});
+  EXPECT_EQ(before.result, 0) << before.out;
+  EXPECT_TRUE(has(before, "records\t0 in manannan/keys, 0 of 0.5's kinds\n")) << before.out;
+  EXPECT_TRUE(has(before, "ksk\tnone 0.6 decodes\n")) << before.out;
+  EXPECT_TRUE(has(before, "update-keys\t0, 0 open here\n")) << before.out;
+
+  std::vector<Member> members;
+  for (std::size_t i = 0; i < 3; ++i)
+    members.push_back(member(adapters, *nodes[i], std::string(32, static_cast<char>('a' + i)), static_cast<std::uint8_t>(i + 1), frost, entropy));
+
+  const auto lease = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
+  ASSERT_TRUE(lease.lease);
+  Threshold::Wanted wanted;
+  for (const auto& m : members) wanted.holders.push_back(m.node);
+  ASSERT_TRUE(run(members, wanted, lease.lease->epoch, [&] { return members[0].threshold->key().has_value(); })) << "no key was made";
+  // 0.5's records, past one page of the list.
+  std::map<std::string, std::string> old;
+  for (int i = 0; i < 300; ++i) old["old/" + std::to_string(1000 + i)] = "0.5";
+  put_raw(*nodes[0], old);
+  {
+    // An update key sealed to a and b, another to b alone.
+    manannan::daemon::Zones zones(*members[0].store);
+    zones.open();
+    zones.put_zone("example.com", manannan::daemon::ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+    const auto sealing_keys = members[0].threshold->sealing_keys();
+    const std::vector<std::uint8_t> secret(32, 0x5a);
+    const auto sealed_to = [&](const std::string& name, const std::vector<std::size_t>& to) {
+      std::map<std::string, std::string> sealed;
+      for (const auto i : to) {
+        const auto& node = members[i].node;
+        sealed[node] = *manannan::daemon::seal_secret(*members[0].sealer, secret, sealing_keys.at(node), manannan::daemon::update_key_context(name, node));
+      }
+      return sealed;
+    };
+    manannan::daemon::create_update_key(zones, {"k.example.com.", "example.com.", "example.com.", 600, sealed_to("k.example.com.", {0, 1}), "01"});
+    manannan::daemon::create_update_key(zones, {"m.example.com.", "example.com.", "example.com.", 600, sealed_to("m.example.com.", {1}), "02"});
+  }
+  // a's daemon gone, as for the copy of its state the tool is run on.
+  members[0].threshold.reset();
+  members[0].store.reset();
+  nodes[0]->restart();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto after = report(a_sealer, {{manannan::daemon::Sealing::Form::box, "tsig-seal/k"}});
+  EXPECT_EQ(after.result, 0) << after.out;
+  EXPECT_TRUE(has(after, "record\told\told/1299\t0.5's kind, left alone by 0.6\n")) << after.out;
+  EXPECT_TRUE(has(after, ", 300 of 0.5's kinds\n")) << after.out;
+  EXPECT_TRUE(has(after, "ksk\treadable: generation ")) << after.out;
+  EXPECT_TRUE(has(after, ", 2 of 3, holders ")) << after.out;
+  EXPECT_TRUE(has(after, "share\ta holder; its share opens\n")) << after.out;
+  EXPECT_TRUE(has(after, "update-key\tk.example.com.\tzone example.com.\t0.6's\tsealed to " + members[0].node + "," + members[1].node + "\topens\n"))
+      << after.out;
+  EXPECT_TRUE(has(after, "update-key\tm.example.com.\tzone example.com.\t0.6's\tsealed to " + members[1].node + "\tnot sealed to this node\n")) << after.out;
+  EXPECT_TRUE(has(after, "update-keys\t2, 1 open here\n")) << after.out;
+  EXPECT_TRUE(has(after, "relaxed\t1 values opened with 0.5's box (sealing.x25519): tsig-seal/k\n")) << after.out;
+  EXPECT_TRUE(has(after, "relaxed\t0 values opened with custody version 1's key (sealing.custody_v1):\n")) << after.out;
+
+  // Another node's custody, as after a wrong upgrade: neither the share nor the sealing opens.
+  const auto lost = report(adapters.hybrid(9), {});
+  EXPECT_EQ(lost.result, 3) << lost.out;
+  EXPECT_TRUE(has(lost, "share\ta holder; its share does not open\n")) << lost.out;
+  EXPECT_TRUE(has(lost, "\tdoes NOT open\n")) << lost.out;
+
+  const auto unread = report(a_sealer, {}, true);
+  EXPECT_EQ(unread.result, 1);
+  EXPECT_EQ(unread.err, "manannan-keycheck: cannot list manannan/keys: the store is not answering\n");
 }
 
 }  // namespace

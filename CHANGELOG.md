@@ -10,6 +10,9 @@ Upgrading). Two defaults change to Knot's: `dns.tcp_timeout` from 30 s to
 10 s (tcp-idle-timeout), and `dns.tcp_per_client` from 8 to 16; a setting in
 the configuration keeps its own value.
 
+- `manannan-keycheck`, the upgrade steps' check of a copy of a node's
+  state, builds again against 0.6's store, and every gate builds it; its
+  report is tested with the suite.
 - A node cut off from the majority of the cluster writes nothing the
   cluster keeps as one: update keys and their rolls, registry targets,
   records and removals, and, for the lease holder, the key's ceremony and

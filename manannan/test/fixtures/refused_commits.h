@@ -5,8 +5,8 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // The store port with its commits left unfinished, as when their deadline
-// passed, not conflicted, once `refuse` is set; every other call passed to
-// the real adapter.
+// passed, not conflicted, once `refuse` is set, and its lists unfinished once
+// `unlisted` is; every other call passed to the real adapter.
 
 #pragma once
 
@@ -41,6 +41,11 @@ class RefusedCommits final : public daemon::Store {
   }
   dagda::RegisterList list(const dagda::heads::SpaceId& space, const std::string& prefix, dannan::sched::Cursor<std::string> from, std::size_t operations,
                            std::chrono::milliseconds wait) override {
+    if (unlisted) {
+      dagda::RegisterList refused;
+      refused.why = "the store is not answering";
+      return refused;
+    }
     return _store.list(space, prefix, std::move(from), operations, wait);
   }
   dagda::HeadReadEvidence read_head(const dagda::heads::SpaceId& space, dagda::HeadRead how, std::chrono::milliseconds wait) override {
@@ -61,6 +66,7 @@ class RefusedCommits final : public daemon::Store {
   }
 
   bool refuse = false;
+  bool unlisted = false;
 
  private:
   Store& _store;

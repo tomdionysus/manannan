@@ -167,6 +167,7 @@ source install has to go first.
 | `MANANNAN_BUILD_TESTING` | `OFF` | Build `manannan_tests` (GoogleTest) |
 | `MANANNAN_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `MANANNAN_BUILD_FUZZING` | `OFF` | Build each fuzz target (clang and libFuzzer) |
+| `MANANNAN_BUILD_KEYCHECK` | `OFF` | Build `manannan-keycheck`, the upgrade steps' check of a copy of a node's state; never installed |
 
 `tools/ci.sh <step>` runs one CI step on Debian trixie, the same in GitHub's
 runner as on a build machine:
@@ -174,14 +175,14 @@ runner as on a build machine:
 | Step | What it does |
 | --- | --- |
 | `check` | the header block on every source; clang-format |
-| `release` | g++ release build, warnings as errors, the tests |
+| `release` | g++ release build, warnings as errors, `manannan-keycheck`, the tests |
 | `clang` | the same with clang++ and its thread-safety analysis |
 | `signed-char` | the release build and tests with `char` signed, as it is on x86-64 |
-| `tidy` | clang-tidy's use-after-move check |
+| `tidy` | clang-tidy's use-after-move check, `manannan-keycheck` included |
 | `asan` | the tests under AddressSanitizer and UndefinedBehaviorSanitizer |
 | `tsan` | the tests under ThreadSanitizer |
 | `package` | install into a prefix, check what is there and run the daemon's `--version` |
-| `coverage` | the tests in a coverage build, with an lcov report |
+| `coverage` | the tests in a coverage build, `manannan-keycheck` built too, with an lcov report |
 | `fuzz` | each fuzz target for `FUZZ_SECONDS` (default 60) |
 
 The `coverage` step prints two line figures from one run: unfiltered, and

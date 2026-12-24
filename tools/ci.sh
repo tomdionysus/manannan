@@ -96,7 +96,9 @@ case "$step" in
     ;;
   release)
     siblings plain
-    configure release -DCMAKE_BUILD_TYPE=Release
+    configure release -DCMAKE_BUILD_TYPE=Release -D${OPTION_PREFIX}_BUILD_KEYCHECK=ON
+    # manannan-keycheck, never installed, is built wherever the tree is (Decision 141).
+    cmake --build "$out/release" -j "$jobs" --target manannan-keycheck
     "$out/release/$tests"
     ;;
   clang)
@@ -114,7 +116,7 @@ case "$step" in
     siblings plain
     # shellcheck disable=SC2086
     CXX=${CLANGXX:-clang++} cmake -S "$top" -B "$out/tidy" $generator -D${OPTION_PREFIX}_BUILD_TESTING=ON -D${OPTION_PREFIX}_BUILD_FUZZING=ON \
-      -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      -D${OPTION_PREFIX}_BUILD_KEYCHECK=ON -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     cd "$top"
     git ls-files '*.cpp' | xargs clang-tidy -p "$out/tidy" --quiet --checks='-*,bugprone-use-after-move' --warnings-as-errors='*'
     ;;
@@ -158,7 +160,8 @@ case "$step" in
     flags=--coverage
     siblings plain
     configure coverage -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="$flags" \
-      -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags"
+      -DCMAKE_EXE_LINKER_FLAGS="$flags" -DCMAKE_SHARED_LINKER_FLAGS="$flags" -DCMAKE_MODULE_LINKER_FLAGS="$flags" -D${OPTION_PREFIX}_BUILD_KEYCHECK=ON
+    cmake --build "$out/coverage" -j "$jobs" --target manannan-keycheck
     find "$out/coverage" -name '*.gcda' -delete
     (cd "$out/coverage" && "./$tests")
     ignore=inconsistent,inconsistent,mismatch,negative,unused
