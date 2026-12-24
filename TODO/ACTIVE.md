@@ -119,7 +119,14 @@ RESUME (2026-12-24, late):
   ready replicas of each slot. A node back under a new id: retire the old
   one (Nodes::retire()), availability only. Check first where Manannan's
   program loads the id (Dannan's Program may do it inside), so the
-  load_node_id read comes before it. Dagda's examples/agreement.cpp:58-65,
+  load_node_id read comes before it. FOUND: the id is first touched either
+  by agreement_genesis (node.cpp ~494, load_or_create_node_id for a cluster
+  of one) or inside dannan::supervise::run_node_program (node.cpp ~2381).
+  So read load_node_id(node.state_path, files) in run_node before both
+  (the state path is known only once settings are read: check whether
+  run_node_program's spec callback runs before the program draws the id;
+  if not, the read goes in the spec/settings step) and carry the bool to
+  where the store is built. Dagda's examples/agreement.cpp:58-65,
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
