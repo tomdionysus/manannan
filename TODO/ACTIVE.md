@@ -46,22 +46,30 @@ ORDER for 0.6.0 from here:
      share). LDC's three points, in order:
      (i) the drop rule (Decision 139 amended): drop "previous" only after a
          read answered by a majority of the agreed members shows the ksk at
-         this generation naming this node; until then keep both. IN HAND,
-         UNBUILT (Mac working tree): Store::caught_up(space, wait), Dagda's
-         fresh caught-up (store.h; dagda_store.h waits on a promise answered
-         on boost::asio::system_executor; recording_store.h and the three
-         test decorators forward it); threshold.cpp ~1232: caught_up, then
-         get("ksk"), drop only if generation matches and names this node,
-         else the line "this node keeps its share of the generation before
-         N: no read a majority of the members answered shows it yet".
-         TEST TO WRITE (Laws fixture, daemon_threshold_test.cpp):
-         start(4), make_key (4 holders, gen 1), re-share to holders {a,b,c}
-         (t 2), stepping c only until it holds the gen-2 share with
-         previous; the coordinator closes; wait for c to see the ksk; stop
-         nodes a,b (ClusterNode::stop); step c: keeps previous and says so;
-         restart a,b; step c (bounded, with waits): previous gone. Red on
-         the old drop rule. Limits doc: the kept share's size bound (one
-         sealed share, one per node register).
+         this generation naming this node; until then keep both. WRITTEN,
+         UNBUILT (Mac working tree, synced to mars /root/mn-060; queued on
+         the board): Store::caught_up(space, wait) is Dagda's fresh
+         caught-up (dagda_store.h waits on a promise answered on
+         boost::asio::system_executor; recording_store.h and the three test
+         decorators forward it). threshold.cpp ~1232 drops only when the
+         answer is caught up AND (peers_compared + 1) * 2 > agreed_members
+         (LDC's strict count: Dagda's holders leave out members where the
+         space is not open; peers_compared counts peers only, checked in
+         Dagda's heads_caught_up_test) AND get("ksk") shows this generation
+         naming this node; else the line "this node keeps its share of the
+         generation before N: ...". Wanted.agreed_members is new, set from
+         view.members in wanted_from; 0 means no read is a majority's.
+         Tests (Laws fixture; start(count, bare) adds roster nodes that never
+         open the space; reshare_leaving_previous(agreed) has a and b make
+         the key, re-shares to all with b stepping only until it holds
+         previous, and waits for b to see gen 2):
+         AMemberCutOffFromTheMajorityKeepsItsPreviousShareUntilAMajorityRead
+         (4 members, c and d stopped: keeps and says so; restarted: drops);
+         AReadCaughtUpAmongTheOpenMembersAloneKeepsThePreviousShare (3
+         members + 3 bare: Dagda's read asserted caught up, keeps). Next:
+         build, both red once on the old rule (scratch copy), green, the
+         suite once; limits doc: the kept share's size bound (one sealed
+         share, one per node register); commit and push.
      (ii) the four-rules guard test: split after open and before the
          shares, and after every share; seen green; one break in a scratch
          copy (drop the every-holder-present check at open), red once, not
@@ -74,6 +82,8 @@ ORDER for 0.6.0 from here:
          exists in the code yet (only wanted.majority set in node.cpp:1529,
          unused): design it as an injected port function giving reachable,
          needed and members, the 409 no_majority body as in 4a below.
+         LDC: wanted.majority, set and unread, is a finding: (iii) reads it
+         or removes it, in the same commit, with the reason.
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
@@ -1068,7 +1078,10 @@ D. Docs: running.md's retirement passage, configuration.md's
    a read answered by a majority of the agreed members shows the key at the
    new generation naming it (LDC, 2026-12-24, after the note: not the
    partition view beside a local read, which is reachability plus a
-   possibly stale read; every majority is of the agreed members). Not
+   possibly stale read; every majority is of the agreed members). The
+   count is strict: Dagda's fresh caught-up AND more than half of the
+   agreed Dannan roster answered, this node counted (LDC, 2026-12-24),
+   because Dagda's holders leave out members where the space is not open. Not
    promised away when Dagda's keep-both siblings ship. Why: a Dagda
    register CAS passes on both sides of a split past dead_after and the
    heal drops one write unflagged; Tom ruled no acknowledged write is
