@@ -8,12 +8,13 @@
 // 33 and 34), kept in the admin space of the store so a session works on any
 // node and one password serves the cluster.
 //
-// A session is a random token in a same-origin cookie (__Host-, Secure,
-// HttpOnly, SameSite=Strict); the store holds only its SHA-256, so a copy of
-// the store signs no one in. Each session has a CSRF token the dashboard
-// sends back in X-CSRF-Token on every change. It ends after 30 minutes idle
-// or 12 hours in all.
+// A session is a random token the console sends as its bearer credential
+// (Decision 144: the kit reads no cookie, so there is no CSRF to guard); the
+// store holds only its SHA-256, so a copy of the store signs no one in. It
+// ends after 30 minutes idle or 12 hours in all.
 #pragma once
+#include <dannan/admin/api.h>
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -31,8 +32,6 @@ namespace manannan::admin {
 
 inline constexpr std::chrono::minutes session_idle{30};
 inline constexpr std::chrono::hours session_lifetime{12};
-inline constexpr const char* session_cookie = "__Host-manannan";
-inline constexpr const char* csrf_header = "X-CSRF-Token";
 inline constexpr const char* local_administrator_key = "local/administrator";
 
 // The registers sessions are kept in: get, put (expiring at wall
@@ -46,8 +45,7 @@ struct KeyValue {
 KeyValue key_value(daemon::AdminLog& log);
 
 struct Session {
-  Identity identity;
-  std::string csrf;  // 64 hex digits
+  dannan::admin::Principal principal;  // its subject, name and scopes
   std::int64_t created_ns = 0;
   std::int64_t seen_ns = 0;
 };
@@ -58,9 +56,9 @@ class Sessions {
   // the store's keys are its digests); both must outlive the sessions.
   Sessions(KeyValue store, std::function<std::int64_t()> now_ns, dannan::crypto::Entropy& entropy, const dannan::crypto::Hash& sha256);
 
-  // A new session for `identity`: its token (64 hex digits, for the cookie
+  // A new session for `principal`: its token (64 hex digits, for the caller
   // alone) and the session.
-  std::pair<std::string, Session> open(const Identity& identity);
+  std::pair<std::string, Session> open(const dannan::admin::Principal& principal);
   // The session a token names, while it lasts. One idle past session_idle,
   // or older than session_lifetime, is removed and not found. Its use is
   // recorded at most once every five minutes, to keep writes few.
@@ -83,12 +81,12 @@ inline constexpr dannan::crypto::PasswordCost local_administrator_cost{64 * 1024
 // 64 bytes or not printable ASCII without spaces.
 std::string encode_local_administrator(const std::string& username, const std::string& phc);
 
-// "local:<username>", administrator over every zone, when the store's local
+// "local:<username>", with every scope (roles.h), when the store's local
 // administrator has `username` and `password`, checked through `passwords`
 // (Argon2id). When there is none, or the name differs, the same work is
 // spent (on a decoy at local_administrator_cost), so timing tells nothing.
 // Waits on Argon2id: a worker's call.
-std::optional<Identity> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
-                                        const std::string& password);
+std::optional<dannan::admin::Principal> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
+                                                        const std::string& password);
 
 }  // namespace manannan::admin

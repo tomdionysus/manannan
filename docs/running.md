@@ -855,10 +855,22 @@ logs `the local administrator is now admin`, and removes the file. Setting
 it again replaces it, for every node.
 
 Sign in with `POST /api/v1/session` and `{"username", "password"}`: the
-answer sets the session's cookie and gives its CSRF token, which every
-change must send back as `X-CSRF-Token`. A session ends after 30 minutes
-idle or 12 hours in all, and works on any node. Ten failed sign-ins from
-one address are refused for 15 minutes, and each is logged.
+answer gives `{"token", "subject", "name", "scopes", "expires_unix_ms"}`,
+and the token is sent as `Authorization: Bearer TOKEN` on every request,
+as a configured token is (see `admin.tokens` in
+[configuration.md](configuration.md)). There is no cookie. `GET
+/api/v1/session` reads the session and `DELETE /api/v1/session` ends it. A
+session ends after 30 minutes idle or 12 hours in all, and works on any
+node. Ten failed sign-ins from one address are refused for 15 minutes
+(429 `rate_limited`), and each is logged.
+
+The API follows the Tir admin contract: errors are `{"error": {"code",
+"message"}}`, with the contract's codes (`invalid`, `unauthorized`,
+`step_up_required`, `forbidden`, `not_found`, `duplicate`, `changed`,
+`if_match_required`, `rate_limited`, `busy`, `unavailable`, `timed_out`)
+and Manannan's own as `manannan.CODE`, such as `manannan.invalid_record`;
+`no_majority` keeps its name. `GET /api/v1/openapi.json` describes every
+route.
 
 A record set's type is named by any mnemonic of the IANA RR type registry,
 in any case (`A`, `caa`, `SVCB`, `HTTPS`, `TLSA`, `RRSIG`, `NSAP-PTR`), or as

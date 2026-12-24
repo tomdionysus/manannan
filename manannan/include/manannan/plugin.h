@@ -117,41 +117,6 @@ class RegistrarPlugin {
   virtual void set_delegation(const std::string& domain, const Delegation& delegation) = 0;
 };
 
-// Who someone is, and what they may do (spec section 11.4).
-enum class Role : std::uint8_t { administrator = 1, editor = 2, read_only = 3 };
-
-struct Grant {
-  Role role = Role::read_only;
-  std::vector<std::string> zones;  // empty: every zone
-
-  friend bool operator==(const Grant&, const Grant&) = default;
-};
-
-struct Identity {
-  std::string subject;  // stable, unique within the authentication kind
-  std::string display_name;
-  std::vector<Grant> grants;
-
-  friend bool operator==(const Identity&, const Identity&) = default;
-};
-
-struct SignIn {
-  std::string redirect_url;  // where the browser goes to sign in
-  std::string state;         // kept by the daemon in the session, handed back to finish_sign_in
-};
-
-// Signs people in for the API and the dashboard.
-class AuthenticationPlugin {
- public:
-  virtual ~AuthenticationPlugin() = default;
-  // Starts a sign-in that returns to `return_to` when done.
-  virtual SignIn start_sign_in(const std::string& return_to) = 0;
-  // Finishes it from the parameters the return carried; throws if it fails.
-  virtual Identity finish_sign_in(const std::map<std::string, std::string>& returned, const std::string& state) = 0;
-  // The identity behind a bearer token, for automation; throws if it is not valid.
-  virtual Identity verify_bearer(const std::string& token) = 0;
-};
-
 // One setting a kind reads, for the dashboard's forms and for telling its
 // secrets apart. The kind still reads and checks its own block; this only
 // describes it.

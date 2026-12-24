@@ -12,61 +12,38 @@
 namespace manannan::admin {
 namespace {
 
-// A zone's name as grants compare it: lowercase, without the final dot.
+// A zone's name as limits compare it: lowercase, without the final dot.
 std::string plain(std::string name) {
   std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (!name.empty() && name.back() == '.') name.pop_back();
   return name;
 }
 
-bool covers(const Grant& grant, const std::string& zone) {
-  if (grant.role == Role::administrator || grant.zones.empty()) return true;
-  const std::string wanted = plain(zone);
-  return std::any_of(grant.zones.begin(), grant.zones.end(), [&](const std::string& named) { return plain(named) == wanted; });
-}
-
 }  // namespace
 
-bool allowed(const Identity& identity, const Need& need, const std::string& zone) {
-  return std::any_of(identity.grants.begin(), identity.grants.end(), [&](const Grant& grant) {
-    if (grant.role < need.role) return false;
-    switch (need.scope) {
-      case Scope::cluster:
-        return grant.role == Role::administrator || grant.zones.empty();
-      case Scope::zone:
-        return covers(grant, zone);
-      case Scope::some_zone:
-        return true;
-    }
-    return false;  // LCOV_EXCL_LINE
-  });
-}
-
-bool may_read(const Identity& identity, const std::string& zone) { return allowed(identity, {Role::read_only, Scope::zone}, zone); }
-
-std::vector<Grant> map_groups(const std::vector<std::string>& groups, const std::vector<GroupGrant>& table) {
-  std::vector<Grant> grants;
-  for (const auto& row : table)
-    if (std::find(groups.begin(), groups.end(), row.group) != groups.end()) grants.push_back(row.grant);
-  return grants;
+Identity identity_from(const dannan::admin::Principal& principal, const std::vector<Limit>& limits) {
+  Identity identity;
+  identity.subject = principal.subject;
+  identity.name = principal.name.value_or(principal.subject);
+  identity.scopes = principal.scopes;
+  for (const auto& limit : limits) {
+    if (limit.subject != principal.subject) continue;
+    if (!identity.zones) identity.zones.emplace();
+    identity.zones->insert(identity.zones->end(), limit.zones.begin(), limit.zones.end());
+  }
+  return identity;
 }  // LCOV_EXCL_LINE: unwound only by bad_alloc
 
-const char* role_name(Role role) {
-  switch (role) {
-    case Role::read_only:
-      return "read_only";
-    case Role::editor:
-      return "editor";
-    case Role::administrator:
-      return "administrator";
-  }
-  return "";  // LCOV_EXCL_LINE
+bool may_reach(const Identity& identity, const std::string& zone) {
+  if (!identity.zones) return true;
+  const std::string wanted = plain(zone);
+  return std::any_of(identity.zones->begin(), identity.zones->end(), [&](const std::string& named) { return plain(named) == wanted; });
 }
 
-std::optional<Role> role_from_name(const std::string& name) {
-  for (const auto role : {Role::read_only, Role::editor, Role::administrator})
-    if (name == role_name(role)) return role;
-  return std::nullopt;
+bool reaches_cluster(const Identity& identity) { return !identity.zones; }
+
+bool holds(const Identity& identity, const std::string& scope) {
+  return std::any_of(identity.scopes.begin(), identity.scopes.end(), [&](const std::string& held) { return held == scope; });
 }
 
 }  // namespace manannan::admin

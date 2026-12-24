@@ -90,30 +90,34 @@ TEST(AdminReader, ReadsFieldsByTypeAndRefusesTheUnread) {
   EXPECT_EQ(boost::json::serialize(error_body("c", "m")), R"({"error":{"code":"c","message":"m"}})");
 }
 
-TEST(AdminRoles, ScopeRolesToZonesAndTheCluster) {
-  const Identity admin{"a", "A", {{Role::administrator, {"other.org"}}}};
-  const Identity editor{"e", "E", {{Role::editor, {"Example.COM."}}}};
-  const Identity everywhere{"r", "R", {{Role::read_only, {}}}};
-  const Identity nobody{"n", "N", {}};
-  EXPECT_TRUE(allowed(admin, {Role::administrator, Scope::cluster}));
-  EXPECT_TRUE(allowed(admin, {Role::editor, Scope::zone}, "example.com"));
-  EXPECT_TRUE(allowed(editor, {Role::editor, Scope::zone}, "example.com."));
-  EXPECT_TRUE(allowed(editor, {Role::read_only, Scope::zone}, "EXAMPLE.com"));
-  EXPECT_FALSE(allowed(editor, {Role::editor, Scope::zone}, "example.org"));
-  EXPECT_FALSE(allowed(editor, {Role::administrator, Scope::zone}, "example.com"));
-  EXPECT_FALSE(allowed(editor, {Role::read_only, Scope::cluster}));
-  EXPECT_TRUE(allowed(editor, {Role::read_only, Scope::some_zone}));
-  EXPECT_TRUE(allowed(everywhere, {Role::read_only, Scope::cluster}));
-  EXPECT_FALSE(allowed(everywhere, {Role::editor, Scope::zone}, "example.com"));
-  EXPECT_FALSE(allowed(nobody, {Role::read_only, Scope::some_zone}));
-  EXPECT_TRUE(may_read(editor, "example.com"));
-  EXPECT_FALSE(may_read(editor, "example.net"));
+// Scopes are held exactly, none implying another; a limit names the zones a
+// subject reaches, case and the final dot ignored, and a subject no row names
+// reaches every zone and the cluster (Decisions 143 and 144).
+TEST(AdminScopes, IdentitiesHoldScopesAndReachTheirZones) {
+  const std::vector<Limit> limits{{"e", {"Example.COM."}}, {"e", {"example.net"}}, {"n", {}}};
+  const auto editor = identity_from({"e", std::nullopt, {scopes::read, scopes::records_write}, std::nullopt, std::nullopt}, limits);
+  EXPECT_EQ(editor.name, "e");
+  ASSERT_TRUE(editor.zones);
+  EXPECT_EQ(*editor.zones, (std::vector<std::string>{"Example.COM.", "example.net"}));
+  EXPECT_TRUE(holds(editor, scopes::records_write));
+  EXPECT_FALSE(holds(editor, scopes::admin));
+  EXPECT_FALSE(holds(editor, scopes::keys_write));
+  EXPECT_TRUE(may_reach(editor, "example.com"));
+  EXPECT_TRUE(may_reach(editor, "EXAMPLE.net."));
+  EXPECT_FALSE(may_reach(editor, "example.org"));
+  EXPECT_FALSE(reaches_cluster(editor));
 
-  const std::vector<GroupGrant> table{{"dns-admins", {Role::administrator}}, {"web", {Role::editor, {"example.com"}}}};
-  EXPECT_EQ(map_groups({"web", "staff"}, table), (std::vector<Grant>{{Role::editor, {"example.com"}}}));
-  EXPECT_TRUE(map_groups({}, table).empty());
-  for (const auto role : {Role::read_only, Role::editor, Role::administrator}) EXPECT_EQ(role_from_name(role_name(role)), role);
-  EXPECT_FALSE(role_from_name("owner"));
+  const auto everywhere = identity_from({"r", std::string("R"), {scopes::admin}, std::nullopt, std::nullopt}, limits);
+  EXPECT_EQ(everywhere.name, "R");
+  EXPECT_FALSE(everywhere.zones);
+  EXPECT_TRUE(may_reach(everywhere, "example.org"));
+  EXPECT_TRUE(reaches_cluster(everywhere));
+  EXPECT_FALSE(holds(everywhere, scopes::read));
+
+  const auto nowhere = identity_from({"n", std::nullopt, {scopes::read}, std::nullopt, std::nullopt}, limits);
+  ASSERT_TRUE(nowhere.zones);
+  EXPECT_FALSE(may_reach(nowhere, "example.com"));
+  EXPECT_FALSE(reaches_cluster(nowhere));
 }
 
 TEST(AdminModel, ZonesAndRecordSetsAsJson) {
@@ -257,7 +261,7 @@ TEST(AdminModel, ResolvesChangesInOrderAgainstTheZone) {
 
 using manannan::test::MemoryBackend;
 
-const Identity admin{"local:admin", "Admin", {{Role::administrator}}};
+const Identity admin{"local:admin", "Admin", {scopes::read, scopes::records_write, scopes::keys_write, scopes::admin}, std::nullopt};
 
 class AdminRoutes : public ::testing::Test {
  protected:
@@ -294,8 +298,8 @@ TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
   EXPECT_EQ(got.status, 200);
   EXPECT_EQ(got.etag, tag);
   EXPECT_EQ(got.body.at("record_sets").to_number<int>(), 0);
-  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "example.org"}})), "no_zone");
-  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "a..b"}})), "no_zone");
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "example.org"}})), "not_found");
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "a..b"}})), "not_found");
 
   // A change needs the zone's ETag, and a fresh one.
   EXPECT_EQ(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})").status, 428);
@@ -324,7 +328,7 @@ TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
   overtake();
   auto refused = call("PATCH", "/{zone}", zone, R"({"minimum":60})", tag_now());
   EXPECT_EQ(refused.status, 412);
-  EXPECT_EQ(code(refused), "precondition_failed");
+  EXPECT_EQ(code(refused), "changed");
   overtake();
   EXPECT_EQ(call("DELETE", "/{zone}", zone, std::nullopt, tag_now()).status, 412);
   overtake();
@@ -337,7 +341,7 @@ TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
   backend.before_write = [&] { backend.store_zone("example.org.", changed); };
   refused = call("POST", "", {}, R"({"name":"example.org","primary":"p.","contact":"c.","ns":["n."]})");
   EXPECT_EQ(refused.status, 409);
-  EXPECT_EQ(code(refused), "exists");
+  EXPECT_EQ(code(refused), "duplicate");
   EXPECT_EQ(backend.zones.at("example.org.").settings, changed);
   backend.sealers = {{"a", {0x0a}}};
   backend.before_write = [&] { backend.keys["k.example.com."] = {"k.example.com.", "example.com.", "example.com.", 77, {}}; };
@@ -346,7 +350,7 @@ TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
   EXPECT_EQ(backend.keys.at("k.example.com.").lifetime, 77u);
   // A zone gone by the write of its key is no zone.
   backend.before_write = [&] { backend.zones.erase("example.com."); };
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"l.example.com"})")), "no_zone");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"l.example.com"})")), "not_found");
 }
 
 TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
@@ -359,18 +363,21 @@ TEST_F(AdminRoutes, ListsArePagedAndNarrowedToTheCallersZones) {
   EXPECT_EQ(page.body.at("zones").as_array().size(), 2u);
   EXPECT_FALSE(page.body.as_object().contains("next_cursor"));
 
-  const Identity one{"u", "U", {{Role::read_only, {"c.example"}}}};
+  const Identity one{"u", "U", {scopes::read}, std::vector<std::string>{"c.example"}};
   page = call("GET", "", {}, std::nullopt, std::nullopt, one);
   ASSERT_EQ(page.body.at("zones").as_array().size(), 1u);
   EXPECT_EQ(page.body.at("zones").as_array()[0].at("name"), "c.example.");
-  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "b.example"}}, std::nullopt, std::nullopt, one)), "forbidden");
+  // A zone outside the limit is hidden, not refused; a create outside it is refused.
+  EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "b.example"}}, std::nullopt, std::nullopt, one)), "not_found");
   EXPECT_EQ(code(call("POST", "", {}, R"({})", std::nullopt, one)), "forbidden");
+  const Identity limited_admin{"u", "U", {scopes::admin}, std::vector<std::string>{"c.example"}};
+  EXPECT_EQ(code(call("POST", "", {}, R"({"name":"d.example","primary":"p.","contact":"c.","ns":["n."]})", std::nullopt, limited_admin)), "forbidden");
 
   for (const auto* limit : {"0", "1001", "x", "", "12345"})
-    EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", limit}})), "invalid_parameter") << limit;
-  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}, {"limit", "2"}})), "repeated_parameter");
-  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"colour", "1"}})), "unknown_parameter");
-  EXPECT_EQ(code(call("GET", "", {}, "{}")), "unexpected_body");
+    EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", limit}})), "manannan.invalid_parameter") << limit;
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}, {"limit", "2"}})), "manannan.repeated_parameter");
+  EXPECT_EQ(code(call("GET", "", {}, std::nullopt, std::nullopt, admin, {{"colour", "1"}})), "manannan.unknown_parameter");
+  EXPECT_EQ(code(call("GET", "", {}, "{}")), "manannan.unexpected_body");
   // A store that does not answer is a 503.
   backend.unreachable = true;
   EXPECT_EQ(call("GET", "/{zone}", {{"zone", "b.example"}}).status, 503);
@@ -385,7 +392,7 @@ TEST_F(AdminRoutes, AZoneWithAReseedPendingShowsItsSerialAndNothingElse) {
   backend.before_write = [] { throw manannan::daemon::ReseedPending("example.com.", 4); };
   const auto overtaken = call("PATCH", "/{zone}", zone, R"({"ttl":60})", tag);
   EXPECT_EQ(overtaken.status, 409);
-  EXPECT_EQ(code(overtaken), "reseed_pending");
+  EXPECT_EQ(code(overtaken), "manannan.reseed_pending");
   EXPECT_EQ(overtaken.body.at("error").at("message"), "the zone example.com. has a reseed pending at serial 4");
 
   ZoneState pending;
@@ -423,7 +430,7 @@ TEST_F(AdminRoutes, AZoneWithAReseedPendingShowsItsSerialAndNothingElse) {
       ADD_FAILURE() << "answered " << reply.status << ", not 409";
       continue;
     }
-    EXPECT_EQ(code(reply), "reseed_pending");
+    EXPECT_EQ(code(reply), "manannan.reseed_pending");
     EXPECT_EQ(reply.body.at("error").at("message"), "the zone example.com. has a reseed pending at serial 3");
   }
   // Nothing was written: still pending, and no key made.
@@ -472,15 +479,15 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   NodeInfo a{std::string(32, 'a'), "192.0.2.1"};
   a.active = a.serves = true;
   backend.roster = {a, NodeInfo{std::string(32, 'b')}};
-  const Identity zone_reader{"u", "U", {{Role::read_only, {"example.com"}}}};
-  const Identity cluster_reader{"r", "R", {{Role::read_only}}};
+  const Identity zone_reader{"u", "U", {scopes::read}, std::vector<std::string>{"example.com"}};
+  const Identity cluster_reader{"r", "R", {scopes::read}, std::nullopt};
 
   const auto nodes = call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, cluster_reader);
   ASSERT_EQ(nodes.status, 200);
   ASSERT_EQ(nodes.body.at("nodes").as_array().size(), 2u);
   EXPECT_EQ(nodes.body.at("nodes").as_array()[0].at("ipv4"), "192.0.2.1");
   EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, zone_reader)), "forbidden");
-  EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}})), "unknown_parameter");
+  EXPECT_EQ(code(call("GET", "/api/v1/nodes", {}, std::nullopt, std::nullopt, admin, {{"x", "1"}})), "manannan.unknown_parameter");
 
   const auto status = call("GET", "/api/v1/status");
   EXPECT_EQ(status.body.at("nodes").at("known").to_number<int>(), 2);
@@ -522,7 +529,7 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   const auto dnssec = call("GET", "/{zone}/dnssec", {{"zone", "example.com"}}, std::nullopt, std::nullopt, zone_reader);
   ASSERT_EQ(dnssec.status, 200);
   EXPECT_EQ(dnssec.body.at("signing"), false);
-  EXPECT_EQ(code(call("GET", "/{zone}/dnssec", {{"zone", "example.org"}})), "no_zone");
+  EXPECT_EQ(code(call("GET", "/{zone}/dnssec", {{"zone", "example.org"}})), "not_found");
 
   // Every change is recorded with who made it; the log reads newest first, in pages.
   const auto patched = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", tag);
@@ -537,7 +544,22 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
   EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.create");
   EXPECT_FALSE(log.body.as_object().contains("next_cursor"));
-  EXPECT_EQ(code(call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader)), "forbidden");
+
+  // A caller limited to some zones reads its zones' entries alone, a page
+  // filled past another zone's newer entry (Decision 143).
+  ASSERT_EQ(call("POST", "", {}, R"({"name":"example.net","primary":"p.","contact":"c.","ns":["n."]})").status, 201);
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader, {{"limit", "1"}});
+  ASSERT_EQ(log.status, 200);
+  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.update");
+  ASSERT_TRUE(log.body.as_object().contains("next_cursor"));
+  log = call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, zone_reader, {{"cursor", std::string(log.body.at("next_cursor").as_string())}});
+  ASSERT_EQ(log.body.at("entries").as_array().size(), 1u);
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("action"), "zone.create");
+  EXPECT_EQ(log.body.at("entries").as_array()[0].at("target"), "example.com.");
+  EXPECT_FALSE(log.body.as_object().contains("next_cursor"));
+  EXPECT_EQ(call("GET", "/api/v1/audit", {}, std::nullopt, std::nullopt, admin, {{"limit", "1"}}).body.at("entries").as_array()[0].at("target"),
+            "example.net.");
 }
 
 TEST(AdminModel, NodesStatusDnssecAndTheChangeLogAsJson) {
@@ -596,13 +618,13 @@ TEST(AdminModel, TheStatusShowsTheKeySetSignaturesDueAndExpiredDecision118) {
 }
 
 TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
-  const Identity editor{"lugh:e", "E", {{Role::editor, {"example.com"}}}};
+  const Identity editor{"lugh:e", "E", {scopes::read, scopes::records_write}, std::vector<std::string>{"example.com"}};
   const std::string batch = R"({"comment":"web","changes":[
       {"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}},
       {"action":"CREATE","record_set":{"name":"mail.example.com.","type":"MX","records":["10 mx.example.net."]}}]})";
   const std::map<std::string, std::string> zone{{"zone", "example.com"}};
   EXPECT_EQ(call("POST", "/{zone}/changes", zone, batch, std::nullopt, editor).status, 428);
-  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, std::nullopt, tag, editor)), "missing_body");
+  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, std::nullopt, tag, editor)), "manannan.missing_body");
   const auto made = call("POST", "/{zone}/changes", zone, batch, tag, editor);
   ASSERT_EQ(made.status, 201);
   const std::string id(made.body.at("id").as_string());
@@ -612,12 +634,12 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
 
   // The same batch again: CREATE of what exists, refused whole.
-  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, batch, made.etag, editor)), "conflict");
+  EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, batch, made.etag, editor)), "manannan.conflict");
   EXPECT_EQ(backend.zones.at("example.com.").sets.size(), 2u);
 
   const auto read = call("GET", "/{zone}/changes/{id}", {{"zone", "example.com"}, {"id", id}});
   EXPECT_EQ(read.body.at("comment"), "web");
-  EXPECT_EQ(code(call("GET", "/{zone}/changes/{id}", {{"zone", "example.com"}, {"id", "nope"}})), "no_change");
+  EXPECT_EQ(code(call("GET", "/{zone}/changes/{id}", {{"zone", "example.com"}, {"id", "nope"}})), "not_found");
 
   // Record sets: listed in pages, filtered, and read one by one.
   auto sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"limit", "1"}});
@@ -628,20 +650,20 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
   EXPECT_EQ(sets.body.at("record_sets").as_array()[0].at("type"), "A");
   sets = call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "mx"}, {"name", "MAIL.example.com"}});
   EXPECT_EQ(sets.body.at("record_sets").as_array().size(), 1u);
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "NOPE"}})), "invalid_parameter");
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"name", "a..b"}})), "invalid_parameter");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"type", "NOPE"}})), "manannan.invalid_parameter");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"name", "a..b"}})), "manannan.invalid_parameter");
   for (const auto* bad : {"zz", "abc"})
-    EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", bad}})), "invalid_parameter");
+    EXPECT_EQ(code(call("GET", "/{zone}/recordsets", zone, std::nullopt, std::nullopt, editor, {{"cursor", bad}})), "manannan.invalid_parameter");
 
   const auto one = call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "a"}});
   EXPECT_EQ(one.status, 200);
   EXPECT_EQ(one.body.at("records").as_array()[0], "192.0.2.1");
   EXPECT_FALSE(one.etag.empty());
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "AAAA"}})), "no_record_set");
-  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "a..b"}, {"type", "A"}})), "no_record_set");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "AAAA"}})), "not_found");
+  EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "a..b"}, {"type", "A"}})), "not_found");
   EXPECT_EQ(code(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "www.example.com"}, {"type", "A"}}, std::nullopt,
                       std::nullopt, admin, {{"view", "office"}})),
-            "no_record_set");
+            "not_found");
 
   // An editor of the zone cannot change its settings.
   EXPECT_EQ(code(call("PATCH", "/{zone}", zone, "{}", made.etag, editor)), "forbidden");
@@ -657,14 +679,14 @@ TEST_F(AdminRoutes, AChangeToASignedZoneWritesNoDnssecTypes) {
   const std::string rrsig = R"({"changes":[{"action":"UPSERT","record_set":{"name":"www.signed.example.","type":"TYPE46","ttl":60,"records":["\\# 1 00"]}}]})";
   const auto refused = call("POST", "/{zone}/changes", zone, rrsig, call("GET", "/{zone}", zone).etag);
   ASSERT_EQ(refused.status, 400);
-  EXPECT_EQ(code(refused), "signed_type");
+  EXPECT_EQ(code(refused), "manannan.signed_type");
   const std::string message(refused.body.at("error").at("message").as_string());
   EXPECT_NE(message.find("RRSIG"), std::string::npos) << message;
   EXPECT_NE(message.find("signs the zone"), std::string::npos) << message;
   const std::string dnskey = R"({"changes":[{"action":"CREATE","record_set":{"name":"signed.example.","type":"TYPE48","records":["\\# 1 00"]}}]})";
   const auto dnskey_refused = call("POST", "/{zone}/changes", zone, dnskey, call("GET", "/{zone}", zone).etag);
   ASSERT_EQ(dnskey_refused.status, 400);
-  EXPECT_EQ(code(dnskey_refused), "signed_type");
+  EXPECT_EQ(code(dnskey_refused), "manannan.signed_type");
   EXPECT_TRUE(backend.zones.at("signed.example.").sets.empty());
   EXPECT_TRUE(backend.batches.empty());
 
@@ -738,7 +760,7 @@ TEST_F(AdminRoutes, ARecordTypeIsNamedByItsMnemonicAsByItsNumber) {
   EXPECT_EQ(std::string(listed.body.at("record_sets").as_array()[0].at("type").as_string()), "TYPE65280");
   EXPECT_EQ(call("GET", "/{zone}/recordsets/{name}/{type}", {{"zone", "example.com"}, {"name", "private.example.com."}, {"type", "TYPE65280"}}).status, 200);
   // A word that names no type is still refused.
-  EXPECT_EQ(code(create("bogus.example.com.", "BOGUS", R"(\\# 1 00)")), "invalid_type");
+  EXPECT_EQ(code(create("bogus.example.com.", "BOGUS", R"(\\# 1 00)")), "manannan.invalid_type");
 }
 
 // In a zone with dnssec on, a DNSSEC type named by its mnemonic, in any case,
@@ -751,7 +773,7 @@ TEST_F(AdminRoutes, ASignedTypeByItsMnemonicIsRefusedInASignedZone) {
         R"({"changes":[{"action":"UPSERT","record_set":{"name":"www.signed.example.","type":")" + type + R"(","ttl":60,"records":["\\# 1 00"]}}]})";
     const auto refused = call("POST", "/{zone}/changes", zone, body, call("GET", "/{zone}", zone).etag);
     ASSERT_EQ(refused.status, 400) << type;
-    EXPECT_EQ(code(refused), "signed_type") << type;
+    EXPECT_EQ(code(refused), "manannan.signed_type") << type;
   }
   EXPECT_TRUE(backend.zones.at("signed.example.").sets.empty());
   EXPECT_TRUE(backend.batches.empty());
@@ -792,9 +814,9 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
 
   // A commit or an abort: 428 without the ETag, 412 with another, and no
   // body.
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key)), "precondition_required");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, std::nullopt, "\"roll-other\"")), "precondition_failed");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, "{}", staged.etag)), "unexpected_body");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key)), "if_match_required");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, std::nullopt, "\"roll-other\"")), "changed");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/abort", key, "{}", staged.etag)), "manannan.unexpected_body");
   EXPECT_EQ(backend.roll_calls.size(), 1u);
 
   // Aborted with it: 202, the report as it then stands.
@@ -819,17 +841,17 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(committed.body.at("state"), "none");
   EXPECT_EQ(backend.log.back().action, "key.roll.commit");
   // No roll left: any ETag is stale.
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key, std::nullopt, external.etag)), "precondition_failed");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll/commit", key, std::nullopt, external.etag)), "changed");
 
   // Refused: a field unknown, external not a boolean, a key not the zone's,
   // and what the roll refuses, as a 409 naming why.
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"secret":"x"})")), "unknown_field");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"external":"yes"})")), "wrong_type");
-  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", {{"zone", "example.com"}, {"name", "other.example.com"}})), "no_key");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"secret":"x"})")), "manannan.unknown_field");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys/{name}/roll", key, R"({"external":"yes"})")), "manannan.wrong_type");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", {{"zone", "example.com"}, {"name", "other.example.com"}})), "not_found");
   backend.roll_refusal = "no node keeps an ini for acme.example.com.";
   const auto refused = call("POST", "/{zone}/keys/{name}/roll", key);
   EXPECT_EQ(refused.status, 409);
-  EXPECT_EQ(code(refused), "roll_refused");
+  EXPECT_EQ(code(refused), "manannan.roll_refused");
   EXPECT_EQ(std::string(refused.body.at("error").at("message").as_string()), *backend.roll_refusal);
 
   // Off the majority side (Decision 139): 409 no_majority, the side's
@@ -869,7 +891,7 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(keys[1].at("outcome"), "refused");
   EXPECT_EQ(keys[1].at("why"), "a roll of host.example.com. is staged");
   EXPECT_EQ(backend.roll_calls, std::vector<std::string>{"stage example.com. acme.example.com."});
-  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, "{}")), "unexpected_body");
+  EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, "{}")), "manannan.unexpected_body");
 
   // A failure before any key is staged says what it is; after one is
   // staged, something was written: timed_out (Decision 140).
@@ -885,8 +907,8 @@ TEST_F(AdminRoutes, AnUpdateKeysRollIsStagedReportedCommittedAndAborted) {
   EXPECT_EQ(code(halfway), "timed_out");
   EXPECT_EQ(std::string(halfway.body.at("error").at("message").as_string()), "the roll of every key stopped with 1 staged: the store is not answering");
 
-  // An administrator's alone.
-  const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};
+  // Not a records editor's.
+  const Identity editor{"e", "E", {scopes::read, scopes::records_write}, std::vector<std::string>{"example.com"}};
   EXPECT_EQ(code(call("POST", "/api/v1/keys/roll", {}, std::nullopt, std::nullopt, editor)), "forbidden");
   EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}/roll", key, std::nullopt, std::nullopt, editor)), "forbidden");
 }
@@ -898,9 +920,9 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   const std::map<std::string, std::string> zone{{"zone", "example.com"}};
 
   // None until a node has published a sealing key this node can seal to.
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "no_sealing_key");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "manannan.no_sealing_key");
   backend.sealers = {{"c", {}}};
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "no_sealing_key");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com"})")), "manannan.no_sealing_key");
   EXPECT_TRUE(backend.keys.empty());
   // A key it cannot seal to is passed over: another node seals to it later.
   backend.sealers = {{"a", {0x0a}}, {"b", {0x0b}}, {"c", {}}};
@@ -942,20 +964,20 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"widest.example.com","algorithm":"hmac-sha512."})").body.at("algorithm"), "hmac-sha512");
   EXPECT_EQ(call("POST", "/{zone}/keys", zone, R"({"name":"plain256.example.com","algorithm":"hmac-sha256"})").body.at("algorithm"), "hmac-sha256");
   EXPECT_EQ(backend.keys.at("plain256.example.com.").algorithm, "");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-sha1"})")), "invalid_algorithm");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-md5.sig-alg.reg.int"})")), "invalid_algorithm");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-sha1"})")), "manannan.invalid_algorithm");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","algorithm":"hmac-md5.sig-alg.reg.int"})")), "manannan.invalid_algorithm");
 
   // Refused: a name taken, a subtree outside the zone, a lifetime out of bounds, a field unknown, no zone.
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com."})")), "exists");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"example.org"})")), "invalid_subtree");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"xexample.com"})")), "invalid_subtree");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":59})")), "invalid_lifetime");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":604801})")), "invalid_lifetime");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"a..b"})")), "invalid_name");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","secret":"x"})")), "unknown_field");
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"k."})")), "no_zone");
-  // An administrator's alone.
-  const Identity editor{"e", "E", {{Role::editor, {"example.com"}}}};
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"acme.example.com."})")), "duplicate");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"example.org"})")), "manannan.invalid_subtree");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","subtree":"xexample.com"})")), "manannan.invalid_subtree");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":59})")), "manannan.invalid_lifetime");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","lifetime":604801})")), "manannan.invalid_lifetime");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"a..b"})")), "manannan.invalid_name");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","secret":"x"})")), "manannan.unknown_field");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", {{"zone", "example.org"}}, R"({"name":"k."})")), "not_found");
+  // Not a records editor's.
+  const Identity editor{"e", "E", {scopes::read, scopes::records_write}, std::vector<std::string>{"example.com"}};
   EXPECT_EQ(code(call("GET", "/{zone}/keys", zone, std::nullopt, std::nullopt, editor)), "forbidden");
 
   // Listed and read, never with the secret; another zone's key is not this one's.
@@ -972,8 +994,8 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   ASSERT_EQ(got.status, 200);
   EXPECT_FALSE(got.body.as_object().contains("secret"));
   EXPECT_EQ(got.body.at("subtree"), "_acme-challenge.git.example.com.");
-  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "other.example.org"}})), "no_key");
-  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "a..b"}})), "no_key");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "other.example.org"}})), "not_found");
+  EXPECT_EQ(code(call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "a..b"}})), "not_found");
 
   // A key for zone transfers only (Decision 108), and every key says which it is.
   EXPECT_EQ(got.body.at("update"), true);
@@ -982,24 +1004,24 @@ TEST_F(AdminRoutes, UpdateKeysAreMadeOnceListedAndRemoved) {
   EXPECT_EQ(transfer.body.at("update"), false);
   EXPECT_FALSE(backend.keys.at("xfr.example.com.").update);
   EXPECT_TRUE(backend.keys.at("acme.example.com.").update);
-  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","update":"no"})")), "wrong_type");
+  EXPECT_EQ(code(call("POST", "/{zone}/keys", zone, R"({"name":"k.","update":"no"})")), "manannan.wrong_type");
   // A zone's rules and notify targets name only its own keys: not another
   // zone's, not one there is not; and a new zone, which has none, names none.
   const auto rules = [&](const std::string& body) { return call("PATCH", "/{zone}", zone, body, call("GET", "/{zone}", zone).etag); };
   EXPECT_EQ(rules(R"({"acl":[{"action":"transfer","keys":["XFR.example.com"]}],"notify":[{"address":"192.0.2.1","key":"xfr.example.com"}]})").status, 200);
   EXPECT_EQ(backend.zones.at("example.com.").settings.acl.front().keys, std::vector<std::string>{"xfr.example.com."});
-  EXPECT_EQ(code(rules(R"({"acl":[{"action":"transfer","keys":["other.example.org"]}]})")), "unknown_key");
-  EXPECT_EQ(code(rules(R"({"notify":[{"address":"192.0.2.1","key":"none.example.com"}]})")), "unknown_key");
+  EXPECT_EQ(code(rules(R"({"acl":[{"action":"transfer","keys":["other.example.org"]}]})")), "manannan.unknown_key");
+  EXPECT_EQ(code(rules(R"({"notify":[{"address":"192.0.2.1","key":"none.example.com"}]})")), "manannan.unknown_key");
   EXPECT_EQ(backend.zones.at("example.com.").settings.notify.front().key, "xfr.example.com.");
   EXPECT_EQ(code(call("POST", "", {},
                       R"({"name":"example.net","primary":"p.","contact":"c.","ns":["n."],"acl":[{"action":"transfer","keys":["xfr.example.com"]}]})")),
-            "unknown_key");
+            "manannan.unknown_key");
   EXPECT_FALSE(backend.zones.contains("example.net."));
 
   // Removed.
   EXPECT_EQ(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}}).status, 204);
   EXPECT_EQ(backend.log.back().action, "key.delete");
-  EXPECT_EQ(code(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}})), "no_key");
+  EXPECT_EQ(code(call("DELETE", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "host.example.com"}})), "not_found");
   // A zone removed takes its keys, and no other's.
   const auto zone_now = call("GET", "/{zone}", zone);
   ASSERT_EQ(call("DELETE", "/{zone}", zone, std::nullopt, zone_now.etag).status, 204);
@@ -1019,7 +1041,7 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   backend.registry.records.push_back({"aws_route53", one, node, "{name: one.example.com, hosted_zone_id: Z1}"});
   backend.registry.removed.push_back({"aws_route53", old, node, "{name: old.example.com, hosted_zone_id: Z1}", true, "failed", "Throttling"});
 
-  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
   const auto listed = call("GET", "/api/v1/upstreams", {}, std::nullopt, std::nullopt, reader);
   ASSERT_EQ(listed.status, 200);
   const auto& records = listed.body.at("records").as_array();
@@ -1039,9 +1061,9 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   const std::string pattern = "/api/v1/upstreams/{plugin}/records/{digest}";
   const auto logged = backend.log.size();  // the fixture's zone
   EXPECT_EQ(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", one}}, std::nullopt, std::nullopt, reader).status, 403);
-  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", "nothex"}})), "invalid_record");
-  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "Bad/One"}, {"digest", one}})), "invalid_record");
-  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", std::string(64, '0')}})), "no_record");
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", "nothex"}})), "manannan.invalid_record");
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "Bad/One"}, {"digest", one}})), "manannan.invalid_record");
+  EXPECT_EQ(code(call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", std::string(64, '0')}})), "not_found");
   EXPECT_EQ(backend.log.size(), logged);
 
   const auto gone = call("DELETE", pattern, {{"plugin", "aws_route53"}, {"digest", one}});
@@ -1064,10 +1086,10 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
 TEST_F(AdminRoutes, AHoldersRetirementIsAskedAndRead) {
   const std::string pattern = "/api/v1/nodes/{node}/retire";
   const std::string node(32, 'c');
-  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
   EXPECT_EQ(call("POST", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader).status, 403);
-  EXPECT_EQ(code(call("GET", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader)), "no_ask");
-  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "unexpected_body");
+  EXPECT_EQ(code(call("GET", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader)), "not_found");
+  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "manannan.unexpected_body");
   const auto logged = backend.log.size();
 
   const auto asked = call("POST", pattern, {{"node", node}});
@@ -1087,12 +1109,12 @@ TEST_F(AdminRoutes, AHoldersRetirementIsAskedAndRead) {
   ASSERT_EQ(read.status, 200);
   ASSERT_EQ(read.body.at("answered").as_array().size(), 1u);
   EXPECT_EQ(read.body.at("answered").as_array()[0].as_string(), "bb");
-  EXPECT_EQ(code(call("GET", pattern, {{"node", std::string(32, 'd')}})), "no_ask");
+  EXPECT_EQ(code(call("GET", pattern, {{"node", std::string(32, 'd')}})), "not_found");
 
   backend.refuse_retire = "asked";
   const auto refused = call("POST", pattern, {{"node", node}});
   EXPECT_EQ(refused.status, 409);
-  EXPECT_EQ(code(refused), "asked");
+  EXPECT_EQ(code(refused), "manannan.asked");
   EXPECT_EQ(backend.log.size(), logged + 1);
   backend.unreachable = true;
   EXPECT_EQ(call("GET", pattern, {{"node", node}}).status, 503);
@@ -1104,9 +1126,9 @@ TEST_F(AdminRoutes, AHoldersRetirementIsAskedAndRead) {
 TEST_F(AdminRoutes, AMemberIsForgottenUnfencedWithTheSplitWarning) {
   const std::string pattern = "/api/v1/nodes/{node}/forget";
   const std::string node(32, 'c');
-  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
   EXPECT_EQ(call("POST", pattern, {{"node", node}}, std::nullopt, std::nullopt, reader).status, 403);
-  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "unexpected_body");
+  EXPECT_EQ(code(call("POST", pattern, {{"node", node}}, "{}")), "manannan.unexpected_body");
   EXPECT_TRUE(backend.forgotten.empty());
   const auto logged = backend.log.size();
 
@@ -1124,7 +1146,7 @@ TEST_F(AdminRoutes, AMemberIsForgottenUnfencedWithTheSplitWarning) {
   backend.refuse_forget = "can_pass";
   const auto refused = call("POST", pattern, {{"node", node}});
   EXPECT_EQ(refused.status, 409);
-  EXPECT_EQ(code(refused), "can_pass");
+  EXPECT_EQ(code(refused), "manannan.can_pass");
   EXPECT_EQ(backend.log.size(), logged + 1);
 }
 
@@ -1137,21 +1159,21 @@ TEST_F(AdminRoutes, UpstreamRecordsAreAdded) {
   const std::string other(32, 'd');
   const std::string record = R"({"name":"dns3.example.com","hosted_zone_id":"Z1"})";
   const auto body = [&](const std::string& to, const std::string& what) { return R"({"node":")" + to + R"(","record":)" + what + "}"; };
-  const Identity reader{"local:reader", "Reader", {{Role::read_only}}};
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
   const auto logged = backend.log.size();  // the fixture's zone
 
   EXPECT_EQ(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record), std::nullopt, reader).status, 403);
-  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "Bad/One"}}, body(node, record))), "invalid_record");
-  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body("nothex", record))), "invalid_record");
-  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, "[1]"))), "invalid_record");
-  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, R"({"node":")" + node + R"("})")), "invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "Bad/One"}}, body(node, record))), "manannan.invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body("nothex", record))), "manannan.invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, "[1]"))), "manannan.invalid_record");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, R"({"node":")" + node + R"("})")), "manannan.invalid_record");
   EXPECT_EQ(code(call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record).substr(0, body(node, record).size() - 1) + R"(,"x":1})")),
-            "invalid_record");
+            "manannan.invalid_record");
   // The node's check refuses it (here: credentials), naming why.
   const auto refused = call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, R"({"name":"a.example.com","credentials":{}})"));
-  EXPECT_EQ(code(refused), "invalid_record");
+  EXPECT_EQ(code(refused), "manannan.invalid_record");
   EXPECT_EQ(refused.body.at("error").at("message").as_string(), "record: credentials are set in each node's configuration, not through the store");
-  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "cloudflare_dns"}}, body(node, record))), "no_registry");
+  EXPECT_EQ(code(call("POST", pattern, {{"plugin", "cloudflare_dns"}}, body(node, record))), "not_found");
   EXPECT_EQ(backend.log.size(), logged);
 
   const auto added = call("POST", pattern, {{"plugin", "aws_route53"}}, body(node, record));
@@ -1173,7 +1195,7 @@ TEST_F(AdminRoutes, UpstreamRecordsAreAdded) {
   EXPECT_EQ(backend.log.size(), logged + 1);
   // To another node: refused, naming the node that keeps it.
   const auto bound = call("POST", pattern, {{"plugin", "aws_route53"}}, body(other, record));
-  EXPECT_EQ(code(bound), "record_bound");
+  EXPECT_EQ(code(bound), "manannan.record_bound");
   EXPECT_EQ(bound.body.at("error").at("message").as_string(), "the record is bound to the node " + node);
 
   // Removed, then added again: its removal is cleared.
@@ -1202,10 +1224,10 @@ TEST(AdminOpenApi, DescribesExactlyTheRouteTable) {
       if (operation.key() == "parameters") continue;
       std::string method(operation.key());
       std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-      documented.insert({method, "/api/v1" + std::string(path.key()), std::string(operation.value().at("x-role").as_string())});
+      documented.insert({method, "/api/v1" + std::string(path.key()), std::string(operation.value().at("x-scope").as_string())});
     }
   std::set<std::tuple<std::string, std::string, std::string>> routed;
-  for (const auto& route : routes()) routed.insert({route.method, route.pattern, role_name(route.need.role)});
+  for (const auto& route : routes()) routed.insert({route.method, route.pattern, route.need.scope});
   // The session's own routes (mount_sessions), open to anyone.
   for (const auto* method : {"POST", "GET", "DELETE"}) routed.insert({method, "/api/v1/session", "none"});
   EXPECT_EQ(documented, routed);

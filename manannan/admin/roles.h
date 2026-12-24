@@ -4,64 +4,80 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// Who may do what (spec 11.4): three roles, each granted for every zone or
-// for named ones, so a zone can be handed to someone without giving them
+// Who may do what (Decisions 143 and 144): the scopes Tir Admin's contract
+// names, which the kit checks on each route, and Manannan's own zone limits,
+// checked after it, so a zone can be handed to someone without giving them
 // the cluster.
 //
-// - administrator: everything, the cluster's settings and every zone;
-// - editor: the record sets of its zones;
-// - read_only: reading its zones.
+// - manannan:read: reading zones, record sets and the cluster;
+// - manannan:records.write: changing record sets;
+// - manannan:keys.write: update keys and their rolls, read or changed (a
+//   key's secret opens its zone to whoever holds it);
+// - manannan:admin: zones made, changed and removed, and the cluster's own
+//   changes.
 //
-// A role includes those below it. A grant for every zone (no zones named)
-// also reads the cluster: its nodes, its status and its audit log.
+// Each route needs its one scope, none implying another: a console grants
+// an operator the set.
+//
+// A limit names a subject and the zones it may reach. A caller with no limit
+// reaches every zone and the cluster; one with a limit, manannan:admin
+// included, reaches only its zones and no cluster route.
 #pragma once
+#include <dannan/admin/api.h>
+
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace manannan::admin {
 
-enum class Role { read_only, editor, administrator };
+namespace scopes {
+inline constexpr const char* read = "manannan:read";
+inline constexpr const char* records_write = "manannan:records.write";
+inline constexpr const char* keys_write = "manannan:keys.write";
+inline constexpr const char* admin = "manannan:admin";
+}  // namespace scopes
 
-struct Grant {
-  Role role = Role::read_only;
-  std::vector<std::string> zones{};  // none: every zone
+// One row of admin.limits: a subject and the zones it may reach.
+struct Limit {
+  std::string subject;
+  std::vector<std::string> zones;
 
-  bool operator==(const Grant&) const = default;
+  bool operator==(const Limit&) const = default;
 };
 
-// The caller, as authentication gives it.
+// The caller: who the verifier resolved, and its zones by the limits.
 struct Identity {
-  std::string subject;  // stable: Lugh's sub, or "local:<user>" for the local administrator
+  std::string subject;  // stable: Lugh's sub, a token's subject, or "local:<user>"
   std::string name;     // for people to read
-  std::vector<Grant> grants;
+  std::vector<std::string> scopes;
+  std::optional<std::vector<std::string>> zones;  // none: every zone, and the cluster
+
+  bool operator==(const Identity&) const = default;
 };
 
-// What a route needs: a role, over the cluster, over the route's {zone}, or
-// over at least one zone (a list the handler narrows to the caller's zones).
-enum class Scope { cluster, zone, some_zone };
+// `principal` as Manannan sees it: its zones are the limit naming its
+// subject, every one such row's together; none when no row names it.
+Identity identity_from(const dannan::admin::Principal& principal, const std::vector<Limit>& limits);
+
+// What a route reaches past its scope: the cluster, the route's {zone}, or
+// some zone (a list the handler narrows to the caller's zones).
+enum class Reach { cluster, zone, some_zone };
+
+// What a route needs: the kit's scope, and its reach.
 struct Need {
-  Role role = Role::administrator;
-  Scope scope = Scope::cluster;
+  std::string scope = scopes::admin;
+  Reach reach = Reach::cluster;
 };
 
-// Whether `identity` may do what `need` asks; `zone` is the route's {zone}
-// for Scope::zone, compared as a name (case and the final dot aside).
-bool allowed(const Identity& identity, const Need& need, const std::string& zone = "");
+// Whether `identity` reaches `zone`, compared as a name (case and the final
+// dot aside).
+bool may_reach(const Identity& identity, const std::string& zone);
 
-// Whether `identity` may read `zone`, for narrowing a list.
-bool may_read(const Identity& identity, const std::string& zone);
+// Whether `identity` reaches the cluster: no limit names it.
+bool reaches_cluster(const Identity& identity);
 
-// The grants Lugh groups give, by the API's table: each row a group and the
-// grant its members hold. Rows for groups the caller is not in give nothing.
-struct GroupGrant {
-  std::string group;
-  Grant grant;
-};
-std::vector<Grant> map_groups(const std::vector<std::string>& groups, const std::vector<GroupGrant>& table);
-
-// "administrator", "editor", "read_only", and back; none for another word.
-const char* role_name(Role role);
-std::optional<Role> role_from_name(const std::string& name);
+// Whether `identity` holds `scope`.
+bool holds(const Identity& identity, const std::string& scope);
 
 }  // namespace manannan::admin

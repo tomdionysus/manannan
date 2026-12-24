@@ -133,7 +133,7 @@ Reply list_zones(const Call& call, Backend& backend) {
   bool more = false;
   for (const auto& origin : backend.origins()) {
     if (after && origin <= *after) continue;
-    if (!may_read(call.identity, origin)) continue;
+    if (!may_reach(call.identity, origin)) continue;
     if (zones.size() == limit) {
       more = true;
       break;
@@ -162,6 +162,8 @@ Reply create_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   std::string origin;
   const auto settings = read_zone(body_of(call), true, &origin);
+  // Outside a limit, refused before the store is read: never told it exists (Decision 143).
+  if (!may_reach(call.identity, origin)) throw ApiError(403, "forbidden", "the zone " + origin + " is outside the zones this caller may reach");
   if (const auto held = backend.zone(origin)) {
     // Never a second zone beside one whose reseed is pending.
     if (held->reseed_pending) throw reseed_pending(origin, *held->reseed_pending);
@@ -363,10 +365,29 @@ Reply get_status(const Call& call, Backend& backend) {
   return {200, status_json(backend.status())};
 }
 
+// Whether a limited caller sees an audit entry: one of a zone it reaches.
+bool entry_visible(const Identity& identity, const AuditEntry& entry) {
+  const bool of_zone = entry.action.starts_with("zone.") || entry.action.starts_with("changes.") || entry.action.starts_with("key.");
+  return of_zone && may_reach(identity, entry.target);
+}
+
 Reply list_audit(const Call& call, Backend& backend) {
   check_query(call, {"limit", "cursor"});
   const auto limit = page_limit(call);
-  auto entries = backend.audit(query_value(call, "cursor"), limit + 1);
+  std::vector<AuditEntry> entries;
+  if (reaches_cluster(call.identity)) {
+    entries = backend.audit(query_value(call, "cursor"), limit + 1);
+  } else {
+    // A limited caller sees its zones' entries alone (Decision 143): pages are read until one is full.
+    auto before = query_value(call, "cursor");
+    for (bool last = false; !last && entries.size() <= limit;) {
+      const auto page = backend.audit(before, limit + 1);
+      last = page.size() <= limit;
+      for (const auto& entry : page)
+        if (entry_visible(call.identity, entry) && entries.size() <= limit) entries.push_back(entry);
+      if (!page.empty()) before = page.back().id;
+    }
+  }
   const bool more = entries.size() > limit;
   if (more) entries.resize(limit);
   json::array out;
@@ -663,39 +684,44 @@ Reply roll_every_key(const Call& call, Backend& backend) {
 }
 
 std::vector<Route> make_routes() {
-  const Need read_zone_need{Role::read_only, Scope::zone};
-  const Need read_cluster_need{Role::read_only, Scope::cluster};
+  const Need read_zone{scopes::read, Reach::zone};
+  const Need read_cluster{scopes::read, Reach::cluster};
+  const Need keys{scopes::keys_write, Reach::zone};
+  const Need admin_zone{scopes::admin, Reach::zone};
+  const Need admin_cluster{scopes::admin, Reach::cluster};
   return {
-      {"GET", base, {Role::read_only, Scope::some_zone}, list_zones},  // LCOV_EXCL_LINE: the list's unwinding, only by bad_alloc
-      {"POST", base, {Role::administrator, Scope::cluster}, create_zone},
-      {"GET", base + "/{zone}", read_zone_need, get_zone},
-      {"PATCH", base + "/{zone}", {Role::administrator, Scope::zone}, patch_zone_route},
-      {"DELETE", base + "/{zone}", {Role::administrator, Scope::zone}, delete_zone},
-      {"GET", base + "/{zone}/recordsets", read_zone_need, list_record_sets},
-      {"GET", base + "/{zone}/recordsets/{name}/{type}", read_zone_need, get_record_set},
+      {"GET", base, {scopes::read, Reach::some_zone}, list_zones},  // LCOV_EXCL_LINE: the list's unwinding, only by bad_alloc
+      // Its zone is in the body: the handler checks the reach.
+      {"POST", base, {scopes::admin, Reach::some_zone}, create_zone},
+      {"GET", base + "/{zone}", read_zone, get_zone},
+      {"PATCH", base + "/{zone}", admin_zone, patch_zone_route},
+      {"DELETE", base + "/{zone}", admin_zone, delete_zone},
+      {"GET", base + "/{zone}/recordsets", read_zone, list_record_sets},
+      {"GET", base + "/{zone}/recordsets/{name}/{type}", read_zone, get_record_set},
       // A batch of up to 1000 changes, its body bounded apart.
-      {"POST", base + "/{zone}/changes", {Role::editor, Scope::zone}, submit_changes, true},
-      {"GET", base + "/{zone}/changes/{id}", read_zone_need, get_batch},
-      {"GET", base + "/{zone}/dnssec", read_zone_need, get_dnssec},
-      // A key's secret opens the zone to whoever holds it: an administrator's.
-      {"GET", base + "/{zone}/keys", {Role::administrator, Scope::zone}, list_update_keys},
-      {"POST", base + "/{zone}/keys", {Role::administrator, Scope::zone}, create_update_key},
-      {"GET", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, get_update_key},
-      {"DELETE", base + "/{zone}/keys/{name}", {Role::administrator, Scope::zone}, delete_update_key},
-      {"GET", base + "/{zone}/keys/{name}/roll", {Role::administrator, Scope::zone}, get_roll},
-      {"POST", base + "/{zone}/keys/{name}/roll", {Role::administrator, Scope::zone}, stage_roll},
-      {"POST", base + "/{zone}/keys/{name}/roll/commit", {Role::administrator, Scope::zone}, commit_roll},
-      {"POST", base + "/{zone}/keys/{name}/roll/abort", {Role::administrator, Scope::zone}, abort_roll},
-      {"POST", root + "/keys/roll", {Role::administrator, Scope::cluster}, roll_every_key},
-      {"GET", root + "/nodes", read_cluster_need, list_nodes},
-      {"GET", root + "/nodes/{node}/retire", read_cluster_need, get_retire},
-      {"POST", root + "/nodes/{node}/retire", {Role::administrator, Scope::cluster}, ask_retire},
-      {"POST", root + "/nodes/{node}/forget", {Role::administrator, Scope::cluster}, forget_member},
-      {"GET", root + "/status", read_cluster_need, get_status},
-      {"GET", root + "/audit", read_cluster_need, list_audit},
-      {"GET", root + "/upstreams", read_cluster_need, list_upstreams},
-      {"DELETE", root + "/upstreams/{plugin}/records/{digest}", {Role::administrator, Scope::cluster}, remove_upstream_record},
-      {"POST", root + "/upstreams/{plugin}/records", {Role::administrator, Scope::cluster}, add_upstream_record},
+      {"POST", base + "/{zone}/changes", {scopes::records_write, Reach::zone}, submit_changes, true},
+      {"GET", base + "/{zone}/changes/{id}", read_zone, get_batch},
+      {"GET", base + "/{zone}/dnssec", read_zone, get_dnssec},
+      // A key's secret opens the zone to whoever holds it: keys.write, read or changed.
+      {"GET", base + "/{zone}/keys", keys, list_update_keys},
+      {"POST", base + "/{zone}/keys", keys, create_update_key},
+      {"GET", base + "/{zone}/keys/{name}", keys, get_update_key},
+      {"DELETE", base + "/{zone}/keys/{name}", keys, delete_update_key},
+      {"GET", base + "/{zone}/keys/{name}/roll", keys, get_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll", keys, stage_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll/commit", keys, commit_roll},
+      {"POST", base + "/{zone}/keys/{name}/roll/abort", keys, abort_roll},
+      {"POST", root + "/keys/roll", admin_cluster, roll_every_key},
+      {"GET", root + "/nodes", read_cluster, list_nodes},
+      {"GET", root + "/nodes/{node}/retire", read_cluster, get_retire},
+      {"POST", root + "/nodes/{node}/retire", admin_cluster, ask_retire},
+      {"POST", root + "/nodes/{node}/forget", admin_cluster, forget_member},
+      {"GET", root + "/status", read_cluster, get_status},
+      // Narrowed to a limited caller's zones.
+      {"GET", root + "/audit", {scopes::read, Reach::some_zone}, list_audit},
+      {"GET", root + "/upstreams", read_cluster, list_upstreams},
+      {"DELETE", root + "/upstreams/{plugin}/records/{digest}", admin_cluster, remove_upstream_record},
+      {"POST", root + "/upstreams/{plugin}/records", admin_cluster, add_upstream_record},
   };
 }
 
@@ -706,12 +732,29 @@ const std::vector<Route>& routes() {
   return table;
 }
 
+// The contract's code for one of ours (Decision 144): the table's where it
+// says the same thing, no_majority as it is (Decision 139), and
+// manannan.<code> for the rest.
+std::string kit_code(int status, const std::string& code) {
+  if (status == 404) return "not_found";
+  if (code == "exists") return "duplicate";
+  if (code == "precondition_failed") return "changed";
+  if (code == "precondition_required") return "if_match_required";
+  for (const char* same : {"forbidden", "invalid", "timed_out", "unavailable", "busy", "no_majority"})
+    if (code == same) return code;
+  return "manannan." + code;
+}
+
 Reply dispatch(const Route& route, const Call& call, Backend& backend) {
-  const auto failed = [](int status, const std::string& code, const std::string& message) { return Reply{status, error_body(code, message)}; };
+  const auto failed = [](int status, const std::string& code, const std::string& message) {
+    return Reply{status, error_body(kit_code(status, code), message)};
+  };
   try {
-    const auto zone = call.parameters.find("zone");
-    if (!allowed(call.identity, route.need, zone == call.parameters.end() ? "" : zone->second))
-      return failed(403, "forbidden", std::string("this needs the ") + role_name(route.need.role) + " role");
+    if (!holds(call.identity, route.need.scope)) return failed(403, "forbidden", "this needs the scope " + route.need.scope);
+    if (route.need.reach == Reach::cluster && !reaches_cluster(call.identity))
+      return failed(403, "forbidden", "a caller limited to some zones reaches no cluster route");
+    if (route.need.reach == Reach::zone && !may_reach(call.identity, call.parameters.at("zone")))
+      return failed(404, "no_zone", "no zone " + call.parameters.at("zone"));
     if (call.body && (call.method == "GET" || call.method == "DELETE")) throw ApiError(400, "unexpected_body", "this route takes no body");
     return route.handle(call, backend);
   } catch (const ApiError& error) {

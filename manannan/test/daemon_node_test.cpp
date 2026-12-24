@@ -949,8 +949,8 @@ TEST(Daemon, ServesTheZonesInItsStore) {
 
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
 // and body, or the failure.
-std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& cookie = {},
-                      const std::string& csrf = {}, const std::string& if_match = {}) {
+std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& bearer = {},
+                      const std::string& if_match = {}) {
   namespace asio = boost::asio;
   try {
     asio::io_context io;
@@ -961,8 +961,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     stream.handshake(asio::ssl::stream_base::client);
     std::string request = method + " " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
     if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
-    if (!cookie.empty()) request += "Cookie: " + cookie + "\r\n";
-    if (!csrf.empty()) request += "X-CSRF-Token: " + csrf + "\r\n";
+    if (!bearer.empty()) request += "Authorization: Bearer " + bearer + "\r\n";
     if (!if_match.empty()) request += "If-Match: " + if_match + "\r\n";
     request += "\r\n" + body;
     asio::write(stream, asio::buffer(request));
@@ -972,7 +971,6 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     std::string out = std::to_string(answer.result_int()) + " " + answer.body();
     if (const auto cache = answer.find(boost::beast::http::field::cache_control); cache != answer.end())
       out += "\nCache-Control: " + std::string(cache->value());
-    if (const auto set = answer.find(boost::beast::http::field::set_cookie); set != answer.end()) out += "\nSet-Cookie: " + std::string(set->value());
     if (const auto tag = answer.find(boost::beast::http::field::etag); tag != answer.end()) out += "\nETag: " + std::string(tag->value());
     return out;
   } catch (const std::exception& error) {
@@ -980,8 +978,8 @@ std::string ask_https(int port, const std::string& target, const std::string& me
   }
 }
 
-// Signed in on the admin API at `port` as the local administrator: the session's cookie and CSRF token, empty when refused.
-std::pair<std::string, std::string> admin_session(int port) {
+// Signed in on the admin API at `port` as the local administrator: the session's bearer token, empty when refused.
+std::string admin_session(int port) {
   const auto session = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
   const auto between = [&](const std::string& from, char to) {
     const auto at = session.find(from);
@@ -989,7 +987,7 @@ std::pair<std::string, std::string> admin_session(int port) {
     const auto start = at + from.size();
     return session.substr(start, session.find(to, start) - start);
   };
-  return {between("Set-Cookie: ", ';'), between(R"("csrf_token":")", '"')};
+  return between(R"("token":")", '"');
 }
 
 // Decision 80: a member without dns.listen opens the zones space and the key-signing key's
@@ -1033,11 +1031,11 @@ TEST(Daemon, AMemberWithoutDnsKeepsTheZonesAndTheKeys) {
                       [&](pid_t, const std::string& output) {
                         if (asked || !contains(output, "serving the admin API over HTTPS")) return;
                         asked = true;
-                        const auto [cookie, csrf] = admin_session(admin_a);
+                        const auto token = admin_session(admin_a);
                         made_answer = ask_https(admin_a, "/api/v1/zones", "POST",
                                                 R"({"name":"example.com","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,)"
                                                 R"("ns":["ns1.example.com."],"dnssec":true})",
-                                                cookie, csrf);
+                                                token);
                         made.set_value();
                       });
   });
@@ -1050,8 +1048,8 @@ TEST(Daemon, AMemberWithoutDnsKeepsTheZonesAndTheKeys) {
   const auto [status_b, output_b] = run_daemon(arguments(config_b, {"--node-seconds", "25", "--admin-listen", "127.0.0.1:" + std::to_string(admin_b)}),
                                                [&](pid_t, const std::string& output) {
                                                  if (contains(zones_b, "example.com.") || !contains(output, "this node holds its share")) return;
-                                                 const auto [cookie, csrf] = admin_session(admin_b);
-                                                 zones_b = ask_https(admin_b, "/api/v1/zones", "GET", {}, cookie);
+                                                 const auto token = admin_session(admin_b);
+                                                 zones_b = ask_https(admin_b, "/api/v1/zones", "GET", {}, token);
                                                });
   const auto [status_a, output_a] = a.get();
   EXPECT_EQ(status_a, 0) << output_a;
@@ -1180,12 +1178,12 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
       asked = true;
       nobody = ask_https(port, "/api/v1/zones");
       signed_in = ask_https(port, "/api/v1/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
-      const auto at = signed_in.find("Set-Cookie: ");
+      const auto at = signed_in.find(R"("token":")");
       if (at != std::string::npos) {
-        const auto value = signed_in.substr(at + 12);
-        const auto cookie = value.substr(0, value.find(';'));
-        status_read = ask_https(port, "/api/v1/status", "GET", {}, cookie);
-        nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, cookie);
+        const auto value = signed_in.substr(at + 9);
+        const auto token = value.substr(0, value.find('"'));
+        status_read = ask_https(port, "/api/v1/status", "GET", {}, token);
+        nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, token);
       }
       ::kill(child, SIGTERM);
     }
@@ -1196,7 +1194,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(output, "the local administrator is now admin, for every node")) << output;
   EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
   EXPECT_TRUE(contains(nobody, "401 ")) << nobody;
-  EXPECT_TRUE(contains(nobody, "unauthenticated")) << nobody;
+  EXPECT_TRUE(contains(nobody, "\"unauthorized\"")) << nobody;
   EXPECT_TRUE(contains(signed_in, "201 ")) << signed_in;
   EXPECT_TRUE(contains(signed_in, "\"subject\":\"local:admin\"")) << signed_in;
   // Signed in, the cluster as this node sees it: its status, and itself among the nodes.
@@ -1231,7 +1229,8 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "using the admin API's self-signed certificate")) << output;
   EXPECT_TRUE(contains(output, "the local administrator's sign-in is off")) << output;
-  EXPECT_TRUE(contains(off, "local_sign_in_off")) << off;
+  EXPECT_TRUE(contains(off, "403 ")) << off;
+  EXPECT_TRUE(contains(off, "\"forbidden\"")) << off;
   EXPECT_TRUE(contains(output, "admin-password: set it again with manannan admin-password")) << output;
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
   std::filesystem::remove(std::filesystem::path(state) / "admin-password");
@@ -1389,9 +1388,9 @@ class FaultyNode {
       const auto start = at + from.size();
       return session.substr(start, session.find(to, start) - start);
     };
-    const auto cookie = between("Set-Cookie: ", ';');
-    if (cookie.empty()) return session;
-    return ask_https(_admin, path, method, body, cookie, between(R"("csrf_token":")", '"'), if_match);
+    const auto token = between(R"("token":")", '"');
+    if (token.empty()) return session;
+    return ask_https(_admin, path, method, body, token, if_match);
   }
 
   // A POST to the admin API, signed in as the administrator: the last answer.

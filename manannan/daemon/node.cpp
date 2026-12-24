@@ -11,6 +11,8 @@
 #include <dagda/lease/keeper.h>
 #include <dagda/node.h>
 #include <dagda/store/local_store_files.h>
+#include <dannan/admin/api.h>
+#include <dannan/admin/tokens.h>
 #include <dannan/agree/registers.h>
 #include <dannan/config/config.h>
 #include <dannan/config/node_settings.h>
@@ -164,7 +166,12 @@ void add_settings(dannan::config::Reader& reader) {
   add(reader, "admin.batch_limit", Kind::value, "the most body a change batch may carry, in octets, 1024 to 1073741824 (default 1048576)");
   add(reader, "dnssec.retire_after", Kind::value,
       "how long a key-signing key holder goes unheard before the majority retires it for good: a number with ms, s, m or h (default 24h)");
-  add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true until an authentication plugin is configured)");
+  add(reader, "admin.local", Kind::toggle, "whether the local administrator may sign in (default true)");
+  reader.settings.push_back({"admin.tokens", Kind::node, "", "", "bearer tokens for automation: a list of {subject, name, sha3_256, scopes}"});
+  reader.settings.push_back({"admin.limits", Kind::node, "", "", "callers limited to some zones: a list of {subject, zones}"});
+  add(reader, "admin.cors_origins", Kind::list, "the origins a browser may call the admin API from (default none)");
+  add(reader, "admin.step_up", Kind::list, "admin routes, \"METHOD pattern\", that take only a credential with one of admin.step_up_acr's acr values");
+  add(reader, "admin.step_up_acr", Kind::list, "the acr values admin.step_up's routes take");
   // Each relaxation of external security for compatibility (Decision 39) can be refused.
   add(reader, "relaxations.dnssec.nsec3.refuse", Kind::toggle,
       "refuse NSEC3's SHA-1: sign zones with NSEC and accept only NSEC denials (default false; Decision 40)");
@@ -233,7 +240,45 @@ struct AdminSettings {
   // The most body the admin API reads: every route's, and a change batch's.
   std::uint64_t body_limit = 64 * 1024;
   std::uint64_t batch_limit = 1024 * 1024;
+  // The kit's (Decisions 143, 144): bearer tokens, zone limits, CORS and step-up.
+  std::vector<dannan::admin::Token> tokens;
+  std::vector<admin::Limit> limits;
+  std::vector<std::string> cors_origins;
+  std::vector<std::string> step_up;
+  std::vector<std::string> step_up_acr;
 };
+
+// admin.tokens as the kit's TokenStore: the configured list, fixed for the
+// process (a change is a restart).
+class ConfiguredTokens final : public dannan::admin::TokenStore {
+ public:
+  explicit ConfiguredTokens(std::vector<dannan::admin::Token> tokens) : _tokens(std::move(tokens)) {}
+  std::vector<dannan::admin::Token> tokens() override { return _tokens; }
+
+ private:
+  const std::vector<dannan::admin::Token> _tokens;
+};
+
+// admin.limits: a list of {subject, zones}, each subject named once.
+std::vector<admin::Limit> limits_from(const dannan::config::Settings& settings) {
+  const auto node = settings.node("admin.limits");
+  std::vector<admin::Limit> limits;
+  if (!node) return limits;
+  const auto refused = [&] { return settings.refuse("admin.limits", "a list of {subject, zones: [ZONE, ...]}, each subject once"); };
+  if (!node.IsSequence()) throw refused();
+  for (const auto& row : node) {
+    if (!row.IsMap() || row.size() != 2 || !row["subject"] || !row["subject"].IsScalar() || !row["zones"] || !row["zones"].IsSequence()) throw refused();
+    admin::Limit limit{row["subject"].as<std::string>(), {}};
+    for (const auto& zone : row["zones"]) {
+      if (!zone.IsScalar()) throw refused();
+      limit.zones.push_back(zone.as<std::string>());
+    }
+    if (limit.subject.empty() || std::any_of(limits.begin(), limits.end(), [&](const admin::Limit& held) { return held.subject == limit.subject; }))
+      throw refused();
+    limits.push_back(std::move(limit));
+  }
+  return limits;
+}
 
 // The key-signing key's settings (Decision 67).
 struct KeySettings {
@@ -275,6 +320,18 @@ AdminSettings admin_settings(const dannan::config::Settings& settings) {
   admin.local = settings.toggle("admin.local").value_or(true);
   if (const auto limit = settings.number("admin.body_limit", 1024, 1 << 30)) admin.body_limit = static_cast<std::uint64_t>(*limit);
   if (const auto limit = settings.number("admin.batch_limit", 1024, 1 << 30)) admin.batch_limit = static_cast<std::uint64_t>(*limit);
+  if (const auto tokens = settings.node("admin.tokens")) try {
+      admin.tokens = dannan::admin::tokens_from(tokens);
+    } catch (const std::exception& error) {
+      throw settings.refuse("admin.tokens", std::string("a list of {subject, name, sha3_256, scopes}: ") + error.what());
+    }
+  admin.limits = limits_from(settings);
+  admin.cors_origins = settings.list("admin.cors_origins");
+  admin.step_up = settings.list("admin.step_up");
+  for (const auto& route : admin.step_up)
+    if (!admin::is_route(route)) throw settings.refuse("admin.step_up", "admin routes as \"METHOD pattern\": no route " + route);
+  admin.step_up_acr = settings.list("admin.step_up_acr");
+  if (!admin.step_up.empty() && admin.step_up_acr.empty()) throw settings.refuse("admin.step_up_acr", "the acr values admin.step_up's routes take");
   return admin;
 }
 
@@ -1218,14 +1275,26 @@ class Serving {
     _start_writes.make("the local administrator's password cannot be put in the store", [this] { take_local_administrator(); });
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 
-    dannan::http::Router router;
+    // The kit (Decision 144): a session's bearer first, then admin.tokens.
+    _admin_tokens = std::make_unique<ConfiguredTokens>(_admin_settings.tokens);
+    _token_verifier = std::make_unique<dannan::admin::TokenVerifier>(*_admin_tokens, _sha3_256);
+    _session_verifier = std::make_unique<admin::SessionVerifier>(*_sessions, *_token_verifier, run);
+    dannan::admin::ApiOptions api_options;
+    api_options.service = "manannan";
+    api_options.version = manannan::version;
+    api_options.cors_origins = _admin_settings.cors_origins;
+    api_options.body_bytes = _admin_settings.body_limit;
+    _admin_api = std::make_unique<dannan::admin::Api>(std::move(api_options), *_session_verifier, _time, _wall, _program.io().get_executor(),
+                                                      _program.logger("manannan"));
     admin::MountOptions options;
-    options.authenticate = admin::session_authentication(*_sessions, nullptr);
     options.run = run;
     options.now_ns = now_ns;
     options.body_limit = _admin_settings.body_limit;
     options.batch_limit = _admin_settings.batch_limit;
-    admin::mount(router, *_admin_backend, std::move(options));
+    options.limits = _admin_settings.limits;
+    options.step_up = _admin_settings.step_up;
+    options.step_up_acr = _admin_settings.step_up_acr;
+    admin::mount(*_admin_api, *_admin_backend, std::move(options));
     admin::SessionOptions session_options;
     session_options.sessions = _sessions.get();
     session_options.local = _admin_store.get();
@@ -1234,7 +1303,9 @@ class Serving {
     session_options.run = run;
     session_options.now_ns = now_ns;
     session_options.warn = [this](const std::string& line) { _program.logger("manannan").warn(line); };
-    admin::mount_sessions(router, std::move(session_options));
+    admin::mount_sessions(*_admin_api, std::move(session_options));
+    dannan::http::Router router;
+    _admin_api->install(router);
 
     // The operator's certificate, or one this node makes and keeps (never RSA: Dannan refuses it).
     dannan::listen::CertificatePaths paths{_admin_settings.certificate, _admin_settings.key, {}};
@@ -1246,7 +1317,7 @@ class Serving {
     }
     const auto certificates = std::make_shared<dannan::listen::Certificates>(paths);
     dannan::http::ServerOptions server_options;
-    server_options.error_body = admin::error_responses(warn, now_ns);
+    server_options.error_body = admin::error_responses(_admin_api->error_body(), warn, now_ns);
     server_options.time = &_time;
     _admin_server = std::make_unique<dannan::http::Server>(_program.io().get_executor(), std::move(server_options), std::move(router), nullptr, log);
     for (const auto& text : _admin_settings.listen) {
@@ -1992,6 +2063,7 @@ class Serving {
   // HMAC-SHA384 and HMAC-SHA512, TSIG's other algorithms. Declared before
   // everything that holds them.
   dannan::crypto::openssl::EvpHash _sha256{dannan::crypto::algorithm::sha256};
+  dannan::crypto::openssl::EvpHash _sha3_256{dannan::crypto::algorithm::sha3_256};  // admin.tokens' digests
   dannan::crypto::openssl::EvpHmac _hmac_sha256{dannan::crypto::algorithm::sha256};
   dannan::crypto::openssl::EvpHmac _hmac_sha384{dannan::crypto::algorithm::sha384};
   dannan::crypto::openssl::EvpHmac _hmac_sha512{dannan::crypto::algorithm::sha512};
@@ -2109,6 +2181,11 @@ class Serving {
   std::unique_ptr<admin::KeyValue> _admin_store;
   bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded
   std::unique_ptr<admin::Sessions> _sessions;
+  // The admin API's verifiers and the kit, declared before the server that calls them.
+  std::unique_ptr<ConfiguredTokens> _admin_tokens;
+  std::unique_ptr<dannan::admin::TokenVerifier> _token_verifier;
+  std::unique_ptr<admin::SessionVerifier> _session_verifier;
+  std::unique_ptr<dannan::admin::Api> _admin_api;
   std::unique_ptr<dannan::http::Server> _admin_server;
   std::vector<std::unique_ptr<dannan::listen::StreamListener>> _admin_listeners;
   std::unique_ptr<Upstream> _upstream;

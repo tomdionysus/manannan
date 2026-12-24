@@ -217,6 +217,11 @@ makes, serves or accepts an RSA key of its own. Forwarded answers are passed on 
 | `local` | true | Whether the local administrator may sign in |
 | `body_limit` | `65536` | The most body a request may carry, in octets, from 1024 to 1073741824; past it, 413 |
 | `batch_limit` | `1048576` | The most body a change batch may carry, in octets, from 1024 to 1073741824 |
+| `tokens` | none | Bearer tokens for automation: a list of `{subject, name, sha3_256, scopes}`, `name` optional |
+| `limits` | none | Callers held to some zones: a list of `{subject, zones}` |
+| `cors_origins` | none | The origins a browser may call the API from, such as a console's |
+| `step_up` | none | Routes, `METHOD pattern` as in the API's description, that take only a credential signed on with one of `step_up_acr` |
+| `step_up_acr` | none | The sign-on assurance (OIDC `acr`) values `step_up`'s routes take; needed with `step_up` |
 
 With no `listen` there is no admin API, and it needs the store (key
 custody), as the zones do. The local administrator is one username and
@@ -224,6 +229,30 @@ password for the whole cluster, kept in the store as an Argon2id hash and
 set with `manannan admin-password` (see [running.md](running.md)); turn
 `local` off on nodes where it should not be used. It is private by default: open it to the
 internet only on purpose, and prefer a VPN or an SSH tunnel.
+
+Every route needs one scope, and no scope implies another:
+`manannan:read` (zones, records, change batches, DNSSEC, nodes, status,
+upstreams, the change log), `manannan:records.write` (submitting changes),
+`manannan:keys.write` (update keys and rolls) and `manannan:admin` (creating,
+changing and deleting zones, rolling every key, retiring and forgetting
+nodes, changing upstreams). The local administrator holds all four. A token
+in `tokens` is kept by the SHA3-256 of its text, in hex
+(`printf %s "$TOKEN" | openssl dgst -sha3-256`), never by the text, with
+the scopes it holds:
+
+```yaml
+admin:
+  tokens:
+    - {subject: "ci", name: "Deploys", sha3_256: "9f86...", scopes: ["manannan:read", "manannan:records.write"]}
+  limits:
+    - {subject: "ci", zones: ["example.com"]}
+```
+
+A subject `limits` names reaches only the zones listed: another zone reads
+as not there (404 `not_found`), creating one outside them and every route
+of the cluster as a whole are refused (403 `forbidden`), and the zone list
+and the change log hold its zones alone. A subject it does not name reaches
+every zone. A change to either list takes a restart.
 
 Without `certificate` and `key` the node makes its own: an ECDSA P-256 key
 and a self-signed certificate for the host's name, `localhost` and the

@@ -56,37 +56,26 @@ std::string session_key(const dannan::crypto::Hash& sha256, const std::string& t
 std::int64_t nanoseconds(std::chrono::nanoseconds span) { return span.count(); }
 
 std::string encode(const Session& session) {
-  json::array grants;
-  for (const auto& grant : session.identity.grants) {
-    json::array zones;
-    for (const auto& zone : grant.zones) zones.emplace_back(zone);
-    grants.push_back(json::object{{"role", role_name(grant.role)}, {"zones", std::move(zones)}});
-  }
-  return boost::json::serialize(json::object{{"subject", session.identity.subject},  // LCOV_EXCL_LINE: its unwinding, only by bad_alloc
-                                             {"name", session.identity.name},
-                                             {"grants", std::move(grants)},
-                                             {"csrf", session.csrf},
+  json::array scopes;
+  for (const auto& scope : session.principal.scopes) scopes.emplace_back(scope);
+  return boost::json::serialize(json::object{{"subject", session.principal.subject},  // LCOV_EXCL_LINE: its unwinding, only by bad_alloc
+                                             {"name", session.principal.name.value_or(session.principal.subject)},
+                                             {"scopes", std::move(scopes)},
                                              {"created_ns", session.created_ns},
                                              {"seen_ns", session.seen_ns}});
 }
 
-// What the store holds, as written by encode(); none for anything else.
+// What the store holds, as written by encode(); none for anything else, a
+// session of the roles before the kit's scopes included.
 std::optional<Session> decode(const std::string& value) {
   try {
     const auto parsed = json::parse(value);
     if (!parsed || !parsed->is_object()) return std::nullopt;
     const auto& object = parsed->as_object();
     Session session;
-    session.identity.subject = std::string(object.at("subject").as_string());
-    session.identity.name = std::string(object.at("name").as_string());
-    for (const auto& grant : object.at("grants").as_array()) {
-      const auto role = role_from_name(std::string(grant.at("role").as_string()));
-      if (!role) return std::nullopt;
-      Grant out{*role};
-      for (const auto& zone : grant.at("zones").as_array()) out.zones.emplace_back(zone.as_string());
-      session.identity.grants.push_back(std::move(out));
-    }
-    session.csrf = std::string(object.at("csrf").as_string());
+    session.principal.subject = std::string(object.at("subject").as_string());
+    session.principal.name = std::string(object.at("name").as_string());
+    for (const auto& scope : object.at("scopes").as_array()) session.principal.scopes.emplace_back(scope.as_string());
     session.created_ns = object.at("created_ns").as_int64();
     session.seen_ns = object.at("seen_ns").as_int64();
     return session;
@@ -115,9 +104,9 @@ KeyValue key_value(daemon::AdminLog& log) {
 Sessions::Sessions(KeyValue store, std::function<std::int64_t()> now_ns, dannan::crypto::Entropy& entropy, const dannan::crypto::Hash& sha256)
     : _store(std::move(store)), _now_ns(std::move(now_ns)), _entropy(entropy), _sha256(sha256) {}
 
-std::pair<std::string, Session> Sessions::open(const Identity& identity) {
+std::pair<std::string, Session> Sessions::open(const dannan::admin::Principal& principal) {
   const auto now = _now_ns();
-  Session session{identity, random_hex(_entropy), now, now};
+  Session session{principal, now, now};
   std::string token = random_hex(_entropy);
   _store.put(session_key(_sha256, token), encode(session), now + nanoseconds(session_lifetime));
   return {std::move(token), std::move(session)};
@@ -150,8 +139,8 @@ std::string encode_local_administrator(const std::string& username, const std::s
   return boost::json::serialize(json::object{{"username", username}, {"password", phc}});
 }
 
-std::optional<Identity> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
-                                        const std::string& password) {
+std::optional<dannan::admin::Principal> sign_in_locally(KeyValue& store, const dannan::crypto::PasswordHash& passwords, const std::string& username,
+                                                        const std::string& password) {
   std::string held_name;
   std::string held = decoy;
   if (const auto value = store.get(local_administrator_key)) {
@@ -170,7 +159,8 @@ std::optional<Identity> sign_in_locally(KeyValue& store, const dannan::crypto::P
   const bool matched = passwords.verify(dannan::crypto::Secret(octets(password)), held) && held != decoy;
   const bool same_name = same_octets(held_name, username);
   if (!matched || !same_name) return std::nullopt;
-  return Identity{"local:" + username, username, {{Role::administrator}}};
+  return dannan::admin::Principal{
+      "local:" + username, username, {scopes::read, scopes::records_write, scopes::keys_write, scopes::admin}, std::nullopt, std::nullopt};
 }
 
 }  // namespace manannan::admin

@@ -6,11 +6,8 @@
 //
 #include "manannan/admin/mount.h"
 
-#include <dannan/http/forms.h>
-#include <dannan/identity/crypto.h>
-
 #include <algorithm>
-#include <boost/json/serialize.hpp>
+#include <boost/asio/post.hpp>
 #include <cctype>
 #include <chrono>
 #include <map>
@@ -20,36 +17,17 @@
 #include <string_view>
 #include <utility>
 
+#include "manannan/admin/reader.h"
+
 namespace manannan::admin {
 namespace {
 
 namespace http = dannan::http;
+namespace kit = dannan::admin;
 namespace field = boost::beast::http;
 
-// Whether two strings hold the same octets, in time that depends on their
-// lengths alone.
-bool same_octets(std::string_view a, std::string_view b) {
-  return dannan::identity::constant_time_equal({reinterpret_cast<const std::uint8_t*>(a.data()), a.size()},
-                                               {reinterpret_cast<const std::uint8_t*>(b.data()), b.size()});
-}
-
-http::Response json_response(int status, const json::value& body, const std::string& etag = {}, const std::string& location = {}) {
-  http::Response response;
-  response.status = static_cast<http::Status>(status);
-  response.headers.set(field::field::cache_control, "no-store");
-  if (!etag.empty()) response.headers.set(field::field::etag, etag);
-  if (!location.empty()) response.headers.set(field::field::location, location);
-  // 204 carries no body.
-  if (status != 204) {
-    response.headers.set(field::field::content_type, "application/json");
-    response.body = boost::json::serialize(body);
-  }
-  return response;
-}  // LCOV_EXCL_LINE: unwound only by bad_alloc
-
-void fail(const std::shared_ptr<http::Exchange>& exchange, int status, const std::string& code, const std::string& message) {
-  exchange->respond(json_response(status, error_body(code, message)));
-}
+// One of our codes as the contract's (kit_code), at its status.
+kit::Code code_of(int status, const std::string& code) { return kit::Code{kit_code(status, code), static_cast<http::Status>(status)}; }
 
 // A JSON media type: "application/json", any parameters after it.
 bool is_json(std::string_view type) {
@@ -59,36 +37,44 @@ bool is_json(std::string_view type) {
   return type.size() == 16 && std::equal(type.begin(), type.end(), "application/json", [](unsigned char a, char b) { return std::tolower(a) == b; });
 }
 
-// A change: what needs the CSRF token from a session.
-bool changes(field::verb method) { return method != field::verb::get && method != field::verb::head && method != field::verb::options; }
-
-std::string header(const http::Exchange& exchange, std::string_view name) {
-  const auto found = exchange.head().find(name);
-  return found == exchange.head().end() ? std::string() : std::string(found->value());
+// The bearer credential a request carries, or "".
+std::string bearer(const http::Exchange& exchange) {
+  const auto found = exchange.head().find(field::field::authorization);
+  if (found == exchange.head().end()) return {};
+  const std::string value(found->value());
+  return value.size() > 7 && value.compare(0, 7, "Bearer ") == 0 ? value.substr(7) : std::string();
 }
 
-std::string cookie_value(const std::string& token, std::optional<std::chrono::seconds> max_age) {
-  http::SetCookie cookie;
-  cookie.name = session_cookie;
-  cookie.value = token;
-  cookie.path = "/";
-  cookie.max_age = max_age;
-  cookie.secure = true;
-  cookie.http_only = true;
-  cookie.same_site = http::SameSite::strict;
-  return cookie.to_string();
+// The body read whole, up to `limit`, and parsed: `done` gets none when the
+// call has been answered (too large, not JSON, or a connection gone).
+void read_body(const std::shared_ptr<kit::Call>& call, std::uint64_t limit, std::function<void(std::optional<json::value>)> done) {
+  call->exchange()->read_whole(limit, [call, done = std::move(done)](std::optional<std::string> body, std::string) {
+    // Past the bound the core has answered 413; a connection that failed has nobody to answer.
+    if (!body) return;
+    if (body->empty()) return done(json::value());
+    // JSON only: a form a page posts across sites is refused before it is read.
+    if (!is_json(call->exchange()->head()[field::field::content_type])) return (void)call->refuse(kit::Code::invalid(), "a body must be application/json");
+    auto parsed = json::parse(*body);
+    if (!parsed) return (void)call->refuse(kit::Code::invalid(), "the body is not JSON");
+    done(std::move(*parsed));
+  });
 }
 
-json::object session_json(const Session& session) {
-  json::array grants;
-  for (const auto& grant : session.identity.grants) {
-    json::array zones;
-    for (const auto& zone : grant.zones) zones.emplace_back(zone);
-    json::object out{{"role", role_name(grant.role)}};
-    if (!zones.empty()) out["zones"] = std::move(zones);
-    grants.push_back(std::move(out));
-  }
-  return {{"subject", session.identity.subject}, {"name", session.identity.name}, {"grants", std::move(grants)}, {"csrf_token", session.csrf}};
+void answer(kit::Call& call, const Reply& reply) {
+  http::Headers headers;
+  if (!reply.etag.empty()) headers.set(field::field::etag, reply.etag);
+  if (!reply.location.empty()) headers.set(field::field::location, reply.location);
+  const auto status = static_cast<http::Status>(reply.status);
+  if (reply.status == 204)
+    call.respond_empty(status, std::move(headers));
+  else
+    call.respond(status, reply.body, std::move(headers));
+}
+
+json::object principal_json(const kit::Principal& principal) {
+  json::array scopes;
+  for (const auto& scope : principal.scopes) scopes.emplace_back(scope);
+  return {{"subject", principal.subject}, {"name", principal.name.value_or(principal.subject)}, {"scopes", std::move(scopes)}};
 }
 
 // Failed sign-ins by client address: past `most` in a window, refused until it passes.
@@ -127,23 +113,61 @@ class Attempts {
 
 }  // namespace
 
-std::function<std::optional<Identity>(const http::Exchange&)> session_authentication(Sessions& sessions, BearerCheck bearer) {
-  return [&sessions, bearer = std::move(bearer)](const http::Exchange& exchange) -> std::optional<Identity> {
-    const std::string authorization = header(exchange, "Authorization");
-    if (authorization.size() > 7 && authorization.compare(0, 7, "Bearer ") == 0) return bearer ? bearer(authorization.substr(7)) : std::nullopt;
-    const auto token = http::cookie(exchange.head(), session_cookie);
-    if (!token) return std::nullopt;
-    const auto session = sessions.find(*token);
-    if (!session) return std::nullopt;
-    if (changes(exchange.head().method())) {
-      const std::string sent = header(exchange, csrf_header);
-      if (!same_octets(sent, session->csrf)) throw ApiError(403, "csrf", "a change from the dashboard needs its session's X-CSRF-Token");
-    }
-    return session->identity;
-  };
+bool is_route(const std::string& route) {
+  return std::any_of(routes().begin(), routes().end(), [&](const Route& one) { return one.method + " " + one.pattern == route; });
 }
 
-void mount_sessions(http::Router& router, SessionOptions options) {
+void mount(kit::Api& api, Backend& backend, MountOptions options) {
+  const auto shared = std::make_shared<const MountOptions>(std::move(options));
+  for (const auto& route : routes()) {
+    kit::RouteOptions bounds;
+    const std::uint64_t limit = route.batch ? shared->batch_limit : shared->body_limit;
+    bounds.body_bytes = limit;
+    if (std::find(shared->step_up.begin(), shared->step_up.end(), route.method + " " + route.pattern) != shared->step_up.end())
+      bounds.acr_values = shared->step_up_acr;
+    api.add(
+        field::string_to_verb(route.method), route.pattern, route.need.scope,
+        [&route, &backend, shared, limit](std::shared_ptr<kit::Call> call) {
+          read_body(call, limit, [&route, &backend, shared, call](std::optional<json::value> body) {
+            Call request;
+            request.method = route.method;
+            request.parameters = call->exchange()->parameters();
+            request.query = call->exchange()->query();
+            const auto& head = call->exchange()->head();
+            if (const auto match = head.find(field::field::if_match); match != head.end()) request.if_match = std::string(match->value());
+            if (!body->is_null()) request.body = std::move(*body);
+            request.identity = identity_from(call->principal(), shared->limits);
+            const bool taken = shared->run([&route, &backend, shared, call, request = std::move(request)]() mutable {
+              request.now_ns = shared->now_ns();
+              answer(*call, dispatch(route, request, backend));
+            });
+            if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
+          });
+        },
+        bounds);
+  }
+}
+
+SessionVerifier::SessionVerifier(Sessions& sessions, kit::Verifier& next, std::function<bool(std::function<void()>)> run)
+    : _sessions(sessions), _next(next), _run(std::move(run)) {}
+
+void SessionVerifier::verify(std::string credential, boost::asio::any_io_executor executor, std::function<void(kit::Verdict)> done) {
+  const auto finish = [executor, done](kit::Verdict verdict) { boost::asio::post(executor, [done, verdict = std::move(verdict)] { done(verdict); }); };
+  const bool taken = _run([this, credential, executor, done, finish] {
+    std::optional<Session> session;
+    try {
+      session = _sessions.find(credential);
+    } catch (const std::exception& error) {
+      return finish({kit::Verdict::Kind::failed, {}, std::nullopt, std::string("the sessions cannot be read now: ") + error.what()});
+    }
+    if (!session) return _next.verify(credential, executor, done);
+    const auto ends_ns = session->created_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(session_lifetime).count();
+    finish({kit::Verdict::Kind::resolved, session->principal, static_cast<std::uint64_t>(ends_ns / 1'000'000), ""});
+  });
+  if (!taken) finish({kit::Verdict::Kind::failed, {}, std::nullopt, "the node has too much work queued"});
+}
+
+void mount_sessions(kit::Api& api, SessionOptions options) {
   struct Shared {
     SessionOptions options;
     Attempts attempts;
@@ -151,174 +175,89 @@ void mount_sessions(http::Router& router, SessionOptions options) {
   const auto shared = std::make_shared<Shared>();
   shared->options = std::move(options);
   const std::string path = "/api/v1/session";
-  http::RouteOptions bounds;
-  bounds.body_limit = 4096;
+  kit::RouteOptions bounds;
+  bounds.body_bytes = 4096;
+  bounds.summary = "Signs the local administrator in";
 
-  // Signs the local administrator in: {"username", "password"}.
-  router.add(
+  api.open(
       field::verb::post, path,
-      [shared](std::shared_ptr<http::Exchange> exchange) {
-        exchange->read_whole(4096, [shared, exchange](std::optional<std::string> body, std::string) {
-          if (!body) return;
-          if (!is_json(exchange->head()[field::field::content_type])) return fail(exchange, 415, "unsupported_media_type", "a body must be application/json");
-          auto parsed = json::parse(*body);
-          if (!parsed) return fail(exchange, 400, "invalid_json", "the body is not JSON");
-          const std::string client = exchange->client().to_string();
-          const bool taken = shared->options.run([shared, exchange, client, value = std::move(*parsed)] {
+      [shared](std::shared_ptr<kit::Call> call) {
+        read_body(call, 4096, [shared, call](std::optional<json::value> body) {
+          const std::string client = call->exchange()->client().to_string();
+          const bool taken = shared->options.run([shared, call, client, value = std::move(*body)] {
             const auto& o = shared->options;
             const auto now = o.now_ns();
             try {
-              if (!o.local_enabled || !o.local_enabled())
-                throw ApiError(403, "local_sign_in_off", "the local administrator is off: sign in through the authentication plugin");
+              if (!o.local_enabled || !o.local_enabled()) return (void)call->refuse(kit::Code::forbidden(), "the local administrator is off (admin.local)");
               if (!shared->attempts.allowed(client, now))
-                throw ApiError(429, "too_many_attempts", "too many failed sign-ins from this address: wait 15 minutes");
+                return (void)call->refuse(kit::Code::rate_limited(), "too many failed sign-ins from this address: wait 15 minutes");
               Reader reader(value, "the sign-in");
               const auto username = reader.string("username");
               const auto password = reader.string("password");
               reader.done();
-              const auto identity = sign_in_locally(*o.local, *o.passwords, username, password);
-              if (!identity) {
+              const auto principal = sign_in_locally(*o.local, *o.passwords, username, password);
+              if (!principal) {
                 shared->attempts.failed(client, now);
                 if (o.warn) o.warn("a local sign-in as " + username + " from " + client + " failed");
-                throw ApiError(401, "wrong_credentials", "the username or password is wrong");
+                return (void)call->refuse(kit::Code::unauthorized(), "the username or password is wrong");
               }
               shared->attempts.succeeded(client);
-              auto [token, session] = o.sessions->open(*identity);
-              auto response = json_response(201, session_json(session));
-              response.headers.set(field::field::set_cookie, cookie_value(token, std::chrono::duration_cast<std::chrono::seconds>(session_lifetime)));
-              exchange->respond(std::move(response));
+              auto [token, session] = o.sessions->open(*principal);
+              auto out = principal_json(session.principal);
+              out["token"] = token;
+              out["expires_unix_ms"] = (session.created_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(session_lifetime).count()) / 1'000'000;
+              call->respond(http::Status::created, out);
             } catch (const ApiError& error) {
-              fail(exchange, error.status(), error.code(), error.what());
+              call->refuse(code_of(error.status(), error.code()), error.what());
             } catch (const std::exception& error) {
-              fail(exchange, 503, "unavailable", std::string("cannot sign in now: ") + error.what());
+              call->refuse(kit::Code::unavailable(), std::string("cannot sign in now: ") + error.what());
             }
           });
-          if (!taken) fail(exchange, 503, "busy", "the node has too much work queued: try again shortly");
+          if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
         });
       },
       bounds);
 
-  // Who the session is, and its CSRF token: for a dashboard loaded again.
-  router.add(field::verb::get, path, [shared](std::shared_ptr<http::Exchange> exchange) {
-    const bool taken = shared->options.run([shared, exchange] {
+  // The session's subject, name and scopes, its token the bearer.
+  api.open(field::verb::get, path, [shared](std::shared_ptr<kit::Call> call) {
+    const bool taken = shared->options.run([shared, call] {
       try {
-        const auto token = http::cookie(exchange->head(), session_cookie);
-        const auto session = token ? shared->options.sessions->find(*token) : std::nullopt;
-        if (!session) return fail(exchange, 401, "unauthenticated", "no session: sign in");
-        exchange->respond(json_response(200, session_json(*session)));
+        const auto session = shared->options.sessions->find(bearer(*call->exchange()));
+        if (!session) return (void)call->refuse(kit::Code::unauthorized(), "no session: sign in");
+        call->respond(http::Status::ok, principal_json(session->principal));
       } catch (const std::exception& error) {
-        fail(exchange, 503, "unavailable", std::string("cannot read the session now: ") + error.what());
+        call->refuse(kit::Code::unavailable(), std::string("cannot read the session now: ") + error.what());
       }
     });
-    if (!taken) fail(exchange, 503, "busy", "the node has too much work queued: try again shortly");
+    if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
   });
 
-  // Signs out: the session ends and its cookie is cleared. A change, so it needs the CSRF token.
-  router.add(field::verb::delete_, path, [shared](std::shared_ptr<http::Exchange> exchange) {
-    const bool taken = shared->options.run([shared, exchange] {
+  // Signs out: the session the bearer names ends.
+  api.open(field::verb::delete_, path, [shared](std::shared_ptr<kit::Call> call) {
+    const bool taken = shared->options.run([shared, call] {
       try {
-        const auto token = http::cookie(exchange->head(), session_cookie);
-        const auto session = token ? shared->options.sessions->find(*token) : std::nullopt;
-        if (!session) return fail(exchange, 401, "unauthenticated", "no session: sign in");
-        const std::string sent = header(*exchange, csrf_header);
-        if (!same_octets(sent, session->csrf)) return fail(exchange, 403, "csrf", "signing out needs the session's X-CSRF-Token");
-        shared->options.sessions->close(*token);
-        auto response = json_response(204, json::value());
-        response.headers.set(field::field::set_cookie, cookie_value("", std::chrono::seconds(0)));
-        exchange->respond(std::move(response));
+        const std::string token = bearer(*call->exchange());
+        if (!shared->options.sessions->find(token)) return (void)call->refuse(kit::Code::unauthorized(), "no session: sign in");
+        shared->options.sessions->close(token);
+        call->respond_empty(http::Status::no_content);
       } catch (const std::exception& error) {
-        fail(exchange, 503, "unavailable", std::string("cannot sign out now: ") + error.what());
+        call->refuse(kit::Code::unavailable(), std::string("cannot sign out now: ") + error.what());
       }
     });
-    if (!taken) fail(exchange, 503, "busy", "the node has too much work queued: try again shortly");
+    if (!taken) call->refuse(kit::Code::busy(), "the node has too much work queued: try again shortly");
   });
 }
 
-void mount(http::Router& router, Backend& backend, MountOptions options) {
-  const auto shared = std::make_shared<const MountOptions>(std::move(options));
-  for (const auto& route : routes()) {
-    http::RouteOptions bounds;
-    bounds.body_limit = route.batch ? shared->batch_limit : shared->body_limit;
-    router.add(
-        field::string_to_verb(route.method), route.pattern,
-        [&route, &backend, shared, limit = bounds.body_limit](std::shared_ptr<http::Exchange> exchange) {
-          exchange->read_whole(limit, [&route, &backend, shared, exchange](std::optional<std::string> body, std::string) {
-            // Past the bound the core has answered 413; a connection that failed has nobody to answer.
-            if (!body) return;
-            Call call;
-            call.method = route.method;
-            call.parameters = exchange->parameters();
-            call.query = exchange->query();
-            if (const auto match = exchange->head().find(field::field::if_match); match != exchange->head().end()) call.if_match = std::string(match->value());
-            if (!body->empty()) {
-              // JSON only: a form a page posts across sites is refused before it is read.
-              if (!is_json(exchange->head()[field::field::content_type]))
-                return fail(exchange, 415, "unsupported_media_type", "a body must be application/json");
-              auto parsed = json::parse(*body);
-              if (!parsed) return fail(exchange, 400, "invalid_json", "the body is not JSON");
-              call.body = std::move(*parsed);
-            }
-            const bool taken = shared->run([&route, &backend, shared, exchange, call = std::move(call)]() mutable {
-              std::optional<Identity> identity;
-              try {
-                identity = shared->authenticate(*exchange);
-              } catch (const ApiError& error) {
-                return fail(exchange, error.status(), error.code(), error.what());
-              } catch (const std::exception& error) {
-                return fail(exchange, 503, "unavailable", std::string("the caller cannot be authenticated now: ") + error.what());
-              }
-              if (!identity) return fail(exchange, 401, "unauthenticated", "this needs a session or a bearer token");
-              call.identity = std::move(*identity);
-              call.now_ns = shared->now_ns();
-              const Reply reply = dispatch(route, call, backend);
-              exchange->respond(json_response(reply.status, reply.body, reply.etag, reply.location));
-            });
-            if (!taken) fail(exchange, 503, "busy", "the node has too much work queued: try again shortly");
-          });
-        },
-        bounds);
-  }
-}
-
-http::Response error_response(http::Status status, const std::string& reason) {
-  const char* code = "error";
-  switch (status) {
-    case http::Status::bad_request:
-      code = "bad_request";
-      break;
-    case http::Status::not_found:
-      code = "not_found";
-      break;
-    case http::Status::method_not_allowed:
-      code = "method_not_allowed";
-      break;
-    case http::Status::request_timeout:
-      code = "timeout";
-      break;
-    case http::Status::payload_too_large:
-      code = "too_large";
-      break;
-    case http::Status::request_header_fields_too_large:
-      code = "headers_too_large";
-      break;
-    case http::Status::service_unavailable:
-      code = "unavailable";
-      break;
-    default:
-      code = "internal";
-      break;
-  }
-  return json_response(static_cast<int>(status), error_body(code, reason));
-}
-
-std::function<http::Response(http::Status, const std::string&)> error_responses(std::function<void(const std::string&)> warn,
+std::function<http::Response(http::Status, const std::string&)> error_responses(std::function<http::Response(http::Status, const std::string&)> body,
+                                                                                std::function<void(const std::string&)> warn,
                                                                                 std::function<std::int64_t()> now_ns) {
   struct Refusals {
     std::mutex mutex;
     std::optional<std::int64_t> logged_ns;
     std::uint64_t unlogged = 0;
   };
-  return [refusals = std::make_shared<Refusals>(), warn = std::move(warn), now_ns = std::move(now_ns)](http::Status status, const std::string& reason) {
+  return [refusals = std::make_shared<Refusals>(), body = std::move(body), warn = std::move(warn), now_ns = std::move(now_ns)](http::Status status,
+                                                                                                                               const std::string& reason) {
     if (status == http::Status::service_unavailable) {
       constexpr std::int64_t minute = std::int64_t{60} * 1'000'000'000;
       const auto now = now_ns();
@@ -335,7 +274,7 @@ std::function<http::Response(http::Status, const std::string&)> error_responses(
       }
       if (before) warn("answered 503: " + reason + (*before ? " (and " + std::to_string(*before) + " more since the last such line)" : ""));
     }
-    return error_response(status, reason);
+    return body(status, reason);
   };
 }
 

@@ -47,18 +47,12 @@ class RegistrarPlugin {
   virtual Delegation get_delegation(const std::string& domain) = 0;
   virtual void set_delegation(const std::string& domain, const Delegation& delegation) = 0;
 };
-
-class AuthenticationPlugin {
-  virtual SignIn start_sign_in(const std::string& return_to) = 0;
-  virtual Identity finish_sign_in(const std::map<std::string, std::string>& returned, const std::string& state) = 0;
-  virtual Identity verify_bearer(const std::string& token) = 0;
-};
 ```
 
 A `Delegation` is the name servers, the glue for name servers inside the
-domain, and the DS records. An `Identity` is a stable subject, a display
-name and its grants: administrator, editor or read-only, each over named
-zones or all of them. Every method may throw; the message is logged.
+domain, and the DS records. Every method may throw; the message is logged.
+Who may use the admin API is not a plugin: it is the admin kit's verifiers
+(docs/configuration.md, admin.tokens and admin.limits).
 
 ## Adding one
 

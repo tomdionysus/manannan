@@ -3,15 +3,15 @@
   "info": {
     "title": "Manannan admin API",
     "version": "1",
-    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. x-role is the role each route needs: read_only, editor or administrator, over the zone or, for the cluster's routes, over every zone; none for the session's own routes. The dashboard's session sends its CSRF token in X-CSRF-Token with every change; a bearer token needs none."
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. The codes are the Tir admin contract's (not_found, duplicate, changed, if_match_required, forbidden, invalid, unauthorized, step_up_required, rate_limited, busy, unavailable, timed_out), no_majority, and Manannan's own as manannan.<code>. x-scope is the scope each route needs, none implying another; a caller held to some zones (admin.limits) reads any other as not_found and is refused the cluster's routes. none marks the session's own routes. Every credential is a bearer token: a configured token (admin.tokens) or the local administrator's session. The served description, generated, is GET /api/v1/openapi.json."
   },
   "servers": [{"url": "/api/v1"}],
-  "security": [{"session": []}, {"bearer": []}],
+  "security": [{"bearer": []}],
   "paths": {
     "/session": {
       "post": {
-        "summary": "Sign the local administrator in: the session's cookie (__Host-manannan) is set, and its CSRF token, for X-CSRF-Token on every change, is in the body",
-        "x-role": "none",
+        "summary": "Sign the local administrator in: the answer's token is the session's bearer token",
+        "x-scope": "none",
         "security": [],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["username", "password"], "properties": {"username": {"type": "string"}, "password": {"type": "string", "format": "password"}}}}}},
         "responses": {
@@ -20,18 +20,18 @@
         }
       },
       "get": {
-        "summary": "The session's identity and CSRF token",
-        "x-role": "none",
-        "security": [{"session": []}],
+        "summary": "The session's identity",
+        "x-scope": "none",
+        "security": [{"bearer": []}],
         "responses": {
           "200": {"description": "The session", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Session"}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       },
       "delete": {
-        "summary": "Sign out: the session ends and its cookie is cleared; needs X-CSRF-Token",
-        "x-role": "none",
-        "security": [{"session": []}],
+        "summary": "Sign out: the session ends",
+        "x-scope": "none",
+        "security": [{"bearer": []}],
         "responses": {
           "204": {"description": "Signed out"},
           "default": {"$ref": "#/components/responses/Error"}
@@ -41,7 +41,7 @@
     "/zones": {
       "get": {
         "summary": "List the zones the caller may read",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
         "responses": {
           "200": {"description": "A page of zones", "content": {"application/json": {"schema": {"type": "object", "properties": {"zones": {"type": "array", "items": {"$ref": "#/components/schemas/Zone"}}, "next_cursor": {"type": "string"}}}}}},
@@ -50,7 +50,7 @@
       },
       "post": {
         "summary": "Create a zone",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
         "responses": {
           "201": {"description": "Created, with its ETag and Location", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
@@ -62,7 +62,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}],
       "get": {
         "summary": "Read a zone",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The zone, with its ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -70,7 +70,7 @@
       },
       "patch": {
         "summary": "Change a zone's settings",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "parameters": [{"$ref": "#/components/parameters/if_match"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
         "responses": {
@@ -80,7 +80,7 @@
       },
       "delete": {
         "summary": "Remove a zone, its record sets, its change batches and its update keys",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "parameters": [{"$ref": "#/components/parameters/if_match"}],
         "responses": {
           "204": {"description": "Removed"},
@@ -92,7 +92,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}],
       "get": {
         "summary": "List a zone's record sets",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "parameters": [
           {"$ref": "#/components/parameters/limit"},
           {"$ref": "#/components/parameters/cursor"},
@@ -113,7 +113,7 @@
       ],
       "get": {
         "summary": "Read one record set",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "parameters": [{"name": "view", "in": "query", "schema": {"type": "string"}}],
         "responses": {
           "200": {"description": "The record set, with its ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RecordSet"}}}},
@@ -125,7 +125,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}],
       "post": {
         "summary": "Submit a change batch: CREATE, UPSERT and DELETE actions applied whole or not at all",
-        "x-role": "editor",
+        "x-scope": "manannan:records.write",
         "parameters": [{"$ref": "#/components/parameters/if_match"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChangeRequest"}}}},
         "responses": {
@@ -138,7 +138,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
       "get": {
         "summary": "Read a change batch and its status",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The batch", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Batch"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -149,7 +149,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}],
       "get": {
         "summary": "Read a zone's DNSSEC: its keys, the DS to give the parent, and its signature's expiry",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The zone's DNSSEC", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Dnssec"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -160,7 +160,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}],
       "get": {
         "summary": "List the zone's keys for signed dynamic updates, without their secrets",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "200": {"description": "The keys", "content": {"application/json": {"schema": {"type": "object", "properties": {"keys": {"type": "array", "items": {"$ref": "#/components/schemas/UpdateKey"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -168,7 +168,7 @@
       },
       "post": {
         "summary": "Make a key for signed dynamic updates (TSIG, HMAC-SHA256, -SHA384 or -SHA512) to the zone or a subtree of it, sealed to every node; its secret is given here once",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKeyRequest"}}}},
         "responses": {
           "201": {"description": "The key made, with its secret", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKeyMade"}}}},
@@ -180,7 +180,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
       "get": {
         "summary": "Read a key, without its secret",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "200": {"description": "The key", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateKey"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -188,7 +188,7 @@
       },
       "delete": {
         "summary": "Remove a key; what it wrote lives out its lifetime",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "204": {"description": "Removed"},
           "default": {"$ref": "#/components/responses/Error"}
@@ -199,7 +199,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}],
       "get": {
         "summary": "Where the key's roll stands: the nodes waited for, or that stopped it, and why; never a secret",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "200": {"description": "The roll", "headers": {"ETag": {"description": "The roll's ETag, its next id", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -207,7 +207,7 @@
       },
       "post": {
         "summary": "Stage a roll: a next secret sealed only to the serving nodes, both signing until it commits; the nodes that keep the key's certbot ini rewrite it, and it commits once they all have. A key no node keeps an ini for is refused (409 roll_refused) unless external: its next secret is then given here once, and it commits only when told",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollRequest"}}}},
         "responses": {
           "202": {"description": "The roll staged, with its next secret when external", "headers": {"ETag": {"description": "The roll's ETag, its next id", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollStaged"}}}},
@@ -219,7 +219,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}, "description": "The roll's ETag: 428 without it, 412 when another roll stands, or none"}],
       "post": {
         "summary": "Commit an external roll: the next secret the only one (409 roll_refused for any other roll)",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "200": {"description": "The roll as it then stands", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -230,7 +230,7 @@
       "parameters": [{"$ref": "#/components/parameters/zone"}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}, "description": "The roll's ETag: 428 without it, 412 when another roll stands, or none"}],
       "post": {
         "summary": "Abort a staged roll: the nodes that took the next secret write the current one back, and the next is dropped once they all have",
-        "x-role": "administrator",
+        "x-scope": "manannan:keys.write",
         "responses": {
           "202": {"description": "The roll as it then stands, with the nodes outstanding", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Roll"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -240,7 +240,7 @@
     "/keys/roll": {
       "post": {
         "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why, and a zone with a reseed pending is skipped and named",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "responses": {
           "200": {"description": "Each key's outcome", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollsStaged"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -250,7 +250,7 @@
     "/nodes": {
       "get": {
         "summary": "List the cluster's nodes",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The nodes", "content": {"application/json": {"schema": {"type": "object", "properties": {"nodes": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -263,7 +263,7 @@
       ],
       "get": {
         "summary": "The ask standing to retire a key holder, with the holders that answered yes and those not yet",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The ask", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RetireAsk"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -271,7 +271,7 @@
       },
       "post": {
         "summary": "Ask for a key holder to be retired for good. Nothing is retired here: the coordinator retires it once more than half of the holders the ask recorded answer yes, each for itself, having not heard from it for dnssec.retire_after. The holder counts among them and never answers. The ask is lifted when the holder is heard again, when the key moves to a new generation, or after twice dnssec.retire_after; 409 with no_key, not_a_holder, this_node or asked",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "responses": {
           "202": {"description": "Asked", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RetireAsk"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -284,7 +284,7 @@
       ],
       "post": {
         "summary": "Forget a member from the agreed roster on this node alone, UNFENCED: in a split, a node on the other side may forget this one. Allowed only when the member has been unheard for longer than dnssec.retire_after and no ask to retire it can pass (more than half the key's holders besides it are not heard, as with two holders); logged as unfenced; 409 with no_key, this_node, not_a_member, heard or can_pass",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "responses": {
           "200": {"description": "Forgotten", "content": {"application/json": {"schema": {"type": "object", "properties": {"node": {"type": "string"}, "forgotten": {"type": "boolean", "description": "whether it was in the roster"}, "warning": {"type": "string"}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -294,7 +294,7 @@
     "/status": {
       "get": {
         "summary": "The cluster as the answering node sees it",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}},
           "default": {"$ref": "#/components/responses/Error"}
@@ -304,7 +304,7 @@
     "/audit": {
       "get": {
         "summary": "The change log, newest first",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
         "responses": {
           "200": {"description": "A page of entries", "content": {"application/json": {"schema": {"type": "object", "properties": {"entries": {"type": "array", "items": {"$ref": "#/components/schemas/AuditEntry"}}, "next_cursor": {"type": "string"}}}}}},
@@ -315,7 +315,7 @@
     "/upstreams": {
       "get": {
         "summary": "The registry records in the store, and those removed with where each deletion at the registry stands",
-        "x-role": "read_only",
+        "x-scope": "manannan:read",
         "responses": {
           "200": {"description": "The records and the removals", "content": {"application/json": {"schema": {"type": "object", "properties": {
             "records": {"type": "array", "items": {"type": "object", "properties": {"plugin": {"type": "string"}, "digest": {"type": "string"}, "node": {"type": "string"}, "record": {"type": "string", "description": "the record as one line of YAML flow"}}}},
@@ -339,7 +339,7 @@
       ],
       "post": {
         "summary": "Add a record to a registry in the store, bound to a node; a removal of it is cleared",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "requestBody": {
           "required": true,
           "content": {
@@ -411,7 +411,7 @@
       ],
       "delete": {
         "summary": "Remove a record for good; a node deletes it at the registry where it still holds the address the node kept",
-        "x-role": "administrator",
+        "x-scope": "manannan:admin",
         "responses": {
           "204": {"description": "Removed, its deletion at the registry owed"},
           "default": {"$ref": "#/components/responses/Error"}
@@ -421,8 +421,7 @@
   },
   "components": {
     "securitySchemes": {
-      "session": {"type": "apiKey", "in": "cookie", "name": "__Host-manannan", "description": "The dashboard's session, with its CSRF token on every change"},
-      "bearer": {"type": "http", "scheme": "bearer", "description": "An access token the authentication plugin verifies"}
+      "bearer": {"type": "http", "scheme": "bearer", "description": "A configured token (admin.tokens) or a session's token"}
     },
     "parameters": {
       "zone": {"name": "zone", "in": "path", "required": true, "schema": {"type": "string"}},
@@ -437,8 +436,10 @@
       "Session": {
         "type": "object",
         "properties": {
-          "subject": {"type": "string"}, "name": {"type": "string"}, "csrf_token": {"type": "string"},
-          "grants": {"type": "array", "items": {"type": "object", "properties": {"role": {"enum": ["administrator", "editor", "read_only"]}, "zones": {"type": "array", "items": {"type": "string"}}}}}
+          "subject": {"type": "string"}, "name": {"type": "string"},
+          "scopes": {"type": "array", "items": {"enum": ["manannan:read", "manannan:records.write", "manannan:keys.write", "manannan:admin"]}},
+          "token": {"type": "string", "description": "The session's bearer token: in the sign-in's answer alone"},
+          "expires_unix_ms": {"type": "integer", "description": "When the session ends at the latest: in the sign-in's answer alone"}
         }
       },
       "UpdateKeyRequest": {

@@ -166,9 +166,18 @@ struct Route {
 // The table, in the order the server tries them.
 const std::vector<Route>& routes();
 
-// A call to `route`: the caller's role checked (403), the handler run, and
-// every failure turned into its error body.
+// A call to `route`: the caller's scope checked (403), then its reach: a
+// zone outside its limit is not there (404), a cluster route refused (403).
+// Then the handler run, and every failure turned into its error body, its
+// code the contract's (Decision 144). The kit checks the scope first on a
+// served call; this checks it again for a call made directly.
 Reply dispatch(const Route& route, const Call& call, Backend& backend);
+
+// The contract's error code for one of ours at `status` (Decision 144): the
+// kit's table's where it says the same thing (every 404 not_found, exists
+// duplicate, precondition_failed changed, precondition_required
+// if_match_required), no_majority as it is, and manannan.<code> otherwise.
+std::string kit_code(int status, const std::string& code);
 
 // Bounds on lists (spec 11.2).
 constexpr std::size_t default_page = 100;

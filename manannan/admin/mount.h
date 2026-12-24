@@ -4,17 +4,21 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The admin API on Dannan's HTTP server (spec 11.2): each route of the table
-// added to a router. A request's body is read whole, up to its route's bound,
-// and must be JSON; then, on a worker, never on the server's executor, the
-// caller is authenticated and the route dispatched. Every answer is JSON,
-// with its ETag and Location, and never cached.
+// The admin API on Dannan's admin kit (Decision 144): each route of the table
+// added to a dannan::admin::Api, which checks the caller's bearer credential
+// and the route's scope and keeps the contract's deadline, CORS and error
+// shape. A request's body is read whole, up to its route's bound, and must be
+// JSON; then, on a worker, never on the server's executor, the caller's zone
+// limits are applied and the route dispatched. Every answer is JSON, with its
+// ETag and Location.
 #pragma once
+#include <dannan/admin/api.h>
 #include <dannan/http/server.h>
 
 #include <cstdint>
 #include <functional>
-#include <optional>
+#include <string>
+#include <vector>
 
 #include "manannan/admin/routes.h"
 #include "manannan/admin/sessions.h"
@@ -22,39 +26,50 @@
 namespace manannan::admin {
 
 struct MountOptions {
-  // Who calls, from the request: the dashboard's session cookie with its
-  // CSRF token, or a bearer token the authentication plugin verifies. None:
-  // 401. Runs on a worker, so it may block.
-  std::function<std::optional<Identity>(const dannan::http::Exchange& exchange)> authenticate;
   // Runs blocking work off the server's executor: the node's worker pool.
-  // False when it was refused (a full queue, a pool stopping): 503.
+  // False when it was refused (a full queue, a pool stopping): 503 busy.
   std::function<bool(std::function<void()>)> run;
   // Wall nanoseconds, for the call.
   std::function<std::int64_t()> now_ns;
+  // admin.limits: who reaches only some zones (Decision 143).
+  std::vector<Limit> limits;
   // The most body read, in octets: a change batch's (admin.batch_limit), and
   // every other route's (admin.body_limit). Past it, 413.
   std::uint64_t body_limit = 64 * 1024;
   std::uint64_t batch_limit = 1024 * 1024;
+  // admin.step_up: routes, "METHOD pattern" as routes() names them, that take
+  // only a credential whose acr is one of step_up_acr.
+  std::vector<std::string> step_up;
+  std::vector<std::string> step_up_acr;
 };
 
-// Adds every route of routes() to `router`. `backend` must outlive the
-// router's server.
-void mount(dannan::http::Router& router, Backend& backend, MountOptions options);
+// Adds every route of routes() to `api`. `backend` must outlive the server
+// `api` is installed on.
+void mount(dannan::admin::Api& api, Backend& backend, MountOptions options);
 
-// The identity behind a bearer token (the authentication plugin's); none or
-// a throw as MountOptions::authenticate.
-using BearerCheck = std::function<std::optional<Identity>(const std::string& token)>;
+// Whether `route` ("METHOD pattern") is one of routes(): what admin.step_up
+// may name.
+bool is_route(const std::string& route);
 
-// MountOptions::authenticate over sessions (spec 11.4): a bearer token
-// through `bearer` (none: no bearer is known), else the session cookie's
-// session, whose X-CSRF-Token must come with every change (POST, PUT, PATCH,
-// DELETE): ApiError 403 "csrf" otherwise. `sessions` must outlive it.
-std::function<std::optional<Identity>(const dannan::http::Exchange&)> session_authentication(Sessions& sessions, BearerCheck bearer);
+// The kit's Verifier over sessions: a credential that is a session's token
+// resolves to its principal, until the session ends; any other goes to
+// `next` (the configured tokens). The store is read through `run`, off the
+// server's executor; a store that cannot be read fails the verdict (503),
+// never 401. `sessions` and `next` must outlive it.
+class SessionVerifier final : public dannan::admin::Verifier {
+ public:
+  SessionVerifier(Sessions& sessions, dannan::admin::Verifier& next, std::function<bool(std::function<void()>)> run);
+  void verify(std::string credential, boost::asio::any_io_executor executor, std::function<void(dannan::admin::Verdict)> done) override;
+
+ private:
+  Sessions& _sessions;
+  dannan::admin::Verifier& _next;
+  const std::function<bool(std::function<void()>)> _run;
+};
 
 struct SessionOptions {
   Sessions* sessions = nullptr;
-  // The local administrator's record, and whether its sign-in is on (off
-  // once an authentication plugin is configured, unless the operator says).
+  // The local administrator's record, and whether its sign-in is on.
   KeyValue* local = nullptr;
   // Its password's check (Argon2id).
   const dannan::crypto::PasswordHash* passwords = nullptr;
@@ -64,22 +79,22 @@ struct SessionOptions {
   std::function<void(const std::string&)> warn;
 };
 
-// /api/v1/session: POST {"username", "password"} signs the local
-// administrator in (201, the session's cookie set, and its identity and
-// CSRF token in the body; 401 wrong_credentials; 429 after ten failures
-// from one address in fifteen minutes); GET gives the session's identity and
-// CSRF token; DELETE, with the token, signs out (204, the cookie cleared).
-void mount_sessions(dannan::http::Router& router, SessionOptions options);
+// /api/v1/session, open routes of `api`: POST {"username", "password"} signs
+// the local administrator in (201 {"token", "subject", "name", "scopes",
+// "expires_unix_ms"}: the token is the bearer credential; 401 unauthorized;
+// 429 rate_limited after ten failures from one address in fifteen minutes;
+// 403 forbidden while admin.local is off); GET, with the token as bearer,
+// gives the session's subject, name and scopes; DELETE, with it, signs out
+// (204).
+void mount_sessions(dannan::admin::Api& api, SessionOptions options);
 
-// The core's own answers (ServerOptions::error_body) as the API's:
-// {"error":{"code","message"}}, the code named for the status.
-dannan::http::Response error_response(dannan::http::Status status, const std::string& reason);
-
-// ServerOptions::error_body for a node: error_response, with a line to `warn`
-// when the core itself answers 503 (too many requests at once), which reaches
-// no route and would otherwise be seen by the client alone. One line a minute
-// at most, by `now_ns` (wall nanoseconds), counting those since the last.
-std::function<dannan::http::Response(dannan::http::Status, const std::string&)> error_responses(std::function<void(const std::string&)> warn,
-                                                                                                std::function<std::int64_t()> now_ns);
+// ServerOptions::error_body for a node: `body` (the kit's Api::error_body),
+// with a line to `warn` when the core itself answers 503 (too many requests
+// at once), which reaches no route and would otherwise be seen by the client
+// alone. One line a minute at most, by `now_ns` (wall nanoseconds), counting
+// those since the last.
+std::function<dannan::http::Response(dannan::http::Status, const std::string&)> error_responses(
+    std::function<dannan::http::Response(dannan::http::Status, const std::string&)> body, std::function<void(const std::string&)> warn,
+    std::function<std::int64_t()> now_ns);
 
 }  // namespace manannan::admin

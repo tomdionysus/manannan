@@ -2,6 +2,26 @@
 
 Newest first.
 
+## Unreleased (after 0.6.0)
+
+The admin API speaks the Tir admin contract, through Dannan's admin kit
+(needs Dannan 0.16). Clients change:
+
+- Every credential is a bearer token. The local administrator's sign-in
+  answers `{"token", "subject", "name", "scopes", "expires_unix_ms"}`; the
+  session cookie and the CSRF token are gone.
+- Roles give way to four scopes, none implying another: `manannan:read`,
+  `manannan:records.write`, `manannan:keys.write` and `manannan:admin`.
+  `admin.limits` holds a subject to some zones: another zone reads as 404
+  `not_found`, the cluster's routes and a create outside them as 403.
+- Errors carry the contract's codes (`not_found`, `duplicate`, `changed`,
+  `if_match_required`, `unauthorized`, `rate_limited`, ...) and Manannan's
+  own as `manannan.CODE`. A body that is not JSON is 400 `invalid`, not 415.
+- New settings: `admin.tokens` (configured bearer tokens, by SHA3-256),
+  `admin.limits`, `admin.cors_origins`, `admin.step_up` and
+  `admin.step_up_acr`. `GET /api/v1/openapi.json` describes the API.
+- The unused authentication plugin interface is removed.
+
 ## 0.6.0
 
 Not yet released. Upgrade every node of a cluster together: a 0.5 node and a

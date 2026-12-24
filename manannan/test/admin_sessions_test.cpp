@@ -4,9 +4,10 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The dashboard's sessions and the local administrator (spec 11.4, Decisions
-// 33 and 34): the store holds a token's hash, never the token; a session ends
-// idle or old; the local administrator signs in by name and password alone.
+// The local administrator's sessions (spec 11.4, Decisions 33, 34 and 144):
+// the store holds a token's hash, never the token; a session holds the
+// principal it was opened for and ends idle or old; the local administrator
+// signs in by name and password alone, with every scope.
 
 #include <gtest/gtest.h>
 
@@ -17,6 +18,7 @@
 
 #include "fixtures/crypto.h"
 #include "fixtures/memory_store.h"
+#include "manannan/admin/roles.h"
 #include "manannan/admin/sessions.h"
 
 namespace {
@@ -31,11 +33,10 @@ TEST(AdminSessions, AreFoundByTheirTokenUntilIdleOrOld) {
   const manannan::test::Sha256Ports crypto;
   std::int64_t now = 1000 * minute;
   Sessions sessions(store.key_value(), [&] { return now; }, entropy, crypto.sha256);
-  const Identity who{"lugh:e", "E", {{Role::editor, {"example.com."}}, {Role::read_only}}};
+  const dannan::admin::Principal who{"lugh:e", std::string("E"), {scopes::read, scopes::records_write}, std::nullopt, std::nullopt};
   const auto [token, made] = sessions.open(who);
   EXPECT_EQ(token.size(), 64u);
-  EXPECT_EQ(made.csrf.size(), 64u);
-  EXPECT_NE(made.csrf, token);
+  EXPECT_EQ(made.created_ns, now);
   // Only the token's hash is a key, and the token is nowhere in the store.
   ASSERT_EQ(store.held.size(), 1u);
   const auto& [key, held] = *store.held.begin();
@@ -46,9 +47,9 @@ TEST(AdminSessions, AreFoundByTheirTokenUntilIdleOrOld) {
 
   auto found = sessions.find(token);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->identity.subject, "lugh:e");
-  EXPECT_EQ(found->identity.grants, who.grants);
-  EXPECT_EQ(found->csrf, made.csrf);
+  EXPECT_EQ(found->principal.subject, "lugh:e");
+  EXPECT_EQ(found->principal.name, "E");
+  EXPECT_EQ(found->principal.scopes, who.scopes);
   for (const auto* bad : {"", "nothex", "00"}) EXPECT_FALSE(sessions.find(bad)) << bad;
   EXPECT_FALSE(sessions.find(std::string(64, 'a')));
 
@@ -93,7 +94,8 @@ TEST(AdminSessions, TheLocalAdministratorSignsInByNameAndPassword) {
   const auto signed_in = sign_in_locally(key_value, passwords, "admin", "correct horse battery");
   ASSERT_TRUE(signed_in);
   EXPECT_EQ(signed_in->subject, "local:admin");
-  EXPECT_EQ(signed_in->grants, (std::vector<Grant>{{Role::administrator}}));
+  EXPECT_EQ(signed_in->name, "admin");
+  EXPECT_EQ(signed_in->scopes, (std::vector<std::string>{scopes::read, scopes::records_write, scopes::keys_write, scopes::admin}));
   EXPECT_FALSE(sign_in_locally(key_value, passwords, "admin", "wrong horse battery"));
   EXPECT_FALSE(sign_in_locally(key_value, passwords, "root", "correct horse battery"));
   EXPECT_FALSE(sign_in_locally(key_value, passwords, "admi", "correct horse battery"));
