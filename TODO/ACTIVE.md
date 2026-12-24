@@ -1154,15 +1154,19 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
-152. tomcully.com's MX is one record per mail node, at least two, each at
-   that node's exchange name `<id12>.mx.athenasip.org`; mail.tomcully.com
-   is an A set bound to every node serving the web client (2026-12-24; the
-   names mine, the many nodes Tom's: "The whole point of the cluster mail
-   system is if a node dies, MX still works."). Replaces the same day's
-   CNAME to macnessa and lone MX, which failed with that one node. Why
-   these names: Tom ruled them on 2026-12-20, and HELO and port 25's
-   certificate follow them. Cost: tomcully.com's mail also depends on
-   athenasip.org's registration.
+152. tomcully.com's mail uses two Manannan aliases, node-bound A sets with
+   TTL 60: mx.tomcully.com, the one MX target (MX 10), its members the nodes
+   that take and keep mail; mail.tomcully.com, the web client, its members
+   the nodes serving it. HELO stays `<id12>.mx.athenasip.org` (2026-12-24,
+   mine, after Tom pointed Anghammarad to the aliases; he has not seen the
+   two names yet). The MX does not switch until mx has two members: "The
+   whole point of the cluster mail system is if a node dies, MX still
+   works." Why: a set has one member list and no health per port, and the
+   two services need not run on the same nodes; a sender tries every
+   address of an MX host (RFC 5321 5.1), so members change in one place.
+   Replaces the same day's CNAME to macnessa with a lone MX, and refines
+   149's one MX per node for this domain. Service sets, which would follow
+   each service's own health, wait on G2.
 151. On the kit branch the registries are a list of their own, `GET
    /api/v1/registries`, and `GET /api/v1/upstreams` stays the paged list of
    records (2026-12-24). The Lists contract gives one kind of item a page
