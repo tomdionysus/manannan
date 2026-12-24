@@ -69,7 +69,8 @@ ORDER for 0.6.0 from here:
      98.4% unfiltered), 697/697, keycheck built; package and installed-tree
      check green. NEXT: 0.6.0 is Tom's to tag (CMakeLists still says 0.5.3:
      the bump is release step 1). Meanwhile (6).
- (6) the Tir Admin plugin (4b), then DurableStore (5b).
+ (6) the Tir Admin plugin (4b, the port onto Dannan develop's kit: its How),
+     then DurableStore (5b). NEXT: 4b (i).
 Waiting on others: Dagda (the keep-both row, key by key, after the gate);
 LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
 0.9.0 stop, athenasip.com (the zone is gone; its ACME TXT is owed before
@@ -136,6 +137,25 @@ public (unanswered), dunfaire port 53, the apt upload and merges.
    A DNS record for admin.tomcully.com comes later in Tir Admin's install
    plan, on Tom's approval: make nothing yet.
    Exposure of the admin listener is Tom's (live: loopback only).
+   How (2026-12-24, mine, under 5b): Dannan develop (e48f8793, untagged)
+   already carries the kit, dannan::admin (docs/guide/admin.md there): Api
+   with a Verifier port, scopes and RFC 9470 step-up, CORS, the error
+   table, no-store, bounds, lists, Common (health, ready, manifest, module,
+   whoami, cluster, node), DannanRoutes, the OpenAPI made from the routes,
+   TokenVerifier, PasswordSignOn (dss_ sessions), FirstOf. So 4b is a port
+   of manannan/admin onto that kit, not a second copy of it. Order:
+   (i) a private prefix on a claimed Pi with Dannan develop and the
+       siblings built on it; Manannan unchanged built there, breakage read;
+   (ii) the routes onto Api (scope per route: manannan:read,
+       :records.write, :keys.write, :keys.commit with step-up, :admin);
+       per-zone grants stay Manannan's own, refused 403 forbidden past them;
+       codes to the table, the rest as manannan.<code> (roll_refused);
+   (iii) auth: PasswordSignOn for the local administrator (the cookie and
+       CSRF go), TokenVerifier, a Lugh verifier slot behind FirstOf with a
+       fake until Lugh ships one; settings for audience, origins (empty);
+   (iv) Common and DannanRoutes, the manifest; then the plugin module on
+       tir-admin-ui 0.1.7. Merged to develop only after Dannan 0.16.0 is
+       tagged; nothing packaged on the untagged pin.
 5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
    nothing in the tree to change (record in COMPLETED).
 5b. Upstream-develop rule (Tom's yes via LDC, 2026-12-23): while waiting on
