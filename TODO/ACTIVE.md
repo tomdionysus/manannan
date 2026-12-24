@@ -47,14 +47,25 @@ RESUME (2026-12-24, late):
   stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
   hand-started workflow (Tom).
 - IN PROGRESS: 4b (ii) on branch feature/tir-admin-kit (from 32d9eef;
-  3fa047c asks Dannan 0.16.0 and Dagda 0.8.6, pushed). Order: (a) roles.h
-  (rewritten in the tree, uncommitted: scopes, Limit, Identity with
-  optional zones, identity_from, may_reach, reaches_cluster, holds; the
-  callers and tests not yet moved) gains the scope names and identity_from(Principal, limits), with tests
-  red first; (b) mount.cpp adds the table to admin::Api, error codes to
-  the table; (c) sessions answer a bearer, our Verifier; (d) node.cpp wires
-  Api, the settings admin.limits, admin.cors_origins, admin.step_up and
-  admin.tokens; (e) openapi.json and docs. Then: the routes onto dannan::admin::Api per Decisions
+  3fa047c asks Dannan 0.16.0 and Dagda 0.8.6, pushed). In the tree, uncommitted, not yet built: roles.h/.cpp (scopes,
+  Limit, Identity{subject, name, scopes, optional zones}, identity_from,
+  may_reach, reaches_cluster, holds; exact scopes, none implying another);
+  routes.cpp (table on Need{scope, Reach}, dispatch checks scope then reach,
+  kit_code mapping, create_zone 403 outside a limit, audit narrowed);
+  sessions (Session holds a Principal, no CSRF, no cookie; old records
+  decode to none); mount.h written (mount on admin::Api, is_route,
+  SessionVerifier, mount_sessions as open routes, error_responses wrapping
+  the kit's error_body). Left: mount.cpp to mount.h (expose kit_code in
+  routes.h for the session routes); config (admin.limits and admin.tokens
+  as Kind::node, admin.cors_origins, admin.step_up checked by is_route,
+  admin.step_up_acr); node.cpp (Api with _time, _wall, io executor,
+  logger; TokenVerifier over a ConfiguredTokens TokenStore in the root;
+  SessionVerifier; api.install(router); error_responses); tests (admin_test
+  codes to kit_code's, identities to scopes; mount and sessions tests over
+  Api; new: reach 404/403, audit narrowing, kit codes, bearer sessions);
+  openapi.json from api.openapi(); docs configuration.md and running.md;
+  plugin.h's unused AuthenticationPlugin, Role, Grant, Identity to go.
+  Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
   /root/dagda-0160/dagda-prefix/usr). (i) is green: 512fa9a builds with
