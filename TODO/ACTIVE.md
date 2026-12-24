@@ -73,8 +73,9 @@ recorded in COMPLETED.
    AND majority write accepted and read on all nodes after the heal, for
    the update-key change, the roll, upstream targets, records, removal
    markers; (b) the 409 carries evidence (nodes seen, needed), nothing
-   half-written on the refused side; the body, Tir Admin's PROPOSAL
-   pending LDC (write that part last): 409 {"error":{"code":
+   half-written on the refused side; (g) also in 0.6.0 (LDC): a commit
+   whose outcome is unknown answers 503 timed_out, not unavailable, red
+   first; the body, agreed by LDC: 409 {"error":{"code":
    "no_majority","message":"...","evidence":{"reachable":n,"needed":k,
    "members":m}}}; other codes take manannan. with the plugin work, or the
    contract table's code where one means the same (a refused roll leaves store and ini
