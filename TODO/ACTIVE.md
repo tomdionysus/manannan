@@ -52,24 +52,32 @@ RESUME (2026-12-24, late):
   /root/dagda-0160/{prefix,dagda-prefix}/usr); merge to develop only once
   Dannan 0.16.0 is tagged. Last gate: 700 passed, 0 failed, 1 disabled.
   Next, in order:
-  (iv)(c) NOW, the lists onto the contract (Decision 145): {items, next},
-  sort, filter[f], filter[f][op], q on every list. Nothing edited yet.
-  Design: the handlers stay in manannan/admin/routes.cpp (list_zones 127,
-  list_record_sets 212, list_nodes 303, list_audit 374, list_upstreams
-  402, list_update_keys 489), synchronous on the worker. Call (routes.h:30)
-  already has the query multimap; add `dannan::admin::Paging paging`,
-  filled in mount.cpp (~135). One helper, list_page<T>(call, spec, items)
-  -> {items, next}, on the kit's list_query/passes/compare_keys
-  (lists.h, list_schema.h: FieldKind string|number|boolean|time|
-  enumeration); a refusal is ApiError(400, "invalid", why), which kit_code
-  passes as `invalid`. The list routes drop check_query (list_query passes
-  over route names); record sets' name/type become filter[name],
-  filter[type]. Audit: the default order keeps backend.audit's indexed
-  newest-first path; a sort, filter or q reads the log whole (bounded by
-  audit_retention, 90 days). Upstreams become one list: id
-  "<plugin>/<digest>", state kept|removed, owed/outcome/evidence null when
-  kept. Then openapi.json, the daemon and admin tests, docs, CHANGELOG;
-  one red each; one whole-suite gate on a claimed Pi.
+  (iv)(c) NOW, the lists onto the contract (Decision 145). WRITTEN,
+  UNCOMMITTED in the Mac tree (git diff), NOT YET BUILT:
+  routes.h (Call.paging = kit Paging; Route.list = const ListSchema*;
+  default_page/most_page gone), routes.cpp (kit alias; page_limit, hex,
+  unhex gone; ListSpecs zone_list (name only: a page loads its own zones),
+  record_set_list (id = place), node_list, audit_list ("-id"),
+  update_key_list, upstream_list (UpstreamItem, state kept|removed);
+  page_of/page_body/list_reply; stored_filters normalises filter[name]
+  and filter[type] values, comma-split, 400 invalid; unknown names stay
+  manannan.unknown_parameter; list_audit reads the log whole:
+  backend.audit(nullopt, SIZE_MAX), AdminLog::entries lists it all anyway),
+  mount.cpp (request.paging = call->paging(); bounds.list = *route.list).
+  admin_test.cpp updated: zones (sort, cursor holds its sort, filter, q,
+  limit cut to ceiling, repeated limit invalid), reseed listing, nodes,
+  audit (+sort id, filter[action]), record sets, type forms, keys,
+  upstreams (one list). The neptune copy /root/mn-kit has an older rsync.
+  STILL TO DO: an admin_mount_test check that the zones GET in the kit's
+  /api/v1/openapi.json names a `sort` parameter (print the path entry on
+  failure); rsync; build (claim 2 on a Pi; neptune holds the configured
+  build); fix compile errors; red: one new assertion per list seen red
+  (e.g. revert mount's bounds.list for the OpenAPI check; the rest are red
+  against the old shape by construction); one whole-suite run; then
+  openapi.json (static file, installed; AdminRouteTable test compares its
+  routes and x-scope only) to {items, next} + sort/filter/q params;
+  docs/running.md or the API doc; CHANGELOG (Unreleased: lists change
+  shape, a breaking API change); commit, push origin and forge.
   (iv)(b) the plugin module, then Common. Model: tir-admin spike/service
   (screens.tsx, plugin.tsx); library tir-admin-ui 091f620
   docs/components.md (DataTable+useCursorPages, useLoad, useAct,
