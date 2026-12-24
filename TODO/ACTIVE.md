@@ -45,8 +45,8 @@ ORDER for 0.6.0 from here:
      majority of the key's holders, dealing t old holders, close every
      share). LDC's three points, in order:
      (i) DONE f9432d9: the drop rule with the strict count (COMPLETED).
-     (ii) the four-rules guard test: WRITTEN, GREEN, the suite running on
-         saturn (claimed to 04:44Z), then commit and push, report to LDC.
+     (ii) DONE bf859f4 (suite 693/693 on saturn, reported to LDC): the
+         four-rules guard test. NEXT: (iii).
          Laws/Splits.AReshareSplitAtAnyPointKeepsTheKey/0..5: a and b make
          the key (t 1); c, no old holder, opens the re-share to all four;
          the shares are taken dealer first (the dealer is the first of the
