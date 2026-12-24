@@ -70,6 +70,14 @@ RESUME (2026-12-24, late):
   DannanRoutes is done at 5ba5748. Common answers the manifest 200
   always; the 404 with no plugin is one of the Dannan 0.16.0 kit asks
   (LDC), so Common goes in with the module.
+  Model: tir-admin spike/service (screens.tsx: one route table, the
+  library's Overview and dannanRoutes beside our own; plugin.tsx: the
+  mount). Source in admin/, built in tools/build-deb.sh as Anghammarad
+  does (npm ci, npm run build), shipped in the deb. Open (asked LDC): how
+  a Pi's npm ci gets tir-admin-ui (locked git+ssh to GitHub at 091f620a;
+  the Pis have no GitHub and no mirror). Screens: zones and records
+  (ETag), keys (SecretOnce on create and roll), nodes (retire, forget),
+  upstream records, status.
   Then (iii) PasswordSignOn once a pair
   past c9ec9fd3 is named; then 5b DurableStore.
   Then: the routes onto dannan::admin::Api per Decisions
