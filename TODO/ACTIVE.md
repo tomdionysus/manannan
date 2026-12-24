@@ -82,7 +82,8 @@ ORDER for 0.6.0 from here:
      warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
      logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
      feature/tir-admin-kit off feature/bound-set-repairs, to Decision 143.
-     (pending): when the shared pair moves to a Dannan with PasswordSignOn.
+     Asked LDC (pending): when the shared pair moves to a Dannan with
+     PasswordSignOn.
      OWED to LDC: the (i) green report was dropped (its inbox full); fold it
      into the next message to LDC.
      5b note: DurableStore (Dagda 991539310) is past our Dagda pin.
