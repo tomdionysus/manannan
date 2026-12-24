@@ -55,16 +55,27 @@ RESUME (2026-12-24, late):
   sessions (Session holds a Principal, no CSRF, no cookie; old records
   decode to none); mount.h written (mount on admin::Api, is_route,
   SessionVerifier, mount_sessions as open routes, error_responses wrapping
-  the kit's error_body). mount.cpp written (kit_code now in routes.h);
-  the settings admin.tokens, admin.limits (limits_from), admin.cors_origins,
-  admin.step_up (checked by is_route) and admin.step_up_acr added to
-  node.cpp. Not yet built. Left: node.cpp wiring (Api with _time, _wall, io executor,
-  logger; TokenVerifier over a ConfiguredTokens TokenStore in the root;
-  SessionVerifier; api.install(router); error_responses); tests (admin_test
-  codes to kit_code's, identities to scopes; mount and sessions tests over
-  Api; new: reach 404/403, audit narrowing, kit codes, bearer sessions);
-  openapi.json from api.openapi(); docs configuration.md and running.md;
-  plugin.h's unused AuthenticationPlugin, Role, Grant, Identity to go.
+  the kit's error_body). In the tree, uncommitted on feature/tir-admin-kit: mount.cpp
+  (kit_code in routes.h); settings admin.tokens, admin.limits
+  (limits_from), admin.cors_origins, admin.step_up (is_route),
+  admin.step_up_acr; node.cpp wiring (ConfiguredTokens TokenStore,
+  TokenVerifier over _sha3_256, SessionVerifier, Api "manannan",
+  install, error_responses over api.error_body(); members declared
+  before _admin_server); plugin.h's auth types and PLUGINS.md's text
+  removed; tests ported: admin_test codes mapped by kit_code, identities
+  to scopes/limits, new AdminScopes test, audit narrowing and
+  create-outside-limit asserts; admin_sessions_test to principals;
+  admin_mount_test rewritten over kit::Api with a fake Verifier (new:
+  scope 403, step-up 401, bearer sessions, openapi). Kit facts: error_body
+  maps 404/405 not_found, 503 busy, 500 internal, else invalid; 413 is
+  "invalid". A daemon-only compile was running on mars (claim "kit",
+  /root/mn-kit, daemon.log). Next: fix compile errors; red pass (in the
+  Pi copy only: drop create_zone's limit check, the audit filter and
+  acr_values in mount.cpp; run the new asserts, see them fail); then the
+  true tree, whole suite once, 0 warnings; clang-format; docs
+  running.md 857-862 (session is a bearer token in the body, no cookie,
+  no CSRF; scopes; limits; tokens; step-up) and configuration.md's admin
+  table (the five new settings); CHANGELOG; commit and push.
   Then: the routes onto dannan::admin::Api per Decisions
   143 and 144. Builds only on the shared pair (CMake asks Dannan 0.16.0 and
   Dagda 0.8.6 there; CMAKE_PREFIX_PATH /root/dagda-0160/prefix/usr and
