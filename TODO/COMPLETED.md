@@ -8,6 +8,23 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## 0.6.0 coverage mend (3fb2a1b, 58a80d3)
+
+Coverage on b5d2c46 was 97.6% of lines. The mend added 18 tests: 7, then 4
+(3fb2a1b), then 8 (58a80d3). Each one comes from the specified outcome of
+its path and was seen red once by its own fault (mars reds.log, reds4.log,
+reds5.log). Two were wrong on their first run (the tests, not the code),
+and no code path was wrong. Decision 142: the gate judges lcov's
+`--filter brace` figure (g++ 14 puts the unwind landing pad on a function's
+closing brace), at the same pass mark; tools/ci.sh writes both tracefiles
+and docs/building.md records both figures. The journal codecs are now
+declared in zones.h (Entry renamed JournalEntry). Gates (run 3, mars):
+685/685; lines 98.4% (12947/13152) unfiltered and 99.0% (12594/12721)
+filtered; functions 98.8% (1605/1624). The filter dropped 431 lines, all
+bare braces (78 missed). Of the 89 braces counted before the filter, 78 are
+still missed, 5 are hit and 6 are kept by the filter, each itemised to LDC.
+LCOV_EXCL is unchanged at 150. LDC accepted.
+
 ## 0.6.0 matrix finding: the validator's algorithm identifiers (b5d2c46)
 
 Fuzz on 1084ba7 (jupiter, clang 19): dnssec_rrsig_fuzz aborted at start-up

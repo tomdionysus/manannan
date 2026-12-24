@@ -31,94 +31,28 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
-RESUME (2026-12-23): branch feature/bound-set-repairs at b5d2c46, pushed
-to origin and forge. R1, S4 and Decision 138 (forget a member) are done and
-recorded in COMPLETED.
-4. IN PROGRESS: the 0.6.0 matrix on b5d2c46. Done: release 670/670, 0
-   compiler warnings (saturn); fuzz 10/10 targets clean (mars, with the
-   fix). On 1084ba7, the constants-only change before it: asan 670/670,
-   tsan 670/670 (jupiter, clang 19); not rerun. COVERAGE RED: 97.6% of
-   lines (12841/13152, need ~180 more for >99%); uncovered list in the
-   scratchpad uncovered-b5d2c46.txt (node.cpp 127, zones.cpp 79,
-   threshold.cpp 37, key_roll.cpp 14). LDC's rules for the mend: tests from
-   each path's specified outcome, zones.cpp and threshold.cpp first, root
-   wiring by a real node in the sim (not poking the root); red = the
-   behaviour absent as a real fault would make it, one case per test,
-   stated; every LCOV_EXCL listed to LDC with its reason; a path wrong
-   when first exercised is a finding to LDC before the mend; report the
-   count added and the new figure once. IN PROGRESS (working tree, not
-   built): Materialise.StoresAServiceSetWithItsHostsAndOneNoNodeOffersAsNothing;
-   Decode tests for an unreadable ask, retirement, gone report and fence,
-   and an ask lifted as retired / not retired when the lease no longer
-   stands; Daemon.WiresRetirementForgettingAndRegistryRecordsToTheAdminApi
-   (a real node: retire/forget itself and a stranger refused, a record for
-   a non-member and an unchecked record refused, added 201 then 200).
-   Tidy running on mars; the same claim then builds these and sees each
-   red once. Then the
-   installed-tree check; send coverage and tidy to LDC. Trees in
-   /root/mn-060 on neptune, jupiter (siblings symlinked to /root/mn-s2),
-   mars and saturn (siblings cloned from bundles of the pins). The 0.9.0
-   one-way stop (Decision 135): plan it with Tom. No tag, bump or deploy
-   without Tom.
-   ORDER for 0.6.0 from here: (1) coverage mend: 7 tests added (working
-   tree, uncommitted: daemon_{zones,threshold,node}_test.cpp), all green
-   in the suite (677 run), each seen red once by its stated fault on mars
-   (/root/mn-060/reds.log). Coverage once after them: 98.0% (12884/13152),
-   677/677. 89 of the 268 uncovered lines are bare "}" (g++ 14 unwind
-   landing pads; function hit, last statement counted). LDC AGREED
-   `--filter brace` (Decision 142): applied in ci.sh (unfiltered.info and
-   the filtered coverage.info, both summaries printed) and in
-   docs/building.md; owed on the next coverage run: both figures recorded
-   here, and lcov's filter count = exactly the 89 braces (else say what).
-   The four tests: green, each red once by its fault (mars
-   /root/mn-060/reds4.log); all 11 committed 3fb2a1b, pushed.
-   COVERAGE RUN 2 (680/680 pass), recorded for LDC's condition 2:
-   unfiltered 98.2% (12916/13152), filtered (brace) 98.8% (12566/12719),
-   functions 98.6% (1602/1624). The filter dropped 433 lines, all bare
-   "}" (350 hit, 83 missed); the 83 are a subset of the 89 counted: of
-   the other 6, 3 are now hit by the new tests (node 1606, 1912, zones
-   1999) and 3 are braces in code no test reached, kept by the filter
-   (secret_files 99, threshold 1089, upstream 486). Remaining 153 missed
-   (mars /tmp/mn-unc2.txt); 99% needs <= 127, so >= 26 more lines.
-   ci.sh + docs/building.md brace change NOT yet committed (commit with
-   the next tests). IN HAND (uncommitted, unbuilt):
-   - key_roll test AnIniThatCannotBePutBackIsSaidAndTheAbortWaitsForIt
-     (FakeFiles got refuse_writes): key_roll 229-232, 404-406;
-   - upstream test SaysTheStoresReasonWhenARecordsWriteIsRefused
-     (RefusedCommits decorator): upstream 469, 504, 546;
-   - admin_store UpdateKeysInTheStore extended: a zone removed takes its
-     update keys (updates 275-276);
-   - Zones.AStoredSignatureThatCannotBeReadIsSignedAgainAtBuild (zones
-     1214-1215, built from the zone's version via build_snapshot: the
-     build reads the journal's registers, not the live ones);
-   - Daemon.RunsWithTheCloudflareTraceSource (node 1812-1814);
-   - Journal.ItsTextFormsReadBackAndRefuseWhatIsNotOne, after exposing
-     zones.cpp's journal codecs in zones.h (Entry renamed JournalEntry).
-   ALL 8 GREEN on mars; ALL RED by their faults in one build (mars
-   /root/mn-060/reds5.log). COVERAGE DONE (run 3): 685/685, filtered
-   99.0% (12594/12721), unfiltered 98.4% (12947/13152); brace filter
-   dropped 431, all bare braces (78 missed); LCOV_EXCL +0/-0 (150).
-   Committed 58a80d3, pushed origin and forge; reported to LDC. ITEM (1)
-   IS DONE: next is (2), gate 4a. The old notes below on the same
-   targets are superseded by this list.
-   - (superseded) after exposing zones.cpp's journal codecs (snapshot_body,
-     parse_snapshot, entry_body, parse_entry; SnapshotBody, Entry renamed
-     JournalEntry) in zones.h, out of the anonymous namespace (Damaged
-     stays internal), and test their errors: zones 515, 524, 547-549,
-     578, 590, 615, 639. Then zones 1228-1229 (stored signature not
-     decodable), 1545-1546 (zone register not decodable), updates
-     275-276, threshold 1274-1275 if short.
-   Reds planned: refuse_writes ignored; RefusedCommits passes through;
-   each codec throw removed.
-   Uncovered list (run 1): mars /tmp/mn-unc.txt,
-   braces /tmp/mn-braces.txt. Cheap non-brace targets left: node.cpp
-   load_zones catches, cloudflare_trace source (1812-1815), serve rebuild
-   failure (1965-1969); zones.cpp snapshot/entry parse errors, settle_to;
-   threshold 424-426/1274; updates 275-276/499/507; upstream 469/504/546.
-   Report to LDC once at the end: count, figure, LCOV_EXCL list; (2) 4a gate (Decision 139) incl. coordinator writes,
-   the previous-share note to LDC first, the forced stranding test;
-   (3) timed_out mapping (Decision 140); (4) keycheck (4c, Decision 141);
-   (5) coverage and the package check again; then 0.6.0 is Tom's to tag.
+RESUME (2026-12-24): branch feature/bound-set-repairs at 58a80d3, pushed
+to origin and forge. R1, S4, Decision 138 and the coverage mend are done
+(COMPLETED). The 0.6.0 matrix so far: release 670/670 with 0 warnings
+(saturn, b5d2c46); fuzz 10/10 (mars); asan and tsan 670/670 on 1084ba7
+(jupiter, clang 19); coverage 685/685, 99.0% filtered (58a80d3). Trees in
+/root/mn-060 on neptune, jupiter, mars and saturn. No tag, bump or deploy
+without Tom; the 0.9.0 one-way stop (Decision 135) is planned with him.
+ORDER for 0.6.0 from here:
+ (2) IN PROGRESS: gate 4a (Decision 139, item 4a below), with coordinator
+     writes. First the previous-share note to LDC, before any code
+     (threshold.cpp keeps held["previous"], 388, 1216-1235); then the forced
+     stranding test, red once; then the gate on each write, red first.
+ (3) the timed_out mapping (Decision 140), red first; owed to LDC.
+ (4) keycheck (4c, Decision 141); owed to LDC.
+ (5) the matrix again where the code changed (coverage, the package and
+     installed-tree check); then 0.6.0 is Tom's to tag.
+ (6) the Tir Admin plugin (4b), then DurableStore (5b).
+Waiting on others: Dagda (the keep-both row, key by key, after the gate);
+LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
+0.9.0 stop, athenasip.com (the zone is gone; its ACME TXT is owed before
+2027-01-30), the admin listener's exposure, telling Ilmarinen its 8443 is
+public (unanswered), dunfaire port 53, the apt upload and merges.
 4a. FINDING (Dagda, 2026-12-23): a Dagda register CAS passes on both
    sides of a split longer than dead_after and the heal drops one write
    unflagged. Exposed: update-key rolls/changes (updates.cpp, key_roll.cpp)
