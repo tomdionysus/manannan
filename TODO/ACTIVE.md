@@ -81,10 +81,7 @@ ORDER for 0.6.0 from here:
      unchanged but for the two version asks (0.16.0, 0.8.6) builds with
      warnings as errors, 0 warnings, suite 697/697 (/root/mn-4b: src, build,
      logs; CMAKE_PREFIX_PATH the two prefixes' usr). NEXT: (ii) on a branch
-     feature/tir-admin-kit off feature/bound-set-repairs. Asked Tir Admin
-     (pending): zone-limited grants under a scopes-only principal; my
-     proposal: kit scopes per route, zone limits a Manannan table after the
-     kit (403 past it on changes, filtered or 404 on reads). Asked LDC
+     feature/tir-admin-kit off feature/bound-set-repairs, to Decision 143.
      (pending): when the shared pair moves to a Dannan with PasswordSignOn.
      OWED to LDC: the (i) green report was dropped (its inbox full); fold it
      into the next message to LDC.
@@ -1078,6 +1075,25 @@ D. Docs: running.md's retirement passage, configuration.md's
    printed by one run and recorded once, so the filtered one is never read
    as a raised figure.
 
+143. Admin scopes and zone limits on the kit (2026-12-24, mine, agreed
+   with Tir Admin): routes take manannan:read, manannan:records.write,
+   manannan:keys.write and manannan:admin (the kit checks them; admin
+   includes the rest). A roll commit is keys.write with step-up, which
+   routes ask step-up being a setting (admin.step_up), so a cluster with no
+   Lugh still commits. Zone limits stay Manannan's own table, after the
+   kit, by subject only: the kit's Principal carries no groups (develop
+   e48f8793), so a group row is refused at load until Dannan and Lugh
+   give groups (asked). A limit binds anyone named, admin included; a
+   caller with no row reaches every zone (today's unlimited grant). Past
+   a limit: a single zone not visible is 404, as a missing one; a zone
+   visible but not changeable, a create outside the limit (never
+   duplicate) and a bulk change reaching past it are 403 forbidden, hidden
+   zones never named. The filter applies wherever a zone's name appears:
+   lists, q and filters, counts, streams, operations and the audit log.
+   whoami is the kit's; a caller's limits come from a route of ours.
+   Why: scopes are registered at Lugh and zones come and go; limits are
+   a capability the administrator role has today; 403 on a hidden zone
+   would tell that it exists.
 141. keycheck is built by every gate (LDC, 2026-12-24): release and
    coverage set MANANNAN_BUILD_KEYCHECK, and a test runs it on a
    pre-layout-20 and a current copy. Why: a documented upgrade step that
