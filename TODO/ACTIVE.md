@@ -126,7 +126,14 @@ RESUME (2026-12-24, late):
   (the state path is known only once settings are read: check whether
   run_node_program's spec callback runs before the program draws the id;
   if not, the read goes in the spec/settings step) and carry the bool to
-  where the store is built. Dagda's examples/agreement.cpp:58-65,
+  where the store is built. BLOCKER (checked on neptune, 0160b):
+  --init-custody draws node-id (state/{cluster.key,node-id,identity/
+  custody}), and every node is made that way before its first start, so
+  the node-id rule as Dagda stated it gives fresh=false everywhere and a
+  genesis never founds. Told Dagda, with options: (a) a Dannan
+  never-started marker written at --init-custody and cleared at the first
+  node start; (b) a run_node_program hook; (c) the majority marker. (a)/(b)
+  are Dannan's, through LDC. 5b waits on the answer; no fresh=true guess. Dagda's examples/agreement.cpp:58-65,
   126-145 show a host passing the bool. A shared helper, if wanted, is
   Dannan's (raise through LDC).
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
