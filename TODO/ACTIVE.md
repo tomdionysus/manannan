@@ -77,6 +77,11 @@ RESUME (2026-12-24, late):
   a setting). Manifest: tir-admin docs/plugins.md and admin-api.md line
   19 (404 not_found with no plugin). (b) the plugin module (ES module on
   tir-admin-ui 0.1.7, ~/devroot/tir-admin-ui), served by a StaticSite.
+  Kit gap found: Common answers the manifest 200 always (common.cpp: no
+  "no plugin" form), and a module and a module_prefix must come
+  together; Tir Admin's contract wants 404 not_found with no plugin. So:
+  DannanRoutes first (own commit), Common with the plugin module (or once
+  Dannan gives an empty manifest as 404; asked through LDC).
   Then (iii) PasswordSignOn once a pair
   past c9ec9fd3 is named; then 5b DurableStore.
   Then: the routes onto dannan::admin::Api per Decisions
