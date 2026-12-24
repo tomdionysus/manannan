@@ -70,12 +70,32 @@ recorded in COMPLETED.
    the filtered coverage.info, both summaries printed) and in
    docs/building.md; owed on the next coverage run: both figures recorded
    here, and lcov's filter count = exactly the 89 braces (else say what).
-   Four more tests built on mars: the wiring test (upstream list/remove,
-   "settled 1 removed records") and Zones.ARecordSetInALaterWireForm pass;
-   the certbot-ini test failed on key names (logs say "acme.example.com.",
-   fixed) and the refresh-bound test signed 0 on a fresh Zones (now
-   converge + settle before load); rebuild and rerun them, then reds.
-   Uncovered list: mars /tmp/mn-unc.txt,
+   The four tests: green, each red once by its fault (mars
+   /root/mn-060/reds4.log); all 11 committed 3fb2a1b, pushed.
+   COVERAGE RUN 2 (680/680 pass), recorded for LDC's condition 2:
+   unfiltered 98.2% (12916/13152), filtered (brace) 98.8% (12566/12719),
+   functions 98.6% (1602/1624). The filter dropped 433 lines, all bare
+   "}" (350 hit, 83 missed); the 83 are a subset of the 89 counted: of
+   the other 6, 3 are now hit by the new tests (node 1606, 1912, zones
+   1999) and 3 are braces in code no test reached, kept by the filter
+   (secret_files 99, threshold 1089, upstream 486). Remaining 153 missed
+   (mars /tmp/mn-unc2.txt); 99% needs <= 127, so >= 26 more lines.
+   ci.sh + docs/building.md brace change NOT yet committed (commit with
+   the next tests). IN HAND (uncommitted, unbuilt):
+   - key_roll test AnIniThatCannotBePutBackIsSaidAndTheAbortWaitsForIt
+     (FakeFiles got refuse_writes): key_roll 229-232, 404-406;
+   - upstream test SaysTheStoresReasonWhenARecordsWriteIsRefused
+     (RefusedCommits decorator): upstream 469, 504, 546;
+   - NEXT: expose zones.cpp's journal codecs (snapshot_body,
+     parse_snapshot, entry_body, parse_entry; SnapshotBody, Entry renamed
+     JournalEntry) in zones.h, out of the anonymous namespace (Damaged
+     stays internal), and test their errors: zones 515, 524, 547-549,
+     578, 590, 615, 639. Then zones 1228-1229 (stored signature not
+     decodable), 1545-1546 (zone register not decodable), updates
+     275-276, threshold 1274-1275 if short.
+   Reds planned: refuse_writes ignored; RefusedCommits passes through;
+   each codec throw removed.
+   Uncovered list (run 1): mars /tmp/mn-unc.txt,
    braces /tmp/mn-braces.txt. Cheap non-brace targets left: node.cpp
    load_zones catches, cloudflare_trace source (1812-1815), serve rebuild
    failure (1965-1969); zones.cpp snapshot/entry parse errors, settle_to;
