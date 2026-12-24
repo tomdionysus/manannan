@@ -31,6 +31,37 @@ ranges are gone; Budget test doubles must implement add_owner. Read
 Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
 left-then-joined for a peer heard again; node.cpp:1089 already handles it.
 
+RESUME (2026-12-24, latest; supersedes the order below where they differ):
+- NOW: Decision 148 into 0.6.0 (Tom: "Into 0.6.0 now"). Branch
+  feature/updater-store from feature/bound-set-repairs 32d9eef, worktree
+  $S/upd (S = this session's scratchpad). Builds: <Pi>:/root/mn-s2/manannan
+  build-574 (0.6.0's pins) on neptune or jupiter; check its CMakeCache
+  first. Steps, design before code (send LDC the design):
+  (1) read admin/routes.cpp 462-521, 772-774 (upstreams list/add/remove)
+      and the import and tombstone code (grep "put .* records", "owed",
+      "lost node" in daemon/); (2) remove "a departed node's record is
+      deleted by any node" (only the bound node writes or deletes,
+      forever; left listed and owed); (3) the config seeds secrets only
+      once the store holds the registry (Tom: not config files); decide
+      with LDC how a fresh cluster's first records arrive (API only, or a
+      one-time first-start import, as 0.5); (4) an API for the plugin-wide
+      settings (ttl, timeout_seconds, source?) and record edit; (5) admin
+      screen (kit branch, admin/); (6) forcing tests, one per fault, red
+      then green, suite once; docs running.md "The registries in the
+      store", configuration.md, CHANGELOG.
+- After the 0.6.0 upgrade: add dns2.tomcully.com (inverbeg) and
+  dns3.tomcully.com (ramaroja), zone Z02702842310PTF95U3ZU, through the
+  API. ramaroja's config already lists dns3 (backup
+  config.yaml.bak-pre-dns3-20261224; restarted once 16:24Z, no effect on
+  0.5.5); inverbeg untouched. If (3) drops the config import, remove
+  ramaroja's dns3 lines again.
+- tomcully.com mail: see below; Anghammarad holds the diff for LDC/Tom.
+  Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
+  dns2), dunfaire 80.5.51.143 (web, no 53), ramaroja 79.117.35.241 (dns3).
+  Apex/www/cv correct, hand-kept; proposed www/cv delegation and Route 53
+  multivalue SetIdentifier records per node for the apex (plugin feature
+  after 0.6.0).
+
 RESUME (2026-12-24, late):
 - 0.6.0 is code-complete on feature/bound-set-repairs (32d9eef, pushed to
   origin and forge): gates (2) to (5) done (COMPLETED), CHANGELOG and
