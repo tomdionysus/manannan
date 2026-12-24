@@ -73,6 +73,22 @@ RESUME (2026-12-24, late):
   (dannan/admin/sign_on.h: PasswordSignOn, UserStore, users_from, FirstOf
   with the "dss_" prefix ahead of the token verifiers); it builds against
   the pair when it lands.
+  (iii) IN PROGRESS, uncommitted on feature/tir-admin-kit: sessions.{h,cpp}
+  and admin_sessions_test renamed to local_administrator.*; Sessions,
+  SessionVerifier, mount_sessions, sign_in_locally and the Attempts limiter
+  removed (mount.{h,cpp} done). LocalAdministrator (UserStore): the store's
+  record as one user, subject local:<name>, every scope; none while
+  admin.local is off or before the admin space is first read. Still to do:
+  node.cpp (a 1-thread boost::asio::thread_pool for hashing, made in
+  start_admin, stopped and joined in stop_admin after the server;
+  PasswordSignOn with unknown_cost = local_administrator_cost, built under
+  _administrator_mutex; FirstOf{sign_on "dss_", token verifier}; add_routes;
+  reload under the lock in check_admin each call and after
+  take_local_administrator puts a record; manifest "password": "/session"
+  when admin.local is on); openapi.json drops /session and Session; tests
+  (adapter unit tests; the mount fixture on PasswordSignOn; daemon tests:
+  POST /session gives 200, admin.local off gives 401 not 403; route table);
+  docs (running.md, configuration.md, CHANGELOG). Decision 148 below.
   Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
   (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
   certificate per node through a challenge zone of ours). NOT to start
@@ -242,6 +258,7 @@ two mx keys into one.
     The audit log is read whole for a sort, filter or q: it is bounded by
     its 90-day retention and holds API changes only.
 146. The admin screens are a Tir Admin plugin only, with no standalone page on the node: a browser has no sign-on to the node of its own until (iii) PasswordSignOn, and a page that could only take a pasted bearer token would teach operators to copy tokens. The page can come with (iii).
+148. (iii): the local administrator signs on through Dannan's PasswordSignOn at POST /session (200, a dss_ token), not our /api/v1/session (201). Its sessions are the node's own memory, not the store's: a token given by one node is 401 at another and after a restart, as the kit's design says. The password stays in the store, so one password still serves the cluster, re-read at each zone load and service cycle. Kit back-off replaces our ten-in-fifteen-minutes limiter; admin.local off means no user (401), not 403. Why: one sign-on for every Tir service, already tested in Dannan; the bearer-only contract was already ours (Decision 144).
 147. 0.6.0 is cut on Dagda 0.9.0 with the bound-set repairs and does not wait for the admin kit (LDC, 2026-12-24): the kit can merge only after Dannan 0.16.0, which comes later. The kit's breaking list changes stay under "Unreleased (after 0.6.0)" and go into the minor after it.
 
 Open questions: the offline KSK, kept or
