@@ -38,8 +38,10 @@ endif()
 # built from their sources here. They come from libdannan-dev and libdagda-dev, or from a prefix
 # tools/siblings.sh fills at the commits it pins, named in CMAKE_PREFIX_PATH. Each package
 # matches any patch of the minor asked for, at or above it.
-set(MANANNAN_DANNAN_VERSION "0.15.0")
-set(MANANNAN_DAGDA_VERSION "0.9.0")
+# feature/tir-admin-kit: the admin kit is Dannan 0.16.0's; until its tag this builds only on the
+# shared pair (Dannan develop and Dagda's port to it, which still calls itself 0.8.6).
+set(MANANNAN_DANNAN_VERSION "0.16.0")
+set(MANANNAN_DAGDA_VERSION "0.8.6")
 find_package(dannan ${MANANNAN_DANNAN_VERSION} CONFIG REQUIRED)
 find_package(dagda ${MANANNAN_DAGDA_VERSION} CONFIG REQUIRED)
 
