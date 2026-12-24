@@ -59,6 +59,15 @@ RESUME (2026-12-24, late):
   (B) departed members still count in the majority gate: ours, design
   after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
   on Dagda L2 and Dannan 0.17.0, low urgency.
+- tomcully.com mail (Anghammarad sequences; Tom's ruling 2026-12-24): the
+  zone STAYS on Route 53 (no NS move). Only the mail records change, written
+  by Manannan with macnessa's key, each step only after LDC has the diff and
+  Tom's go for that step. Route 53 set read once (Tom's direct go), sent to
+  Anghammarad. Flagged: _dmarc already p=reject strict (keep it); apex,
+  www, cv A sets have no Manannan writer; dns3 matches no apex address.
+  Proposed: delegate mail.tomcully.com to our servers (as git.tomcully.com)
+  with a node-bound A set and _acme-challenge inside it. Waits on which
+  nodes take mail on 25.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
