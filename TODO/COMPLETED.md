@@ -8,6 +8,13 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## Tir admin kit (iv)(a): Dannan's routes (5ba5748)
+
+DannanRoutes mounted at manannan:read (members, peers, partition,
+clock), with the clock offset bound from NodeConfig. The new daemon test
+was red with the mount left out (both routes 404). Gate on a claimed Pi:
+build 0 warnings, 700 passed, 0 failed, 1 disabled (pre-existing).
+
 ## 4b (ii): the admin API on Dannan's admin kit (449761a, feature/tir-admin-kit)
 
 Routes at four scopes with admin.limits; contract error codes; bearer
