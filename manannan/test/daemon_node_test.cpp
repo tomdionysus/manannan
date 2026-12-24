@@ -1361,7 +1361,10 @@ class FaultyNode {
     if (made.first != 0) return made;
     std::string zone;
     auto ran =
-        run(60, {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && contains(so_far, "set aws_route53:a.example.com"); },
+        run(60, {{[](const std::string& so_far) {
+                    return contains(so_far, "ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS") &&
+                           contains(so_far, "set aws_route53:a.example.com");
+                  },
                   [&](pid_t) { zone = make_zone("example.com.", true); }},
                  {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
                  {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
@@ -1473,7 +1476,10 @@ TEST(Daemon, RollsItsZoneSigningKeyOnceTheStoreTakesItsWrites) {
     ASSERT_EQ(status, 0) << output;
     std::string signed_zone, unsigned_zone;
     std::tie(status, output) =
-        node.run(60, {{[](const std::string& so_far) { return contains(so_far, "ceremony 1 closed") && contains(so_far, "set aws_route53:a.example.com"); },
+        node.run(60, {{[](const std::string& so_far) {
+                         return contains(so_far, "ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS") &&
+                                contains(so_far, "set aws_route53:a.example.com");
+                       },
                        [&](pid_t) { signed_zone = node.make_zone("example.com.", true); }},
                       // A cycle records the address, and the zones are loaded again: then the set is signed.
                       {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); }, [](pid_t child) { ::kill(child, SIGHUP); }},
@@ -1543,7 +1549,9 @@ TEST(Daemon, ANonServingHolderSignsItsPart) {
   ASSERT_EQ(status, 0) << output;
   std::string zone;
   std::tie(status, output) =
-      node.run_without_dns(60, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+      node.run_without_dns(60, {{[](const std::string& so_far) {
+                                   return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
+                                 },
                                  [&](pid_t) { zone = node.make_zone("example.com.", true); }},
                                 {[](const std::string& so_far) { return contains(so_far, "the DNSKEY set of example.com. is signed by the key-signing key"); },
                                  [](pid_t child) { ::kill(child, SIGTERM); }}});
@@ -1560,7 +1568,9 @@ TEST(Daemon, ANodeWithoutDnsMakesNoUpdateKey) {
   ASSERT_EQ(status, 0) << output;
   std::string zone, key;
   std::tie(status, output) = node.run_without_dns(
-      40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+      40, {{[](const std::string& so_far) {
+              return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
+            },
             [&](pid_t child) {
               zone = node.make_zone("example.com.", false);
               key = node.admin_post("/api/v1/zones/example.com./keys", R"({"name":"acme.example.com","subtree":"_acme-challenge.example.com","lifetime":600})");
@@ -1580,14 +1590,17 @@ TEST(Daemon, RollsAnUpdateKeyThroughTheAdminApi) {
   auto [status, output] = node.make();
   ASSERT_EQ(status, 0) << output;
   std::string zone, key, plain, external;
-  std::tie(status, output) = node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
-                                            [&](pid_t child) {
-                                              zone = node.make_zone("example.com.", false);
-                                              key = node.admin_post("/api/v1/zones/example.com./keys", R"({"name":"acme.example.com"})");
-                                              plain = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", "{}");
-                                              external = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", R"({"external":true})");
-                                              ::kill(child, SIGTERM);
-                                            }}});
+  std::tie(status, output) =
+      node.run(40, {{[](const std::string& so_far) {
+                       return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
+                     },
+                     [&](pid_t child) {
+                       zone = node.make_zone("example.com.", false);
+                       key = node.admin_post("/api/v1/zones/example.com./keys", R"({"name":"acme.example.com"})");
+                       plain = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", "{}");
+                       external = node.admin_post("/api/v1/zones/example.com./keys/acme.example.com./roll", R"({"external":true})");
+                       ::kill(child, SIGTERM);
+                     }}});
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(zone, "201 ")) << zone << "\n" << output;
   EXPECT_TRUE(contains(key, "201 ")) << key << "\n" << output;
@@ -1641,7 +1654,9 @@ TEST(Daemon, WiresRetirementForgettingAndRegistryRecordsToTheAdminApi) {
   ASSERT_EQ(status, 0) << output;
   std::string nodes, retire_self, forget_self, forget_stranger, stranger, unchecked, added, again, listed, removed;
   std::tie(status, output) =
-      node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+      node.run(40, {{[](const std::string& so_far) {
+                       return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
+                     },
                      [&](pid_t) {
                        nodes = node.admin_ask("GET", "/api/v1/nodes", {}, {});
                        const auto at = nodes.find(R"("id":")");
@@ -1691,7 +1706,9 @@ TEST(Daemon, TransfersAZoneItsAccessListAllows) {
   std::string zone;
   int served = -1, ixfr = -1;
   std::tie(status, output) =
-      node.run(40, {{[](const std::string& so_far) { return contains(so_far, "key-signing key: ceremony 1 closed"); },
+      node.run(40, {{[](const std::string& so_far) {
+                       return contains(so_far, "key-signing key: ceremony 1 closed") && contains(so_far, "serving the admin API over HTTPS");
+                     },
                      [&](pid_t child) {
                        zone = node.admin_post("/api/v1/zones", R"({"name":"example.com.","primary":"ns1.example.com.","contact":"h.example.com.","ttl":300,)"
                                                                R"("ns":["ns1.example.com."],"acl":[{"action":"transfer","networks":["127.0.0.0/8"]}]})");
