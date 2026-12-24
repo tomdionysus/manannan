@@ -105,16 +105,14 @@ RESUME (2026-12-24, late):
   (B) departed members still count in the majority gate: ours, design
   after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
   on Dagda L2 and Dannan 0.17.0, low urgency.
-- tomcully.com mail: ON HOLD, write nothing. Tom rejected draft 2's single
-  node (2026-12-24, relayed by Anghammarad: "The whole point of the cluster
-  mail system is if a node dies, MX still works."). Anghammarad redraws once
-  Tom has chosen how a second node takes mail; the switch waits until at
-  least two nodes take and keep the mail. The names are Decision 152. Sent
-  to Anghammarad: ramaroja can join a bound set only once 0.6.0 is on every
-  node; a bound set does not see a dead web client on a live node (G7); one
-  ACME key per serving node. Then: LDC sees the diff, Tom gives the go per
-  step, and we check its values first. Route 53's copy changes only by Tom
-  or on his explicit word for that change.
+- tomcully.com mail: write nothing yet. Anghammarad's draft 3 (the aliases
+  of Decision 152, both starting with macnessa alone) goes to LDC, then Tom
+  gives the go for each step. Before writing: check the draft's values, and
+  read the live records again against it. Our side: the sets mx and mail
+  (TTL 60, A), one ACME key per node per name, DKIM, SPF (a:mx.tomcully.com,
+  then mx), DMARC rua, TLS-RPT; the MX last. ramaroja can join a set only
+  once 0.6.0 is on every node. Route 53's copy changes only by Tom or on
+  his explicit word for that change; from 2026-12-27 it no longer matters.
 - NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
   Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
   NodePorts::serials_store (daemon/node.h) is empty and no node serves the
@@ -1159,9 +1157,11 @@ D. Docs: running.md's retirement passage, configuration.md's
    that take and keep mail; mail.tomcully.com, the web client, its members
    the nodes serving it. HELO stays `<id12>.mx.athenasip.org` (2026-12-24,
    mine, after Tom pointed Anghammarad to the aliases; he has not seen the
-   two names yet). The MX does not switch until mx has two members: "The
-   whole point of the cluster mail system is if a node dies, MX still
-   works." Why: a set has one member list and no health per port, and the
+   two names yet). The MX switches with macnessa alone and the
+   alias grows: Tom's choice, relayed by Anghammarad ("Switch, alias
+   grows"), over my advice to wait for two members; until a second joins,
+   macnessa down means mail waits at the senders. A node joins mx only once
+   mail it accepts survives that node's death. Why two aliases: a set has one member list and no health per port, and the
    two services need not run on the same nodes; a sender tries every
    address of an MX host (RFC 5321 5.1), so members change in one place.
    Replaces the same day's CNAME to macnessa with a lone MX, and refines
