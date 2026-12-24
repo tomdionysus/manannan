@@ -1086,31 +1086,32 @@ D. Docs: running.md's retirement passage, configuration.md's
    such store exists yet, so today's copy is the only one there is.
 
 144. The admin API's port onto dannan::admin (4b (ii), 2026-12-24, mine):
-   routes stay a table over Backend, each added to admin::Api with a scope
-   in place of Need: zone and record reads, nodes, status, audit and
-   upstream reads manannan:read; POST changes manannan:records.write; zone
-   create, patch and delete manannan:zones.write; GET keys and rolls
-   manannan:keys.read; key create, delete and roll stage, commit and abort
-   manannan:keys.write (commit and roll-every-key with step-up where
-   admin.step_up names them; empty by default); retire, forget, roll every
-   key and upstream changes manannan:admin. manannan:admin passes every
-   route. Identity comes from the Principal: its scopes, and its zones from
-   admin.limits ([{subject, zones}], Decision 143); a limited caller reads
-   no cluster route (403 forbidden), as a zone grant today. Errors go to
-   the contract's table: unauthenticated to unauthorized, 428 to
-   if_match_required, 412 to changed, exists to duplicate, every 404 to
-   not_found, 400 and 413 refusals to invalid (the message says which);
-   what the table cannot say becomes manannan.<code> at its status
-   (no_majority 409, reseed_pending, record_bound, roll_refused, the retire
-   refusals, signed_type 400, no_sealing_key 503). The kit's deadline,
+   routes stay a table over Backend, each added to admin::Api with one of
+   Decision 143's four scopes in place of Need, none implying another (a
+   console grants the set): zone, record, batch and DNSSEC reads, nodes,
+   status, retire asks, upstreams and the audit log manannan:read; POST
+   changes manannan:records.write; every key and roll route
+   manannan:keys.write; zone create, patch and delete, roll every key,
+   retire, forget and upstream changes manannan:admin. dispatch checks the
+   scope again (tests call it directly), then the reach: a limited caller
+   (admin.limits) gets 404 not_found for a zone outside its limit, 403
+   forbidden on a cluster route and on a create outside it; the zone list
+   and the audit log are narrowed to its zones. Errors use the contract's
+   table where it says the same thing: every 404 not_found, exists
+   duplicate, 412 changed, 428 if_match_required, forbidden, invalid,
+   timed_out, unavailable, busy; no_majority stays (Decision 139, shared);
+   every other code becomes manannan.<code> at its status (wrong_type,
+   reseed_pending, roll_refused, the retire refusals, no_sealing_key, ...),
+   so a client keeps the detail. A non-JSON body is invalid (the table has
+   no 415). Step-up: admin.step_up lists routes ("POST /api/v1/...") that
+   take only admin.step_up_acr's acr values; none by default. The kit's deadline,
    CORS (admin.cors_origins, empty), no-store, body bounds (admin.body_limit,
    admin.batch_limit per route) and openapi.json (generated) replace ours.
    Blocking work still runs on the worker pool from the handler. Sign-in
    until (iii): POST /api/v1/session answers a bearer token (no cookie, no
    CSRF) resolved by our own Verifier over Sessions, chained before a
    TokenVerifier over admin.tokens; PasswordSignOn replaces both halves'
-   first in (iii). The group table (admin groups) goes: a group row is
-   refused at load. Why: the kit is the contract every Tir console speaks;
+   first in (iii). map_groups and the roles go (no group table was ever configurable). Why: the kit is the contract every Tir console speaks;
    reusing the table keeps the routes' logic and tests; a cookie cannot
    reach the kit, which reads only a bearer.
 
