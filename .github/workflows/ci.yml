@@ -82,7 +82,7 @@ jobs:
       - name: Install packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl
+          apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl nodejs npm
           curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
           apt-get update
 
