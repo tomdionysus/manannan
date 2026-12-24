@@ -55,28 +55,23 @@ RESUME (2026-12-24, late):
   (iv)(c) DONE: da25cd9 (see COMPLETED). Dannan develop 9fec587b has the
   kit's asks (error evidence, demand_scope/demand_step_up, OpenAPI fields,
   HEAD, manifest 404); take them when LDC names the next shared pair.
-  NOW (iv)(b) the plugin module, then Common. UNBLOCKED (LDC): npm 11
-  fetches tir-admin-ui's locked commit as a codeload tarball over https; no
-  key, nothing to install. Run npm ci, build, typecheck and vitest on a
-  claimed saturn, jupiter or neptune (mars is down); a failure goes to LDC
-  as the first error in the npm log. Next shared pair: /root/dagda-0160b
-  at Dannan 23b3ca39, after Dagda's keep-both; LDC says when.
-  Design (mine): top-level admin/ copied in shape from tir-admin
-  build/ilmarinen/admin (package.json with the same pins and tir-admin-ui
-  github:tomdionysus/tir-admin-ui#0.1.7, vite.config.ts plugin mode only:
-  no standalone page until (iii) gives a sign-on, tsconfig,
-  vitest.config.ts, test/stand.ts with a stand-in API plus a console page,
-  test/admin.test.ts in Playwright chromium). app/api.ts ManannanApi
-  (send with `?listParams`+cursor), app/plugin.tsx (as Ilmarinen's),
-  app/screens.tsx: Overview + dannanRoutes("manannan"); Zones (useCursorPages,
-  create, delete with confirm), Zone (record sets with filter[type] and q;
-  UPSERT and DELETE through /changes with the zone's ETag; DNSSEC DS panel;
-  keys: make with SecretOnce, delete, roll stage (external gives SecretOnce),
-  commit, abort; roll all), Nodes (retire ask and its answers, forget,
-  both confirmed danger), Upstreams (state, remove), Audit, Status. Scopes
-  imply nothing (Decision 143): each section names its own. Library
-  sources read at ~/devroot/tir-admin-ui (src unchanged since 091f620;
-  never check out there: it is Tir Admin's tree).
+  (iv)(b) plugin module DONE: 7184629 on feature/tir-admin-kit (pushed
+  origin and forge): admin/ (plugin-only vite build into build/plugin with
+  tir-admin.json; lockfile copied from Ilmarinen's, same pins). Gate on
+  neptune: npm ci, build, typecheck clean; vitest 17/17 in Chromium, one
+  run (the DNSSEC test seen red: DetailPanel's section has no name, so the
+  screen wraps it in a named region). LDC told; asked whether 0.6.0 waits
+  for the kit (the lists' CHANGELOG entry sits under Unreleased).
+  NOW Common. Facts: node.cpp builds the Api at about line 1285 (ApiOptions
+  service "manannan", version manannan::version), mounts, mount_sessions,
+  DannanRoutes, then `_admin_api->install(router)` at about 1316: Common
+  must be made before install and its install(router) called after.
+  _node_id (line 840); readiness through _program.context().readiness()
+  ("manannan.admin" item); nodes from admin_nodes() (line 1421, NodeInfo);
+  _files is a PosixFileSystem member. openapi.json installs to
+  share/manannan (CMakeLists 75, debian/manannan.install 6): the plugin
+  goes to share/manannan/admin, a setting admin.plugin naming the
+  directory (no tir-admin.json there: no module, module_prefix empty).
   Then Common (C++): dannan::admin::Common(CommonOptions{cluster_id,
   node_id, version, manifest read from the installed tir-admin.json,
   module_prefix "/admin/"}, api, time, ready, checks, a ListSource of
