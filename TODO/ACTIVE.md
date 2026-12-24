@@ -112,7 +112,9 @@ RESUME (2026-12-24, late):
   STATIC A: 0.5.5 refuses every node-bound set (F3), so mx and mail are
   edited by hand and bound only once 0.6.0 is on every node. Undo batches,
   the before copies and change.sh (posts under If-Match) are on macnessa in
-  /root/mail-step1-20261224. Anghammarad runs the after-checks. Step 1b
+  /root/mail-step1-20261224. Anghammarad's
+  test message passed (SPF, DMARC, RSA DKIM at Gmail; dkimpy verifies both
+  keys, as Gmail does not verify Ed25519). Keep the undo until step 3. Step 1b
   (mail, its ACME key per node), the MX and the web A each wait for Tom's
   own go, asked by us directly: a relayed go is not enough. Read the live
   records again before each. Route 53's copy changes only by Tom or on his
