@@ -74,7 +74,9 @@ RESUME (2026-12-24, latest; supersedes the order below where they differ):
   feature/tir-admin-kit at 8effcf9); the screen, its client methods, the
   stand-in and five browser tests are written beside it. DONE on neptune:
   typecheck, plugin build, browser tests 22 of 22, the five new ones each
-  seen red. The C++ side is NOT built or run yet. In order: (2) on jupiter, two cores,
+  seen red. The C++ side: the daemon and
+  admin tests compile; add_registry_record in daemon_node_test.cpp moved to
+  the kit's bearer session; no test run counts yet. In order: (2) on jupiter, two cores,
   /root/mn-kit/build against the 0160b pair: build, the admin and daemon
   tests, then the suite once; each new test seen red once; (3) commit the
   merge, then the screen on its own; push; tell LDC. The board keeps one
