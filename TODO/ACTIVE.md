@@ -40,9 +40,40 @@ to origin and forge. R1, S4, Decision 138 and the coverage mend are done
 without Tom; the 0.9.0 one-way stop (Decision 135) is planned with him.
 ORDER for 0.6.0 from here:
  (2) IN PROGRESS: gate 4a (Decision 139, item 4a below), with coordinator
-     writes. First the previous-share note to LDC, before any code
-     (threshold.cpp keeps held["previous"], 388, 1216-1235); then the forced
-     stranding test, red once; then the gate on each write, red first.
+     writes. The previous-share note went to LDC and was ACCEPTED (stranding
+     cannot be built today: open needs every holder present, retirement a
+     majority of the key's holders, dealing t old holders, close every
+     share). LDC's three points, in order:
+     (i) the drop rule (Decision 139 amended): drop "previous" only after a
+         read answered by a majority of the agreed members shows the ksk at
+         this generation naming this node; until then keep both. IN HAND,
+         UNBUILT (Mac working tree): Store::caught_up(space, wait), Dagda's
+         fresh caught-up (store.h; dagda_store.h waits on a promise answered
+         on boost::asio::system_executor; recording_store.h and the three
+         test decorators forward it); threshold.cpp ~1232: caught_up, then
+         get("ksk"), drop only if generation matches and names this node,
+         else the line "this node keeps its share of the generation before
+         N: no read a majority of the members answered shows it yet".
+         TEST TO WRITE (Laws fixture, daemon_threshold_test.cpp):
+         start(4), make_key (4 holders, gen 1), re-share to holders {a,b,c}
+         (t 2), stepping c only until it holds the gen-2 share with
+         previous; the coordinator closes; wait for c to see the ksk; stop
+         nodes a,b (ClusterNode::stop); step c: keeps previous and says so;
+         restart a,b; step c (bounded, with waits): previous gone. Red on
+         the old drop rule. Limits doc: the kept share's size bound (one
+         sealed share, one per node register).
+     (ii) the four-rules guard test: split after open and before the
+         shares, and after every share; seen green; one break in a scratch
+         copy (drop the every-holder-present check at open), red once, not
+         kept; its comment says it guards the four rules and is not a
+         stranding red. Split means: Dagda's cluster fixture has no link
+         blocking (only Interpose on requests and stop/restart); find
+         the way to hold two sides apart before writing it.
+     (iii) the gate on coordinator writes and on update-key, roll and
+         upstream writes, per Decision 139, red first. No majority gate
+         exists in the code yet (only wanted.majority set in node.cpp:1529,
+         unused): design it as an injected port function giving reachable,
+         needed and members, the 409 no_majority body as in 4a below.
  (3) the timed_out mapping (Decision 140), red first; owed to LDC.
  (4) keycheck (4c, Decision 141); owed to LDC.
  (5) the matrix again where the code changed (coverage, the package and
@@ -1034,7 +1065,10 @@ D. Docs: running.md's retirement passage, configuration.md's
    the minority side with nothing written: 409 {"error":{"code":
    "no_majority","message","evidence":{"reachable","needed","members"}}}
    (a shared code, never prefixed). A member keeps its previous share until
-   a majority shows the new generation (a note to LDC before code). Not
+   a read answered by a majority of the agreed members shows the key at the
+   new generation naming it (LDC, 2026-12-24, after the note: not the
+   partition view beside a local read, which is reachability plus a
+   possibly stale read; every majority is of the agreed members). Not
    promised away when Dagda's keep-both siblings ship. Why: a Dagda
    register CAS passes on both sides of a split past dead_after and the
    heal drops one write unflagged; Tom ruled no acknowledged write is
