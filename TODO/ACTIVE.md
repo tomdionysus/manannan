@@ -1112,6 +1112,22 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+148. The IP updater's records live in the cluster store and are
+   administered through the API, in 0.6.0 (Tom, 2026-12-24: "a bug", and
+   "Into 0.6.0 now"). Each record is valid for exactly one node: the one
+   necessary exception to "no special nodes, no special roles", because
+   the updater MUST run on the right node and ONLY update the authorised
+   names from there (Tom, verbatim intent). So: a record is bound to one
+   node; only that node ever writes or deletes it upstream, with its own
+   credential; no other node acts for it, ever, including after it has
+   left (develop's "any node deletes a departed node's record" goes); a
+   departed node's records stay listed and owed until an administrator
+   removes them, rebinding is remove-then-add. The config file seeds
+   nothing beyond the secrets once the store holds the registry; the
+   plugin-wide settings are adminable; the admin screens show them.
+   Why: an address is only true from the node that observed it, and a
+   credential authorises only its own node's names.
+
 142. The coverage gate judges lcov's `--filter brace` figure (LDC,
    2026-12-24); the pass mark is unchanged and is reached by tests, not
    markers. Why: g++ 14 puts a function's unwind landing pad on its closing
