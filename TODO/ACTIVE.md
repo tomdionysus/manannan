@@ -7,679 +7,114 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 ## Resume here
 
-Production (2026-12-23): FOUR members on 0.5.5. ramaroja joined
-2026-12-19 and serves DNS as dns3 since 2026-12-20 (see below); dns3
-answers UDP and TCP from outside, and its 7449 accepts from outside
-(checked 2026-12-23). The paragraph below is the 2026-12-13 state.
-Production (2026-12-13). All three nodes run 0.5.5 in ONE cluster (full mesh):
-macnessa and inverbeg serve DNS (dns1, dns2) and hold the key-signing key
-2 of 2 (generation 2, key tag 53484, zones unsigned); dunfaire joined
-2026-12-12 17:51Z as a member without DNS (its Virgin hub cannot forward
-53), so it holds no share on 0.5.5. dunfaire is in both peers' bootstrap
-lists (restarted one at a time 2026-12-13). 7449 forwards open (Tom); no
-host firewall. Step (j) withdrawn. Backups stay until 0.6 is live:
-/root/manannan-backup-pre-0.5.5-*, -pre-dunfaire-join-*, configs
-*.bak-pre-join-20261212, *.bak-pre-bootstrap-20261213, dunfaire's old store
-/var/lib/manannan/store.alone. The join read-back and macnessa's
-author-chain check passed (coordinator accepted). Tom declined running
-keycheck on the live nodes; he approved it on copies.
+State, 2026-12-24. Older plan text and the finished designs (S3, S4, F3 to
+F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
+this file's git history before this date.
 
-DANNAN 0.16 REPIN (after 0.6.0; 0.6.0 stays on Dannan 0.15.0): wire 4,
-not mixable with 0.15. Message types and memory owners are registered by
-name, numbered by a SHA-256 prefix; first_user_type and the fixed owner
-ranges are gone; Budget test doubles must implement add_owner. Read
-Dannan docs/upgrading.md, 0.16.0 section. Roster watchers then get
-left-then-joined for a peer heard again; node.cpp:1089 already handles it.
+IN PROGRESS
+- forestquest.tomcully.com (Decision 153): the DNS, the challenge zone and
+  its key are DONE. Forest Quest writes the HAProxy change on macnessa and
+  sends us the candidate's path and diff; we REVIEW it before it goes in.
+  The certificate and the reload need Tom's go to Forest Quest.
 
-RESUME (2026-12-24, latest; supersedes the order below where they differ):
-- DOMAINS (Decisions 149, 150): athenasip.org and tomcully.com are served
-  from our nodes; every zone on the cluster has primary macnessa and ns
-  macnessa, inverbeg, ramaroja.macha.network. The record of the move is in
-  TODO/COMPLETED.md. athenasip.com is kept for later use (Tom: "we'll use
-  it later, it should stay with us"); its registry delegation still fails,
-  which is not urgent.
-- WAITING FOR 2026-12-27 (the .com registry's NS TTL is two days): leave
-  Route 53's tomcully.com zone and dns1-3 as they are, and make any record
-  change in both places. The way back until then: the registrar's four
-  Route 53 servers.
-- REMIND TOM from 2026-12-27 ("we can remove those after christmas. Remind
-  me then."): a one-shot reminder in the session for 2026-12-28 09:07, and
-  memory remind-retire-dns-names. On his go: (1) DELETE dns1, dns2, dns3 A
-  from our tomcully.com zone; (2) take dns1 (macnessa), dns3 (ramaroja) and
-  the athenasip.com lines that fail every cycle with HTTP 404 (macnessa,
-  inverbeg) out of /etc/manannan/config.yaml, one node at a time; (3) the
-  Route 53 zone is his to delete.
-- STATIC until 0.6.0 is on every node: apex, www, cv and dns1-3 in
-  tomcully.com, and the A records in athenasip.org and .com. A site
-  address change needs a hand edit.
-- SELF-HOSTING (Decision 149): the plan Tom asked for is
-  TODO/SELF-HOSTING.md (pushed 2026-12-24). G1-G3
-  and G5 read in the code and on the live nodes 2026-12-24: G1 and G5
-  closed, G2 and G3 are gaps, G4 needs its test. Next: the names of the
-  other domains, from Tom. The apt repository is ours and not in the plan.
-  Peers: mail for tomcully.com, below (only macnessa takes mail; a second
-  mail node waits on Anghammarad's store across nodes, on Dagda 0.9.0).
-  Ilmarinen: tell it when 0.6.0 is on every node, so ramaroja can join
-  git.tomcully.com's answer (F3, fixed on the 0.6.0 branch only).
-- Decision 148 into 0.6.0: DONE, 696c640 on feature/updater-store; 0.6.0
-  is squashed from this branch, not feature/bound-set-repairs. Its admin
-  screen is DONE on the kit branch (224f970) and ships after 0.6.0
-  (Decision 147). Records in TODO/COMPLETED.md. Neptune's
-  /root/mn-kit/admin holds a deliberately broken build/plugin: rebuild it
-  before any web test there.
-  KIT RELEASE GATE (LDC): the 22 browser tests run once on the final tip,
-  after Dannan 0.16.0; the 22 of 22 so far predates the tip's last change
-  and does not count for it.
-  Under Decision 149 the updater's records shrink to one per node
-  (<node>.macha.network); dns2/dns3 in tomcully.com are not added.
-- Sites: macnessa 78.149.248.154 (web, dns1), inverbeg 31.108.8.20 (web,
-  dns2), dunfaire 80.5.51.143 (web, no 53), ramaroja 79.117.35.241 (dns3).
-  Apex/www/cv are hand-kept until they are sets bound to the web nodes.
+NEXT, in order
+1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
+   before anything else. Code-complete on feature/updater-store (696c640;
+   it holds feature/bound-set-repairs 32d9eef). VERSION HOLD: no tag, bump,
+   package build or staging without LDC's fresh yes. Steps: repin
+   CMakeLists and debian/control (at the repin check only that what builds
+   or fakes a Dagda Acquisition or Release compiles); bump to 0.6.0 and
+   date the changelog; squash onto develop; release build and suite; asan,
+   tsan, fuzz, coverage and tidy once more; merge to main; tag 0.6.0
+   (annotated, local); build-deb.sh from a fresh clone of the tag on a
+   trixie arm64 Pi, lintian clean; stage in tomcully-apt
+   incoming/manannan/0.6.0/; tell LDC. Pushes of main, develop and tags,
+   the amd64 workflow, the apt upload and every node are Tom's.
+2. The 0.6 deploy, on Tom's go per step: docs/running.md "From 0.5 to 0.6:
+   the whole cluster at once", twelve steps; layout v20 is its own section
+   on its own go. Its steps 2 and 5 are read-only checks on the live nodes,
+   run on LDC's word.
+3. After 0.6.0 is on every node: G4's apex test, then bind apex, www, cv,
+   mx, mail and the athenasip A records; tell Ilmarinen (ramaroja into
+   git.tomcully.com); narrow each node's AWS key; one updater record per
+   node (Decision 149).
+4. 5b: the zone serials' agreement space on dagda::agree::DurableStore. May
+   be built ahead; not merged against an untagged pin. Today
+   daemon/main.cpp calls run_node with no ports, so NodePorts::serials_store
+   is empty and no node serves the space. Design: DurableStore(Parts{files,
+   its own directory under the state dir, key =
+   StorageKey::require_node_local(identity), DomainId, a disk executor (a
+   root-owned thread, stopped after the agreement), completions (io),
+   logger, suite}, Codec, {fresh}); the seam becomes a function of a parts
+   struct and main.cpp hands one that builds the store. Dannan 0.16.0's
+   ProgramSpec::custody_created(settings, node config, node id), on its
+   develop at 098c2934, runs once at --init-custody: there, open the store
+   with fresh=true and close it. Every real start opens with fresh=false,
+   and when ready() is false the root calls Agreement::recover() with a
+   deadline until committed.
+5. The kit: feature/tir-admin-kit 224f970, on the 0160b pair (Dannan
+   23b3ca39, Dagda 48b105b7c). Last gate 710 passed, 0 failed, 1 disabled.
+   Merges to develop only after Dannan 0.16.0 is tagged (Decision 147).
+   Release gate: the 22 browser tests once on the final tip. Neptune's
+   /root/mn-kit/admin has a deliberately broken build/plugin: rebuild it
+   first.
+6. The Dannan 0.16 repin (wire 4, not mixable with 0.15): message types and
+   memory owners registered by name, Budget doubles implement add_owner;
+   read Dannan docs/upgrading.md. Its design says whether Admission makes a
+   joiner an acceptor of its share of slots (storage audit A), and departed
+   members leave the majority gate's count (audit B, ours).
+7. The release after 0.6.0: G2, G3, G7 (TODO/SELF-HOSTING.md). G2, service
+   adverts, with Anghammarad, proposals only: our node runs the check from
+   a declaration, the set names the service, fall 2 and rise 2, all of a
+   service's checks must pass; no-member behaviour chosen per set, last
+   known for mx and web. OPEN for Tom, with the design: the declaration as
+   a local file or in the store by API.
 
-RESUME (2026-12-24, late):
-- 0.6.0 is code-complete on feature/updater-store (696c640, pushed to
-  origin and forge; it holds feature/bound-set-repairs 32d9eef): gates (2) to (5) done (COMPLETED), CHANGELOG and
-  LLMS.yaml rationalised. Tom said "Yes, tag 0.6.0" (via LDC). The CUT
-  WAITS on Dagda 0.9.0 being tagged and staged (newest Dagda tag 0.8.6; our
-  pin 574fbe1 is past it; 0.9.0 is held at Tom's word on keep-both). LDC
-  has us in its waits table and tells us when. Then, in order: repin
-  CMakeLists and debian/control to the tag; bump to 0.6.0 and date the
-  changelog's "Not yet released"; squash onto develop; release build and
-  suite on the bumped commit, and asan, tsan, fuzz, coverage and tidy once
-  more (the full matrix ran across b5d2c46, 1084ba7 and 512fa9a, before the
-  updater work, and the Dagda pin moves too); merge to
-  main, tag 0.6.0 (annotated, local; pushes are Tom's); build-deb.sh from a
-  fresh clone of the tag (bundle) on a trixie arm64 Pi, lintian clean;
-  stage in tomcully-apt incoming/manannan/0.6.0/; tell LDC. amd64 needs the
-  hand-started workflow (Tom).
-- WAITING: feature/tir-admin-kit, HEAD 224f970 (pushed to origin and
-  forge). Builds only on the 0160b pair (Dannan 23b3ca39, Dagda 48b105b7c,
-  /root/dagda-0160b/{prefix,dagda-prefix}/usr on jupiter, saturn, neptune;
-  jupiter /root/mn-kit/build and neptune /root/mn-kit/build-0160b are on
-  it). Last gate: 710 passed, 0 failed, 1 disabled. 4b (ii), (iii), (iv)
-  and the readiness pin are DONE (COMPLETED). Merge to develop only once
-  Dannan 0.16.0 is tagged; 0.6.0 does not wait for the kit (Decision 147).
-- Storage-law audit (Tom's order via LDC, 2026-12-24) sent and accepted.
-  Follow-ups, no code until sequenced: (A) the Dannan 0.16 repin design
-  says whether Admission makes a joiner an acceptor of its share of slots;
-  (B) departed members still count in the majority gate: ours, design
-  after 0.6.0, on Dannan's Admission; (C) per-subset zone placement waits
-  on Dagda L2 and Dannan 0.17.0, low urgency.
-- tomcully.com mail: step 1 DONE 2026-12-24, both copies, on Tom's direct
-  yes (AskUserQuestion): mx (A, TTL 60), macnessa's two DKIM keys,
-  _smtp._tls, SPF with a:mx.tomcully.com, DMARC rua to mail@. Our serial
-  1798140899; all three nodes and Route 53's four servers checked. mx is a
-  STATIC A: 0.5.5 refuses every node-bound set (F3), so mx and mail are
-  edited by hand and bound only once 0.6.0 is on every node. Undo batches,
-  the before copies and change.sh (posts under If-Match) are on macnessa in
-  /root/mail-step1-20261224. Anghammarad's
-  test message passed (SPF, DMARC, RSA DKIM at Gmail; dkimpy verifies both
-  keys, as Gmail does not verify Ed25519). Keep the undo until step 3. Step 1b
-  (mail, its ACME key per node), the MX and the web A each wait for Tom's
-  own go, asked by us directly: a relayed go is not enough. Read the live
-  records again before each. Route 53's copy changes only by Tom or on his
-  explicit word for that change; from 2026-12-27 it no longer matters.
-- tomcully.com MX: SWITCHED 2026-12-24 19:55Z in both copies on Tom's
-  direct word ("Addresses first", met): MX 10 mx.tomcully.com, TTL 300, our
-  serial 1798142147; all three nodes, Route 53's four servers and three
-  public resolvers checked. macnessa accepts mail@, postmaster@,
-  hostmaster@, dmarc@ and abuse@ (checked from inverbeg); mail@ is the only
-  address in use. Inbound test passed: two messages from
-  Gmail (SPF and DMARC pass, DKIM neutral). Asked Anghammarad why DKIM is
-  neutral (forwarded mail from p=reject domains rests on it) and what the
-  two deliveries out to gmail.com were. Way back:
-  /root/mail-mx-20261224 on macnessa (change.sh needs a fresh recordsets
-  read as BEFORE). Left: step 1b (mail.tomcully.com, per-node ACME names,
-  mx.tomcully.com on port 25's certificate, before any MTA-STS policy);
-  step 3 (Google out of SPF). Each waits for Tom's go.
-- G2 design (service adverts), with Anghammarad, for the release after
-  0.6.0; no code yet. Our position, sent 2026-12-24: our node runs the
-  check from a declaration; the set names the service (as it does today);
-  what a set answers with no member is chosen per set, last known for mail.
-  Open: the declaration as a local file, or in the store by API (Tom's
-  ruling for the updater was the store).
-- NEXT: 5b, the zone serials' agreement space on dagda::agree::DurableStore.
-  Today daemon/main.cpp calls run_node(argc, argv) with no ports, so
-  NodePorts::serials_store (daemon/node.h) is empty and no node serves the
-  space (_journal_off says why); tests hand a MemoryStore
-  (test/fixtures/daemon_serials_main.cpp).
-  Design: DurableStore(Parts{files, its own directory under the state dir,
-  key = domain::StorageKey::require_node_local(identity), DomainId, a disk
-  executor (a root-owned thread, stopped after the agreement), completions
-  (io), logger, suite}, Codec, {fresh}). Those live inside the running
-  node, so the seam becomes a function of a parts struct and main.cpp hands
-  one that builds the store. When ready() is false the root calls
-  Agreement::recover() with a deadline until committed (recover calls
-  caught_up(); the host never does).
-  BLOCKED on `fresh`. Dagda's rule: fresh iff load_node_id(state, fs) finds
-  no id before the program draws one (id first touched by
-  agreement_genesis, node.cpp ~494, or inside run_node_program, ~2381).
-  But --init-custody already writes node-id (checked on neptune: state/
-  {cluster.key,node-id,identity/custody}), and every node is made that way,
-  so that rule gives fresh=false everywhere and a genesis never founds.
-  Told Dagda with options: (a) a Dannan never-started marker written at
-  --init-custody, cleared at the first node start; (b) a run_node_program
-  hook; (c) a majority marker register (sound only with
-  RegisterOptions::majority finished writes and by_majority reads). (a) and
-  (b) are Dannan's, through LDC. No fresh=true guess. Dagda backs (b):
-  the init path calls back "this id was drawn by this program" and the
-  host opens its stores with fresh=true there. No host hook exists
-  (ProgramSpec: settings, configure, before_start, commands, prepare,
-  unprepare; --init-custody exits inside Dannan). Raised (b) with LDC
-  (2026-12-24); LDC sent it to Dannan, inside or beside its placement
-  design. On Dannan's develop at 098c2934 (2026-12-24, gate 3135 of 3135),
-  untagged; ships in 0.16.0, which waits for placement (Tom). Agreed (Tom, via LDC): Dannan 0.16.0 adds
-  ProgramSpec::custody_created(settings, node config, node id), called once
-  on --init-custody after the custody and id exist; a throw makes the init
-  exit 1. 5b: in it, open the zone-serial DurableStore with fresh=true and
-  close it; every real start opens with fresh=false and recovers when not
-  ready. 5b can be built ahead now, against develop or the next 0160b pair;
-  not merged against an untagged pin (LDC). Does not block 0.6.0.
-  126-145 show a host passing the bool. A shared helper, if wanted, is
-  Dannan's (raise through LDC).
-  Tir Admin (2026-12-24): admin.tomcully.com is delegated to Manannan
-  (fixed addresses first, bound sets once 0.6.0 is on the nodes, a
-  certificate per node through a challenge zone of ours). NOT to start
-  until Tir Admin says Lugh's directory is near; our staged review first.
-- Then 5b (DurableStore as the AcceptorStore; Dagda 991539310 is past our
-  pin).
-Waiting on others: Dagda (the keep-both row, key by key, after the gate);
-LDC/Lugh (id.tomcully.com targets). Tom: the 0.6.0 tag and deploy, the
-0.9.0 stop, athenasip.com (the zone is gone; its ACME TXT is owed before
-2027-01-30), the admin listener's exposure, telling Ilmarinen its 8443 is
-public (unanswered), dunfaire port 53, the apt upload and merges.
-4a. FINDING (Dagda, 2026-12-23): a Dagda register CAS passes on both
-   sides of a split longer than dead_after and the heal drops one write
-   unflagged. Exposed: update-key rolls/changes (updates.cpp, key_roll.cpp)
-   and upstream targets/records/tombstones (upstream.cpp); fence/retire is
-   covered by the partition-majority gate. Proposed mend: the same gate on
-   those writes (minority side refused, 409), until Dagda's keep-both
-   siblings ship (Tom's ruling: nothing dropped at the heal). LDC: into
-   0.6.0, after the coverage mend, as the LASTING rule (no promise to drop
-   it when keep-both ships). Conditions: (a) tests through real nodes in
-   the sim, split held past dead_after, red once: minority write refused
-   AND majority write accepted and read on all nodes after the heal, for
-   the update-key change, the roll, upstream targets, records, removal
-   markers; (b) the 409 carries evidence (nodes seen, needed), nothing
-   half-written on the refused side; (g) also in 0.6.0 (LDC): a commit
-   whose outcome is unknown answers 503 timed_out, not unavailable, red
-   first; the body, agreed by LDC: 409 {"error":{"code":
-   "no_majority","message":"...","evidence":{"reachable":n,"needed":k,
-   "members":m}}}; other codes take manannan. with the plugin work, or the
-   contract table's code where one means the same (a refused roll leaves store and ini
-   untouched: tested); (c) docs and changelog say what an operator sees
-   and does; (d) counted in the coverage floor. 0.5.5: no patch (LDC's
-   word, told to Tom). LDC also put into 0.6.0 (after the coverage mend):
-   (e) the same gate on coordinator writes (ceremony, ksk, sign/, rrsig/):
-   go, red first; (f) a member keeps its previous share until the new
-   generation is shown by a majority. Before code on (f), a one-page note
-   to LDC: what counts the majority in calls (a register get is this
-   node's view: lease-held read, agreement, or members attesting their
-   generation); what a member does while it cannot get that read (keeps
-   both, for how long, bounded?); a member away for the whole re-share;
-   whether dropping need be hurried at all. The stranding case is forced,
-   never looped: split inside the one step, both sides close a re-share,
-   heal, every member still holds enough shares of the surviving generation
-   to sign; red once on today's code, or tell LDC what it shows instead
-   before the mend.
-4d. Dagda 0.9.0 keep-both (design: Dagda feature/upgrade-check
-   TODO/2026-12-24-keep-both-design-2.md): sent Dagda Manannan's row (all
-   five spaces keep_both by reform at the 0.9.0 stop; settle rules per
-   key). Owed: confirm it key by key after the gate, incl. admin_log.cpp:72.
-4c. FINDING (tidy, 2026-12-24): tools/keycheck/keycheck.cpp no longer
-   compiles (3 errors: Threshold, Zones constructors, read_update_keys);
-   no ci.sh step sets MANANNAN_BUILD_KEYCHECK, and running.md's 0.6
-   upgrade and layout-20 migration use it. LDC: in 0.6.0 after the
-   coverage mend: port it; build it in release and coverage; a test runs
-   it on a pre-layout-20 copy and a current one of a sim node's state,
-   counts checked, red with it absent. Survey sent: it is the only
-   option-gated target no step builds. Tidy is otherwise clean.
-4b. NEXT after the matrix (Tom via LDC: the Tir Admin plugin is higher
-   priority; ahead of 5b): bring the admin API to tir-admin's
-   docs/admin-api.md (a Lugh bearer verifier behind BearerCheck, CORS for
-   the console origin, RFC 9470 answers, /.well-known/tir-admin.json), then
-   the plugin module with tir-admin-ui at its tag (docs/plugins.md there).
-   Tir Admin's answer: console origin https://admin.tomcully.com, issuer
-   https://id.tomcully.com; the audience a setting (whatever Lugh registers;
-   audience alone proves nothing, check the route's own scope); allowed
-   origins a settings list, empty by default; scopes manannan:read and
-   manannan:admin added (admin includes the rest); tir-admin-ui 0.1.7.
-   Lugh's verifier for Dannan's kit is not written yet (Lugh on Dannan
-   0.16.0, lugh-dev), so build the bearer check behind a port with a fake.
-   A DNS record for admin.tomcully.com comes later in Tir Admin's install
-   plan, on Tom's approval: make nothing yet.
-   Exposure of the admin listener is Tom's (live: loopback only).
-   How (2026-12-24, mine, under 5b): Dannan develop (e48f8793, untagged)
-   already carries the kit, dannan::admin (docs/guide/admin.md there): Api
-   with a Verifier port, scopes and RFC 9470 step-up, CORS, the error
-   table, no-store, bounds, lists, Common (health, ready, manifest, module,
-   whoami, cluster, node), DannanRoutes, the OpenAPI made from the routes,
-   TokenVerifier, PasswordSignOn (dss_ sessions), FirstOf. So 4b is a port
-   of manannan/admin onto that kit, not a second copy of it. Order:
-   (i) a private prefix on a claimed Pi with Dannan develop and the
-       siblings built on it; Manannan unchanged built there, breakage read;
-   (ii) the routes onto Api (scope per route: manannan:read,
-       :records.write, :keys.write, :keys.commit with step-up, :admin);
-       per-zone grants stay Manannan's own, refused 403 forbidden past them;
-       codes to the table, the rest as manannan.<code> (roll_refused);
-   (iii) auth: PasswordSignOn for the local administrator (the cookie and
-       CSRF go), TokenVerifier, a Lugh verifier slot behind FirstOf with a
-       fake until Lugh ships one; settings for audience, origins (empty);
-   (iv) Common and DannanRoutes, the manifest; then the plugin module on
-       tir-admin-ui 0.1.7. Merged to develop only after Dannan 0.16.0 is
-       tagged; nothing packaged on the untagged pin.
-5. Dependency refresh (Tom via LDC, 2026-12-23) DONE, accepted by LDC:
-   nothing in the tree to change (record in COMPLETED).
-5b. Upstream-develop rule (Tom's yes via LDC, 2026-12-23): while waiting on
-   an upstream release, build and test against its develop in a private
-   prefix on a feature branch; merge to develop only after the upstream tag;
-   nothing packaged, released or deployed on an untagged pin; integration
-   faults to the upstream session and LDC at once. Behind the 0.6.0 matrix:
-   DurableStore as the AcceptorStore against Dagda develop.
-5d. id.tomcully.com (Lugh's issuer; Tom to Lugh "Add it now", via LDC):
-   prepare through staged review (definition, red test, diff, gate) while
-   the matrix runs. STAGED (scratchpad staged/id.tomcully.com.md), NOT
-   APPLIED: Tom chose "Wait for the cluster", so the targets come when
-   Lugh's clustered directory is built; LDC tells me then. tomcully.com is in Route 53
-   (Z02702842310PTF95U3ZU, r53.sh on macnessa). Later, last step of Tir
-   Admin's plan: admin.tomcully.com at the three nodes; nothing yet.
-5c. athenasip.com: Tom says the zone stays in Route 53 (it has mail); no move to dns1-3. Still REFUSED by the registry's two AWS servers at 22:56Z (maybe not the hosted zone's own NS set); with Tom. Earlier note (AthenaSIP, ~21:30Z): does not resolve; .com
-   still delegates to two Route 53 servers that answer REFUSED. Our zone on
-   dns1-3 has SOA, NS, apex A, inverbeg A only (enough for AthenaSIP). Tom:
-   registrar NS change; whether it takes mail (Anghammarad's record set, no
-   MX/SPF/DKIM/DMARC/MTA-STS now); aws_route53's write to
-   Z001253626K1LPXGVQH09 may fail if that hosted zone is gone (config on
-   his go). Owed before the cert expires 2027-01-30: _acme-challenge TXT
-   for athenasip.com, by RFC 2136 with a TSIG key, on Tom's yes.
-6. Dagda interim rule (until Dagda 0.10.0): a Dagda object named from a
-   Dannan agreement register must also be named from a Dagda register or
-   head space. Manannan's agreed journal head names entries held in Dagda
-   registers: met; told LDC.
-R1 as built: registers retire-asked/<node> = {id (16 entropy octets, hex),
-expires, generation, holders} and retire-answer/<id>/<node> = yes. Each
-node answers yes for itself when the target is in its gone set and is not
-itself. The coordinator, under its lease, lifts an ask unreadable, retired,
-past expires, heard (not absent), or whose key generation moved; waits
-below needed; else retires. needed = recorded holders/2 + 1, the target
-counted and never answering; an answer counts only from its own node.
-Stale answers are removed. Admin: POST (administrator, 202) and GET
-/api/v1/nodes/{node}/retire; RetireRefused -> 409 with its code; expires =
-now + 2 x dnssec.retire_after. The close keeps held/<node> of a node in
-wanted.absent; the node removes its own when heard and no holder.
-Known gap: sign_change builds with empty Bindings, so node-bound sets are
-signed at build.
-Open with others: Dagda, whether taking a lease needs a store quorum
-(gates whether Dannan 0.15's false-majority gossip window matters to the
-coordinator's lease), and DurableStore's constructor and options after its
-rebase (Decision 135). Mail: a new MTA-STS policy body needs a new TXT id
-from Anghammarad before the node serves it; admin.mail's site waits on
-Anghammarad's package. ACME TSIG inis on macnessa
-/root/athenasip.org-rfc2136-*.ini: a key roll must rewrite them. DEFECT
-(capability principle): a key cannot hold several grants (subtree +
-types) as BIND's update-policy can; fix in 0.6.x, then fold each node's
-two mx keys into one.
+PRODUCTION: four members on 0.5.5, one cluster. DNS on macnessa, inverbeg
+and ramaroja; dunfaire is a member only (its router cannot forward 53).
+macnessa 78.149.248.154, inverbeg 31.108.8.20, dunfaire 80.5.51.143,
+ramaroja 79.117.35.241. No AAAA is published. Backups on the nodes stay
+until 0.6 is live. One node at a time, never two restarted at once.
+- STATIC until 0.6.0 is on every node (F3: 0.5.5 refuses node-bound sets):
+  apex, www, cv, dns1-3, mx and forestquest in tomcully.com, the A records
+  in athenasip.org and .com. A site address change needs a hand edit.
+- Until 2026-12-27 any tomcully.com change goes in both our zone and Route
+  53's copy, the latter only on Tom's explicit word for that change.
+- A key roll must rewrite the rfc2136 inis in /root on the nodes.
 
-145. The admin API's lists move onto the contract's form through the kit's
-    lists (dannan::admin ListSpec, ListSource, add_list): {items, next},
-    sort, filter and q on every list, nodes and keys paged too (mine,
-    2026-12-24, under 4b). Reason: tir-admin docs/admin-api.md is
-    normative and the library's useCursorPages and DataTable read that
-    form; the kit already does it, so we do not write a second copy.
-    The audit log is read whole for a sort, filter or q: it is bounded by
-    its 90-day retention and holds API changes only.
-146. The admin screens are a Tir Admin plugin only, with no standalone page on the node: a browser has no sign-on to the node of its own until (iii) PasswordSignOn, and a page that could only take a pasted bearer token would teach operators to copy tokens. The page can come with (iii).
-148. (iii): the local administrator signs on through Dannan's PasswordSignOn at POST /session (200, a dss_ token), not our /api/v1/session (201). Its sessions are the node's own memory, not the store's: a token given by one node is 401 at another and after a restart, as the kit's design says. The password stays in the store, so one password still serves the cluster, re-read at each zone load and service cycle. Kit back-off replaces our ten-in-fifteen-minutes limiter; admin.local off means no user (401), not 403. Why: one sign-on for every Tir service, already tested in Dannan; the bearer-only contract was already ours (Decision 144).
-147. 0.6.0 is cut on Dagda 0.9.0 with the bound-set repairs and does not wait for the admin kit (LDC, 2026-12-24): the kit can merge only after Dannan 0.16.0, which comes later. The kit's breaking list changes stay under "Unreleased (after 0.6.0)" and go into the minor after it.
+tomcully.com MAIL: step 1 and the MX are done (COMPLETED). Left, each on
+Anghammarad's request and Tom's own go to us, the live records read again
+first: step 1b (mail.tomcully.com, per-node ACME names and keys,
+mx.tomcully.com on port 25's certificate, before any MTA-STS policy; a new
+policy body needs a new TXT id); step 3 (Google out of SPF). Keep
+/root/mail-step1-20261224 and /root/mail-mx-20261224 on macnessa until
+step 3. Google's existing mail must be copied before Workspace closes.
 
-Open questions: the offline KSK, kept or
-descoped (Tom).
+REMIND TOM from 2026-12-27 (cron in the session for 2026-12-28 09:07, and
+memory remind-retire-dns-names). On his go: delete dns1-3 A from our zone;
+take dns1 (macnessa), dns3 (ramaroja) and the failing athenasip.com lines
+(macnessa, inverbeg) out of config.yaml, one node at a time; the Route 53
+zone is his to delete.
 
-Dannan 0.16.0 (asked 2026-12-15, answered): no Manannan release is held
-for its tag. Forwarded transact is WANTED in the same release as founding
-without a founder (production's journal-on step needs both). CORS is in
-0.16.0, already on Dannan's develop in the admin kit (dannan::admin::Api;
-origins from settings, Bearer, no credentials or CSRF across origins):
-Manannan takes it by moving its admin routes onto admin::Api with the Tir
-Admin integration. The two-certificate listener, the auth port and the
-sanitized debs are WANTED; the rest is not needed.
+WAITING
+- LDC: Dagda 0.9.0's tag; id.tomcully.com's targets (staged, not applied;
+  Tom: "Wait for the cluster"). Dagda: keep-both, our row to confirm key by
+  key, incl. admin_log.cpp:72; until Dagda 0.10.0 an object named from an
+  agreement register is also named from a Dagda one (we meet this).
+- Tir Admin: admin.tomcully.com, not to start until it says Lugh's
+  directory is near; our staged review first.
+- Anghammarad: a second mail node (its store across nodes); admin.mail.
+- Tom: the names of the other domains to move; whether <node>.macha.network
+  is wanted for nodes not serving 53; athenasip.com's ACME TXT, owed before
+  2027-01-30, and its registry delegation (not urgent); the admin
+  listener's exposure; dunfaire's 53; the offline KSK, kept or descoped;
+  the live TSIG write test.
 
-athenasip.org and athenasip.com (Tom, 2026-12-16, Decision 129): BOTH
-zones ADDED on the live cluster through macnessa's admin API (backup of the
-zone list first: macnessa /root/manannan-zones-before-athenasip-20261216.json),
-copied from Route 53 (org Z000344324ZPMOQDHHLSF, com Z001253626K1LPXGVQH09,
-read with the node key; copies in $S/athenasip). Unsigned; SOA dns1.tomcully.com
-hostmaster.tomcully.com; NS dns1 and dns2.tomcully.com. Every name checked
-the same at both DNS nodes. org's apex: CloudFront's addresses as fixed A
-(Tom's choice; they had already moved once that day). STATIC for now
-because of DEFECT F3: macnessa.athenasip.org, athenasip.com's apex
-(macnessa) and inverbeg.athenasip.com. Delegation at the registrar is
-Tom's; the registries still keep Route 53's copies.
-DEFECT F3 (found live, 0.5.5 and the branch): the admin API refuses every
-record set bound to nodes ("binding ... dropped: no address of its
-family"). Zones::apply_batch's batch_repairs (zones.cpp 1247, 1853) builds
-the snapshot with empty Bindings, so each binding reads as dangling. Fix
-in 0.6 with a forced test (pass the node's bindings, or skip the binding
-check in the repair comparison); then the three records become bound.
-corvus-ramaroja (Spain site, LAN 192.168.1.50, node d53ef7b63d5d, keeps
-ramaroja.macha.network) JOINED 2026-12-19 18:56Z on Tom's word: key from
-inverbeg (sha-equal), store -> store.alone, config.yaml.bak-pre-join-
-20261219T185438Z, listen 192.168.1.50:7449, advertise ramaroja.macha.network,
-bootstrap all three; replicas 4/4; all three log it inbound. Backups
-pre-ramaroja-join-20261219T185438Z on inverbeg, dunfaire, ramaroja (macnessa
-unreachable from Spain). Inbound 7449 NOT reachable: Tom to forward TCP 7449.
-macnessa from away: only through the Mac's WireGuard tunnel to the lab LAN
-(ssh root@10.44.1.50); its public address has no ssh forward.
-ramaroja.acme.git.tomcully.com TSIG key made 2026-12-20 on Tom's yes (only
-_acme-challenge.git.tomcully.com); ini on ramaroja, server 78.149.248.154.
-ramaroja's git.tomcully.com record waits for F3 (Tom: bound, not static).
-Ilmarinen's certbot issued git.tomcully.com on ramaroja with that key.
-dns3 at ramaroja (2026-12-20, Tom: "Fix it all now, including the defect";
-"Serve and add to NS now"): ramaroja serves DNS on 192.168.1.50:53 (config
-backup config.yaml.bak-pre-dns-*, tarball /root/manannan-backup-pre-dns-*);
-key-signing ceremony 3 ran, ramaroja holds a share. Router forwards 22/53/
-80/443 work from outside at 79.117.35.241 (not CGNAT: I was wrong); 7449
-still times out from inverbeg. Answers match dns1/dns2 for every zone, UDP
-and TCP. dns3.tomcully.com A 79.117.35.241 TTL 60 created STATIC in Route 53
-(backup of the rrsets: macnessa /root/tomcully-rrsets-pre-dns3-20261220.xml).
-dns3 added to the NS of all six served zones (PATCH /zones/<zone> "ns").
-dns3 also added to the four Route 53 delegations in tomcully.com
-(_acme-challenge, _acme-challenge.cv, _acme-challenge.www, git); a trace
-resolves through dns3. Tom (2026-12-20): F3, F4, F5 go into 0.6.0, in that
-order, each red first; no 0.5.6; dns3's A stays static until then (update it
-by hand if ramaroja's IPv4 changes; F5 then binds it to ramaroja).
-Tom (2026-12-20, via the coordinator): START F3, F4, F5 now, in order, red
-first; F3 covers service sets too (mail rests on it). No tag/bump/deploy.
-F3 and F4 DONE on feature/bound-set-repairs (401248f, e275861; pushed
-origin and forge; not merged into develop): records in COMPLETED.md.
-F5 DONE: cc1ac58 on feature/bound-set-repairs (with 195acff, a test
-mend), pushed origin and forge; not merged into develop. Record in
-COMPLETED.md. Coordinator not yet answered on the design. Coverage for the
-minor-release matrix: the node.cpp add_upstream_record lambda has no
-whole-daemon test. Sync to <Pi>:/root/mn-s2/manannan/ with --exclude
-'/build*' --exclude .git --exclude .claude --exclude CLAUDE.local.md;
-10.44.100.x unreachable, use the LAN addresses.
-S3 BOUND (ACCEPTED 2026-12-20): store limits 64 KiB a value, 4096 refs, a
-commit record 256 MiB; entry parts 60000 octets raw (entry_part_octets),
-the body hex-encodes registers, so ~128 MiB of entry text. Live zones,
-COMPUTED not run: largest seed ~12.4 KB (athenasip.org, 6 sets), largest
-change ~3.7 KB; after mail ~25 KB. A seed past the bound is STAGED: parts
-as a staged version, the zone switches only when the last part commits, a
-partial seed is never served, a lost writer leaves the old zone, resumed
-or dropped. Any other change past it: refused with a reason, counted.
-S3 RED TESTS PLAN (append to manannan/test/daemon_zones_test.cpp, reusing
-its helpers: example, Journalled (line ~1737), threshold_signed,
-ask_signed, signed_by, ReadingThen store wrapper ~1297; agreed.before_change
-/ lose() force reseeds). Stub API in zones.h (bodies do nothing, so red):
-- constexpr stored_sigs_advert = "manannan/stored-sigs";
-- Journal: std::function<SigningKeys()> signing; std::function<bool()>
-  stored_sigs; std::uint64_t entry_octets = journal_entry_max (128 MiB).
-- class EntryTooLarge : std::runtime_error; Zones::entries_refused_too_large().
-- Snapshot::signed_at_build: map reason -> count ("none stored", "digest",
-  "key", "expiring").
-- Zones::signed_ixfr_fallbacks(); ZoneVersion of a signed journalled zone
-  fixed=true with its sig/ and denial/ registers.
-Tests: decide stores sig/ (RRSIG alg 15, tag, digest) for SOA and sets put,
-denial/ for changed owners; the build serves the stored RRSIG byte for byte
-and counts 0; re-signs at build per reason, counted; ZSK kept in DNSKEY while
-a stored sig names it; nothing stored while a member lacks the advert; a
-decide retried after a lost round signs again, only the committed entry's
-sigs served; internal catalog build-signed; signed IXFR from stored sigs,
-else AXFR counted; bound: measure a change's entry (sum of its journal part
-values) on one fixture, then at that bound written, bound-1 refused,
-counted, serial unchanged; staged seed (bound small + lose()): reader on b
-during the seed serves the old serial; a store wrapper throwing on the 2nd
-journal-part commit leaves the old zone on a and b, the next change
-completes; a fixture shaped like athenasip.org (CNAME 65-octet target,
-3 SRV, A x4, A x1; documentation addresses) asserts its signed seed entry
-size (RecordProperty) under 16 KiB.
-S3 DESIGN (ACCEPTED by the coordinator 2026-12-20). Answers: (a) internal
-catalog stays build-time signed; (b) refresh margin a quarter of the window,
-the longest stored-signature life in the docs; (c) signed IXFR in S3.
-ADDED: the entry bound. A decide writes a sig/ per set put plus denial/
-changes in one journal entry: measure the largest entry the six live zones
-give, name the bound (Dannan transaction parts, 64 KiB per value, refs per
-register); a change past it is refused with why and counted, or split by
-design, never truncated; a test at the bound and one past it. CONFIRM: the
-ZSK is Ed25519 (no RSA); a decide retried after a lost round signs again,
-and only the committed entry's signatures are served.
-Decision 117 S3: stored RRSIGs and denial, signed when a change is decided.
-Today each node signs its catalog at build with its own ZSK (sign_zone), so
-two nodes serve different RRSIGs for one serial, and signed IXFR stays AXFR.
-S2 put every member's ZSK in the DNSKEY set (keystate/<zone>, KSK-signed).
-1. Scope: journalled signed zones only. Journal-off signed zones keep build-
-   time signing and AXFR (the listed gap, unchanged). DNSKEY, CDS, CDNSKEY keep
-   the KSK's RRSIG from keystate/, as S2 made them.
-2. Registers, in manannan/zones, in the change's own entry:
-   - "sig/<origin>/<view>/<owner>/<TYPE>": the RRSIG RDATA by the deciding
-     node's ZSK, the key tag, and the SHA-256 of the covered RRset's
-     canonical form (RFC 4034 6.3: owner, type, class, TTL, sorted RDATA).
-   - "denial/<origin>/<view>/<owner>": the NSEC, or the NSEC3 at the hashed
-     owner, with its RRSIG and the same digest. NSEC3PARAM is signed as a set.
-   <view> is "" for the default public catalog and the view's name for each
-   outside view (a view's definition is in the serial already).
-3. Deciding: in Zones::change's decide function for a signed journalled
-   zone, with the content the entry yields at its serial: sign the SOA at the
-   new serial, every set the ops put (the materialiser's included), and the
-   denial records whose type bitmap or next name changed (an owner added or
-   gone: it and its predecessor; NSEC3: empty non-terminals too). A set
-   removed loses its sig/ register in the same entry. Each view the change
-   touches gets its own. The ops go in the same entry, so one serial names
-   one content with its signatures on every node.
-4. Serving: the build takes a stored RRSIG when its digest matches the set
-   being served, its key tag is in the zone's DNSKEY set, and it is more than
-   the refresh margin from expiry. Otherwise the node signs that set itself,
-   as now, and counts it (zones.signed_at_build, by reason: missing,
-   digest, key, expiring). So answers stay valid while stored signatures are
-   missing or old (before S4's refresh, on a zone just turned on), and a live
-   bound answer that differs from the stored resolution (queries stay live,
-   Decision 121) is signed by the node.
-5. Keys: a change from a node whose ZSK is not in the content's DNSKEY set is
-   refused, retryable (Decision 117, already ruled). A ZSK leaves the DNSKEY
-   set only when no stored sig/ or denial/ register names its tag: the
-   keystate writer checks it. Refresh (S4) re-signs a retiring key's sets
-   first. Until S4 the build's fallback (4) covers expiry.
-6. Transfers: AXFR and IXFR from the stored registers at the served serial,
-   with sig/ and denial/. A signed journalled zone's version is fixed once
-   every set at that serial has a valid stored signature, so signed IXFR
-   comes in S3. Otherwise it stays AXFR, counted.
-7. Window: inception at decide minus 1 h; expiration at decide plus
-   dnssec.signature_validity (the existing window). The docs give the most a
-   stored signature lasts and what refreshes it (S4).
-8. Wire: the new registers are read only by builds that advertise
-   "manannan/stored-sigs"; written only while every member says it (like the
-   journal advert). Without it, build-time signing as now.
-Tests (each red once, time stepped): a change stores a sig per set and the
-SOA's; two nodes serve byte-identical RRSIG and denial at one serial; adding
-and removing a name changes exactly its denial and its predecessor's (NSEC
-and NSEC3, an empty non-terminal); a digest mismatch, an unknown tag, an
-expiring sig fall back to build-time signing and are counted by reason; a
-ZSK is not dropped from DNSKEY while a stored sig names it; a change from a
-node whose ZSK is not in the set is refused, retryable; signed IXFR carries
-the sigs; a member without the advert keeps build-time signing; a view gets
-its own denial; journal-off byte identity holds.
-Questions: (a) the internal catalog (internal networks): kept build-time
-signed, as it is never transferred? Proposed yes. (b) The minimum refresh
-margin before S4: 1/4 of the window? (c) Signed IXFR in S3 as in 6, or held
-for S4?
-S4 DESIGN (sent to the coordinator 2026-12-22). Cause read: S3 replaces a
-stored RRSIG only inside a change (sign_change re-signs what the build marks
-missing, digest, key or expiring). A zone nobody changes keeps its decide-time
-signatures until a quarter of the 14-day window is left, then every node signs
-at build, each with its own ZSK: answers stay valid, but nodes differ and the
-serial does not move, which Decision 101 forbids.
-1. Refresh point: a stored RRSIG is due when half its window is left (7 days
-   of 14), well before the build's quarter fallback. Due too, first in order:
-   one whose key tag is a ZSK leaving the DNSKEY set (Decision 117: a ZSK
-   leaves only when no stored sig names it).
-2. A refresh is an ordinary journal change with no record ops: Zones::change
-   with a decide that re-signs the due sets (sign_change with the refresh
-   point in place of the quarter), moves the serial, is counted
-   (zones.refreshed, sets) and logged once per entry. Signed IXFR carries it.
-3. Batches: at most dnssec_refresh_batch sets per entry (512) and under the
-   entry bound; due sets in order (leaving key, then soonest expiry, then
-   key). A batch re-signed together expires together, so a zone signed in one
-   change is spread over later passes by the bound alone.
-4. Who: every node that serves the zone signed and advertises stored-sigs
-   checks on each materialise pass (materialise_interval) and proposes when
-   any set is due, after a stagger of hash(node id, zone) mod the interval.
-   No node is special: the first agreed wins, the others' decides go stale
-   and are declined, and re-checked find nothing due. A node away proposes
-   nothing; any one node present suffices.
-5. Unchanged: journal-off signed zones (build-time signing, the listed gap),
-   the internal catalog (build-time), the threshold DNSKEY signature (S2's
-   own refresh point).
-Tests (each red once, stepped clock): a quiet zone past half its window gets
-one refresh entry, serial moved, every due sig re-signed, nothing else
-changed; nothing due, no entry; a leaving ZSK's sets go first and the ZSK
-then leaves DNSKEY; a batch bound of 2 over 5 due sets takes three passes;
-two nodes both due make one agreed refresh, the other declined; byte-identical
-RRSIGs on two nodes after it; signed IXFR across a refresh; a node without
-the advert proposes none.
-Questions: (a) half the window as the refresh point? (b) 512 sets per entry?
-(c) the stagger, or let every node race (declines are cheap)?
-F5 DESIGN (sent to the coordinator 2026-12-20): cause read: import() runs
-once per node id (imported/<node>), so a record added to a node's files
-after its first start never reaches the store, and nothing says so.
-1. Each start, the node's configured records not in the store are added
-   bound to it (one commit, as import does now); a tombstoned one is
-   skipped and logged; one bound to another node is a clash, logged. The
-   cluster's settings stand. A restart still brings back nothing removed.
-2. POST /api/v1/upstreams/{plugin}/records {node, record} (administrator,
-   cluster): plugin name and node id checked (32 lowercase hex, a member
-   in the roster); record a map with no secret key (the target's secrets
-   list), checked by the plugin's record parser (aws_route53: name,
-   hosted_zone_id, ttl, families) so a bad record never breaks the bound
-   node's build; no target for the plugin 404 no_registry; already bound
-   to that node 200 with its digest; bound to another 409 record_bound;
-   tombstoned: one commit clears the tombstone and puts the record, owed
-   or not. 201 {digest}. Audit upstreams.add.
-3. Then (0.6.0 live, Tom's yes): dns3.tomcully.com bound to ramaroja.
-F5 INTERFACES (chosen 2026-12-20):
-- upstream.h: struct AddedRecord {std::string digest; bool added; bool
-  cleared;}; class NoRegistry : std::runtime_error; class RecordBound :
-  std::runtime_error {std::string holder;}; Upstream::add_record(plugin,
-  node, const YAML::Node& record) -> AddedRecord: invalid_argument for a
-  bad plugin ([a-z0-9_]{1,64}), node (32 lc hex), a record not a map, or
-  one holding a key of the target's secrets; NoRegistry when no target;
-  RecordBound when bound to another node; same node -> added=false; a
-  tombstone -> one commit removes it (expect its version) and puts the
-  record, cleared=true. Retry on conflict like remove_record.
-- import(): drop the once-per-node early return; still writes
-  imported/<node> (absent-or-kept; put without expect). Each start adds what
-  is missing. F4's restart test: second import returns added 0 and removed
-  {"{name: one}"}.
-- aws: void check_record(const YAML::Node& settings, const YAML::Node&
-  record) (settings without records/credentials; record parsed like an
-  entry, credentials not required). Refactor read_settings's entry parse.
-- routes: POST /api/v1/upstreams/{plugin}/records (administrator cluster),
-  body {node: string, record: object}; 400 invalid_record (names, body
-  shape); backend add_upstream_record(plugin, node, record as JSON text,
-  which is YAML) -> admin::AddedUpstream {digest, added, cleared}; throws
-  ApiError-mapped: NoRegistry 404 no_registry, RecordBound 409 record_bound,
-  invalid_argument 400 invalid_record. 201 {digest, cleared} when added,
-  200 {digest} when kept. Audit "upstreams.add" target plugin/digest detail
-  the record text. Route count 24 -> 25; openapi.json.
-- node.cpp: NodeSources.add_upstream_record: node must be in roster.all
-  (else invalid_argument "not a member"), aws::check_record(target settings,
-  record) for aws_route53, then Upstream::add_record. At start, import
-  logs each removed (skipped) record.
-Tests red first: UpstreamPair.AddsARecordAndClearsItsTombstone,
-Upstream import of a record added later (in ImportsEachNodesRecordsOnce's
-place or a new UpstreamPair test), Route53Settings check_record,
-AdminRoutes.UpstreamRecordsAreAdded, AdminStore forward. Tom: registrar NS for
-athenasip.org/.com to add dns3.
-athenasip.com (2026-12-19): Route 53's hosted zone is DELETED (since 12-17),
-but the .com registry still delegates to ns-104/ns-686.awsdns, which REFUSE:
-public resolution breaks as caches expire. Tom to fix the registrar. The
-aws_route53 records for athenasip.com on macnessa and inverbeg now fail each
-cycle (NoSuchHostedZone). Tom said remove them (2026-12-19), but 0.5.5
-CANNOT: DEFECT F4, no way to remove a registry record once it is in the
-store (manannan/upstream; Upstream::remove is called by nothing; no admin
-route; config edits do not reach the store). Fix in 0.6 (an upstreams
-route in the admin API, record removal), then remove the two records.
-Coordinator's ranking (2026-12-19): F4 right after F3, before S3's design,
-in 0.6.0, staged like F3, tests red first. The removal is a store write that
-reaches every replica (not a config edit); prove a removed record stays gone
-across a restart and a fresh join. No hand-editing the store meanwhile. .org is delegated to
-dns1/dns2.tomcully.com.
-Delegation: Tom changed both registrars' NS (2026-12-16); an hourly check
-of the .org and .com registries runs until both list dns1/dns2.tomcully.com.
-TSIG keys made (macnessa.acme.athenasip.com., inverbeg.acme.athenasip.com.,
-each limited to its own _acme-challenge name); ini files on each node
-(mode 600). Once delegated: back up the two athenasip.com renewal confs,
-switch to dns-rfc2136, dry run each. Route 53's zones stay meanwhile.
-Coordinator's ruling (2026-12-16): F3 FIRST, before S3's design, once Tom
-lifts the stop (he said stay stopped, 2026-12-16). Fix the cause: before
-and after snapshots built with the node's real Bindings; dangling bindings
-NOT left out. Tests from the definition, red first: bound A and AAAA
-through apply_batch with the address known (accepted, no repair); the node
-lacking that family (refused, naming the binding); a binding that really
-dangles after the change (still refused). Staged as 0.5.5's: definitions
-and tests to the coordinator, red run, mend diff, gate, input-handling
-read. 0.6.0 or a 0.5.6 patch is Tom's call, asked with a recommendation.
-Then the three static records become bound, as their own reviewed change.
-Then (on delegation): TSIG keys per node for _acme-challenge.athenasip.com
-(macnessa) and _acme-challenge.inverbeg.athenasip.com (inverbeg), inis
-like git.tomcully.com's (inverbeg's server 192.168.1.50), renewal confs to
-dns-rfc2136 (Tom's choice), backed up, with a dry run. Renewals near 31 Dec
-(macnessa) and 22 Jan (inverbeg), so delegation must come first. Mail:
-Anghammarad: mail DNS written out in TODO/mail-athenasip-org.md (not published; names to agree with Anghammarad).
-
-NEXT, in order (when Tom resumes):
-1. S3 (Decision 117: stored RRSIGs and denial signed at decide time,
-   Decision 101): design to the coordinator first, as S2 was; then code,
-   each test seen red once. Then S4 (refresh batches), delete signalling
-   (RFC 8078), the offline KSK unless descoped, and the rest of Decision
-   117 (F, G, H, (g)). Dagda 0.8.6 moves to 4972353ee (0.8.6, tagged, on apt): repin to it.
-2. The repin to Dannan 0.15.0 (wire v3 hybrid GATES 0.6.0) and Dagda 0.9.0
-   when tagged; the wrap diff; the release gate (above); the v2-refused
-   test.
-   Dagda 0.9.0's leases (develop 73c2c9e16, contract version 9) say how an
-   answer settled (`settled`, `proposed`). Read against our one lease, the
-   key coordinator's (node.cpp, threshold.cpp): it acts only on held or
-   taken, never reads `why`, tries again at its next pass, and retire()
-   fences its write, so no change of behaviour is needed. At the repin,
-   check only that what builds or fakes an Acquisition or Release compiles.
-3. The deploy runbook ACCEPTED by the coordinator: docs/running.md "From
-   0.5 to 0.6: the whole cluster at once" (feature/tir-laws bf4dcaf; step 2 opens the custody through its
-   credential with systemd-run and removes only its own directory), twelve
-   steps, each with its read and way back: no unit mask (step 7 reads the
-   first node waiting without error, then the two forming a quorum); the ini
-   move is step 11; layout v20 is its own section, run later on its own go
-   (Dagda 0.9.0 does not carry it). Steps 2 and 5 are read-only checks on
-   the live nodes, run only on the coordinator's word, results to it. It
-   goes to Tom with the gate once 0.6 is built on Dannan 0.15.0 and Dagda
-   0.9.0.
-4. VERSION HOLD (the coordinator, at Tom's word): no tag, bump, package
-   build, staging or announcement without the coordinator's fresh yes,
-   asked when the work is done, with what it carries and why it cannot be
-   folded into a later one. No 0.5.x patch; 0.6.0 only on that yes. Everything planned is in 0.6, the
-   one minor planned ahead; leaving anything out is a descope proposed to
-   the coordinator with its reason (the maintainer). Descoped by the maintainer
-   ("if they need functionality that isn't there, they hold"): the Tir
-   Admin integration with roll_refused and the ML-DSA admin certificate
-   (need Dannan 0.16.0, and 0.6 ships on 0.15.0 so DNSSEC goes live
-   sooner); the sealing refusal default and removing the fallback code
-   (nodes reseal through the fallbacks during the 0.6 deploy itself).
-   A release only for new functionality or something that needs it (the
-   maintainer), or one patch batching bug fixes to a version in use, never
-   one patch per bug. 0.6.0 qualifies (post-quantum transport
-   and sealing, signed zones, every member keeping the keys; the live
-   nodes take it).
-5. HELD for Dannan 0.16 (descoped from 0.6, the maintainer; Decision 76): auth through Dannan's auth port (the admin password
-   and BearerCheck become adapters; Lugh is a plugin), screens as a Tir Admin
-   plugin on tir-admin-ui at its newest tag (lock file commit = tag). The
-   common shape: ~/devroot/lir-develop-cluster/TODO/2026-12-13-admin-plugins.md.
-   409 roll_refused becomes manannan.roll_refused. Ping Tir Admin when the
-   plugin builds.
-
-Waiting on Tom: the live TSIG write test; pushing the 0.5.4/0.5.5 tags,
-main and develop; EC2/CloudFront, inverbeg port 80, RSA ACM certs; old
-backups; DNS record deletions; the order of the failover design (below);
-every production step of the 0.6 deploy.
-Then: the amd64 workflow once tags are pushed; owed-writes guard checks;
-remove $S/w3d and the dannan-0.14.2 worktree
-(git -C ~/devroot/dannan worktree remove).
+LATER, ours: a key cannot hold several grants as BIND's update-policy can
+(capability defect, 0.6.x), then fold each node's two mx keys into one;
+delete signalling (RFC 8078) and the rest of Decision 117 (F, G, H, (g));
+sign_change builds with empty Bindings, so node-bound sets are signed at
+build; per-subset zone placement waits on Dagda L2 and Dannan 0.17.0.
 
 ### 0.6 deploy steps owed (besides the upgrade itself)
 
@@ -1182,6 +617,26 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+153. forestquest.tomcully.com is a static A record at macnessa alone, TTL 60,
+   in both copies, with its own challenge zone and one key for macnessa's
+   certificate (Tom, asked directly, 2026-12-24: "Yes, all of it"). Forest
+   Quest writes the HAProxy change and Manannan reviews it before it goes in
+   (Tom: "Forest Quest, I review"). Why: the game runs on macnessa only, so
+   it is down when macnessa is; haproxy.cfg carries every site there and no
+   session is recorded as its owner, so a second read guards the others.
+
+145. The admin API's lists move onto the contract's form through the kit's
+    lists (dannan::admin ListSpec, ListSource, add_list): {items, next},
+    sort, filter and q on every list, nodes and keys paged too (mine,
+    2026-12-24, under 4b). Reason: tir-admin docs/admin-api.md is
+    normative and the library's useCursorPages and DataTable read that
+    form; the kit already does it, so we do not write a second copy.
+    The audit log is read whole for a sort, filter or q: it is bounded by
+    its 90-day retention and holds API changes only.
+146. The admin screens are a Tir Admin plugin only, with no standalone page on the node: a browser has no sign-on to the node of its own until (iii) PasswordSignOn, and a page that could only take a pasted bearer token would teach operators to copy tokens. The page can come with (iii).
+148. (iii): the local administrator signs on through Dannan's PasswordSignOn at POST /session (200, a dss_ token), not our /api/v1/session (201). Its sessions are the node's own memory, not the store's: a token given by one node is 401 at another and after a restart, as the kit's design says. The password stays in the store, so one password still serves the cluster, re-read at each zone load and service cycle. Kit back-off replaces our ten-in-fifteen-minutes limiter; admin.local off means no user (401), not 403. Why: one sign-on for every Tir service, already tested in Dannan; the bearer-only contract was already ours (Decision 144).
+147. 0.6.0 is cut on Dagda 0.9.0 with the bound-set repairs and does not wait for the admin kit (LDC, 2026-12-24): the kit can merge only after Dannan 0.16.0, which comes later. The kit's breaking list changes stay under "Unreleased (after 0.6.0)" and go into the minor after it.
 
 152. tomcully.com's mail uses two Manannan aliases, node-bound A sets with
    TTL 60: mx.tomcully.com, the one MX target (MX 10), its members the nodes

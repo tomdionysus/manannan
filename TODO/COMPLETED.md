@@ -1,5 +1,24 @@
 # Manannan: the record
 
+- forestquest.tomcully.com's DNS (Decision 153, 2026-12-24): A
+  78.149.248.154, TTL 60, in our zone and Route 53's copy (accepted
+  21:24:52Z); zone _acme-challenge.forestquest.tomcully.com with key
+  macnessa.acme.forestquest.tomcully.com, its ini on macnessa (mode 600).
+  The A read right on our three DNS nodes and Route 53's four servers. The
+  key has not yet made an update. Undo: /root/forestquest-dns-20261224.
+
+- tomcully.com's mail, step 1 and the MX (Decision 152, 2026-12-24), in
+  both copies on Tom's direct yes to each. Step 1, our serial 1798140899:
+  mx A (static, F3), macnessa's two DKIM keys, _smtp._tls, SPF with
+  a:mx.tomcully.com, DMARC reports to mail@; Gmail passed SPF, DMARC and
+  the RSA DKIM key, dkimpy verified both keys. MX, our serial 1798142147:
+  MX 10 mx.tomcully.com, TTL 300; seven servers and three public resolvers
+  right; the five addresses accepted, a made-up one refused; mail from
+  Gmail arrived. DKIM reads neutral inbound because Anghammarad does not
+  verify RSA signatures until its Dannan pin moves. Undo:
+  /root/mail-step1-20261224 and /root/mail-mx-20261224 on macnessa
+  (change.sh needs a fresh recordsets read as BEFORE).
+
 - The registries screen (d), on feature/tir-admin-kit (2026-12-24): 7f774c1
   merges feature/updater-store (696c640), with GET /api/v1/registries as a
   list of its own (Decision 151), the contract's scopes and error codes;
