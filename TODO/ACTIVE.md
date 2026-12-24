@@ -86,7 +86,22 @@ recorded in COMPLETED.
      (FakeFiles got refuse_writes): key_roll 229-232, 404-406;
    - upstream test SaysTheStoresReasonWhenARecordsWriteIsRefused
      (RefusedCommits decorator): upstream 469, 504, 546;
-   - NEXT: expose zones.cpp's journal codecs (snapshot_body,
+   - admin_store UpdateKeysInTheStore extended: a zone removed takes its
+     update keys (updates 275-276);
+   - Zones.AStoredSignatureThatCannotBeReadIsSignedAgainAtBuild (zones
+     1214-1215, built from the zone's version via build_snapshot: the
+     build reads the journal's registers, not the live ones);
+   - Daemon.RunsWithTheCloudflareTraceSource (node 1812-1814);
+   - Journal.ItsTextFormsReadBackAndRefuseWhatIsNotOne, after exposing
+     zones.cpp's journal codecs in zones.h (Entry renamed JournalEntry).
+   ALL 8 GREEN on mars; ALL RED by their faults in one build (mars
+   /root/mn-060/reds5.log, script $S/reds5.sh; faults use {} not ;, as
+   -Werror rejects an empty if body). COVERAGE RUN 3 running (mars
+   /root/mn-060/coverage3.log). Then: if filtered >= 99%, commit ci.sh,
+   docs/building.md (update its figures from run 3), the tests, push,
+   release mars, report to LDC once. The old notes below on the same
+   targets are superseded by this list.
+   - (superseded) after exposing zones.cpp's journal codecs (snapshot_body,
      parse_snapshot, entry_body, parse_entry; SnapshotBody, Entry renamed
      JournalEntry) in zones.h, out of the anonymous namespace (Damaged
      stays internal), and test their errors: zones 515, 524, 547-549,
