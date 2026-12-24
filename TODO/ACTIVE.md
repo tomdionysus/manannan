@@ -94,6 +94,17 @@ RESUME (2026-12-24, late):
   `dannan::admin::Paging paging` filled from call->paging() in mount.cpp
   (~line 135). One helper in routes.cpp: list_page<T>(call, spec, items)
   -> {items, next}, 400 invalid with list_query's why.
+  Handlers in routes.cpp: list_zones 127, list_record_sets 212 (its own
+  name/type query become filter[name], filter[type]), list_nodes 303,
+  list_audit 374, list_upstreams 402, list_update_keys 489. check_query
+  (line 40) refuses unknown names: the list routes stop using it (the
+  kit's list_query passes over route names). Our 400s are
+  invalid_parameter/unknown_parameter/repeated_parameter today; a list's
+  refusal is the contract's `invalid` (kit::Code::invalid(), as
+  mount.cpp:56 uses), so see how ApiError reaches kit_code. Upstreams:
+  one list, id "<plugin>/<digest>", state kept|removed, owed, outcome
+  and evidence null when kept (adding a record clears its removal, so no
+  id is both).
   (iv)(b) the plugin module, then Common. Model: tir-admin
   spike/service (screens.tsx one route table with the library's
   Overview and dannanRoutes; plugin.tsx the mount); library docs at
