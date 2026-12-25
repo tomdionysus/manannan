@@ -42,9 +42,33 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       node answers 421 to that name until then). Our part is done: challenge
       zone, and key on macnessa (COMPLETED.md).
    v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
-      Lugh's verifier (2c3dfcc) wired into feature/tir-admin-kit on the trial
-      set (Dannan c5f15a453, Dagda trial-160, Lugh client d71d9ad), red
-      first; report to Tir Admin.
+      Lugh's verifier wired into the admin kit, on a branch
+      feature/lugh-verifier from feature/tir-admin-kit (224f970), red first;
+      report to Tir Admin and LDC. NOT WRITTEN YET. The trial set is one
+      prefix, /root/louhi-work/stack-160/root/usr (Dannan c5f15a453, Dagda
+      017b76403, Lugh client d71d9ad), on saturn, being copied to jupiter and
+      neptune. The guide: Lugh's docs/admin-verifier.md (2c3dfcc). Design:
+      - setting `admin.issuers`, a list of https URLs, empty by default
+        (Decision 159); read and checked in node.cpp's admin_settings();
+      - serve_admin() makes lugh::client::RelyingParty (audience "manannan",
+        the io context, _time, _wall, _environment, the Suite's TLS lists
+        with a classical.peer relaxation "admin.issuers" for an ECDSA
+        certificate, the hybrid exchange kept) and AdminVerifier
+        ("manannan"), third in FirstOf after _sign_on (dss_) and
+        _token_verifier; started once made, stopped after the API;
+      - tests: the settings' refusals; Manannan's routes with Lugh's test
+        tokens (lugh/client/testing.h): scope kept, another service's scope
+        403, a bad token 401, keys not there 503, a configured token and a
+        local session still taken beside it; step_up by acr;
+      - find_package(lugh), lugh::client on the daemon; debian build
+        dependency lugh-dev; docs/configuration.md, docs/running.md.
+   vi. The trial's DNS records: Tir Admin sends names under
+      trial.tomcully.com (A records to private addresses, and DNS-01
+      challenge records). LDC relays Tom's yes; it is still asked of Tom
+      here once the exact list is in hand, since the zone is live.
+      Definitions, diff, live read-only check, and the removal list first.
+      The certificates' chain must hold no RSA: Lugh's client refuses it, so
+      Let's Encrypt's ISRG Root X2 chain is asked for, not the default.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
@@ -650,6 +674,13 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+159. Lugh's sign-on for the admin API is off unless `admin.issuers` names
+   an issuer (mine, 2026-12-25). Why: who may administer the cluster is
+   never decided by a default, and the local administrator and
+   `admin.tokens` keep working beside it, so a Lugh that is down locks
+   nobody out. The audience and scope prefix are fixed at `manannan`, as the
+   scopes already are.
 
 158. The act of Decision 157 is asked for with POST /api/v1/journal/found
    and a body of {"no_backup": true}, answered 202 and read with GET (mine,
