@@ -16,7 +16,7 @@ Dagda 0.9.0. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
-   before anything else. Code-complete on feature/updater-store (696c640;
+   before anything else. Code-complete on feature/updater-store (469d936;
    it holds feature/bound-set-repairs 32d9eef). VERSION HOLD: no tag, bump,
    package build or staging without LDC's fresh yes. Steps: repin
    CMakeLists and debian/control (at the repin check only that what builds
@@ -35,20 +35,30 @@ NEXT, in order
    mx, mail and the athenasip A records; tell Ilmarinen (ramaroja into
    git.tomcully.com); narrow each node's AWS key; one updater record per
    node (Decision 149).
-4. 5b: the zone serials' agreement space on dagda::agree::DurableStore. May
-   be built ahead; not merged against an untagged pin. Today
-   daemon/main.cpp calls run_node with no ports, so NodePorts::serials_store
-   is empty and no node serves the space. Design: DurableStore(Parts{files,
-   its own directory under the state dir, key =
-   StorageKey::require_node_local(identity), DomainId, a disk executor (a
-   root-owned thread, stopped after the agreement), completions (io),
-   logger, suite}, Codec, {fresh}); the seam becomes a function of a parts
-   struct and main.cpp hands one that builds the store. Dannan 0.16.0's
-   ProgramSpec::custody_created(settings, node config, node id), on its
-   develop at 098c2934, runs once at --init-custody: there, open the store
-   with fresh=true and close it. Every real start opens with fresh=false,
-   and when ready() is false the root calls Agreement::recover() with a
-   deadline until committed.
+4. 5b: the zone serials' agreement space on dagda::agree::DurableStore, on a
+   branch from feature/tir-admin-kit (its Dagda pin 48b105b7c has the store;
+   its Dannan pin 23b3ca39 lacks custody_created). Not merged against an
+   untagged pin. Nothing written yet. Today daemon/main.cpp calls run_node
+   with no ports, so NodePorts::serials_store is empty and no node serves the
+   space. To build, in order:
+   a. NodePorts::serials_store takes a parts struct (files, directory
+      <state>/serials, StorageKey::require_node_local(identity), disk and
+      completion executors, logger, suite, fresh); main.cpp hands one that
+      makes the DurableStore; the tests' daemon_serials_main.cpp keeps its
+      MemoryStore. The disk executor is a one-thread pool run_node owns,
+      declared after `files`, joined after run_node_program returns.
+      DomainId: the one Dagda's own store uses (find it: domain_v2?).
+   b. The command init-serials (Decision 154), beside upgrade-custody in
+      run_node's spec.commands: opens with fresh=true, closes.
+   c. Every real start opens with fresh=false; while ready() is false the
+      root calls Agreement::recover() (its deadline must be longer than
+      agree::recovery_wait, 11 s) again until committed, off the start's
+      thread, and says so in the log and in status `journal`.
+   d. docs/running.md: init-serials in "From 0.5 to 0.6" and in restoring a
+      backup; CHANGELOG; the --init-custody hook at the Dannan 0.16 repin.
+   Tests: a store keeps its promises over a restart; a cluster whose stores
+   are all not fresh says why and journals nothing; the command refuses a
+   directory in use; one node that lost its files recovers from the others.
 5. The kit: feature/tir-admin-kit 224f970, on the 0160b pair (Dannan
    23b3ca39, Dagda 48b105b7c). Last gate 710 passed, 0 failed, 1 disabled.
    Merges to develop only after Dannan 0.16.0 is tagged (Decision 147).
@@ -614,6 +624,19 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+154. A node's serials store is told it is fresh by an operator command,
+   `manannan init-serials`, run once per node in the upgrade; --init-custody
+   does the same for a new node once Dannan 0.16's custody_created is pinned
+   (mine, 2026-12-25, not yet built). Why: Dannan's recover() needs other
+   replicas already ready ("a cluster whose every node lost its state
+   recovers nothing"), and a node made under 0.5 has its custody already, so
+   custody_created never fires there: every store would open not fresh, the
+   space could never be founded and no zone change would be journalled. Not
+   guessed from an empty directory: a backup from before the upgrade,
+   restored later, looks the same though its node id has voted. The command
+   refuses where the store's directory holds anything, or a node runs on the
+   state directory; the docs say never to run it on a restored node.
 
 153. forestquest.tomcully.com is a static A record at macnessa alone, TTL 60,
    in both copies, with its own challenge zone and one key for macnessa's
