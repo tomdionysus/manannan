@@ -80,16 +80,20 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       said less often.
    v-b. The admin's shape (Decision 162): WAITS on Tir Admin, which writes
       one standalone host in tir-admin-ui for every project, with sign-on by
-      password, a configured token, or Lugh; we write no shell. LDC sends it
+      password, or by Lugh where issuers are configured; no token field on
+      any page and none in a page's files (Tom, 2026-12-13: "Nobody signs in
+      by pasting a token"; configured tokens are for programs). We write no
+      shell. LDC sends it
       the library gaps in one list, our page heading and suggestion input
       among them. Then, in order: take the new library tag; use its heading
       and suggestion input in place of ours; mount our plugin in the shared
       host, built and served beside the plugin; browser tests in both
       frames. With the kit, after the trial and Dannan 0.16.0, not in 0.6.0.
-      Check then: the sign-in rule on each listener (Origin is "https://"
-      and the Host, any name, the front door passing Host unchanged) against
-      what POST /session does; and drop @fontsource-variable/roboto if still
-      nothing imports it.
+      POST /session gives a bearer token and sets no cookie, so it takes its
+      own origin or one in admin.cors_origins; Dannan's kit will answer any
+      other Origin 403, and we write no check of our own: take it at the
+      repin and see it refused in a test. Drop @fontsource-variable/roboto
+      if still nothing imports it.
       PENDING WITH TOM, through LDC: whether a path prefix must work (our
       manifest's entry and base are "/admin/"; LDC recommends host names
       only), light theme or dark only, and the web standard's wording.
