@@ -21,10 +21,12 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Left: the same with g3 (every schedule returns a Cancel), and the whole
       suite once. LDC named the pair on 2026-12-25: Dagda 6c77b6dac
       (feature/dannan-0160, 1727 passed, 3 skipped, 0 failed) on Dannan
-      2cede831; Dagda is installing it read-only on saturn. READY: scratchpad
-      pair-0160c/run.sh builds 362e4d7, which holds these tests, against it,
+      2cede831, installed on all four Pis (link only, change nothing):
+      /root/dagda-0160c/prefix/usr (Dannan), /root/dagda-0160c/dagda-prefix/usr
+      (Dagda), checksums in PAIR-SUMS there. READY: scratchpad
+      pair-0160c/run.sh (those two paths, in that order) builds 362e4d7, which holds these tests, against it,
       with -Werror=return-type (a lambda that returns on one path only
-      compiles with a warning and crashes). Waits on Dagda's paths and on
+      compiles with a warning and crashes). Waits on
       cores, after the trust fix (v-a). That Dagda lacks 88cefefc3 and
       5f0d17deb (an unfounded register space read as finished and empty; a
       converged read not naming unheard members): both come with 0.9.0, so
