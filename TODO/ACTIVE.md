@@ -91,9 +91,9 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       release has it. The stop is already in the right place, so the mend
       needs no change here. Then consider its keys.logger in place of our
       report_issuers and _issuer_failures, which say the same thing.
-   v-b. The admin's shape and routing (Decision 162). Our gaps and plan went
-      to LDC on 2026-12-25; NOTHING changes before it accepts them, nor
-      during the trial. WAITS on: LDC's acceptance; one design from Tir
+   v-b. The admin's shape and routing (Decision 162). LDC accepted
+      our plan on 2026-12-25; NOTHING changes during the trial. WAITS on:
+      the trial's end; one design from Tir
       Admin and the library for the shell's base and the manifest's entry;
       the library tag with the shared standalone host (password sign-on, or
       Lugh where issuers are configured; no token field: "Nobody signs in by
@@ -109,10 +109,12 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
         drop @fontsource-variable/roboto if nothing imports it;
       - our plugin mounted in the shared host, the three routing tests in
         both frames, in both themes, and the library's source check green.
-      Asked of LDC: whether "/api/v1/..." given to the client and "/zones"
-      given to the router, both joined to the base, are allowed. Told it: a
-      fallback that takes a dot for a file breaks /zones/example.com., %2F
-      must pass unchanged, and a refresh loses a token held in memory.
+      Settled by LDC: "/zones" given to the router and "/api/v1/..." given to
+      the client stay, being joined to the base; whether apiBase carries
+      /api/v1 is the design's to say. The sign-on survives a reload, in that
+      tab only (Tom: "Survive reload, tab only"; the shared host's
+      sessionStorage), and a fresh sign-on returns to the same path. Keep a
+      zone with its trailing dot and one with %2F in the hard-link tests.
       POST /session: Dannan's kit will answer 403 to an Origin neither its
       own nor in admin.cors_origins; no check of ours, a test at the repin.
       It merges with the kit, after the trial and Dannan 0.16.0, not in
