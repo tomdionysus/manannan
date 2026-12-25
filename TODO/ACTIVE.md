@@ -18,16 +18,19 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Dagda 48b105b7c): both new tests red against a store opened as if new,
       then the AgreedRegisters tests 4 passed, 0 failed, 1 disabled (as
       before). The whole suite was not rerun: only the test file changed.
-      Left: the same on Dannan 92b859af with Dagda's feature/dannan-0160
-      (still at 48b105b7c locally when read), as a private prefix in a new
-      directory, made as /root/dagda-0160b/build-pair.sh does, and the whole
-      suite once there. Nothing merges against it.
+      Left: the same on Dannan 92b859af or later, and the whole suite once
+      there. WAITS on LDC naming the Dagda commit whose repin carries that
+      Dannan (g3: every schedule returns a Cancel); feature/dannan-0160 at
+      48b105b7c does not, and is not to be patched privately. The build script
+      is ready: scratchpad pair-0160c/build-all.sh (/root/mn-0160c on the Pi).
+      The wiped-disk test then also checks Dannan's lone-genesis mend.
+      Nothing merges against a private pair.
    ii. The founding act's admin route (manannan:admin) and status line, on a
       branch from feature/serials-store, tests first, to Dagda's design
       (draft 2: SpaceFounding::found(deadline, executor, done) answers per
       member opened, already founded or held; a store not ready says
-      `recovering` or `unfounded`). The call's name is Dagda's to fix. No
-      code yet. Proposed shape, after /nodes/{node}/forget (admin/routes.cpp,
+      `recovering` or `unfounded`). The call's name is Dagda's to fix. Branch
+      feature/serials-founding, from 00ceb21; no code yet. Proposed shape, after /nodes/{node}/forget (admin/routes.cpp,
       Backend, StoreBackend's parts, fixtures/memory_backend.h, openapi.json,
       admin_test.cpp's AdminRoutes): POST /api/v1/journal/found with a body
       that says no backup holds the old serials (the act founds an empty space
