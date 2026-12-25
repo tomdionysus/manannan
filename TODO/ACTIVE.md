@@ -11,7 +11,12 @@ State, 2026-12-24. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS: nothing. The next step waits on Dagda 0.9.0 (1, below).
+IN PROGRESS: G4 on feature/updater-store (2026-12-25; the cut, 1 below,
+still waits on Dagda 0.9.0): one test in daemon_zones_test.cpp of a set
+bound to nodes at a zone's apex: the live answer, its signature and the
+apex denial's types in a signed zone, and the transfer's copy. Reading the
+build code shows no apex special case for A or AAAA. Whole suite once
+after it. Then 5b, built ahead (4, below).
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
