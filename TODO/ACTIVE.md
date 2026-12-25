@@ -78,6 +78,20 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
+      jupiter has been down since 20:14Z (2026-12-25), and the trial set's
+      prefix and the warm build are only there. If it is not back when cores
+      come, build the prefix again from saturn's /root/louhi-work/stack-160
+      (Louhi's directory: read, change nothing).
+   v-a2. Take Lugh's client at 902ce5f (forge, feature/admin-verifier,
+      untagged) in place of d71d9ad at the next build made from a new
+      prefix, and rebuild all that includes its headers. It mends a fault
+      that reaches us: stop_admin() stops the RelyingParty, but the Program's
+      io threads still run when Serving, with the clocks it lent, is
+      destroyed, so a key fetch in flight at a shutdown could use them after
+      they are gone. Only with admin.issuers set, and only at a shutdown; no
+      release has it. The stop is already in the right place, so the mend
+      needs no change here. Then consider its keys.logger in place of our
+      report_issuers and _issuer_failures, which say the same thing.
    v-b. The admin's shape (Decision 162): WAITS on Tir Admin, which writes
       one standalone host in tir-admin-ui for every project, with sign-on by
       password, or by Lugh where issuers are configured; no token field on
