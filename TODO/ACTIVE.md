@@ -41,7 +41,7 @@ NEXT, in order
    untagged pin. No code written yet. Today daemon/main.cpp calls run_node
    with no ports, so NodePorts::serials_store is empty and no node serves the
    space. Branch feature/serials-store, worktree scratchpad/serials, from
-   224f970; the design is settled (Decisions 154 to 156). In the worktree,
+   224f970; the design is settled (Decisions 155, 157). In the worktree,
    not compiled, not committed: manannan/daemon/journal_start.{h,cpp}, the
    steps of Decision 155 as one class over functions (ready, recover, found,
    advertise, after, info, warn), a mutex and stop(). Steps a to d below are
@@ -49,10 +49,15 @@ NEXT, in order
    (daemon_journal_start_test.cpp is listed in CMake and does not exist yet)
    and e. A space new on upgraded nodes is founded by Dagda's operator act
    (Decision 157), at the repin to Dagda 0.9.0; init-serials is dropped.
-   Asked of Dagda, not answered yet: a genesis set of one in a larger
-   cluster may recover "alone" after a wipe (by reading); a cluster of one
-   needing no act; found() from outside the genesis set; what a proposer
-   sees while a store is bound.
+   Dagda's answers (draft 2, by reading): a lone genesis node wiped in a
+   larger cluster does recover "alone" and votes with forgotten state, in
+   Dannan's recover(); the mend is a condition of 0.9.0 (its test 13), so
+   the journal is not relied on before it. A cluster of one needs no act
+   (test 14). found() works outside the genesis set where the node
+   advertises the space. While a store is bound a change ends not committed
+   by its deadline and may be made again. Why a store is not ready becomes
+   a value, `recovering` or `unfounded`: the status shows "waiting to be
+   founded" for the second.
    State: written with its tests and docs, committed locally as e2e4b5e, not
    compiled, not pushed; waiting for 2 cores on jupiter. The steps:
    a. NodePorts::serials_store takes a parts struct (files, directory
