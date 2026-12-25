@@ -37,11 +37,14 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Dagda's own term for the operator's statement, if it has one: one word,
       one meaning across the stack (routes.cpp, openapi.json, admin_test.cpp,
       docs/running.md, Decision 158).
-   mail.tomcully.com's certificate: the name is a CNAME for
-      mail.athenasip.org since 2026-12-25 (COMPLETED.md), but the certificate
-      served on 443 there does not cover it. WAITS on Anghammarad and LDC
-      (asked, on Tom's choice). A challenge zone or key in our DNS needs
-      Tom's yes first.
+   iv. mail.tomcully.com over HTTPS: Anghammarad's, on Tom's go for the
+      certificate and HAProxy, and again for the web-origins release (its
+      node answers 421 to that name until then). Our part is done: challenge
+      zone, and key on macnessa (COMPLETED.md).
+   v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
+      Lugh's verifier (2c3dfcc) wired into feature/tir-admin-kit on the trial
+      set (Dannan c5f15a453, Dagda trial-160, Lugh client d71d9ad), red
+      first; report to Tir Admin.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order

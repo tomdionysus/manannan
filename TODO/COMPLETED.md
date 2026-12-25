@@ -13,6 +13,11 @@
   it. Undo: /root/mail-cname-20261225 on macnessa (ours-back.json with
   change.sh and a fresh recordsets read as BEFORE).
 
+- _acme-challenge.mail.tomcully.com and its key
+  macnessa.acme.mail.tomcully.com (2026-12-25, Tom's yes), the ini on
+  macnessa only (mode 600). A signed TXT add and remove read right on the
+  three DNS servers; an update outside the zone was refused, NOTAUTH.
+
 - The live nodes' firewall (LDC's, 2026-12-25), reviewed by us: UDP 53
   untracked, 53 and 7449 on IPv4. After it, each node linked to the other
   three, and DNS answered over UDP and TCP on all three DNS nodes.
