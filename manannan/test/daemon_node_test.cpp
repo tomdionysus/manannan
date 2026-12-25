@@ -13,7 +13,9 @@
 // served.
 
 #include <arpa/inet.h>
+#include <dannan/identity/signing.h>
 #include <gtest/gtest.h>
+#include <lugh/client/testing.h>
 #include <netinet/in.h>
 #include <spawn.h>
 #ifdef __linux__
@@ -60,6 +62,7 @@
 #include "fixtures/custody_v1.h"
 #include "fixtures/http_server.h"
 #include "fixtures/support.h"
+#include "fixtures/tls_server.h"
 #include "manannan/version.h"
 
 extern char** environ;
@@ -1112,6 +1115,91 @@ TEST(Daemon, AMemberWithoutDnsKeepsTheZonesAndTheKeys) {
   EXPECT_TRUE(contains(output_b, "this node holds its share")) << output_b << output_a;
   EXPECT_TRUE(contains(zones_b, "200 ")) << zones_b;
   EXPECT_TRUE(contains(zones_b, "\"example.com.\"")) << zones_b << output_b;
+}
+
+// Lugh's sign-on (Decisions 159 and 161): admin.issuers' access tokens are taken beside the local
+// administrator's sessions, each at its own scopes here. The keys come over TLS from an issuer
+// with an ML-DSA-65 certificate, which admin.issuer_ca vouches for, with the Suite's algorithms.
+TEST(Daemon, TakesTheAccessTokensOfTheIssuersItTrusts) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto directory = work_directory("daemon-issuers");
+  const auto config = write_file(directory / "config.yaml", services.config());
+  const auto state = (directory / "state").string();
+
+  // One document is the issuer's discovery and its keys: each reader takes its own members.
+  using manannan::test::KeyKind;
+  const manannan::test::TestChain chain(KeyKind::ml_dsa_65, KeyKind::ml_dsa_65);
+  manannan::test::TlsServer lugh_server(chain, 200, "{}");
+  const auto issuer = lugh_server.url("");
+  const auto key = dannan::identity::SigningKey::generate(dannan::identity::SigningAlgorithm::es256);
+  auto document = lugh::client::testing::jwks(key, "k1");
+  document["issuer"] = issuer;
+  document["jwks_uri"] = issuer + "/jwks.json";
+  lugh_server.answer_with(boost::json::serialize(document));
+  const auto roots = write_file(directory / "issuer-ca.pem", chain.root_pem());
+  // Trusted as well, and nothing answers there: its keys never come.
+  const auto silent = "https://127.0.0.1:" + std::to_string(free_port());
+
+  const auto token = [&](const std::string& from, const std::string& audience, const std::string& scope) {
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return lugh::client::testing::sign_access_token(
+        key, "k1",
+        {{"iss", from}, {"sub", "u1"}, {"aud", audience}, {"client_id", "console"}, {"iat", now}, {"exp", now + 300}, {"jti", "j1"}, {"scope", scope}});
+  };
+
+  const std::vector<std::string> common{"--config", config.string(), "--cluster-state", state, "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  const auto with = [&](std::vector<std::string> extra) {
+    extra.insert(extra.end(), common.begin(), common.end());
+    return extra;
+  };
+  auto [status, output] = run_daemon(with({"--init-custody"}));
+  ASSERT_EQ(status, 0) << output;
+  std::tie(status, output) = run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
+  ASSERT_EQ(status, 0) << output;
+
+  write_file(config, services.config() + "admin:\n  issuers: [\"" + issuer + "\", \"" + silent + "\"]\n  issuer_ca: " + roots.string() + "\n");
+  const int port = free_port();
+  std::string read, written, other_scope, other_audience, garbage, unread, session;
+  std::tie(status, output) = run_daemon(
+      with({"--node-seconds", "15", "--admin-listen", "127.0.0.1:" + std::to_string(port)}), [&, asked = false](pid_t, const std::string& so_far) mutable {
+        if (asked || !contains(so_far, "the admin API is ready")) return;
+        asked = true;
+        const auto zones = [&](const std::string& bearer) { return ask_https(port, "/api/v1/zones", "GET", {}, bearer); };
+        // The keys are asked for at the start and come a moment later: 503 until then.
+        const auto reader = token(issuer, "manannan", "manannan:read");
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while ((read = zones(reader)).starts_with("503") && std::chrono::steady_clock::now() < until)
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        written = ask_https(port, "/api/v1/zones", "POST",
+                            R"({"name":"example.com","primary":"ns1.example.com.","contact":"h.example.com.","ns":["ns1.example.com."]})", reader);
+        other_scope = zones(token(issuer, "manannan", "lir:read"));
+        other_audience = zones(token(issuer, "lir", "manannan:read"));
+        garbage = zones("no.such.token");
+        unread = zones(token(silent, "manannan", "manannan:read"));
+        session = zones(admin_session(port));
+      });
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(read.starts_with("200 ")) << read << "\n" << output;
+  EXPECT_TRUE(written.starts_with("403 ")) << written;
+  EXPECT_TRUE(other_scope.starts_with("403 ")) << other_scope;
+  EXPECT_TRUE(other_audience.starts_with("401 ")) << other_audience;
+  EXPECT_TRUE(garbage.starts_with("401 ")) << garbage;
+  EXPECT_TRUE(unread.starts_with("503 ")) << unread;
+  EXPECT_TRUE(session.starts_with("200 ")) << session;
+  EXPECT_TRUE(contains(output, "the admin API takes access tokens from " + issuer)) << output;
+
+  // An issuer is an https URL with a port that is one, and a CA with no issuer vouches for nothing.
+  write_file(config, services.config());
+  for (const std::string refused : {"http://127.0.0.1:1", "https://127.0.0.1:1x", "https://127.0.0.1:65536"}) {
+    std::tie(status, output) = run_daemon(with({"--node-seconds", "1", "--admin-issuers", refused}));
+    EXPECT_EQ(status, 2) << refused << "\n" << output;
+    EXPECT_TRUE(contains(output, "admin.issuers")) << output;
+  }
+  std::tie(status, output) = run_daemon(with({"--node-seconds", "1", "--admin-issuer-ca", roots.string()}));
+  EXPECT_EQ(status, 2) << output;
+  EXPECT_TRUE(contains(output, "admin.issuer_ca")) << output;
 }
 
 TEST(Daemon, UpgradesAZeroFiveCustodyOnceAndThenStartsOnIt) {

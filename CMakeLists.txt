@@ -45,6 +45,9 @@ set(MANANNAN_DANNAN_VERSION "0.16.0")
 set(MANANNAN_DAGDA_VERSION "0.8.6")
 find_package(dannan ${MANANNAN_DANNAN_VERSION} CONFIG REQUIRED)
 find_package(dagda ${MANANNAN_DAGDA_VERSION} CONFIG REQUIRED)
+# Lugh's client library, for the admin API's sign-on (admin.issuers). feature/lugh-verifier: its
+# admin verifier is in no release yet, so until one this builds only on a prefix that holds it.
+find_package(lugh CONFIG REQUIRED)
 
 add_library(manannan_warnings INTERFACE)
 target_compile_options(manannan_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)

@@ -7,7 +7,7 @@
 #pragma once
 // A loopback HTTPS server for tests, and the certificates it serves, made
 // at run time: a CA, optionally an intermediate, and a leaf for 127.0.0.1,
-// each with an ECDSA P-256 or an RSA-2048 key. RSA appears here only to
+// each with an ECDSA P-256, an ML-DSA-65 or an RSA-2048 key. RSA appears here only to
 // prove that the code under test refuses it.
 
 #include <arpa/inet.h>
@@ -23,6 +23,7 @@
 #include <csignal>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -31,7 +32,7 @@
 
 namespace manannan::test {
 
-enum class KeyKind { ecdsa, rsa };
+enum class KeyKind { ecdsa, ml_dsa_65, rsa };
 
 struct PkeyFree {
   void operator()(EVP_PKEY* key) const { EVP_PKEY_free(key); }
@@ -43,7 +44,9 @@ using Pkey = std::unique_ptr<EVP_PKEY, PkeyFree>;
 using Certificate = std::unique_ptr<X509, X509Free>;
 
 inline Pkey make_key(KeyKind kind) {
-  EVP_PKEY* key = kind == KeyKind::ecdsa ? EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256") : EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", std::size_t{2048});
+  EVP_PKEY* key = kind == KeyKind::ecdsa       ? EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256")
+                  : kind == KeyKind::ml_dsa_65 ? EVP_PKEY_Q_keygen(nullptr, nullptr, "ML-DSA-65")
+                                               : EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", std::size_t{2048});
   if (key == nullptr) throw std::runtime_error("test key generation failed");
   return Pkey(key);
 }
@@ -72,8 +75,9 @@ inline Certificate make_certificate(EVP_PKEY* key, const std::string& name, X509
     X509_add_ext(x, extension, -1);
     X509_EXTENSION_free(extension);
   }
-  // EdDSA signs the message itself, with no separate digest.
-  const EVP_MD* digest = EVP_PKEY_get_base_id(issuer_key) == EVP_PKEY_ED25519 ? nullptr : EVP_sha256();
+  // EdDSA and ML-DSA sign the message itself, with no separate digest.
+  const bool whole = EVP_PKEY_is_a(issuer_key, "ED25519") == 1 || EVP_PKEY_is_a(issuer_key, "ML-DSA-65") == 1;
+  const EVP_MD* digest = whole ? nullptr : EVP_sha256();
   if (X509_sign(x, issuer_key, digest) == 0) throw std::runtime_error("test certificate signing failed");
   return certificate;
 }
@@ -162,6 +166,12 @@ class TlsServer {
   TlsServer(const TlsServer&) = delete;
   TlsServer& operator=(const TlsServer&) = delete;
 
+  // Another answer from here on: one that names url(), say, which is known only once this listens.
+  void answer_with(std::string body) {
+    const std::lock_guard lock(_body_mutex);
+    _body = std::move(body);
+  }
+
   std::string url(const std::string& path = "/cdn-cgi/trace") const {
     return std::string(_ipv6 ? "https://[::1]:" : "https://127.0.0.1:") + std::to_string(_port) + path;
   }
@@ -191,8 +201,12 @@ class TlsServer {
         if (received <= 0) break;
         request.append(buffer, static_cast<std::size_t>(received));
       }
+      const std::string body = [this] {
+        const std::lock_guard lock(_body_mutex);
+        return _body;
+      }();
       const std::string response =
-          "HTTP/1.1 " + std::to_string(_status) + " Test\r\nContent-Length: " + std::to_string(_body.size()) + "\r\nConnection: close\r\n\r\n" + _body;
+          "HTTP/1.1 " + std::to_string(_status) + " Test\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
       SSL_write(ssl, response.data(), static_cast<int>(response.size()));
       SSL_shutdown(ssl);
     }
@@ -200,6 +214,7 @@ class TlsServer {
   }
 
   int _status;
+  std::mutex _body_mutex;
   std::string _body;
   bool _ipv6;
   SSL_CTX* _context = nullptr;

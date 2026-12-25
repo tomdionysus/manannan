@@ -71,7 +71,7 @@ target_link_libraries(manannan_serials_daemon PRIVATE manannan_node manannan_war
 target_include_directories(manannan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(manannan_tests PRIVATE manannan_admin manannan_core manannan_dns manannan_frost manannan_aws manannan_check_ip manannan_trace
                                              manannan_source_amazon_check_ip manannan_source_cloudflare_trace manannan_registry_aws_route53 OpenSSL::SSL manannan_warnings
-                                             dagda::test_fixtures GTest::gtest_main)
+                                             dagda::test_fixtures lugh::client GTest::gtest_main)
 target_compile_definitions(manannan_tests PRIVATE
   MANANNAN_TEST_WORK_DIR="${PROJECT_BINARY_DIR}/test-work"
   MANANNAN_TEST_DAEMON="$<TARGET_FILE:manannan>"

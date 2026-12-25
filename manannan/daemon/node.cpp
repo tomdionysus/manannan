@@ -42,6 +42,9 @@
 #include <dannan/status/readiness.h>
 #include <dannan/storage/file_system.h>
 #include <dannan/supervise/node_program.h>
+#include <lugh/client/admin_verifier.h>
+#include <lugh/client/https.h>
+#include <lugh/client/relying_party.h>
 #include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
@@ -49,6 +52,7 @@
 #include <algorithm>
 #include <array>
 #include <boost/asio/thread_pool.hpp>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -179,6 +183,8 @@ void add_settings(dannan::config::Reader& reader) {
   reader.settings.push_back({"admin.tokens", Kind::node, "", "", "bearer tokens for automation: a list of {subject, name, sha3_256, scopes}"});
   reader.settings.push_back({"admin.limits", Kind::node, "", "", "callers limited to some zones: a list of {subject, zones}"});
   add(reader, "admin.cors_origins", Kind::list, "the origins a browser may call the admin API from (default none)");
+  add(reader, "admin.issuers", Kind::list, "the Lugh issuers, https URLs as their tokens name them, whose access tokens the admin API takes (default none)");
+  add(reader, "admin.issuer_ca", Kind::value, "the CA certificates, PEM, that vouch for admin.issuers' HTTPS certificates (default the system's)");
   add(reader, "admin.step_up", Kind::list, "admin routes, \"METHOD pattern\", that take only a credential with one of admin.step_up_acr's acr values");
   add(reader, "admin.step_up_acr", Kind::list, "the acr values admin.step_up's routes take");
   // Each relaxation of external security for compatibility (Decision 39) can be refused.
@@ -255,6 +261,9 @@ struct AdminSettings {
   std::vector<std::string> cors_origins;
   std::vector<std::string> step_up;
   std::vector<std::string> step_up_acr;
+  // Lugh's sign-on (Decisions 159 and 161): the issuers trusted, and the CA that vouches for them.
+  std::vector<std::string> issuers;
+  std::filesystem::path issuer_ca;
   // The node's NodeConfig::clock_offset_bound, for the kit's clock route.
   std::chrono::milliseconds clock_offset_bound{};
   // The Tir Admin plugin's directory (the screens), and the cluster's id, 32 hex digits, for /api/v1/cluster.
@@ -341,6 +350,18 @@ AdminSettings admin_settings(const dannan::config::Settings& settings) {
     }
   admin.limits = limits_from(settings);
   admin.cors_origins = settings.list("admin.cors_origins");
+  admin.issuers = settings.list("admin.issuers");
+  for (const auto& issuer : admin.issuers) {
+    // Lugh's client looks at the port only when it fetches, by when the node runs.
+    const auto target = lugh::client::https_target(issuer);
+    std::uint16_t port = 0;
+    const char* const end = target ? target->port.data() + target->port.size() : nullptr;
+    if (const auto read = target ? std::from_chars(target->port.data(), end, port) : std::from_chars_result{nullptr, std::errc::invalid_argument};
+        read.ec != std::errc() || read.ptr != end || port == 0)
+      throw settings.refuse("admin.issuers", "https URLs, each as the issuer's tokens name it: not " + issuer);
+  }
+  if (const auto ca = settings.path_of("admin.issuer_ca")) admin.issuer_ca = *ca;
+  if (!admin.issuer_ca.empty() && admin.issuers.empty()) throw settings.refuse("admin.issuer_ca", "the CA of admin.issuers, which names none");
   admin.step_up = settings.list("admin.step_up");
   for (const auto& route : admin.step_up)
     if (!admin::is_route(route)) throw settings.refuse("admin.step_up", "admin routes as \"METHOD pattern\": no route " + route);
@@ -1334,8 +1355,22 @@ class Serving {
       _sign_on = std::make_unique<dannan::admin::PasswordSignOn>(std::move(sign_on), *_local_administrator, _argon2id, _sha3_256, _entropy, _time, _wall,
                                                                  _hashing->get_executor(), _program.logger("manannan"));
     }
-    _admin_verifier = std::make_unique<dannan::admin::FirstOf>(
-        std::vector<dannan::admin::FirstOf::Entry>{{*_sign_on, std::string(dannan::admin::session_prefix)}, {*_token_verifier, {}}});
+    std::vector<dannan::admin::FirstOf::Entry> verifiers{{*_sign_on, std::string(dannan::admin::session_prefix)}, {*_token_verifier, {}}};
+    if (!_admin_settings.issuers.empty()) {
+      // Then the access tokens of the issuers trusted, checked here against keys fetched from each.
+      // Their connection takes the Suite's algorithms alone (Decision 161).
+      lugh::client::RelyingParty::Settings trusted;
+      trusted.issuers = _admin_settings.issuers;
+      trusted.audience = "manannan";
+      trusted.ca_path = _admin_settings.issuer_ca.string();
+      trusted.tls = tls_tuning();
+      _relying_party = std::make_unique<lugh::client::RelyingParty>(_program.io(), std::move(trusted), _time, _wall, _environment);
+      _lugh_verifier = std::make_unique<lugh::client::AdminVerifier>(_relying_party->verifier(), "manannan");
+      verifiers.push_back({*_lugh_verifier, {}});
+      _relying_party->start();
+      for (const auto& issuer : _admin_settings.issuers) log.info("the admin API takes access tokens from " + issuer);
+    }
+    _admin_verifier = std::make_unique<dannan::admin::FirstOf>(std::move(verifiers));
     dannan::admin::ApiOptions api_options;
     api_options.service = "manannan";
     api_options.version = manannan::version;
@@ -1470,6 +1505,23 @@ class Serving {
     }
   }
 
+  // Each trusted issuer whose keys cannot be fetched, logged when the reason changes, and once
+  // when they come again; with _administrator_mutex held. While it holds none, its tokens are 503.
+  void report_issuers() {
+    if (!_relying_party) return;
+    auto log = _program.logger("manannan");
+    for (const auto& issuer : _relying_party->status()) {
+      const std::string failure = issuer.failures == 0 ? std::string() : issuer.last_error;
+      auto& reported = _issuer_failures[issuer.issuer];
+      if (failure == reported) continue;
+      reported = failure;
+      if (failure.empty())
+        log.info("the keys of the admin API's issuer " + issuer.issuer + " are fetched again");
+      else
+        log.warn("cannot fetch the keys of the admin API's issuer " + issuer.issuer + ": " + failure);
+    }
+  }
+
   // The admin API listens before its store may be read (its space has no decoded head yet): until
   // a read of it succeeds, the sign-on has no user and answers 401. Nothing is read, and nothing
   // said ready, before every listener serves (the end of start_admin). Read at each load of the zones (a minute apart at
@@ -1480,6 +1532,7 @@ class Serving {
     {
       const std::lock_guard lock(_administrator_mutex);
       if (!_admin_store || !_admin_serving) return;
+      report_issuers();
       const bool was_readable = _admin_readable;
       if (!_admin_readable) try {
           (void)_admin_store->get(admin::local_administrator_key);
@@ -1501,6 +1554,7 @@ class Serving {
       stopped->get_future().wait_for(std::chrono::seconds(5));
     }
     for (auto& listener : _admin_listeners) listener->stop();
+    if (_relying_party) _relying_party->stop();  // no key is fetched past here
     // No hash runs past here; the sign-on itself lives as long as the API it added routes to.
     if (_hashing) {
       _hashing->stop();
@@ -2291,7 +2345,10 @@ class Serving {
   std::unique_ptr<dannan::admin::TokenVerifier> _token_verifier;
   std::unique_ptr<admin::LocalAdministrator> _local_administrator;  // reads _admin_store, under _administrator_mutex
   std::unique_ptr<dannan::admin::PasswordSignOn> _sign_on;
-  std::unique_ptr<boost::asio::thread_pool> _hashing;  // the sign-on's: stopped and joined before it goes
+  std::unique_ptr<boost::asio::thread_pool> _hashing;           // the sign-on's: stopped and joined before it goes
+  std::unique_ptr<lugh::client::RelyingParty> _relying_party;   // none without admin.issuers
+  std::unique_ptr<lugh::client::AdminVerifier> _lugh_verifier;  // borrows _relying_party's verifier: declared after it
+  std::map<std::string, std::string> _issuer_failures;          // under _administrator_mutex: each issuer's failure as last logged, empty for none
   std::unique_ptr<dannan::admin::FirstOf> _admin_verifier;
   std::unique_ptr<dannan::admin::Api> _admin_api;
   std::unique_ptr<dannan::admin::DannanRoutes> _dannan_routes;  // holds _admin_api: declared after it

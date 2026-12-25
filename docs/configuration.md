@@ -222,6 +222,8 @@ makes, serves or accepts an RSA key of its own. Forwarded answers are passed on 
 | `tokens` | none | Bearer tokens for automation: a list of `{subject, name, sha3_256, scopes}`, `name` optional |
 | `limits` | none | Callers held to some zones: a list of `{subject, zones}` |
 | `cors_origins` | none | The origins a browser may call the API from, such as a console's |
+| `issuers` | none | The Lugh issuers whose access tokens the API takes: https URLs, each exactly as its tokens name it (`iss`) |
+| `issuer_ca` | the system's | A PEM file of the CA certificates that vouch for the issuers' HTTPS certificates; only with `issuers` |
 | `step_up` | none | Routes, `METHOD pattern` as in the API's description, that take only a credential signed on with one of `step_up_acr` |
 | `step_up_acr` | none | The sign-on assurance (OIDC `acr`) values `step_up`'s routes take; needed with `step_up` |
 | `plugin` | the packaged screens (`/usr/share/manannan/admin`) | The directory holding the admin screens, a Tir Admin plugin, with its `tir-admin.json`; with none there, no screens are served |
@@ -256,6 +258,24 @@ as not there (404 `not_found`), creating one outside them and every route
 of the cluster as a whole are refused (403 `forbidden`), and the zone list
 and the change log hold its zones alone. A subject it does not name reaches
 every zone. A change to either list takes a restart.
+
+`issuers` turns on Lugh's sign-on, beside the local administrator and
+`tokens`. The API then takes an access token of a Lugh named there, made for
+the audience `manannan`, at the `manannan:` scopes it carries; another
+service's scopes count for nothing here. The issuers' keys are fetched at
+the start and kept fresh, over HTTPS with the node's own post-quantum TLS
+algorithms alone: an issuer whose certificate is ECDSA or RSA is refused.
+`issuer_ca` names the CA when it is not one of the system's. Tokens are
+checked on the node, so an issuer that is down stops no token already
+issued; until an issuer's keys first come its tokens answer 503
+(`unavailable`), and the reason is logged. A change to either takes a
+restart.
+
+```yaml
+admin:
+  issuers: ["https://id.example.com"]
+  issuer_ca: /etc/manannan/issuer-ca.pem
+```
 
 The admin screens are a Tir Admin plugin, not a page of their own: a Tir
 Admin console loads them from the node, which serves their manifest at

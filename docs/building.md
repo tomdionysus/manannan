@@ -50,6 +50,10 @@ On Debian trixie they come from the [apt repository](../README.md#install):
 sudo apt install libdannan-dev libdagda-dev
 ```
 
+The admin API's sign-on also needs Lugh's client library (`lugh-dev`,
+`find_package(lugh)`), installed into the same prefix when it is not a
+package; `tools/siblings.sh` does not build it.
+
 Elsewhere, or while the release Manannan needs is not out yet, clone both
 beside this checkout and install them into a directory of their own:
 

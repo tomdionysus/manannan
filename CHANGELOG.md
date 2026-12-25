@@ -28,6 +28,10 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
 - New settings: `admin.tokens` (configured bearer tokens, by SHA3-256),
   `admin.limits`, `admin.cors_origins`, `admin.step_up` and
   `admin.step_up_acr`. `GET /api/v1/openapi.json` describes the API.
+- Lugh's sign-on: `admin.issuers` names the Lugh issuers whose access tokens
+  the admin API takes, and `admin.issuer_ca` the CA that vouches for them.
+  Off by default; the local administrator and `admin.tokens` work beside it.
+  Building needs Lugh's client library.
 - The unused authentication plugin interface is removed.
 - Dannan's own view of the node, at `manannan:read`:
   `GET /api/v1/dannan/members`, `/peers`, `/partition` and `/clock`.

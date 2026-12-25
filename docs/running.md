@@ -889,6 +889,14 @@ seconds for a username (429 `rate_limited` with `Retry-After`), and each is
 logged. The admin screens' manifest names `/session` as the place to sign
 in.
 
+Where `admin.issuers` names a Lugh, its access tokens are sent the same way,
+as `Authorization: Bearer TOKEN`: there is no sign-in at the node, and the
+token ends when Lugh says. A 503 `unavailable` for such a token means the
+node has not yet fetched that issuer's keys; its log says why (`cannot fetch
+the keys of the admin API's issuer`), most often the issuer's name, its
+certificate's CA (`admin.issuer_ca`) or a certificate that is not
+post-quantum.
+
 The API follows the Tir admin contract: errors are `{"error": {"code",
 "message"}}`, with the contract's codes (`invalid`, `unauthorized`,
 `step_up_required`, `forbidden`, `not_found`, `duplicate`, `changed`,

@@ -96,7 +96,7 @@ target_compile_definitions(manannan_node PRIVATE MANANNAN_DEFAULT_CONFIG="${CMAK
                                                  MANANNAN_DEFAULT_PLUGIN="${CMAKE_INSTALL_FULL_DATADIR}/manannan/admin")
 # The kinds it builds by name from the configuration (plugins/).
 target_link_libraries(manannan_node PUBLIC manannan_admin manannan_core manannan_source_amazon_check_ip manannan_source_cloudflare_trace
-                                           manannan_registry_aws_route53 PRIVATE manannan_warnings)
+                                           manannan_registry_aws_route53 PRIVATE lugh::client manannan_warnings)
 
 add_executable(manannan daemon/main.cpp)
 target_link_libraries(manannan PRIVATE manannan_node manannan_warnings)
