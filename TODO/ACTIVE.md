@@ -78,8 +78,12 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
-   v-b. The admin's shape (Decision 162). Gaps found by reading the kit,
-      sent to LDC; NOTHING is changed before LDC has accepted the plan:
+   v-b. The admin's shape (Decision 162). Gaps found by reading the kit.
+      The reply to LDC is OWED: three sends timed out at 20:05Z, delivery
+      unconfirmed; send again. It also asks whether a sign-on lost at a page
+      reload is acceptable (POST /session gives a bearer token, no cookie),
+      and whether a path prefix must work. NOTHING is changed before LDC has
+      accepted the plan:
       - no standalone page: AdminShell is always `embedded` and
         admin/vite.config.ts builds the plugin alone. Wanted: a thin shell
         that signs on (the library's SignIn, over POST /session, and Lugh
