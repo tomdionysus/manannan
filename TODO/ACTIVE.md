@@ -75,10 +75,17 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       services are plain HTTP and the plugin tests name their own ca_file;
       tell LDC so with the result. Then the suite once, and the fixed binary
       on the trial node, after telling Tir Admin (it asked to hear before
-      any restart). State: code and tests written in the lughv worktree, not
-      built, not committed; gives way to every waiting Tir Admin trial
-      build (LDC), so a watch rejoins the core queue once none waits. The red run uses the
-      daemon test alone on cfeb7ba's code (the copy in red-trust).
+      any restart). State: code and tests written in the lughv worktree
+      (12 files), not built, not committed. READY, on any Pi: scratchpad
+      trust-0160c (lugh, red, green, run.sh): copy it to /root/mn-trust with
+      `rsync -rlc --no-times`, no excludes, and run `bash run.sh` under a
+      claim of 2 cores. It builds Lugh's client 902ce5f (so v-a2 too) and our
+      tree on Dagda's installed 0160c pair, sees the one test fail on
+      cfeb7ba's code, then takes the fix and runs the whole suite. The warm
+      build and the older trial set are on corvus-jupiter alone, which is
+      down again (21:29Z, 2026-12-25; cause unknown): do not wait for it.
+      Gives way to waiting Tir Admin trial builds (LDC): a watch joins the
+      core queue once none waits. After it, pair-0160c/run.sh (i, above).
       Trial node: reachable through all three trial proxies, 401 without a
       token, a 40 KiB Authorization header accepted (Tir Admin, by curl); a
       real token, any screen and step-up not checked.
