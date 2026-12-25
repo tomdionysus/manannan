@@ -41,6 +41,11 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       JournalStart::Parts::unfounded until Dagda fixes SpaceFounding's names,
       so POST answers 409 no_agreement everywhere. That wiring, stop() in the
       node's shutdown, and a test over real nodes follow.
+      LDC has asked Dagda for the names, the per-member result type and how a
+      store reports `unfounded`. The body's word `no_backup` gives way to
+      Dagda's own term for the operator's statement, if it has one: one word,
+      one meaning across the stack (routes.cpp, openapi.json, admin_test.cpp,
+      docs/running.md, Decision 158).
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
