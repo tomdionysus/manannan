@@ -11,8 +11,14 @@ State, 2026-12-25. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS: nothing. The cut (1, below) and what is left of 5b (4, below)
-wait on Dagda 0.9.0, the kit (5, below) on Dannan 0.16.0. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
+IN PROGRESS (LDC's order, 2026-12-25), while the cut (1, below) waits on
+Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
+   i. The several-node test of 5b's store: three nodes, one stopped and
+      restarted, serials never go back. On a private prefix of Dagda develop
+      and Dannan 92b859af; nothing merges against it.
+   ii. The founding act's admin route and status line, on a branch, tests
+      first, to Dagda's design; the call's name is Dagda's to fix.
+   iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
