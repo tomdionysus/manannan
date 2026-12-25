@@ -44,35 +44,22 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
    v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
       Lugh's verifier wired into the admin kit, branch feature/lugh-verifier
       from feature/tir-admin-kit (224f970), red first; report to Tir Admin
-      and LDC. NOT WRITTEN YET. The trial set is one prefix,
-      /root/louhi-work/stack-160/root/usr (Dannan c5f15a453, Dagda
-      017b76403, Lugh client d71d9ad), on saturn, being copied to jupiter and
-      neptune. The guide: Lugh's docs/admin-verifier.md (2c3dfcc); its
-      sources are in lugh/client there. Design:
-      - settings `admin.issuers`, a list of https URLs, empty by default
-        (Decision 159), and `admin.issuer_ca`, a PEM file, empty for the
-        system's roots (Decision 161); read and checked in node.cpp's
-        admin_settings();
-      - serve_admin() makes lugh::client::RelyingParty (audience "manannan",
-        the io context, _time, _wall, _environment, the Suite's TLS lists as
-        they are, no ECDSA relaxation) and AdminVerifier ("manannan"), third
-        in FirstOf after _sign_on (dss_) and _token_verifier; started once
-        made, stopped after the API;
-      - tests: the settings' refusals; Manannan's routes with Lugh's test
-        tokens (lugh/client/testing.h): scope kept, another service's scope
-        403, a bad token 401, keys not there 503, a configured token and a
-        local session still taken beside it; step_up by acr;
-      - find_package(lugh), lugh::client on the daemon; debian build
-        dependency lugh-dev; docs/configuration.md, docs/running.md.
-      Then the trial node on saturn: HTTPS on 127.0.0.1:18476, a state
-      directory of its own, invented zones only, no AWS key. Issuer
-      https://lugh.trial.tomcully.com:18443, CORS origin
-      https://console.trial.tomcully.com:18443. Waits on Tir Admin: which
-      certificate our listener shows its proxy; and whether LDC approves a
-      second front for the issuer with an ML-DSA-65 certificate of a trial
-      CA. Without it the issuer's certificate is ECDSA, which the Suite's
-      lists refuse, and the relaxation is a question again. Waits on LDC: a
-      hosts line on saturn for the issuer's name.
+      and LDC: commit, path, sha256, start command. IN PROGRESS: the tests,
+      CMake and debian/control are written and building on jupiter
+      (/root/mn-lughv: src, prefix a copy of the trial set, red.log); then
+      node.cpp's settings (`admin.issuers`, `admin.issuer_ca`, Decision 161),
+      RelyingParty and AdminVerifier third in FirstOf, stopped after the
+      server; docs and changelog; the whole suite once.
+      Then the trial node on saturn, answers all in:
+      - HTTPS on 127.0.0.1:18476, a state directory of its own, invented
+        zones only, no AWS key;
+      - admin.certificate and admin.key: fullchain.pem and privkey.pem in
+        /root/tir-trial/certbot/config/live/trial.tomcully.com, read in
+        place, never copied (Tir Admin's);
+      - admin.issuers: https://lugh.trial.tomcully.com:18443, no trailing
+        slash; admin.issuer_ca: /home/tom/tir-trial/issuer-ca.pem (an
+        ML-DSA-65 CA; LDC approved that second front, and it runs);
+        admin.cors_origins: https://console.trial.tomcully.com:18443.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
