@@ -51,7 +51,16 @@ NEXT, in order
    154 and 156, until Dagda gives one answer for every project moving onto
    DurableStore, in 0.9.0; LDC tells us. The command is out of the branch, a
    copy kept in the session's scratchpad (init-serials-held). Decision 155
-   does not depend on it and goes on. The steps:
+   does not depend on it and goes on. Dagda's draft 1, not accepted, not to
+   be built on (dagda build/wt-develop, TODO/2026-12-25-founding-a-durable-
+   space.md): one operator act on the running node, every member asked, none
+   may ever have kept anything. If accepted it replaces 154 and 156: we add
+   an admin API route (manannan:admin) and a status line. Asked of Dagda: a
+   genesis set of one in a larger cluster may recover "alone" after a wipe
+   (by reading); a cluster of one needing no act; found() from outside the
+   genesis set; what a proposer sees while a store is bound.
+   State: written with its tests and docs, committed locally as e2e4b5e, not
+   compiled, not pushed; waiting for 2 cores on jupiter. The steps:
    a. NodePorts::serials_store takes a parts struct (files, directory
       <state>/serials, space, node-local StorageKey, disk and completion
       executors, logger, suite, fresh). main.cpp hands one that makes the
