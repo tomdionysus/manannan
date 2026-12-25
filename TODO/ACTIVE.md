@@ -95,7 +95,7 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Tir Admin's build/designs/admin-base.md (accepted by LDC, 2026-12-25;
       nothing built), and LDC accepted our plan. NOTHING changes during the
       trial. WAITS, in order, on: the trial's end; Tir Admin's word that
-      HAProxy and Aonbharr pass %2F and "..." unchanged (build nothing on it
+      HAProxy and Aonbharr pass %2F unchanged (build nothing on it
       before); the library's tag (shared standalone host, page template,
       path helper, source check, checkRouting on Playwright Test 1.66.1);
       Dannan 0.17.0 (the base setting, the shell-page fallback). So the
@@ -119,8 +119,13 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       - the root zone's address (found by reading, not run): the API takes a
         zone named "." but browsers and most clients drop a "." segment, so
         a root zone once made cannot be read, changed or deleted by them.
-        Spelled "..." in the path only, API (and its Location) and screens:
-        Name::from_text refuses it, so it hides no real zone; bodies and
+        WAITS on LDC's ruling of G in admin-base.md, one spelling for every
+        service: a name that is "." or ".." or begins "~" gets one "~" put
+        before it, so the root zone is "~." in the path only, API (and its
+        Location) and screens. Agreed by us in place of our "...", asking
+        that a reader take one off only when what is left is ".", ".." or
+        begins "~": otherwise DELETE of the zone "~foo." would delete "foo.".
+        Every name in a path, after percent-decoding, keys too; bodies and
         lists keep ".". Red first: make the root zone, follow its Location,
         delete it. Not in 0.6.0 unless Tom or LDC says so;
       - the library's page heading and suggestion input in place of ours;
