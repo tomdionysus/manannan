@@ -35,66 +35,30 @@ NEXT, in order
    mx, mail and the athenasip A records; tell Ilmarinen (ramaroja into
    git.tomcully.com); narrow each node's AWS key; one updater record per
    node (Decision 149).
-4. 5b: the zone serials' agreement space on dagda::agree::DurableStore, on a
-   branch from feature/tir-admin-kit (its Dagda pin 48b105b7c has the store;
-   its Dannan pin 23b3ca39 lacks custody_created). Not merged against an
-   untagged pin. No code written yet. Today daemon/main.cpp calls run_node
-   with no ports, so NodePorts::serials_store is empty and no node serves the
-   space. Branch feature/serials-store, worktree scratchpad/serials, from
-   224f970; the design is settled (Decisions 155, 157). In the worktree,
-   not compiled, not committed: manannan/daemon/journal_start.{h,cpp}, the
-   steps of Decision 155 as one class over functions (ready, recover, found,
-   advertise, after, info, warn), a mutex and stop(). Steps a to d below are
-   written there too (2026-12-25), not compiled; left are the tests
-   (daemon_journal_start_test.cpp is listed in CMake and does not exist yet)
-   and e. A space new on upgraded nodes is founded by Dagda's operator act
-   (Decision 157), at the repin to Dagda 0.9.0; init-serials is dropped.
-   Dagda's answers (draft 2, by reading): a lone genesis node wiped in a
-   larger cluster does recover "alone" and votes with forgotten state, in
-   Dannan's recover(); the mend is a condition of 0.9.0 (its test 13), so
-   the journal is not relied on before it. A cluster of one needs no act
-   (test 14). found() works outside the genesis set where the node
-   advertises the space. While a store is bound a change ends not committed
-   by its deadline and may be made again. Why a store is not ready becomes
-   a value, `recovering` or `unfounded`: the status shows "waiting to be
-   founded" for the second.
-   State: written with its tests and docs, committed locally as e2e4b5e, not
-   compiled, not pushed; waiting for 2 cores on jupiter. The steps:
-   a. NodePorts::serials_store takes a parts struct (files, directory
-      <state>/serials, space, node-local StorageKey, disk and completion
-      executors, logger, suite, fresh). main.cpp hands one that makes the
-      DurableStore under domain_v1 (ask Dagda what v20 does to it); the
-      tests' daemon_serials_main.cpp keeps its MemoryStore. run_node owns the
-      one-thread disk pool, declared after `files` and joined (join, never
-      stop: queued work must finish) after run_node_program returns. A store
-      that cannot be opened does not stop the node: it serves, and says why
-      it does not journal.
-   b. node.cpp: serve_zones always sets the journal's ports where the space
-      is served, and begins a JournalStart whose recover and found (30 s
-      deadline each) answer through a post to the io executor; found only in
-      the genesis set; after() is context().time().after. stop() stops it
-      before _zones.reset(); the status reads its off(). founded() goes.
-      Checked: zones.cpp's change, settle and settle_pending are harmless
-      with the ports set and no advert, for a cluster that never journalled.
-      Still to check: this node's own advert is in nodes().snapshot().
-   c. At the repin: an admin API route (manannan:admin) that calls Dagda's
-      act and answers what every member said, and a status line for a store
-      that nobody has ever voted in.
-   d. journal_start.cpp in manannan_core (manannan/CMakeLists.txt); its test
-      file in manannan/test/CMakeLists.txt.
-   e. At the repin, docs/running.md: the act in "From 0.5 to 0.6", once,
-      after the last node is upgraded; in restoring a backup, the serials
-      directory is removed, not restored. The --init-custody hook (fresh from
-      custody_created) at the Dannan 0.16 repin. The journal's section,
-      docs/configuration.md and the CHANGELOG are done in e2e4b5e.
-   Tests: JournalStart with fake parts (each step retried until done, one
-   WARN per reason, nothing after stop); a store keeps its promises over a
-   restart; a cluster whose stores are all not fresh says why and journals
-   nothing; at the repin, the act through the
-   admin API; a node that lost its files
-   recovers from the others. Daemon.ServesTheAdminApiOnlyWhereItIsToldTo
-   (daemon_node_test.cpp:1258) expects "no durable acceptor store" of the
-   real daemon: a cluster of one now heals itself and journals.
+4. 5b, the zone serials' durable store: worktree on feature/serials-store
+   (from the kit's 224f970), its tip committed, not pushed. Decisions 155
+   and 157. Code, tests, docs/running.md (the journal), docs/
+   configuration.md (cluster.genesis) and the CHANGELOG are written.
+   Building on jupiter: /root/mn-kit, log /root/mn-ser-build.log, 2 cores
+   claimed (name main, until 16:28Z, 2026-12-25). Next, in order:
+   a. Fix what the compiler finds. Each new test seen red once:
+      JournalStart.* (four), Daemon.KeepsTheSerialsAgreementOverARestart,
+      Daemon.ServesTheAdminApiOnlyWhereItIsToldTo (changed: a cluster of one
+      journals). Then the whole suite once; release the claim.
+   b. Push the branch to origin and forge; record the gate here. It is not
+      merged against an untagged pin.
+   c. At the repin to Dagda 0.9.0: an admin API route (manannan:admin) that
+      calls Dagda's founding act and answers what every member said, with
+      its test; the status says "waiting to be founded" for the store's
+      `unfounded` value; docs/running.md, "From 0.5 to 0.6": the act once,
+      on any node, after the last is upgraded; in restoring a backup, the
+      serials directory is removed, not restored. At the Dannan 0.16 repin,
+      the store is made fresh from custody_created. Ask Dagda what layout
+      v20 does to a DurableStore under domain_v1.
+   Until 0.9.0 mends it (its test 13; the fault is in Dannan's recover(), by
+   reading), a lone genesis node wiped in a larger cluster votes with
+   forgotten state: the journal is not relied on in a cluster of several.
+   A cluster of one needs no act.
 5. The kit: feature/tir-admin-kit 224f970, on the 0160b pair (Dannan
    23b3ca39, Dagda 48b105b7c). Last gate 710 passed, 0 failed, 1 disabled.
    Merges to develop only after Dannan 0.16.0 is tagged (Decision 147).
@@ -671,7 +635,7 @@ D. Docs: running.md's retirement passage, configuration.md's
    DurableStore. Design: Dagda's TODO/2026-12-25-founding-a-durable-space.md.
 
 155. The journal turns on while the node runs, not only at its start (mine,
-   2026-12-25, not yet built). Where the serials store is served, the
+   2026-12-25, written on feature/serials-store). Where the serials store is served, the
    journal's ports are always set, and a node advertises that it journals
    only once its store is ready and the space founded; until then it
    retries recover() (deadline 30 s, past the 11 s wait) and, in the genesis
