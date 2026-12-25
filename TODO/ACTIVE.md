@@ -78,23 +78,21 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
-   v-b. The admin's shape (Decision 162). Gaps found by reading the kit.
-      The reply to LDC is OWED: three sends timed out at 20:05Z, delivery
-      unconfirmed; send again. It also asks whether a sign-on lost at a page
-      reload is acceptable (POST /session gives a bearer token, no cookie),
-      and whether a path prefix must work. NOTHING is changed before LDC has
-      accepted the plan:
-      - no standalone page: AdminShell is always `embedded` and
-        admin/vite.config.ts builds the plugin alone. Wanted: a thin shell
-        that signs on (the library's SignIn, over POST /session, and Lugh
-        where issuers are set), then mounts the same plugin module;
-      - the manifest's entry and the build's base are "/admin/", from the
-        root of the address: right under any name, not under a path prefix;
-      - look: the library's components and classes throughout, no colours or
-        stylesheet of ours. A page heading (`Header`) and text inputs with a
-        datalist are ours, on its classes: ask Tir Admin for both;
-      - @fontsource-variable/roboto is a dependency nothing imports: the
-        shell would use it, or it goes.
+   v-b. The admin's shape (Decision 162): WAITS on Tir Admin, which writes
+      one standalone host in tir-admin-ui for every project, with sign-on by
+      password, a configured token, or Lugh; we write no shell. LDC sends it
+      the library gaps in one list, our page heading and suggestion input
+      among them. Then, in order: take the new library tag; use its heading
+      and suggestion input in place of ours; mount our plugin in the shared
+      host, built and served beside the plugin; browser tests in both
+      frames. With the kit, after the trial and Dannan 0.16.0, not in 0.6.0.
+      Check then: the sign-in rule on each listener (Origin is "https://"
+      and the Host, any name, the front door passing Host unchanged) against
+      what POST /session does; and drop @fontsource-variable/roboto if still
+      nothing imports it.
+      PENDING WITH TOM, through LDC: whether a path prefix must work (our
+      manifest's entry and base are "/admin/"; LDC recommends host names
+      only), light theme or dark only, and the web standard's wording.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
@@ -716,6 +714,9 @@ D. Docs: running.md's retirement passage, configuration.md's
     setting or code depends on the name it is served under, and the look is
     tir-admin-ui's. Reason: the plugins are combined in Tir Admin, and the
     systems' admins must not jar with one another.
+    LDC's reading, which Tom may overrule: the standalone page is the
+    plugin's host, one for every project, in tir-admin-ui; configured
+    console origins and issuers are allowed; no app is chosen by Host.
 161. The CA that vouches for the admin API's issuers is a setting,
     `admin.issuer_ca`, and their connection takes the Suite's algorithms
     alone (2026-12-25, asked by Tir Admin). Reason: an issuer inside the
