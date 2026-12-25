@@ -47,7 +47,11 @@ NEXT, in order
    advertise, after, info, warn), a mutex and stop(). Steps a to d below are
    written there too (2026-12-25), not compiled; left are the tests
    (daemon_journal_start_test.cpp is listed in CMake and does not exist yet)
-   and e. The steps:
+   and e. ON HOLD (LDC, 2026-12-25): the command init-serials and Decisions
+   154 and 156, until Dagda gives one answer for every project moving onto
+   DurableStore, in 0.9.0; LDC tells us. The command is out of the branch, a
+   copy kept in the session's scratchpad (init-serials-held). Decision 155
+   does not depend on it and goes on. The steps:
    a. NodePorts::serials_store takes a parts struct (files, directory
       <state>/serials, space, node-local StorageKey, disk and completion
       executors, logger, suite, fresh). main.cpp hands one that makes the
