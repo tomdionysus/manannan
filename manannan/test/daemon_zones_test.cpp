@@ -4263,6 +4263,79 @@ TEST(Zones, ADecisionTakenAgainSignsAgainAndOnlyTheCommittedSignaturesAreServed)
   EXPECT_EQ(SignedJournalled::at_build(snapshot), 0u);
 }
 
+// A set bound to nodes at the zone's own name, beside its SOA and NS: queries
+// answer the live nodes, and a transfer what was stored, at the serial that
+// stored it. In a signed zone both are signed, and the apex denial names the type.
+TEST(Zones, ASetBoundToNodesAtTheApexIsAnsweredSignedAndTransferred) {
+  const std::string other_node(32, 'c');
+  const RecordSet apex{"example.com.", "A", 60, {}, {bound_node, other_node}};
+  const std::multiset<std::string> both{"c0000207", "c0000208"};
+  const std::multiset<std::string> one{"c0000207"};
+  for (const bool dnssec : {false, true}) {
+    SCOPED_TRACE(dnssec ? "signed" : "unsigned");
+    SignedJournalled j;
+    dannan::test::SteppedTime time;
+    manannan::daemon::DagdaStore zones_store(j.a.api());
+    Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, dnssec ? j.signed_journal() : j.journal());
+    zones.open();
+    if (dnssec)
+      j.make(zones);
+    else
+      zones.put_zone("example.com", example);
+    const auto keys = dnssec ? j.signed_set.keys : manannan::daemon::SigningKeys{};
+    zones.put_record_set("example.com", apex);
+    Bindings nodes = bound_to(7, j.wall);
+    nodes.nodes[other_node] = NodeView{"192.0.2.8", "", nodes.now_ns, true, true};
+
+    const auto expect_answers = [&](const Snapshot& snapshot, const std::multiset<std::string>& addresses) {
+      const auto a = ask_signed(snapshot, "example.com.", rr_type::a);
+      EXPECT_EQ(rdatas_of(a.answers, rr_type::a), addresses);
+      EXPECT_FALSE(ask_signed(snapshot, "example.com.", rr_type::soa).answers.empty());
+      EXPECT_EQ(rdatas_of(ask_signed(snapshot, "example.com.", rr_type::ns).answers, rr_type::ns).size(), example.ns.size());
+      if (!dnssec) return;
+      EXPECT_TRUE(signed_by(a.answers, rr_type::a, j.dnskey(), j.dnssec.ed25519));
+      // No AAAA there: the apex NSEC3 record says so, and that there is an A (RFC 5155 3.2: the bitmap follows the salt and the hash).
+      const auto denial = ask_signed(snapshot, "example.com.", rr_type::aaaa);
+      EXPECT_TRUE(denial.answers.empty());
+      const auto nsec3 = rrset_in(denial.authorities, rr_type::nsec3);
+      ASSERT_EQ(nsec3.rdatas.size(), 1u);
+      const auto& rdata = nsec3.rdatas.front();
+      const std::size_t hash = 5u + rdata.at(4);
+      const std::size_t bitmap = hash + 1u + rdata.at(hash);
+      EXPECT_EQ(rdata.at(bitmap), 0u);
+      EXPECT_TRUE(rdata.at(bitmap + 2) & 0x40);
+      EXPECT_TRUE(signed_by(denial.authorities, rr_type::nsec3, j.dnskey(), j.dnssec.ed25519));
+    };
+    const auto transferred = [&](std::uint64_t serial) {
+      const auto version = zones.version("example.com", serial);
+      EXPECT_TRUE(version && version->fixed);
+      Bindings from_store;
+      from_store.now_ns = nodes.now_ns;
+      from_store.from_store = true;
+      return build_snapshot(version ? version->registers : std::vector<StoredRegister>{}, from_store, keys);
+    };
+    const auto pass_twice = [&] {
+      zones.materialise(nodes, time.now(), interval);
+      zones.materialise(nodes, time.now(), interval);
+    };
+
+    expect_answers(zones.load(nodes, keys), both);
+    pass_twice();
+    const auto with_both = *zones.served_serial("example.com");
+    expect_answers(transferred(with_both), both);
+
+    // A node leaves: queries drop its address at once, a transfer at the next
+    // serial, and the version before, which IXFR diffs from, still has it.
+    nodes.nodes[other_node].active = false;
+    expect_answers(zones.load(nodes, keys), one);
+    time.advance(interval);
+    pass_twice();
+    EXPECT_EQ(*zones.served_serial("example.com"), with_both + 1);
+    expect_answers(transferred(with_both + 1), one);
+    expect_answers(transferred(with_both), both);
+  }
+}
+
 TEST(Zones, ASignedJournalledZoneDiffsFromStoredSignatures) {
   SignedJournalled j;
   manannan::daemon::DagdaStore zones_store(j.a.api());
