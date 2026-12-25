@@ -120,11 +120,11 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
         zone named "." but browsers and most clients drop a "." segment, so
         a root zone once made cannot be read, changed or deleted by them.
         WAITS on LDC's ruling of G in admin-base.md, one spelling for every
-        service: a name that is "." or ".." or begins "~" gets one "~" put
-        before it, so the root zone is "~." in the path only, API (and its
-        Location) and screens. Agreed by us in place of our "...", asking
-        that a reader take one off only when what is left is ".", ".." or
-        begins "~": otherwise DELETE of the zone "~foo." would delete "foo.".
+        service: a name that is only "~" signs (or none) followed by
+        nothing, "." or ".." gets one "~" put before it, and a reader takes
+        one off that form alone. The root zone is "~." in the path only, API
+        (and its Location) and screens; "~foo." is read as it stands, so no
+        request for it reaches "foo.". Agreed by us in place of our "...".
         Every name in a path, after percent-decoding, keys too; bodies and
         lists keep ".". Red first: make the root zone, follow its Location,
         delete it. Not in 0.6.0 unless Tom or LDC says so;
