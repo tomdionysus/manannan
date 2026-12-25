@@ -25,21 +25,22 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       is ready: scratchpad pair-0160c/build-all.sh (/root/mn-0160c on the Pi).
       The wiped-disk test then also checks Dannan's lone-genesis mend.
       Nothing merges against a private pair.
-   ii. The founding act's admin route (manannan:admin) and status line, on a
-      branch from feature/serials-store, tests first, to Dagda's design
-      (draft 2: SpaceFounding::found(deadline, executor, done) answers per
-      member opened, already founded or held; a store not ready says
-      `recovering` or `unfounded`). The call's name is Dagda's to fix. Branch
-      feature/serials-founding, from 00ceb21; no code yet. Proposed shape, after /nodes/{node}/forget (admin/routes.cpp,
-      Backend, StoreBackend's parts, fixtures/memory_backend.h, openapi.json,
-      admin_test.cpp's AdminRoutes): POST /api/v1/journal/found with a body
-      that says no backup holds the old serials (the act founds an empty space
-      where every member lost it), 202 at once, since the act waits
-      recovery_wait (11 s) between bind and open; a second POST while one runs
-      409; the change log records it; GET of the same path gives the last
-      act's answer for each member. A node with no store or no genesis set
-      refuses with why. The status's reason goes out at admin/model.cpp's "journal"
-      object, from JournalStart::off() in daemon/node.cpp.
+   ii. The founding act's admin route and status line. WRITTEN, NOT COMPILED,
+      uncommitted, on feature/serials-founding (from 00ceb21) in scratchpad
+      serials/: daemon/serials_founding.{h,cpp} (one act at a time, run in the
+      background, its last answer kept), POST and GET /api/v1/journal/found
+      (POST needs {"no_backup": true}; 202; 409 while one runs), the status's
+      waits_to_be_founded (JournalStart's `unfounded` part), OpenAPI, tests,
+      docs/running.md, CHANGELOG. Next: two cores on jupiter (in the queue),
+      warm build /root/mn-kit/build: one red build with the faulty copies in
+      scratchpad red/founding/ (filter SerialsFounding.*:JournalStart.*:
+      AdminRoutes.*; model.cpp and routes.cpp go to manannan/admin, the others
+      to manannan/daemon), then the branch's own, green, and the suite once;
+      commit and push. LEFT OUT on purpose: node.cpp hands neither
+      Sources::found_journal, Sources::journal_founding nor
+      JournalStart::Parts::unfounded until Dagda fixes SpaceFounding's names,
+      so POST answers 409 no_agreement everywhere. That wiring, stop() in the
+      node's shutdown, and a test over real nodes follow.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
@@ -645,6 +646,12 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+158. The act of Decision 157 is asked for with POST /api/v1/journal/found
+   and a body of {"no_backup": true}, answered 202 and read with GET (mine,
+   2026-12-25). Why: it waits out old promises for some 11 seconds, too long
+   to hold a request; and it founds an empty space where every member lost
+   the old one, so the operator must say there is no backup to restore.
 
 157. A space new on nodes that already exist is founded by Dagda 0.9.0's
    operator act, run once on any node after the last is upgraded (the
