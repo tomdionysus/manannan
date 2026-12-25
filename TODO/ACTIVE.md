@@ -13,11 +13,25 @@ this file's git history before this date.
 
 IN PROGRESS (LDC's order, 2026-12-25), while the cut (1, below) waits on
 Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
-   i. The several-node test of 5b's store: three nodes, one stopped and
-      restarted, serials never go back. On a private prefix of Dagda develop
-      and Dannan 92b859af; nothing merges against it.
-   ii. The founding act's admin route and status line, on a branch, tests
-      first, to Dagda's design; the call's name is Dagda's to fix.
+   i. The several-node test of 5b's store. WRITTEN, NOT COMPILED OR RUN, and
+      not committed: manannan/test/daemon_agreed_registers_test.cpp in the
+      feature/serials-store worktree (scratchpad serials/), class OnDisk and
+      two tests, AgreedRegisters.ANodeThatRestartsKeepsTheSerialItAgreed and
+      ANodeThatLostItsDiskDoesNotVoteUntilItHasRecovered. Next: one core on
+      jupiter (waiting in the queue), its warm build /root/mn-kit/build on the
+      0160b pair; red once with OnDisk::start opening every store as if new
+      (fresh, and its directory emptied first), in the Pi's copy only; then
+      green, commit, push. Then the same two on the pair LDC named: Dannan
+      92b859af and Dagda's feature/dannan-0160 (Dagda develop itself is still
+      on Dannan 0.15.0), a private prefix as /root/dagda-0160b/build-pair.sh
+      makes one. Nothing merges against it.
+   ii. The founding act's admin route (manannan:admin) and status line, on a
+      branch from feature/serials-store, tests first, to Dagda's design
+      (draft 2: SpaceFounding::found(deadline, executor, done) answers per
+      member opened, already founded or held; a store not ready says
+      `recovering` or `unfounded`). The call's name is Dagda's to fix. Not
+      begun. The status's reason goes out at admin/model.cpp's "journal"
+      object, from JournalStart::off() in daemon/node.cpp.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
