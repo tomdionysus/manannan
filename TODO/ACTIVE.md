@@ -11,12 +11,8 @@ State, 2026-12-24. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS: G4 on feature/updater-store (2026-12-25; the cut, 1 below,
-still waits on Dagda 0.9.0): one test in daemon_zones_test.cpp of a set
-bound to nodes at a zone's apex: the live answer, its signature and the
-apex denial's types in a signed zone, and the transfer's copy. Reading the
-build code shows no apex special case for A or AAAA. Whole suite once
-after it. Then 5b, built ahead (4, below).
+IN PROGRESS: 5b, built ahead (4, below); the cut (1, below) still waits on
+Dagda 0.9.0. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
@@ -35,7 +31,7 @@ NEXT, in order
    the whole cluster at once", twelve steps; layout v20 is its own section
    on its own go. Its steps 2 and 5 are read-only checks on the live nodes,
    run on LDC's word.
-3. After 0.6.0 is on every node: G4's apex test, then bind apex, www, cv,
+3. After 0.6.0 is on every node: bind apex, www, cv,
    mx, mail and the athenasip A records; tell Ilmarinen (ramaroja into
    git.tomcully.com); narrow each node's AWS key; one updater record per
    node (Decision 149).

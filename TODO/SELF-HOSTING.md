@@ -129,7 +129,7 @@ Read in the 0.6.0 branch and Dannan 0.15.0, and on the live nodes,
 | G1 | Do home nodes behind a router's port forwards count as reachable? | CLOSED. Dannan calls a node public when its advertised cluster address can be dialled, so a forwarded 7449 is enough. All four live nodes report active and public. | Only node-bound sets use this test; service sets do not. "Public" speaks for the cluster port, never for 53, 80 or 443. |
 | G2 | What puts a service advert ("web", "mx") on a node's roster record? | GAP. Manannan advertises only its own names, and no setting adds one for another service. | A way for a node to say it offers a service, tied to a local check that the service answers. Until then use node-bound sets, which themselves need 0.6.0 on every node (F3). |
 | G3 | Is the order of a set's addresses varied between answers? | GAP. A dynamic set's addresses are sorted, and nothing in the DNS code shuffles or limits them. | Vary the order in each answer; above a set size, answer a selection. |
-| G4 | Does a dynamic set work at a zone's apex, signed and unsigned, and through a transfer? | OPEN. No apex test found. | One forcing test, then the fix it shows. |
+| G4 | Does a dynamic set work at a zone's apex, signed and unsigned, and through a transfer? | YES (2026-12-25, 469d936): Zones.ASetBoundToNodesAtTheApexIsAnsweredSignedAndTransferred; no fix was needed. | None. |
 | G5 | Is ramaroja a full member? | CLOSED. Active, serving, and it answers every zone. | None. |
 | G6 | MX from a service set. | Service sets answer A, AAAA and SRV. | Not needed: a static MX may name an alias (Decision 152). |
 | G7 | What does a set answer when no node qualifies? | A node-bound set falls back to its nodes' last known addresses. A service set is dropped, so the name has no address. Service sets also do not test an address's age. | For an apex, node-bound is the safer kind today. Decide the service set's behaviour with G2. |
@@ -203,7 +203,7 @@ domain, one at a time.
 1. After 2026-12-27, on Tom's go: retire dns1-3, clean the nodes' updater
    configs, then delete Route 53's tomcully.com zone (Tom's).
 2. 0.6.0 out and on every node.
-3. G4's test; then apex, www and cv become sets bound to the web nodes.
+3. G4 is answered; apex, www and cv become sets bound to the web nodes.
 4. Per-node AWS keys narrowed to each node's own record.
 5. G2, G3 and G7 in the release after.
 6. Mail to Anghammarad, in step with its own plan.

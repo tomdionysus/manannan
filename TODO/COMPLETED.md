@@ -80,6 +80,14 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 
 
+## G4, a node-bound set at a zone's apex, 2026-12-25 (feature/updater-store 469d936)
+
+One test, unsigned and signed: the live answer beside the SOA and NS, its
+signature and the apex NSEC3 bitmap, a node leaving, and the stored versions
+AXFR and IXFR serve. It passed as built, so no code changed; seen red once with
+bound sets refused at the apex. Jupiter, one run: 701 passed, 0 failed, 1
+disabled.
+
 ## Domains moved to our nodes (2026-12-24, production, on Tom's go)
 
 No build or test: production changes through the admin API on 0.5.5, no
