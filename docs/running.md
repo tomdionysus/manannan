@@ -142,6 +142,12 @@ as they were, start it with no `/var/lib/manannan/store`, as a joining node
 starts (above); it takes the cluster's state from the others. A cluster of
 one has no others, so there a lost store comes back only from a backup.
 
+A backup of the state directory also holds `serials`, the node's votes on the
+zones' serials. In a cluster of several, remove it from what was restored
+before the node starts: with it the node would vote by what it had promised
+when the backup was made. It catches up from the others. A cluster of one
+restores it with its store, as nobody else has it.
+
 After starting a node on an old store or a backup, compare what it holds with
 what you expect and remove again what should not be there:
 
