@@ -108,16 +108,20 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       other Origin 403, and we write no check of our own: take it at the
       repin and see it refused in a test. Drop @fontsource-variable/roboto
       if still nothing imports it.
-      Tom's answers, 2026-12-25, through LDC: every admin works under any
-      path prefix as well as at a name's root, "run-time base path handling
-      and that should be in the common lib"; the theme is "Dark and light",
-      the library's. Ours to do, once the library tag carrying the base path
-      exists: the manifest's entry and module_prefix in node.cpp, vite's base
-      and the module's own chunks (all "/admin/" today), the manifest's
-      "password" ("/session"), and every request and link, relative or built
-      from the library's base path; the browser tests run under a prefix and
-      at the root, in both themes. LDC drafts the web standard's amendment;
-      do not edit it.
+      Tom's answers, 2026-12-25, through LDC (the path one replaces an
+      earlier answer that day): "No, drop path. Just domain. But - write in
+      such a way as the resulting SPA does not assume it's under the root
+      (relative links etc)"; the theme is "Dark and light", the library's.
+      So an admin is served at the root of its own host name, and no address
+      in it begins with "/". Ours to do, with the new library tag: vite's
+      base and the module's chunks (resolved from the script's own address),
+      the manifest's "entry" and "password" without a leading slash (only
+      once Tir Admin's console resolves them against the manifest's base:
+      its document shows "/admin/..." today), every request from
+      host.apiBase, every link from the router's base; look for any other
+      "/x" and mend it. A test fails on an address from the root in the
+      built module or the manifest; the browser tests run in both themes.
+      LDC drafts the web standard's amendment; do not edit it.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
@@ -742,8 +746,9 @@ D. Docs: running.md's retirement passage, configuration.md's
     LDC's reading, which Tom may overrule: the standalone page is the
     plugin's host, one for every project, in tir-admin-ui; configured
     console origins and issuers are allowed; no app is chosen by Host.
-    Tom, the same day: any path prefix must work, by the common library's
-    run-time base path; dark and light themes, both the library's.
+    Tom, the same day: served at the root of its own host name, never under
+    a path prefix, yet no code assumes the root (relative addresses); dark
+    and light themes, both the library's.
 161. The CA that vouches for the admin API's issuers is a setting,
     `admin.issuer_ca`, and their connection takes the Suite's algorithms
     alone (2026-12-25, asked by Tir Admin). Reason: an issuer inside the
