@@ -18,11 +18,17 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Dagda 48b105b7c): both new tests red against a store opened as if new,
       then the AgreedRegisters tests 4 passed, 0 failed, 1 disabled (as
       before). The whole suite was not rerun: only the test file changed.
-      Left: the same on Dannan 92b859af or later, and the whole suite once
-      there. WAITS on LDC naming the Dagda commit whose repin carries that
-      Dannan (g3: every schedule returns a Cancel); feature/dannan-0160 at
-      48b105b7c does not, and is not to be patched privately. The build script
-      is ready: scratchpad pair-0160c/build-all.sh (/root/mn-0160c on the Pi).
+      Left: the same with g3 (every schedule returns a Cancel), and the whole
+      suite once. LDC named the pair on 2026-12-25: Dagda 6c77b6dac
+      (feature/dannan-0160, 1727 passed, 3 skipped, 0 failed) on Dannan
+      2cede831; Dagda is installing it read-only on saturn. READY: scratchpad
+      pair-0160c/run.sh builds 362e4d7, which holds these tests, against it,
+      with -Werror=return-type (a lambda that returns on one path only
+      compiles with a warning and crashes). Waits on Dagda's paths and on
+      cores, after the trust fix (v-a). That Dagda lacks 88cefefc3 and
+      5f0d17deb (an unfounded register space read as finished and empty; a
+      converged read not naming unheard members): both come with 0.9.0, so
+      nothing there proves the unfounded reading.
       The wiped-disk test then also checks Dannan's lone-genesis mend.
       Nothing merges against a private pair.
    ii. The founding act's admin route and status line: committed as 362e4d7 on
@@ -119,7 +125,7 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       - the root zone's address (found by reading, not run): the API takes a
         zone named "." but browsers and most clients drop a "." segment, so
         a root zone once made cannot be read, changed or deleted by them.
-        WAITS on LDC's ruling of G in admin-base.md, one spelling for every
+        Ruled by LDC (G in admin-base.md), one spelling for every
         service: a name that is only "~" signs (or none) followed by
         nothing, "." or ".." gets one "~" put before it, and a reader takes
         one off that form alone. The root zone is "~." in the path only, API
