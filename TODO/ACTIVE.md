@@ -13,18 +13,15 @@ this file's git history before this date.
 
 IN PROGRESS (LDC's order, 2026-12-25), while the cut (1, below) waits on
 Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
-   i. The several-node test of 5b's store. WRITTEN, NOT COMPILED OR RUN, and
-      not committed: manannan/test/daemon_agreed_registers_test.cpp in the
-      feature/serials-store worktree (scratchpad serials/), class OnDisk and
-      two tests, AgreedRegisters.ANodeThatRestartsKeepsTheSerialItAgreed and
-      ANodeThatLostItsDiskDoesNotVoteUntilItHasRecovered. Next: one core on
-      jupiter (waiting in the queue), its warm build /root/mn-kit/build on the
-      0160b pair; red once with OnDisk::start opening every store as if new
-      (fresh, and its directory emptied first), in the Pi's copy only; then
-      green, commit, push. Then the same two on the pair LDC named: Dannan
-      92b859af and Dagda's feature/dannan-0160 (Dagda develop itself is still
-      on Dannan 0.15.0), a private prefix as /root/dagda-0160b/build-pair.sh
-      makes one. Nothing merges against it.
+   i. The several-node test of 5b's store: committed as 00ceb21 on
+      feature/serials-store. On jupiter, on the 0160b pair (Dannan 23b3ca39,
+      Dagda 48b105b7c): both new tests red against a store opened as if new,
+      then the AgreedRegisters tests 4 passed, 0 failed, 1 disabled (as
+      before). The whole suite was not rerun: only the test file changed.
+      Left: the same on Dannan 92b859af with Dagda's feature/dannan-0160
+      (still at 48b105b7c locally when read), as a private prefix in a new
+      directory, made as /root/dagda-0160b/build-pair.sh does, and the whole
+      suite once there. Nothing merges against it.
    ii. The founding act's admin route (manannan:admin) and status line, on a
       branch from feature/serials-store, tests first, to Dagda's design
       (draft 2: SpaceFounding::found(deadline, executor, done) answers per
