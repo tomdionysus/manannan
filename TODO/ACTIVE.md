@@ -11,8 +11,8 @@ State, 2026-12-25. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS: 5b, built ahead (4, below); the cut (1, below) still waits on
-Dagda 0.9.0. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
+IN PROGRESS: nothing. The cut (1, below) and what is left of 5b (4, below)
+wait on Dagda 0.9.0, the kit (5, below) on Dannan 0.16.0. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
 1. 0.6.0's cut, when LDC says Dagda 0.9.0 is tagged and staged. It goes
@@ -35,19 +35,12 @@ NEXT, in order
    mx, mail and the athenasip A records; tell Ilmarinen (ramaroja into
    git.tomcully.com); narrow each node's AWS key; one updater record per
    node (Decision 149).
-4. 5b, the zone serials' durable store: worktree on feature/serials-store
-   (from the kit's 224f970), its tip committed, not pushed. Decisions 155
-   and 157. Code, tests, docs/running.md (the journal), docs/
-   configuration.md (cluster.genesis) and the CHANGELOG are written.
-   Building on jupiter: /root/mn-kit, log /root/mn-ser-build.log, 2 cores
-   claimed (name main, until 16:28Z, 2026-12-25). Next, in order:
-   a. Fix what the compiler finds. Each new test seen red once:
-      JournalStart.* (four), Daemon.KeepsTheSerialsAgreementOverARestart,
-      Daemon.ServesTheAdminApiOnlyWhereItIsToldTo (changed: a cluster of one
-      journals). Then the whole suite once; release the claim.
-   b. Push the branch to origin and forge; record the gate here. It is not
-      merged against an untagged pin.
-   c. At the repin to Dagda 0.9.0: an admin API route (manannan:admin) that
+4. 5b, the zone serials' durable store: done as far as the pins allow, on
+   feature/serials-store 43f0684 (from the kit's 224f970), pushed. Decisions
+   155 and 157. Gate on jupiter, 2026-12-25: 715 passed, 0 failed, 1
+   disabled; its six new or changed tests each seen red once. It merges with
+   the kit, never against an untagged pin. Left, at the repin to Dagda 0.9.0:
+   an admin API route (manannan:admin) that
       calls Dagda's founding act and answers what every member said, with
       its test; the status says "waiting to be founded" for the store's
       `unfounded` value; docs/running.md, "From 0.5 to 0.6": the act once,
