@@ -106,6 +106,14 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       release has it. The stop is already in the right place, so the mend
       needs no change here. Then consider its keys.logger in place of our
       report_issuers and _issuer_failures, which say the same thing.
+   v-a3. OPEN, before production moves to Dannan 0.16: who founds a cluster
+      of several. We set agreement_genesis from cluster.genesis (a cluster
+      of one: its own id) and never call Context::founding().found(), so
+      with cluster.genesis empty nothing founds the roster and Dannan's
+      driver would retry each second (Aonbharr's finding on the trial; ours
+      by reading, not tried). Our trial node, a cluster of one, is founded.
+      WAITS on LDC: Dannan's and Dagda's rule, and whether an existing
+      cluster must be founded at the upgrade, and by what.
    v-b. The admin's shape and routing (Decision 162). The one reference is
       Tir Admin's docs/admin-base.md (accepted by LDC, 2026-12-25;
       nothing built), and LDC accepted our plan. NOTHING changes during the
