@@ -115,6 +115,16 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       tab only (Tom: "Survive reload, tab only"; the shared host's
       sessionStorage), and a fresh sign-on returns to the same path. Keep a
       zone with its trailing dot and one with %2F in the hard-link tests.
+      - the root zone's address (found by reading, 2026-12-25, not run): the
+        API takes a zone named "." but browsers and most clients drop a "."
+        path segment, "%2E" too, so /api/v1/zones/. and its screen cannot be
+        reached: a root zone once made cannot be read, changed or deleted by
+        them. Proposed spelling "..." in the path only, in the API and the
+        screens: Name::from_text refuses it (empty labels), so it can hide no
+        real zone. Bodies and lists keep ".". The API's Location too. The
+        API half is a fault of its own; it goes with the kit, not in 0.6.0
+        unless Tom or LDC says so. Red first: make the root zone, follow its
+        Location, delete it.
       POST /session: Dannan's kit will answer 403 to an Origin neither its
       own nor in admin.cors_origins; no check of ours, a test at the repin.
       It merges with the kit, after the trial and Dannan 0.16.0, not in
