@@ -1,5 +1,16 @@
 # Manannan: the record
 
+- Lugh's sign-on on the admin API (2026-12-25), cfeb7ba on
+  feature/lugh-verifier, from the kit 224f970: `admin.issuers` and
+  `admin.issuer_ca` (Decisions 159 and 161), Lugh's RelyingParty and
+  AdminVerifier third in FirstOf. One daemon test against a loopback issuer
+  with an ML-DSA-65 certificate: scope kept, another service's scope 403,
+  another audience and garbage 401, an issuer whose keys never came 503, the
+  local session still taken; red without the code, then green. Found on the
+  way: Lugh's https_target leaves the port unchecked until the fetch, so our
+  setting checks it. Whole suite on the trial set: 711 passed, 0 failed, 1
+  disabled. The trial node then fetched the real trial issuer's keys.
+
 - The Tir Admin trial's DNS (2026-12-25, Tom's yes): twelve A addresses in
   eight names under trial.tomcully.com, 18 record sets kept and none lost,
   right on the three DNS servers at serial 1798222746; zone

@@ -43,25 +43,30 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       are IN USE for its renewals: do not remove them. https://mail.tomcully.com/
       answered 200 with that certificate, checked from outside the same day.
       Nothing left here for us.
-   v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
-      Lugh's verifier wired into the admin kit, branch feature/lugh-verifier
-      from feature/tir-admin-kit (224f970), red first; report to Tir Admin
-      and LDC: commit, path, sha256, start command. IN PROGRESS: the tests,
-      CMake and debian/control are written and building on jupiter
-      (/root/mn-lughv: src, prefix a copy of the trial set, red.log); then
-      node.cpp's settings (`admin.issuers`, `admin.issuer_ca`, Decision 161),
-      RelyingParty and AdminVerifier third in FirstOf, stopped after the
-      server; docs and changelog; the whole suite once.
-      Then the trial node on saturn, answers all in:
-      - HTTPS on 127.0.0.1:18476, a state directory of its own, invented
-        zones only, no AWS key;
-      - admin.certificate and admin.key: fullchain.pem and privkey.pem in
-        /root/tir-trial/certbot/config/live/trial.tomcully.com, read in
-        place, never copied (Tir Admin's);
-      - admin.issuers: https://lugh.trial.tomcully.com:18443, no trailing
-        slash; admin.issuer_ca: /home/tom/tir-trial/issuer-ca.pem (an
-        ML-DSA-65 CA; LDC approved that second front, and it runs);
-        admin.cors_origins: https://console.trial.tomcully.com:18443.
+   v. Lugh's verifier in the admin kit: done, cfeb7ba on
+      feature/lugh-verifier (gate in COMPLETED.md). It merges with the kit,
+      and needs a Lugh release with the admin verifier and a lugh-dev
+      package beside Dannan 0.16.0. Owed, through Tir Admin: a real token
+      from the trial issuer.
+      The trial node runs on saturn: /root/mn-trial (bin, lib, admin,
+      config.yaml, state, secrets root only), unit mn-trial (start.sh;
+      systemctl stop mn-trial), a light claim named "trial" held for it.
+      When the trial ends: stop it, remove /root/mn-trial, release the
+      claim, then vi. Real tokens and a browser are not tested yet.
+   v-a. NOW: Dannan 0.16 refuses outgoing HTTPS where ClientTls::trust names
+      no roots, and our three clients (trace, checkip, Route 53) name none:
+      the trial node's address lookup failed on it. It would stop address
+      updates after the repin. Fix on feature/lugh-verifier as a commit of
+      its own (cherry-pick it to the kit if the repin comes before Lugh's
+      release): client_options of the three plugins takes the roots as a
+      required argument; node.cpp hands over the system's
+      (ClientTrust(_environment), made once), and none when the trace
+      source's ca_file names its own. Red first: a daemon whose trace source
+      is a loopback HTTPS server, its CA known only through SSL_CERT_FILE,
+      reads the address. The suite missed it because every daemon test's
+      services are plain HTTP and the plugin tests name their own ca_file;
+      tell LDC so with the result. Then the suite once, and the fixed binary
+      on the trial node.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
@@ -115,7 +120,10 @@ NEXT, in order
    Release gate: the 22 browser tests once on the final tip. Neptune's
    /root/mn-kit/admin has a deliberately broken build/plugin: rebuild it
    first.
-6. The Dannan 0.16 repin (wire 4, not mixable with 0.15): message types and
+6. The Dannan 0.16 repin (wire 4, not mixable with 0.15). Dagda's store is
+   then layout v19 and asks for `dagda-migrate --to-v20` (seen on the trial
+   node; LDC, 2026-12-25: a step of each node's deploy, with a backup first).
+   The outgoing HTTPS roots (v-a above) must be in before it. Also: message types and
    memory owners registered by name, Budget doubles implement add_owner;
    read Dannan docs/upgrading.md. Its design says whether Admission makes a
    joiner an acceptor of its share of slots (storage audit A), and departed
