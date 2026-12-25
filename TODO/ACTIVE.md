@@ -47,18 +47,12 @@ NEXT, in order
    advertise, after, info, warn), a mutex and stop(). Steps a to d below are
    written there too (2026-12-25), not compiled; left are the tests
    (daemon_journal_start_test.cpp is listed in CMake and does not exist yet)
-   and e. ON HOLD (LDC, 2026-12-25): the command init-serials and Decisions
-   154 and 156, until Dagda gives one answer for every project moving onto
-   DurableStore, in 0.9.0; LDC tells us. The command is out of the branch, a
-   copy kept in the session's scratchpad (init-serials-held). Decision 155
-   does not depend on it and goes on. Dagda's draft 1, not accepted, not to
-   be built on (dagda build/wt-develop, TODO/2026-12-25-founding-a-durable-
-   space.md): one operator act on the running node, every member asked, none
-   may ever have kept anything. If accepted it replaces 154 and 156: we add
-   an admin API route (manannan:admin) and a status line. Asked of Dagda: a
-   genesis set of one in a larger cluster may recover "alone" after a wipe
-   (by reading); a cluster of one needing no act; found() from outside the
-   genesis set; what a proposer sees while a store is bound.
+   and e. A space new on upgraded nodes is founded by Dagda's operator act
+   (Decision 157), at the repin to Dagda 0.9.0; init-serials is dropped.
+   Asked of Dagda, not answered yet: a genesis set of one in a larger
+   cluster may recover "alone" after a wipe (by reading); a cluster of one
+   needing no act; found() from outside the genesis set; what a proposer
+   sees while a store is bound.
    State: written with its tests and docs, committed locally as e2e4b5e, not
    compiled, not pushed; waiting for 2 cores on jupiter. The steps:
    a. NodePorts::serials_store takes a parts struct (files, directory
@@ -78,22 +72,21 @@ NEXT, in order
       Checked: zones.cpp's change, settle and settle_pending are harmless
       with the ports set and no advert, for a cluster that never journalled.
       Still to check: this node's own advert is in nodes().snapshot().
-   c. The command init-serials (Decisions 154, 156), beside
-      upgrade_custody_command; its key by StorageKey::derive_node_local
-      (custody, hkdf_v1); its logger over dannan::status::console_sink.
+   c. At the repin: an admin API route (manannan:admin) that calls Dagda's
+      act and answers what every member said, and a status line for a store
+      that nobody has ever voted in.
    d. journal_start.cpp in manannan_core (manannan/CMakeLists.txt); its test
       file in manannan/test/CMakeLists.txt.
-   e. docs/running.md: init-serials in "From 0.5 to 0.6" (step 7, with the
-      node stopped again, since the package starts it) and in making a
-      cluster; in restoring a backup, the serials directory is removed, not
-      restored (its marker would let the node vote on old promises); the
-      journal's section. docs/configuration.md, cluster.genesis; CHANGELOG;
-      the --init-custody hook at the Dannan 0.16 repin.
+   e. At the repin, docs/running.md: the act in "From 0.5 to 0.6", once,
+      after the last node is upgraded; in restoring a backup, the serials
+      directory is removed, not restored. The --init-custody hook (fresh from
+      custody_created) at the Dannan 0.16 repin. The journal's section,
+      docs/configuration.md and the CHANGELOG are done in e2e4b5e.
    Tests: JournalStart with fake parts (each step retried until done, one
    WARN per reason, nothing after stop); a store keeps its promises over a
    restart; a cluster whose stores are all not fresh says why and journals
-   nothing; the command after a node's own first start, on a store that
-   votes, and on one that holds something; a node that lost its files
+   nothing; at the repin, the act through the
+   admin API; a node that lost its files
    recovers from the others. Daemon.ServesTheAdminApiOnlyWhereItIsToldTo
    (daemon_node_test.cpp:1258) expects "no durable acceptor store" of the
    real daemon: a cluster of one now heals itself and journals.
@@ -663,15 +656,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
-156. `manannan init-serials` accepts a store that has never voted, not only
-   an absent one (mine, 2026-12-25, not yet built; replaces 154's "refuses
-   where the store's directory holds anything"). A store that may vote
-   already: nothing to do, exit 0. One that may not vote but holds any
-   record: refused. One that may not vote and holds none: set aside and made
-   again, fresh. Why: the package starts the new daemon as soon as it is
-   upgraded, and that start makes the directory, not fresh; the command
-   would have refused every upgraded node. A held directory (a node running)
-   is still refused, by the store's own lock.
+157. A space new on nodes that already exist is founded by Dagda 0.9.0's
+   operator act, run once on any node after the last is upgraded (the
+   coordinator, 2026-12-25; replaces 154 and 156, never built into a
+   release). It asks every member of the roster and founds only if all
+   answer and none has ever voted; otherwise it refuses and names the
+   member. Why: one node cannot tell a wiped or restored store from a new
+   one, the others can, and one answer serves every project on
+   DurableStore. Design: Dagda's TODO/2026-12-25-founding-a-durable-space.md.
 
 155. The journal turns on while the node runs, not only at its start (mine,
    2026-12-25, not yet built). Where the serials store is served, the
@@ -683,19 +675,6 @@ D. Docs: running.md's retirement passage, configuration.md's
    at start, so one node whose store caught up later, or whose founding
    failed while the others were down, would have held journalling off for
    the whole cluster until somebody restarted it.
-
-154. A node's serials store is told it is fresh by an operator command,
-   `manannan init-serials`, run once per node in the upgrade; --init-custody
-   does the same for a new node once Dannan 0.16's custody_created is pinned
-   (mine, 2026-12-25, not yet built). Why: Dannan's recover() needs other
-   replicas already ready ("a cluster whose every node lost its state
-   recovers nothing"), and a node made under 0.5 has its custody already, so
-   custody_created never fires there: every store would open not fresh, the
-   space could never be founded and no zone change would be journalled. Not
-   guessed from an empty directory: a backup from before the upgrade,
-   restored later, looks the same though its node id has voted. The command
-   refuses where the store's directory holds anything, or a node runs on the
-   state directory; the docs say never to run it on a restored node.
 
 153. forestquest.tomcully.com is a static A record at macnessa alone, TTL 60,
    in both copies, with its own challenge zone and one key for macnessa's
