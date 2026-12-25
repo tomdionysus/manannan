@@ -91,44 +91,46 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       release has it. The stop is already in the right place, so the mend
       needs no change here. Then consider its keys.logger in place of our
       report_issuers and _issuer_failures, which say the same thing.
-   v-b. The admin's shape and routing (Decision 162). LDC accepted
-      our plan on 2026-12-25; NOTHING changes during the trial. WAITS on:
-      the trial's end; one design from Tir
-      Admin and the library for the shell's base and the manifest's entry;
-      the library tag with the shared standalone host (password sign-on, or
-      Lugh where issuers are configured; no token field: "Nobody signs in by
-      pasting a token"); and the shell-page fallback, asked for in Dannan's
-      kit. Then, in order, tests red first:
-      - a refresh on a deep screen, and a hard link to a zone whose name has
-        a slash (RFC 2317); a hard link and a link that keeps the base are
-        tested already, under /c/local/manannan;
-      - vite's base, the manifest's "entry" and "password", and the node's
-        module_prefix and plugin_manifest() check ("/admin/" and "/session"
-        today) to the design's form;
+   v-b. The admin's shape and routing (Decision 162). The one reference is
+      Tir Admin's build/designs/admin-base.md (accepted by LDC, 2026-12-25;
+      nothing built), and LDC accepted our plan. NOTHING changes during the
+      trial. WAITS, in order, on: the trial's end; Tir Admin's word that
+      HAProxy and Aonbharr pass %2F and "..." unchanged (build nothing on it
+      before); the library's tag (shared standalone host, page template,
+      path helper, source check, checkRouting on Playwright Test 1.66.1);
+      Dannan 0.17.0 (the base setting, the shell-page fallback). So the
+      admin PAGE cannot merge at Dannan 0.16.0. At the 0.16.0 repin, look
+      whether the kit's node half can merge without the page, or all waits.
+      Then, tests red first:
+      - checkRouting over the built admin at a base that is not "/": hard
+        link, refresh and inner link, each also with a dotted name, a
+        trailing dot and a %2F; trailing slash; unknown screen; a hard link
+        opened signed out ends on its screen. In both frames and themes;
+      - the manifest's "entry" and "password" lose their leading slash (the
+        console refuses the old form from its 0.2.0) and are read from the
+        admin address; vite's base, module_prefix and plugin_manifest()'s
+        "/admin/" check follow. The plugin finds its own files by
+        import.meta.url, never basePath;
+      - screens' paths built with the library's helper, not joined strings
+        ("/zones" to the router and "/api/v1/..." to the client stay;
+        apiBase does not carry /api/v1);
+      - no screen of ours named signed-on, nor a first segment assets, api,
+        .well-known, session, health, ready or the module's prefix;
+      - the root zone's address (found by reading, not run): the API takes a
+        zone named "." but browsers and most clients drop a "." segment, so
+        a root zone once made cannot be read, changed or deleted by them.
+        Spelled "..." in the path only, API (and its Location) and screens:
+        Name::from_text refuses it, so it hides no real zone; bodies and
+        lists keep ".". Red first: make the root zone, follow its Location,
+        delete it. Not in 0.6.0 unless Tom or LDC says so;
       - the library's page heading and suggestion input in place of ours;
-        drop @fontsource-variable/roboto if nothing imports it;
-      - our plugin mounted in the shared host, the three routing tests in
-        both frames, in both themes, and the library's source check green.
-      Settled by LDC: "/zones" given to the router and "/api/v1/..." given to
-      the client stay, being joined to the base; whether apiBase carries
-      /api/v1 is the design's to say. The sign-on survives a reload, in that
-      tab only (Tom: "Survive reload, tab only"; the shared host's
-      sessionStorage), and a fresh sign-on returns to the same path. Keep a
-      zone with its trailing dot and one with %2F in the hard-link tests.
-      - the root zone's address (found by reading, 2026-12-25, not run): the
-        API takes a zone named "." but browsers and most clients drop a "."
-        path segment, "%2E" too, so /api/v1/zones/. and its screen cannot be
-        reached: a root zone once made cannot be read, changed or deleted by
-        them. Proposed spelling "..." in the path only, in the API and the
-        screens: Name::from_text refuses it (empty labels), so it can hide no
-        real zone. Bodies and lists keep ".". The API's Location too. The
-        API half is a fault of its own; it goes with the kit, not in 0.6.0
-        unless Tom or LDC says so. Red first: make the root zone, follow its
-        Location, delete it.
-      POST /session: Dannan's kit will answer 403 to an Origin neither its
-      own nor in admin.cors_origins; no check of ours, a test at the repin.
-      It merges with the kit, after the trial and Dannan 0.16.0, not in
-      0.6.0. LDC drafts the web standard's amendment; do not edit it.
+        drop @fontsource-variable/roboto if nothing imports it.
+      Sign-on: password, or Lugh where issuers are configured; no token
+      field ("Nobody signs in by pasting a token"); it survives a reload, in
+      that tab only (Tom), and returns to the path asked for. POST /session:
+      Dannan's kit will answer 403 to an Origin neither its own nor in
+      admin.cors_origins; no check of ours, a test at the repin.
+      LDC drafts the web standard's amendment; do not edit it.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
