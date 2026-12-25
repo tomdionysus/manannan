@@ -78,10 +78,9 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
-      jupiter has been down since 20:14Z (2026-12-25), and the trial set's
-      prefix and the warm build are only there. If it is not back when cores
-      come, build the prefix again from saturn's /root/louhi-work/stack-160
-      (Louhi's directory: read, change nothing).
+      The trial set's prefix and the warm build are only on jupiter, which
+      restarted on 2026-12-25 (down from 20:14Z, up by 20:42Z); both are
+      still there, with no empty object, library or header.
    v-a2. Take Lugh's client at 902ce5f (forge, feature/admin-verifier,
       untagged) in place of d71d9ad at the next build made from a new
       prefix, and rebuild all that includes its headers. It mends a fault
