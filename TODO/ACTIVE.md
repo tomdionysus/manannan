@@ -91,36 +91,32 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       release has it. The stop is already in the right place, so the mend
       needs no change here. Then consider its keys.logger in place of our
       report_issuers and _issuer_failures, which say the same thing.
-   v-b. The admin's shape (Decision 162): WAITS on Tir Admin, which writes
-      one standalone host in tir-admin-ui for every project, with sign-on by
-      password, or by Lugh where issuers are configured; no token field on
-      any page and none in a page's files (Tom, 2026-12-13: "Nobody signs in
-      by pasting a token"; configured tokens are for programs). We write no
-      shell. LDC sends it
-      the library gaps in one list, our page heading and suggestion input
-      among them. Then, in order: take the new library tag; use its heading
-      and suggestion input in place of ours; mount our plugin in the shared
-      host, built and served beside the plugin; browser tests in both
-      frames. With the kit, after the trial and Dannan 0.16.0, not in 0.6.0.
-      POST /session gives a bearer token and sets no cookie, so it takes its
-      own origin or one in admin.cors_origins; Dannan's kit will answer any
-      other Origin 403, and we write no check of our own: take it at the
-      repin and see it refused in a test. Drop @fontsource-variable/roboto
-      if still nothing imports it.
-      Tom's answers, 2026-12-25, through LDC (the path one replaces an
-      earlier answer that day): "No, drop path. Just domain. But - write in
-      such a way as the resulting SPA does not assume it's under the root
-      (relative links etc)"; the theme is "Dark and light", the library's.
-      So an admin is served at the root of its own host name, and no address
-      in it begins with "/". Ours to do, with the new library tag: vite's
-      base and the module's chunks (resolved from the script's own address),
-      the manifest's "entry" and "password" without a leading slash (only
-      once Tir Admin's console resolves them against the manifest's base:
-      its document shows "/admin/..." today), every request from
-      host.apiBase, every link from the router's base; look for any other
-      "/x" and mend it. A test fails on an address from the root in the
-      built module or the manifest; the browser tests run in both themes.
-      LDC drafts the web standard's amendment; do not edit it.
+   v-b. The admin's shape and routing (Decision 162). Our gaps and plan went
+      to LDC on 2026-12-25; NOTHING changes before it accepts them, nor
+      during the trial. WAITS on: LDC's acceptance; one design from Tir
+      Admin and the library for the shell's base and the manifest's entry;
+      the library tag with the shared standalone host (password sign-on, or
+      Lugh where issuers are configured; no token field: "Nobody signs in by
+      pasting a token"); and the shell-page fallback, asked for in Dannan's
+      kit. Then, in order, tests red first:
+      - a refresh on a deep screen, and a hard link to a zone whose name has
+        a slash (RFC 2317); a hard link and a link that keeps the base are
+        tested already, under /c/local/manannan;
+      - vite's base, the manifest's "entry" and "password", and the node's
+        module_prefix and plugin_manifest() check ("/admin/" and "/session"
+        today) to the design's form;
+      - the library's page heading and suggestion input in place of ours;
+        drop @fontsource-variable/roboto if nothing imports it;
+      - our plugin mounted in the shared host, the three routing tests in
+        both frames, in both themes, and the library's source check green.
+      Asked of LDC: whether "/api/v1/..." given to the client and "/zones"
+      given to the router, both joined to the base, are allowed. Told it: a
+      fallback that takes a dot for a file breaks /zones/example.com., %2F
+      must pass unchanged, and a refresh loses a token held in memory.
+      POST /session: Dannan's kit will answer 403 to an Origin neither its
+      own nor in admin.cors_origins; no check of ours, a test at the repin.
+      It merges with the kit, after the trial and Dannan 0.16.0, not in
+      0.6.0. LDC drafts the web standard's amendment; do not edit it.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
@@ -745,9 +741,11 @@ D. Docs: running.md's retirement passage, configuration.md's
     LDC's reading, which Tom may overrule: the standalone page is the
     plugin's host, one for every project, in tir-admin-ui; configured
     console origins and issuers are allowed; no app is chosen by Host.
-    Tom, the same day: served at the root of its own host name, never under
-    a path prefix, yet no code assumes the root (relative addresses); dark
-    and light themes, both the library's.
+    Tom, the same day: "Proper grown up RESTful paths, no amateur-hour hash
+    or query routing, real paths, path base injection (that's what the admin
+    shell is for), refreshes work properly, hard linking works properly. No
+    exceptions." Each admin has its own host name; dark and light themes are
+    the library's.
 161. The CA that vouches for the admin API's issuers is a setting,
     `admin.issuer_ca`, and their connection takes the Suite's algorithms
     alone (2026-12-25, asked by Tir Admin). Reason: an issuer inside the
