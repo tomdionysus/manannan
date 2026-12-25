@@ -96,6 +96,10 @@ struct NodeSources {
   std::function<std::vector<daemon::Threshold::RetireAsk>()> retire_asks;
   // A member forgotten on the operator's word (Backend::forget_member).
   std::function<bool(const std::string& node)> forget_member;
+  // The founding of the zone serials' space (Backend::found_journal); neither
+  // is set on a node that keeps no such space.
+  std::function<void()> found_journal;
+  std::function<daemon::SerialsFounding::State()> journal_founding;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -159,6 +163,8 @@ class StoreBackend : public Backend {
   daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override;
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override;
   bool forget_member(const std::string& node) override;
+  void found_journal() override;
+  daemon::SerialsFounding::State journal_founding() override;
   bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 
  private:

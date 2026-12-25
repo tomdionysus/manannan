@@ -447,6 +447,58 @@ Reply forget_member(const Call& call, Backend& backend) {
                                        " alone; in a split, a node on the other side may forget this one. Forget only a node known to be gone for good."}}};
 }
 
+const char* founding_outcome(daemon::SerialsFounding::Member::Outcome outcome) {
+  using Outcome = daemon::SerialsFounding::Member::Outcome;
+  switch (outcome) {
+    case Outcome::opened:
+      return "opened";
+    case Outcome::already_founded:
+      return "already_founded";
+    case Outcome::not_served:
+      return "not_served";
+    case Outcome::held:
+      break;
+  }
+  return "held";
+}
+
+// {"running", "last"?: {"founded", "why"?, "members": [{"node", "outcome", "why"?}]}}.
+json::object founding_json(const daemon::SerialsFounding::State& state) {
+  json::object out{{"running", state.running}};
+  if (!state.last) return out;
+  json::array members;
+  for (const auto& member : state.last->members) {
+    json::object one{{"node", member.node}, {"outcome", founding_outcome(member.outcome)}};
+    if (!member.why.empty()) one["why"] = member.why;
+    members.emplace_back(std::move(one));
+  }
+  json::object last{{"founded", state.last->why.empty()}, {"members", std::move(members)}};
+  if (!state.last->why.empty()) last["why"] = state.last->why;
+  out["last"] = std::move(last);
+  return out;
+}
+
+Reply get_journal_founding(const Call& call, Backend& backend) {
+  check_query(call, {});
+  return {200, founding_json(backend.journal_founding())};
+}
+
+// Begun (202) and read with GET: the act waits out old promises (Decision
+// 157). A new space and one every member lost look the same to the cluster,
+// so the caller says that no backup holds the old one.
+Reply found_journal(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto* body = call.body ? call.body->if_object() : nullptr;
+  const auto* said = body && body->size() == 1 ? body->if_contains("no_backup") : nullptr;
+  if (!said || !said->is_bool() || !said->get_bool())
+    throw ApiError(400, "unconfirmed",
+                   "this founds an empty space of zone serials. If every member lost the old one, restore a backup instead; "
+                   "if there is none to restore, or the space is new, send {\"no_backup\": true}");
+  backend.found_journal();
+  note(call, backend, "journal.found", "serials", "no backup to restore");
+  return {202, founding_json(backend.journal_founding())};
+}
+
 Reply get_status(const Call& call, Backend& backend) {
   check_query(call, {});
   return {200, status_json(backend.status())};
@@ -834,6 +886,8 @@ std::vector<Route> make_routes() {
       {"GET", root + "/nodes/{node}/retire", read_cluster, get_retire},
       {"POST", root + "/nodes/{node}/retire", admin_cluster, ask_retire},
       {"POST", root + "/nodes/{node}/forget", admin_cluster, forget_member},
+      {"GET", root + "/journal/found", read_cluster, get_journal_founding},
+      {"POST", root + "/journal/found", admin_cluster, found_journal},
       {"GET", root + "/status", read_cluster, get_status},
       // Narrowed to a limited caller's zones.
       {"GET", root + "/audit", {scopes::read, Reach::some_zone}, list_audit, false, &audit_list.schema()},
@@ -896,6 +950,8 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
   } catch (const daemon::ReseedPending& error) {
     return failed(409, "reseed_pending", error.what());
   } catch (const daemon::Threshold::RetireRefused& error) {
+    return failed(409, error.code, error.what());
+  } catch (const daemon::SerialsFounding::Refused& error) {
     return failed(409, error.code, error.what());
   } catch (const daemon::RollRefused& error) {
     return failed(409, "roll_refused", error.what());

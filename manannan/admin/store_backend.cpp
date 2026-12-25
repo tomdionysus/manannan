@@ -446,4 +446,13 @@ std::vector<daemon::Threshold::RetireAsk> StoreBackend::retire_asks() { return _
 
 bool StoreBackend::forget_member(const std::string& node) { return _sources.forget_member(node); }
 
+void StoreBackend::found_journal() {
+  if (!_sources.found_journal) throw daemon::SerialsFounding::Refused("no_agreement", "this node keeps no space of zone serials to found; its status says why");
+  _sources.found_journal();
+}
+
+daemon::SerialsFounding::State StoreBackend::journal_founding() {
+  return _sources.journal_founding ? _sources.journal_founding() : daemon::SerialsFounding::State{};
+}
+
 }  // namespace manannan::admin

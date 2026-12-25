@@ -8,7 +8,9 @@ The zone journal's agreement is kept on disk (Dagda's durable acceptor
 store), in `serials` under the state directory, so a node with key custody
 and a genesis set can journal zone changes. Catching that store up and
 founding the agreement are tried until they are done, while the node serves;
-the log and the admin status say why while they are not.
+the log and the admin status say why while they are not. On nodes that
+already exist an operator founds that agreement, once, on any node after the
+last is upgraded: `POST /api/v1/journal/found` (docs/running.md).
 
 The admin API speaks the Tir admin contract, through Dannan's admin kit
 (needs Dannan 0.16). Clients change:

@@ -26,10 +26,11 @@ class JournalStart : public std::enable_shared_from_this<JournalStart> {
 
   // None of them calls back on its caller's stack.
   struct Parts {
-    std::function<bool()> ready;                                                             // whether the store may vote
-    std::function<void(Done)> recover;                                                       // catches the store up from the other members
-    std::function<void(Done)> found;                                                         // founds the space; none: another member does
-    std::function<void()> advertise;                                                         // says this node journals
+    std::function<bool()> ready;        // whether the store may vote
+    std::function<void(Done)> recover;  // catches the store up from the other members
+    std::function<bool()> unfounded;    // whether the store found that no member ever voted in the space; none: not known
+    std::function<void(Done)> found;    // founds the space; none: another member does
+    std::function<void()> advertise;    // says this node journals
     std::function<void(std::chrono::milliseconds delay, std::function<void()> task)> after;  // on the node's time
     std::function<void(const std::string& line)> info;
     std::function<void(const std::string& line)> warn;
@@ -46,6 +47,8 @@ class JournalStart : public std::enable_shared_from_this<JournalStart> {
   // Why zone changes are not journalled; empty once this node says they are,
   // for as long as its store may vote (asked each time: it may stop).
   std::string off() const;
+  // Whether it waits for the operator to found the space (Decision 157).
+  bool waits_to_be_founded() const;
 
  private:
   // Each with _mutex held.
@@ -61,6 +64,7 @@ class JournalStart : public std::enable_shared_from_this<JournalStart> {
   mutable std::mutex _mutex;
   std::string _off = "the zone serials' agreement is starting";
   bool _founded = false;
+  bool _waits = false;
   bool _stopping = false;
 };
 

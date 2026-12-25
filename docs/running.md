@@ -353,8 +353,27 @@ is founded. The last two are tried again every few seconds while the node
 serves, so neither needs a restart. No zone's journal begins until every
 member says it keeps one. A new `serials` never votes before it has caught
 up, and it catches up only from members that already vote: a cluster of
-several nodes whose `serials` are all new stays without the journal, and says
-so.
+several nodes whose `serials` are all new, as after an upgrade to the first
+version that keeps them, stays without the journal until an operator founds
+the space, and says so (`waits_to_be_founded` in the status's `journal`).
+
+Found it once, on any one node, after the last node is upgraded:
+
+    POST /api/v1/journal/found   {"no_backup": true}      (administrator)
+    GET  /api/v1/journal/found
+
+Every member is asked. The space is founded only when all answer and none has
+ever voted in it; otherwise nothing is founded, and the answer names the
+member that holds it (one that is down, or not yet upgraded). Bring that one
+back and ask again: the act may be repeated, from any node. It takes some
+seconds, so POST answers at once (202) and GET, on the same node, gives the
+outcome for each member: `opened`, `already_founded`, `not_served` or `held`,
+with why.
+
+A new space and one that every member lost look the same to the cluster, and
+the act founds an empty one in both cases. If every node lost its `serials`,
+restore a backup instead; `no_backup` says there is none to restore, or that
+the space is new.
 
 Every entry and snapshot is named by the SHA-256 of its text, and checked
 against it on every read. One that fails (damage) is never served: a damaged

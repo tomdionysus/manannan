@@ -264,6 +264,25 @@
         }
       }
     },
+    "/journal/found": {
+      "get": {
+        "summary": "Where the founding of the zone serials' space asked for on the answering node stands, and the last one's answer for each member since that node started",
+        "x-scope": "manannan:read",
+        "responses": {
+          "200": {"description": "The founding", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/JournalFounding"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "summary": "Found the zone serials' space on nodes that already exist: once, on any node, after the last is upgraded. Every member is asked, and it is founded only if all answer and none has ever voted in it; otherwise nothing is founded and the member that holds it is named. It founds an EMPTY space if every member lost the old one: restore a backup instead where there is one, which is what no_backup answers for. Begun, and read with GET; 409 with founding while one runs, or no_agreement on a node that keeps no such space",
+        "x-scope": "manannan:admin",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["no_backup"], "properties": {"no_backup": {"type": "boolean", "enum": [true], "description": "no backup holds the old serials, or the space is new"}}}}}},
+        "responses": {
+          "202": {"description": "Begun", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/JournalFounding"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/status": {
       "get": {
         "summary": "The cluster as the answering node sees it",
@@ -560,6 +579,19 @@
           "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}}
         }
       },
+      "JournalFounding": {
+        "type": "object",
+        "properties": {
+          "running": {"type": "boolean"},
+          "last": {"type": "object", "description": "absent until an act has ended", "properties": {
+            "founded": {"type": "boolean"},
+            "why": {"type": "string"},
+            "members": {"type": "array", "items": {"type": "object", "properties": {
+              "node": {"type": "string"},
+              "outcome": {"type": "string", "enum": ["opened", "already_founded", "not_served", "held"]},
+              "why": {"type": "string"}}}}}}
+        }
+      },
       "RetireAsk": {
         "type": "object",
         "properties": {
@@ -586,7 +618,7 @@
           "nodes": {"type": "object", "properties": {"known": {"type": "integer"}, "active": {"type": "integer"}, "serving": {"type": "integer"}}},
           "zones": {"type": "integer"}, "repairs": {"type": "array", "items": {"type": "string"}},
           "sealed_older": {"type": "object", "description": "values sealed to the answering node in a retired form, each opened under its relaxation (sealing.custody_v1, sealing.x25519) until sealed again", "properties": {"custody_v1": {"type": "integer"}, "box": {"type": "integer"}}},
-          "journal": {"type": "object", "description": "whether this node journals zone changes under agreed serials (design (f)), and if not, why; reseed_waits_refused, the changes (an UPDATE, a roll step, a sealing drop) refused since it started because their deadline passed while their zone's reseed was decided", "properties": {"journalled": {"type": "boolean"}, "why": {"type": "string"}, "reseed_waits_refused": {"type": "integer"}}},
+          "journal": {"type": "object", "description": "whether this node journals zone changes under agreed serials (design (f)), and if not, why; reseed_waits_refused, the changes (an UPDATE, a roll step, a sealing drop) refused since it started because their deadline passed while their zone's reseed was decided", "properties": {"journalled": {"type": "boolean"}, "waits_to_be_founded": {"type": "boolean", "description": "while it is off: whether it waits for an operator to found the serials' space (POST /journal/found)"}, "why": {"type": "string"}, "reseed_waits_refused": {"type": "integer"}}},
           "materialise": {"type": "object", "description": "the materialiser, since this node started: the bound and service record sets it stored for transfers, those of them stored back to the value they held before, the expired record sets it removed, the record sets transfers left out for never having been stored resolved, its changes whose outcome is not known on this node (counted by no node as written), the record sets due whose register was gone when the change was decided, the record sets whose resolution failed and were left as stored, and the transfers answered SERVFAIL because the zone did not build as stored at its served serial", "properties": {"writes": {"type": "integer"}, "restores": {"type": "integer"}, "expired_removed": {"type": "integer"}, "unresolved_left_out": {"type": "integer"}, "unknown": {"type": "integer"}, "absent": {"type": "integer"}, "keeps_absent": {"type": "integer"}, "failures": {"type": "integer"}, "stored_build_failures": {"type": "integer"}}},
           "unbuilt": {"type": "object", "description": "journalled zones this node does not serve because their agreed serial does not build here, each with why", "additionalProperties": {"type": "string"}},
           "damaged": {"type": "object", "description": "per journalled zone, the keys of its journal entries and snapshots found damaged (not matching their digest); never served", "additionalProperties": {"type": "array", "items": {"type": "string"}}},

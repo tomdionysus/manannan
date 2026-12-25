@@ -209,6 +209,12 @@ class MemoryBackend : public admin::Backend {
     forgotten.push_back(node);
     return true;
   }
+  // A founding is refused as `refuse_founding` says, when it says; otherwise it runs.
+  void found_journal() override {
+    if (!refuse_founding.empty()) throw daemon::SerialsFounding::Refused(refuse_founding, "refused: " + refuse_founding);
+    founding.running = true;
+  }
+  daemon::SerialsFounding::State journal_founding() override { return founding; }
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override {
     if (unreachable) throw std::runtime_error("the store is not answering");
     return asks;
@@ -237,6 +243,8 @@ class MemoryBackend : public admin::Backend {
   std::string refuse_retire;  // a RetireRefused code, when an ask is to be refused
   std::vector<std::string> forgotten;
   std::string refuse_forget;  // a RetireRefused code, when a forget is to be refused
+  daemon::SerialsFounding::State founding;
+  std::string refuse_founding;  // a SerialsFounding::Refused code, when a founding is to be refused
   std::vector<std::string> roll_calls;
   std::optional<std::string> roll_refusal;
   std::uint64_t reported_at = 1;

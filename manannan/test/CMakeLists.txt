@@ -25,6 +25,7 @@ add_executable(manannan_tests
   daemon_owed_writes_test.cpp
   daemon_rollover_test.cpp
   daemon_sealing_test.cpp
+  daemon_serials_founding_test.cpp
   daemon_service_test.cpp
   daemon_threshold_test.cpp
   daemon_transfers_test.cpp

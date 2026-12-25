@@ -531,6 +531,9 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   older.journal_off = "no acceptor store";
   EXPECT_EQ(status_json(older).at("journal").at("journalled"), false);
   EXPECT_EQ(status_json(older).at("journal").at("why"), "no acceptor store");
+  EXPECT_EQ(status_json(older).at("journal").at("waits_to_be_founded"), false);
+  older.journal_unfounded = true;
+  EXPECT_EQ(status_json(older).at("journal").at("waits_to_be_founded"), true);
   // A journalled zone not served here, and why (Decision 100).
   EXPECT_TRUE(older_json.at("unbuilt").as_object().empty());
   older.unbuilt["example.com."] = "an entry is missing";
@@ -1196,6 +1199,57 @@ TEST_F(AdminRoutes, AMemberIsForgottenUnfencedWithTheSplitWarning) {
   EXPECT_EQ(backend.log.size(), logged + 1);
 }
 
+// Decision 157: the serials' space is founded on the operator's word, who says
+// that no backup is to be restored; the act's answer is read for each member.
+TEST_F(AdminRoutes, TheSerialsSpaceIsFoundedOnTheOperatorsWord) {
+  using Outcome = manannan::daemon::SerialsFounding::Member::Outcome;
+  const std::string pattern = "/api/v1/journal/found";
+  const std::string said = R"({"no_backup": true})";
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
+  EXPECT_EQ(call("POST", pattern, {}, said, std::nullopt, reader).status, 403);
+  const auto logged = backend.log.size();
+  for (const auto& body : {std::optional<std::string>{}, std::optional<std::string>{"{}"}, std::optional<std::string>{R"({"no_backup": false})"},
+                           std::optional<std::string>{R"({"no_backup": 1})"}, std::optional<std::string>{R"({"no_backup": true, "x": 1})"}}) {
+    const auto refused = call("POST", pattern, {}, body);
+    EXPECT_EQ(refused.status, 400);
+    EXPECT_EQ(code(refused), "manannan.unconfirmed");
+  }
+  EXPECT_FALSE(backend.founding.running);
+  EXPECT_EQ(backend.log.size(), logged);
+
+  const auto begun = call("POST", pattern, {}, said);
+  ASSERT_EQ(begun.status, 202);
+  EXPECT_TRUE(begun.body.at("running").as_bool());
+  EXPECT_FALSE(begun.body.as_object().contains("last"));
+  ASSERT_EQ(backend.log.size(), logged + 1);
+  EXPECT_EQ(backend.log.back().action, "journal.found");
+
+  backend.founding = {
+      false, manannan::daemon::SerialsFounding::Answer{
+                 "not every member allows it",
+                 {{"aa", Outcome::opened}, {"bb", Outcome::already_founded}, {"cc", Outcome::not_served}, {"dd", Outcome::held, "it did not answer"}}}};
+  const auto held = call("GET", pattern, {}, std::nullopt, std::nullopt, reader);
+  ASSERT_EQ(held.status, 200);
+  EXPECT_FALSE(held.body.at("running").as_bool());
+  EXPECT_FALSE(held.body.at("last").at("founded").as_bool());
+  EXPECT_EQ(held.body.at("last").at("why").as_string(), "not every member allows it");
+  const auto& members = held.body.at("last").at("members").as_array();
+  ASSERT_EQ(members.size(), 4u);
+  EXPECT_EQ(members[0].at("outcome").as_string(), "opened");
+  EXPECT_EQ(members[1].at("outcome").as_string(), "already_founded");
+  EXPECT_EQ(members[2].at("outcome").as_string(), "not_served");
+  EXPECT_EQ(members[3].at("outcome").as_string(), "held");
+  EXPECT_EQ(members[3].at("why").as_string(), "it did not answer");
+  backend.founding.last->why.clear();
+  EXPECT_TRUE(call("GET", pattern).body.at("last").at("founded").as_bool());
+
+  backend.refuse_founding = "founding";
+  const auto refused = call("POST", pattern, {}, said);
+  EXPECT_EQ(refused.status, 409);
+  EXPECT_EQ(code(refused), "manannan.founding");
+  EXPECT_EQ(backend.log.size(), logged + 1);
+}
+
 // Decision 148: a registry's shared settings are read, set whole and removed
 // through the API: a secret is refused, a change is recorded and the same
 // again is not, and a registry with records is not removed.
@@ -1330,7 +1384,7 @@ TEST(AdminRouteTable, NamesEachRouteOnce) {
     EXPECT_TRUE(route.pattern.starts_with("/api/v1/"));
     EXPECT_TRUE(seen.insert({route.method, route.pattern}).second) << route.method << " " << route.pattern;
   }
-  EXPECT_EQ(seen.size(), 32u);
+  EXPECT_EQ(seen.size(), 34u);
 }
 
 }  // namespace

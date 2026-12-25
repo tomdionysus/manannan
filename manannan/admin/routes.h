@@ -23,6 +23,7 @@
 #include "manannan/admin/model.h"
 #include "manannan/admin/roles.h"
 #include "manannan/daemon/key_roll.h"
+#include "manannan/daemon/serials_founding.h"
 #include "manannan/daemon/threshold.h"
 
 namespace manannan::admin {
@@ -174,6 +175,11 @@ class Backend {
   // (Decision 138): whether it was in the roster; one refused throws
   // daemon::Threshold::RetireRefused.
   virtual bool forget_member(const std::string& node) = 0;
+  // The operator's founding of the zone serials' space (Decision 157): begun,
+  // or refused with daemon::SerialsFounding::Refused (409, its code); and
+  // where it stands.
+  virtual void found_journal() = 0;
+  virtual daemon::SerialsFounding::State journal_founding() = 0;
 };
 
 struct Route {

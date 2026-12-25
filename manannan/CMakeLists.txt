@@ -32,6 +32,7 @@ add_library(manannan_core STATIC
   daemon/rollover.cpp
   daemon/sealing.cpp
   daemon/secret_files.cpp
+  daemon/serials_founding.cpp
   daemon/service.cpp
   daemon/threshold.cpp
   daemon/transfers.cpp

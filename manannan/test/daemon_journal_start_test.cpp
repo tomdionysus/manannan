@@ -24,6 +24,7 @@ using manannan::daemon::JournalStart;
 // The parts, each call kept until the test answers it.
 struct Fakes {
   bool ready = false;
+  bool unfounded = false;
   std::vector<JournalStart::Done> recovers, founds;
   std::vector<std::function<void()>> timers;
   std::vector<std::chrono::milliseconds> delays;
@@ -34,6 +35,7 @@ struct Fakes {
     JournalStart::Parts parts;
     parts.ready = [this] { return ready; };
     parts.recover = [this](JournalStart::Done done) { recovers.push_back(std::move(done)); };
+    parts.unfounded = [this] { return unfounded; };
     if (founder) parts.found = [this](JournalStart::Done done) { founds.push_back(std::move(done)); };
     parts.advertise = [this] { ++adverts; };
     parts.after = [this](std::chrono::milliseconds delay, std::function<void()> task) {
@@ -88,6 +90,35 @@ TEST(JournalStart, TriesEachStepUntilItIsDoneThenSaysTheNodeJournals) {
   EXPECT_EQ(fakes.info, std::vector<std::string>{"zone changes are journalled under the serials the cluster agrees on"});
   EXPECT_EQ(fakes.warn.size(), 3u);
   EXPECT_EQ(fakes.timers.size(), 4u);
+}
+
+// Decision 157: a space new on nodes that already exist waits for the operator,
+// says which act founds it, and goes on by itself once that is done.
+TEST(JournalStart, SaysThatTheSpaceWaitsToBeFoundedAndByWhichAct) {
+  Fakes fakes;
+  const auto start = fakes.start(true);
+  start->begin();
+  ASSERT_EQ(fakes.recovers.size(), 1u);
+  fakes.recovers[0]("nobody answered");
+  EXPECT_FALSE(start->waits_to_be_founded());
+  fakes.unfounded = true;
+  ASSERT_EQ(fakes.timers.size(), 1u);
+  fakes.timers[0]();
+  ASSERT_EQ(fakes.recovers.size(), 2u);
+  fakes.recovers[1]("nothing to recover from");
+  EXPECT_TRUE(start->waits_to_be_founded());
+  EXPECT_NE(start->off().find("waits to be founded"), std::string::npos) << start->off();
+  EXPECT_NE(start->off().find("POST /api/v1/journal/found"), std::string::npos) << start->off();
+  EXPECT_EQ(fakes.adverts, 0);
+  fakes.unfounded = false;
+  fakes.ready = true;
+  ASSERT_EQ(fakes.timers.size(), 2u);
+  fakes.timers[1]();
+  ASSERT_EQ(fakes.founds.size(), 1u);
+  fakes.founds[0]("");
+  EXPECT_FALSE(start->waits_to_be_founded());
+  EXPECT_EQ(start->off(), "");
+  EXPECT_EQ(fakes.adverts, 1);
 }
 
 TEST(JournalStart, LeavesTheFoundingToTheMembersOfTheGenesisSet) {

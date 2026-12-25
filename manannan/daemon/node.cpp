@@ -1209,6 +1209,7 @@ class Serving {
       status.sealed_custody_v1 = _older_forms.custody_v1;
       status.sealed_box = _older_forms.box;
       status.journal_off = _journal_start ? _journal_start->off() : _journal_off;
+      status.journal_unfounded = _journal_start && _journal_start->waits_to_be_founded();
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;

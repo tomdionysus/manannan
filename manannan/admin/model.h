@@ -126,6 +126,7 @@ struct ClusterStatus {
   std::size_t sealed_custody_v1 = 0;                          // values sealed to the answering node's custody version 1 key
   std::size_t sealed_box = 0;                                 // and in 0.5's X25519 box (Decision 79)
   std::string journal_off{};                                  // why this node does not journal zone changes; empty while it does
+  bool journal_unfounded = false;                             // whether it is off until the operator founds the serials' space (Decision 157)
   std::map<std::string, std::string> unbuilt{};               // journalled zones not served here, each with why (Decision 100)
   std::map<std::string, std::vector<std::string>> damaged{};  // their entries and snapshots found damaged, by key
   std::uint64_t tcp_refused = 0;                              // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
@@ -155,7 +156,7 @@ struct ClusterStatus {
   std::map<std::string, daemon::Snapshot::KeySetSignature> key_set_signatures{};
 };
 // {"node", "version", "nodes": {"known", "active", "serving"}, "zones", "repairs",
-//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "reseed_waits_refused"},
+//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "waits_to_be_founded"?, "reseed_waits_refused"},
 //  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
 //  "materialise": {"writes", "restores", "expired_removed", "unresolved_left_out", "unknown", "absent", "failures",
 //  "stored_build_failures"},

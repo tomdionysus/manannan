@@ -24,9 +24,15 @@ std::string JournalStart::off() const {
   return _off;
 }
 
+bool JournalStart::waits_to_be_founded() const {
+  const std::lock_guard lock(_mutex);
+  return _waits;
+}
+
 void JournalStart::step() {
   if (_stopping) return;
   if (!_parts.ready()) return _parts.recover(answer(&JournalStart::recovered));
+  _waits = false;
   if (_parts.found && !_founded) return _parts.found(answer(&JournalStart::founded));
   _parts.advertise();
   _off.clear();
@@ -43,6 +49,11 @@ JournalStart::Done JournalStart::answer(void (JournalStart::*taken)(const std::s
 }
 
 void JournalStart::recovered(const std::string& why) {
+  _waits = !why.empty() && _parts.unfounded && _parts.unfounded();
+  if (_waits)
+    return failed(
+        "the zone serials' space waits to be founded: no member that answered has ever voted in it. Once every node is upgraded, "
+        "found it on any one of them (POST /api/v1/journal/found), or restore a backup");
   if (!why.empty()) return failed("this node's store of the zone serials' agreement has not caught up from the other members: " + why);
   if (!_parts.ready()) return failed("this node's store of the zone serials' agreement does not keep what it is given; its log says why");
   step();
