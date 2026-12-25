@@ -66,7 +66,17 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       reads the address. The suite missed it because every daemon test's
       services are plain HTTP and the plugin tests name their own ca_file;
       tell LDC so with the result. Then the suite once, and the fixed binary
-      on the trial node.
+      on the trial node, after telling Tir Admin (it asked to hear before
+      any restart). State: code and tests written in the lughv worktree, not
+      built, not committed; waiting for 2 cores. The red run uses the
+      daemon test alone on cfeb7ba's code (the copy in red-trust).
+      Trial node: reachable through all three trial proxies, 401 without a
+      token, a 40 KiB Authorization header accepted (Tir Admin, by curl); a
+      real token, any screen and step-up not checked.
+      OPEN, small: "relaxation admin.browser used" is a WARN for every
+      connection a proxy makes and would bury other lines on a busy node.
+      The WARN at each handshake is Dannan's; ask Dannan whether it can be
+      said less often.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
