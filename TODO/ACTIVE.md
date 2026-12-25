@@ -41,34 +41,46 @@ NEXT, in order
    untagged pin. No code written yet. Today daemon/main.cpp calls run_node
    with no ports, so NodePorts::serials_store is empty and no node serves the
    space. Branch feature/serials-store, worktree scratchpad/serials, from
-   224f970; the code is read, the design settled (Decisions 154, 155).
-   To build, in order:
+   224f970; the design is settled (Decisions 154 to 156). In the worktree,
+   not compiled, not committed: manannan/daemon/journal_start.{h,cpp}, the
+   steps of Decision 155 as one class over functions (ready, recover, found,
+   advertise, after, info, warn), a mutex and stop(). Left, in order:
    a. NodePorts::serials_store takes a parts struct (files, directory
-      <state>/serials, StorageKey::require_node_local(identity), disk and
-      completion executors, logger, suite, fresh); main.cpp hands one that
-      makes the DurableStore; the tests' daemon_serials_main.cpp keeps its
-      MemoryStore. The disk executor is a one-thread pool run_node owns,
-      declared after `files`, joined after run_node_program returns.
-      DomainId: domain_v1, as Dagda's own tests of DurableStore and its
-      cluster store until the v20 cut; ask Dagda what v20 does to it.
-   b. The command init-serials (Decision 154), beside upgrade-custody in
-      run_node's spec.commands: opens with fresh=true, closes. Its
-      node-local key offline: StorageKey::derive_node_local(custody, hkdf_v1).
-   c. Every real start opens with fresh=false, then takes the steps of
-      Decision 155 (recover, found, advertise) on the io executor. First
-      check that zones.cpp's uses of _journal.agreed are harmless before
-      the founding, and that this node's own advert is in the snapshot
-      every_member() reads.
-   d. docs/running.md: init-serials in "From 0.5 to 0.6" (step 7: the
-      package starts the service itself, so the command runs with the node
-      stopped again) and in making a cluster; in restoring a backup, the
-      serials directory is removed, not restored (its marker would let the
-      node vote on old promises); the journal's section; CHANGELOG; the --init-custody hook at the Dannan 0.16 repin.
-   Tests: a store keeps its promises over a restart; a cluster whose stores
-   are all not fresh says why and journals nothing; the command refuses a
-   directory in use; one node that lost its files recovers from the others.
-   Daemon.ServesTheAdminApiOnlyWhereItIsToldTo expects "no durable acceptor
-   store" of the real daemon, and changes with it.
+      <state>/serials, space, node-local StorageKey, disk and completion
+      executors, logger, suite, fresh). main.cpp hands one that makes the
+      DurableStore under domain_v1 (ask Dagda what v20 does to it); the
+      tests' daemon_serials_main.cpp keeps its MemoryStore. run_node owns the
+      one-thread disk pool, declared after `files` and joined (join, never
+      stop: queued work must finish) after run_node_program returns. A store
+      that cannot be opened does not stop the node: it serves, and says why
+      it does not journal.
+   b. node.cpp: serve_zones always sets the journal's ports where the space
+      is served, and begins a JournalStart whose recover and found (30 s
+      deadline each) answer through a post to the io executor; found only in
+      the genesis set; after() is context().time().after. stop() stops it
+      before _zones.reset(); the status reads its off(). founded() goes.
+      Checked: zones.cpp's change, settle and settle_pending are harmless
+      with the ports set and no advert, for a cluster that never journalled.
+      Still to check: this node's own advert is in nodes().snapshot().
+   c. The command init-serials (Decisions 154, 156), beside
+      upgrade_custody_command; its key by StorageKey::derive_node_local
+      (custody, hkdf_v1); its logger over dannan::status::console_sink.
+   d. journal_start.cpp in manannan_core (manannan/CMakeLists.txt); its test
+      file in manannan/test/CMakeLists.txt.
+   e. docs/running.md: init-serials in "From 0.5 to 0.6" (step 7, with the
+      node stopped again, since the package starts it) and in making a
+      cluster; in restoring a backup, the serials directory is removed, not
+      restored (its marker would let the node vote on old promises); the
+      journal's section. docs/configuration.md, cluster.genesis; CHANGELOG;
+      the --init-custody hook at the Dannan 0.16 repin.
+   Tests: JournalStart with fake parts (each step retried until done, one
+   WARN per reason, nothing after stop); a store keeps its promises over a
+   restart; a cluster whose stores are all not fresh says why and journals
+   nothing; the command after a node's own first start, on a store that
+   votes, and on one that holds something; a node that lost its files
+   recovers from the others. Daemon.ServesTheAdminApiOnlyWhereItIsToldTo
+   (daemon_node_test.cpp:1258) expects "no durable acceptor store" of the
+   real daemon: a cluster of one now heals itself and journals.
 5. The kit: feature/tir-admin-kit 224f970, on the 0160b pair (Dannan
    23b3ca39, Dagda 48b105b7c). Last gate 710 passed, 0 failed, 1 disabled.
    Merges to develop only after Dannan 0.16.0 is tagged (Decision 147).
@@ -634,6 +646,16 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+156. `manannan init-serials` accepts a store that has never voted, not only
+   an absent one (mine, 2026-12-25, not yet built; replaces 154's "refuses
+   where the store's directory holds anything"). A store that may vote
+   already: nothing to do, exit 0. One that may not vote but holds any
+   record: refused. One that may not vote and holds none: set aside and made
+   again, fresh. Why: the package starts the new daemon as soon as it is
+   upgraded, and that start makes the directory, not fresh; the command
+   would have refused every upgraded node. A held directory (a node running)
+   is still refused, by the store's own lock.
 
 155. The journal turns on while the node runs, not only at its start (mine,
    2026-12-25, not yet built). Where the serials store is served, the
