@@ -42,33 +42,44 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       node answers 421 to that name until then). Our part is done: challenge
       zone, and key on macnessa (COMPLETED.md).
    v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
-      Lugh's verifier wired into the admin kit, on a branch
-      feature/lugh-verifier from feature/tir-admin-kit (224f970), red first;
-      report to Tir Admin and LDC. NOT WRITTEN YET. The trial set is one
-      prefix, /root/louhi-work/stack-160/root/usr (Dannan c5f15a453, Dagda
+      Lugh's verifier wired into the admin kit, branch feature/lugh-verifier
+      from feature/tir-admin-kit (224f970), red first; report to Tir Admin
+      and LDC. NOT WRITTEN YET. The trial set is one prefix,
+      /root/louhi-work/stack-160/root/usr (Dannan c5f15a453, Dagda
       017b76403, Lugh client d71d9ad), on saturn, being copied to jupiter and
-      neptune. The guide: Lugh's docs/admin-verifier.md (2c3dfcc). Design:
-      - setting `admin.issuers`, a list of https URLs, empty by default
-        (Decision 159); read and checked in node.cpp's admin_settings();
+      neptune. The guide: Lugh's docs/admin-verifier.md (2c3dfcc); its
+      sources are in lugh/client there. Design:
+      - settings `admin.issuers`, a list of https URLs, empty by default
+        (Decision 159), and `admin.issuer_ca`, a PEM file, empty for the
+        system's roots (Decision 161); read and checked in node.cpp's
+        admin_settings();
       - serve_admin() makes lugh::client::RelyingParty (audience "manannan",
-        the io context, _time, _wall, _environment, the Suite's TLS lists
-        with a classical.peer relaxation "admin.issuers" for an ECDSA
-        certificate, the hybrid exchange kept) and AdminVerifier
-        ("manannan"), third in FirstOf after _sign_on (dss_) and
-        _token_verifier; started once made, stopped after the API;
+        the io context, _time, _wall, _environment, the Suite's TLS lists as
+        they are, no ECDSA relaxation) and AdminVerifier ("manannan"), third
+        in FirstOf after _sign_on (dss_) and _token_verifier; started once
+        made, stopped after the API;
       - tests: the settings' refusals; Manannan's routes with Lugh's test
         tokens (lugh/client/testing.h): scope kept, another service's scope
         403, a bad token 401, keys not there 503, a configured token and a
         local session still taken beside it; step_up by acr;
       - find_package(lugh), lugh::client on the daemon; debian build
         dependency lugh-dev; docs/configuration.md, docs/running.md.
-   vi. The trial's DNS records: Tir Admin sends names under
-      trial.tomcully.com (A records to private addresses, and DNS-01
-      challenge records). LDC relays Tom's yes; it is still asked of Tom
-      here once the exact list is in hand, since the zone is live.
-      Definitions, diff, live read-only check, and the removal list first.
-      The certificates' chain must hold no RSA: Lugh's client refuses it, so
-      Let's Encrypt's ISRG Root X2 chain is asked for, not the default.
+      Then the trial node on saturn: HTTPS on 127.0.0.1:18476, a state
+      directory of its own, invented zones only, no AWS key. Issuer
+      https://lugh.trial.tomcully.com:18443, CORS origin
+      https://console.trial.tomcully.com:18443. Waits on Tir Admin: which
+      certificate our listener shows its proxy; and whether LDC approves a
+      second front for the issuer with an ML-DSA-65 certificate of a trial
+      CA. Without it the issuer's certificate is ECDSA, which the Suite's
+      lists refuse, and the relaxation is a question again. Waits on LDC: a
+      hosts line on saturn for the issuer's name.
+   vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
+      when Tir Admin says the trial has ended; Tom's yes covers it, for the
+      trial's records only: on macnessa, in /root/trial-dns-20261225,
+      `sh ./change.sh remove.json FRESH` (FRESH a new recordsets read); the
+      key and the zone _acme-challenge.trial.tomcully.com by the admin API;
+      the ini and /root/mn-trial on saturn; check the three servers; tell
+      Tir Admin and LDC.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
@@ -675,6 +686,15 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+161. The CA that vouches for the admin API's issuers is a setting,
+    `admin.issuer_ca`, and their connection takes the Suite's algorithms
+    alone (2026-12-25, asked by Tir Admin). Reason: an issuer inside the
+    stack can show an ML-DSA-65 certificate of a private CA, so nothing is
+    loosened for it; an ECDSA issuer would need a named relaxation, added
+    only if one is really to be used.
+160. The admin listener is HTTPS only, for a trial or otherwise
+    (2026-12-25). Reason: it takes bearer tokens and passwords, and a proxy
+    in front can speak TLS to it.
 159. Lugh's sign-on for the admin API is off unless `admin.issuers` names
    an issuer (mine, 2026-12-25). Why: who may administer the cluster is
    never decided by a default, and the local administrator and

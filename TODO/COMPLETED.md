@@ -1,5 +1,13 @@
 # Manannan: the record
 
+- The Tir Admin trial's DNS (2026-12-25, Tom's yes): twelve A addresses in
+  eight names under trial.tomcully.com, 18 record sets kept and none lost,
+  right on the three DNS servers at serial 1798222746; zone
+  _acme-challenge.trial.tomcully.com with key saturn.acme.trial.tomcully.com,
+  its ini on saturn only (mode 600). A signed TXT add and remove read right
+  on the three; an update to tomcully.com was refused, NOTAUTH. Route 53 was
+  not touched. Temporary: the removal is in ACTIVE.md.
+
 - The serials founding's route, runner and status line, 362e4d7 on
   feature/serials-founding (2026-12-25), jupiter, 0160b pair. Six new or
   changed tests red once against faulty copies, each for its own fault. The
