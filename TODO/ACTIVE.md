@@ -29,8 +29,16 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       branch from feature/serials-store, tests first, to Dagda's design
       (draft 2: SpaceFounding::found(deadline, executor, done) answers per
       member opened, already founded or held; a store not ready says
-      `recovering` or `unfounded`). The call's name is Dagda's to fix. Not
-      begun. The status's reason goes out at admin/model.cpp's "journal"
+      `recovering` or `unfounded`). The call's name is Dagda's to fix. No
+      code yet. Proposed shape, after /nodes/{node}/forget (admin/routes.cpp,
+      Backend, StoreBackend's parts, fixtures/memory_backend.h, openapi.json,
+      admin_test.cpp's AdminRoutes): POST /api/v1/journal/found with a body
+      that says no backup holds the old serials (the act founds an empty space
+      where every member lost it), 202 at once, since the act waits
+      recovery_wait (11 s) between bind and open; a second POST while one runs
+      409; the change log records it; GET of the same path gives the last
+      act's answer for each member. A node with no store or no genesis set
+      refuses with why. The status's reason goes out at admin/model.cpp's "journal"
       object, from JournalStart::off() in daemon/node.cpp.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
