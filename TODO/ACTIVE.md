@@ -68,7 +68,8 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       tell LDC so with the result. Then the suite once, and the fixed binary
       on the trial node, after telling Tir Admin (it asked to hear before
       any restart). State: code and tests written in the lughv worktree, not
-      built, not committed; waiting for 2 cores. The red run uses the
+      built, not committed; gives way to every waiting Tir Admin trial
+      build (LDC), so a watch rejoins the core queue once none waits. The red run uses the
       daemon test alone on cfeb7ba's code (the copy in red-trust).
       Trial node: reachable through all three trial proxies, 401 without a
       token, a 40 KiB Authorization header accepted (Tir Admin, by curl); a
@@ -77,6 +78,19 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
+   v-b. The admin's shape (Decision 162). Gaps found by reading the kit,
+      sent to LDC; NOTHING is changed before LDC has accepted the plan:
+      - no standalone page: AdminShell is always `embedded` and
+        admin/vite.config.ts builds the plugin alone. Wanted: a thin shell
+        that signs on (the library's SignIn, over POST /session, and Lugh
+        where issuers are set), then mounts the same plugin module;
+      - the manifest's entry and the build's base are "/admin/", from the
+        root of the address: right under any name, not under a path prefix;
+      - look: the library's components and classes throughout, no colours or
+        stylesheet of ours. A page heading (`Header`) and text inputs with a
+        datalist are ours, on its classes: ask Tir Admin for both;
+      - @fontsource-variable/roboto is a dependency nothing imports: the
+        shell would use it, or it goes.
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
@@ -693,6 +707,11 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+162. One admin, two frames (Tom, 2026-12-25, through LDC): the Tir Admin
+    plugin is the admin; a standalone page is only a shell that mounts it. No
+    setting or code depends on the name it is served under, and the look is
+    tir-admin-ui's. Reason: the plugins are combined in Tir Admin, and the
+    systems' admins must not jar with one another.
 161. The CA that vouches for the admin API's issuers is a setting,
     `admin.issuer_ca`, and their connection takes the Suite's algorithms
     alone (2026-12-25, asked by Tir Admin). Reason: an issuer inside the
