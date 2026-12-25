@@ -98,7 +98,7 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       needs no change here. Then consider its keys.logger in place of our
       report_issuers and _issuer_failures, which say the same thing.
    v-b. The admin's shape and routing (Decision 162). The one reference is
-      Tir Admin's build/designs/admin-base.md (accepted by LDC, 2026-12-25;
+      Tir Admin's docs/admin-base.md (accepted by LDC, 2026-12-25;
       nothing built), and LDC accepted our plan. NOTHING changes during the
       trial. WAITS, in order, on: the trial's end; Tir Admin's word that
       HAProxy and Aonbharr pass %2F unchanged (build nothing on it
@@ -133,7 +133,9 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
         request for it reaches "foo.". Agreed by us in place of our "...".
         Every name in a path, after percent-decoding, keys too; bodies and
         lists keep ".". Red first: make the root zone, follow its Location,
-        delete it. Not in 0.6.0 unless Tom or LDC says so;
+        delete it. Built with Dannan 0.17.0, not in 0.6.0; the API half
+        alone may merge to develop, and the CHANGELOG names the API paths it
+        changes (zones and keys whose name is only "~" signs, and ".");
       - the library's page heading and suggestion input in place of ours;
         drop @fontsource-variable/roboto if nothing imports it.
       Sign-on: password, or Lugh where issuers are configured; no token
