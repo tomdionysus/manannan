@@ -40,8 +40,9 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
    iv. mail.tomcully.com over HTTPS: Anghammarad's. Its certificate is issued
       and served on macnessa's front (Anghammarad, 2026-12-25). Our zone
       _acme-challenge.mail.tomcully.com and key macnessa.acme.mail.tomcully.com
-      are IN USE for its renewals: do not remove them. Left, theirs: the
-      web-origins release, on Tom's go (its node answers 421 until then).
+      are IN USE for its renewals: do not remove them. https://mail.tomcully.com/
+      answered 200 with that certificate, checked from outside the same day.
+      Nothing left here for us.
    v. NOW (LDC, for Tom's Tir Admin trial on three build Pis, nothing live):
       Lugh's verifier wired into the admin kit, branch feature/lugh-verifier
       from feature/tir-admin-kit (224f970), red first; report to Tir Admin
