@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <array>
+#include <boost/asio/post.hpp>
 #include <boost/asio/thread_pool.hpp>
 #include <chrono>
 #include <condition_variable>
@@ -82,6 +83,7 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
+#include "manannan/daemon/journal_start.h"
 #include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
@@ -716,6 +718,11 @@ int upgrade_custody_command(const dannan::config::Settings& settings, const dann
   }
 }
 
+// The agreement space the zones' serials are agreed in, and its acceptor
+// store's directory under the node's state.
+constexpr const char* serials_space = "manannan.serials";
+constexpr const char* serials_directory = "serials";
+
 // The settings a registry kind describes, for the dashboard and for its secrets.
 SettingsSchema registry_schema(const std::string& kind) {
   if (kind == "aws_route53") return aws::schema();
@@ -751,10 +758,10 @@ class Serving {
   using DeriveV1 = std::function<dannan::identity::Secret(std::string_view label)>;
 
   // `suite` and `derive_v1` outlive this; `derive_v1` is set whenever the
-  // node has custody.
+  // node has custody. `serials_off`: with no `serials_store`, why there is none.
   Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
           std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys,
-          std::shared_ptr<dannan::agree::AcceptorStore> serials_store)
+          std::shared_ptr<dannan::agree::AcceptorStore> serials_store, std::string serials_off)
       : _program(program),
         _suite(suite),
         _derive_v1(std::move(derive_v1)),
@@ -763,6 +770,7 @@ class Serving {
         _resolver_settings(std::move(resolver)),
         _recursion_queue(std::make_shared<RecursionQueue>(_resolver_settings ? _resolver_settings->queue : 256)),
         _serials_store(std::move(serials_store)),
+        _journal_off(std::move(serials_off)),
         _update_queue(std::make_shared<UpdateQueue>(_dns_settings.update_queue)),
         _admin_settings(std::move(admin)),
         _key_settings(keys) {
@@ -930,6 +938,7 @@ class Serving {
   // On the program's main thread, before the node stops.
   void stop() {
     stop_admin();
+    if (_journal_start) _journal_start->stop();
     if (_resolver) _resolver->stop();
     _recursion_queue->stop();
     for (auto& thread : _recursion_threads) thread.join();
@@ -1041,10 +1050,39 @@ class Serving {
 
   // Where the zones say what a caller is only told. How long one of their
   // store operations may take is dns.change_deadline.
-  // The agreement space the zones' serials are agreed in.
-  static constexpr const char* serials_space = "manannan.serials";
   std::function<void(const std::string&)> zone_warnings() {
     return [this](const std::string& line) { _program.logger("manannan").warn(line); };
+  }
+
+  // How long one try to catch the serials' store up, or to found their
+  // space, may take: past the wait a recovery begins with.
+  static constexpr std::chrono::milliseconds serials_deadline{30000};
+
+  // The steps by which this node comes to journal; it founds the space only
+  // when it is `of_genesis`. Each answers on the io executor.
+  JournalStart::Parts journal_steps(bool of_genesis) {
+    const auto executor = _program.io().get_executor();
+    const auto answer = [executor](JournalStart::Done done) {
+      return [executor, done = std::move(done)](const dannan::agree::Outcome& outcome) {
+        std::string why;
+        if (!outcome.committed) why = outcome.why.empty() ? "it was not committed" : outcome.why;
+        boost::asio::post(executor, [done, why = std::move(why)] { done(why); });
+      };
+    };
+    JournalStart::Parts parts;
+    parts.ready = [this] { return _serials_store->ready(); };
+    parts.recover = [this, executor, answer](JournalStart::Done done) {
+      _program.context().agreement().recover(serials_space, serials_deadline, executor, {}, answer(std::move(done)));
+    };
+    if (of_genesis)
+      parts.found = [this, executor, answer](JournalStart::Done done) {
+        _program.context().agreement().found(serials_space, serials_deadline, executor, answer(std::move(done)));
+      };
+    parts.advertise = [this] { _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'}); };
+    parts.after = [this](std::chrono::milliseconds delay, std::function<void()> task) { _program.context().time().after(delay, std::move(task)); };
+    parts.info = [this](const std::string& line) { _program.logger("manannan").info(line); };
+    parts.warn = zone_warnings();
+    return parts;
   }
 
   // Loads the store's zones from this node's replica at once, whether or
@@ -1053,19 +1091,6 @@ class Serving {
   // serves them. Without, it still holds its share of the key-signing key
   // when it is chosen (Decision 73), and nothing else: no zone-signing key,
   // no update key, no acknowledgement of a batch.
-  // Founds the serials' space when this node is of the genesis set, by the
-  // change deadline; true when it is founded or another member founds it.
-  bool founded(const dannan::agree::ReplicaSet& genesis) {
-    if (!genesis.contains(_program.context().identity().id())) return true;
-    auto done = std::make_shared<std::promise<dannan::agree::Outcome>>();
-    auto answer = done->get_future();
-    _program.context().agreement().found(serials_space, _dns_settings.change_deadline, _program.io().get_executor(),
-                                         [done](dannan::agree::Outcome outcome) { done->set_value(std::move(outcome)); });
-    const auto outcome = answer.get();
-    if (!outcome.committed) _journal_off = "the zone serials' agreement is not founded yet: " + outcome.why;
-    return outcome.committed;
-  }
-
   void serve_zones() {
     // Every node reads a record set stored in wire form, and says so; one is
     // written only while every member says it (Decision 88).
@@ -1075,9 +1100,10 @@ class Serving {
     // on, and says so; changes are journalled only while every member says it
     // (design (f) C). Without one nothing can be agreed, and it says nothing.
     // A member of the genesis set founds the serials' space (repeatable, so
-    // any of them may, and a founding left half done is finished by the next);
-    // until it is founded this node does not say it keeps the journal. Off,
-    // it says why, in its log and its status.
+    // any of them may, and a founding left half done is finished by the next),
+    // once its store may vote. Both are tried until they are done, while the
+    // node serves (Decision 155); until then this node does not say it keeps
+    // the journal, and says why, in its log and its status.
     // The space is served only from a durable acceptor store the root hands
     // in: an acceptor that forgets its promises across a restart could let
     // two serials be agreed for one change.
@@ -1085,14 +1111,10 @@ class Serving {
     const auto& genesis = _program.context().agreement().table().genesis;
     if (genesis.nodes.empty()) {
       _journal_off = "the agreement has no genesis set (cluster.genesis)";
-    } else if (!_serials_store) {
-      _journal_off = "no durable acceptor store for the zone serials' agreement (it comes with Dagda 0.9.0)";
-    } else {
+    } else if (_serials_store) {
       _program.context().agreement().serve(serials_space, serials_space, _serials_store);
       _program.context().nodes().advertise(serials_space, {});
-    }
-    if (_journal_off.empty() && founded(genesis)) {
-      _program.context().nodes().advertise(journal_advert, dannan::net::Bytes{'1'});
+      _journal_start = std::make_shared<JournalStart>(journal_steps(genesis.contains(_program.context().identity().id())));
       _serials.emplace(_program.context().agreement(), serials_space, &_time);
       _agreed.emplace(*_serials, _program.io().get_executor());
       journal = Journal{&*_agreed,
@@ -1107,14 +1129,12 @@ class Serving {
     // The time and the executor a change waiting for a zone's reseed keeps its deadline by.
     journal.time = &_time;
     journal.executor = _program.io().get_executor();
-    if (_journal_off.empty())
-      _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
-    else
-      _program.logger("manannan").warn("zone changes are not journalled: " + _journal_off);
+    if (!_journal_start) _program.logger("manannan").warn("zone changes are not journalled: " + _journal_off);
     _zones = std::make_unique<Zones>(
         *_port, _dns_settings.change_deadline, zone_warnings(), [this] { return every_member_reads_wire(advert_map(_program.context().nodes().snapshot())); },
         _dns_settings.change_tries, std::move(journal));
     _zones->open();
+    if (_journal_start) _journal_start->begin();
     // This node's zone-signing key, derived from its custody, never stored or
     // sent: only its public half is published, for every zone's DNSKEY set.
     // It signs under the relaxation "dnssec.sign"; refused, there is none.
@@ -1188,7 +1208,7 @@ class Serving {
       status.repairs = _zone_repairs;
       status.sealed_custody_v1 = _older_forms.custody_v1;
       status.sealed_box = _older_forms.box;
-      status.journal_off = _journal_off;
+      status.journal_off = _journal_start ? _journal_start->off() : _journal_off;
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
@@ -2219,7 +2239,8 @@ class Serving {
   // The zones' agreed serials, over the node's agreement and served from
   // the store the root hands in (none: no journal); before the zones, which hold them.
   std::shared_ptr<dannan::agree::AcceptorStore> _serials_store;
-  std::string _journal_off;  // why zone changes are not journalled; set once, before the admin API serves
+  std::string _journal_off;                      // without _journal_start, why zone changes are not journalled; set before the admin API serves
+  std::shared_ptr<JournalStart> _journal_start;  // none: this node journals nothing until it starts again
   std::optional<dannan::agree::Registers> _serials;
   std::optional<DannanAgreedRegisters> _agreed;
   std::unique_ptr<Zones> _zones;
@@ -2340,6 +2361,8 @@ int run_node(int argc, char** argv, NodePorts ports) {
   // The store's wall clock and its local files (Dagda 0.9's NodeOptions), declared before the store so they outlive it.
   const dannan::contract::SystemWallClock store_wall;
   dagda::store::PosixLocalStoreFiles store_files;
+  // Where the serials' acceptor store waits on the disk. Joined once the node is gone, so what it was given to keep is kept.
+  std::optional<boost::asio::thread_pool> serials_disk;
   spec.commands["migrate"] = migrate_command;
   spec.commands["admin-password"] = admin_password_command;
   spec.commands["upgrade-custody"] = [&](const dannan::config::Settings& settings) { return upgrade_custody_command(settings, suite, files, environment); };
@@ -2355,8 +2378,8 @@ int run_node(int argc, char** argv, NodePorts ports) {
   // it out) for 0.5's derivation, HKDF-SHA256 (Decision 47): a passphrase
   // source is asked a second time.
   std::optional<std::pair<std::filesystem::path, dannan::identity::KeySource>> custody_at;
-  const dannan::crypto::openssl::EvpHkdf hkdf_v1{dannan::crypto::algorithm::sha256};
   std::optional<dannan::identity::KeyCustody> custody;
+  const dannan::crypto::openssl::EvpHkdf hkdf_v1{dannan::crypto::algorithm::sha256};
   spec.configure = [&](const dannan::config::Settings& settings, dannan::NodeConfig& node) {
     relaxations = relaxation_settings(settings);
     keys = key_settings(settings);
@@ -2406,10 +2429,20 @@ int run_node(int argc, char** argv, NodePorts ports) {
   };
 
   std::unique_ptr<Serving> serving;
-  return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
+  const int code = dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
     std::shared_ptr<dannan::agree::AcceptorStore> serials_store;
-    if (ports.serials_store) serials_store = ports.serials_store(program.io().get_executor());
-    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store));
+    std::string serials_off = "this build has no store for the zone serials' agreement";
+    // Without it the node serves all the same, and journals nothing.
+    if (store && ports.serials_store) try {
+        serials_disk.emplace(1);
+        const auto key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::require_node_local(program.context().identity()));
+        serials_store = ports.serials_store({files, admin.state / serials_directory, serials_space, key, serials_disk->get_executor(),
+                                             program.io().get_executor(), program.logger("manannan.serials"), suite});
+      } catch (const std::exception& error) {
+        serials_off = std::string("the store of the zone serials' agreement cannot be opened: ") + error.what();
+      }
+    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store),
+                                        std::move(serials_off));
     program.on_reload([&] {
       if (serving) serving->reload();
     });
@@ -2420,6 +2453,8 @@ int run_node(int argc, char** argv, NodePorts ports) {
     });
     serving->start();
   });
+  if (serials_disk) serials_disk->join();
+  return code;
 }
 
 }  // namespace manannan::daemon

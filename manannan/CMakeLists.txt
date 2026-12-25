@@ -23,6 +23,7 @@ add_library(manannan_core STATIC
   daemon/duration.cpp
   daemon/forwarder.cpp
   daemon/forwarder_network.cpp
+  daemon/journal_start.cpp
   daemon/key_roll.cpp
   daemon/key_set.cpp
   daemon/migrate.cpp

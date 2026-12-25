@@ -1196,6 +1196,42 @@ TEST(Daemon, FoundsTheSerialsAgreementFromTheStoreItIsHanded) {
   EXPECT_FALSE(contains(output, "zone changes are not journalled")) << output;
 }
 
+// The daemon's own store of the zone serials' agreement, on its disk: a node of one catches it up,
+// founds the space and journals; started again it votes from what it kept, with nothing to catch up.
+TEST(Daemon, KeepsTheSerialsAgreementOverARestart) {
+  Quiet quiet;
+  ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
+  const Services services;
+  const auto config = configuration("daemon-serials-restart", services.config());
+  const auto state = config.parent_path() / "state";
+  const std::vector<std::string> custody{"--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"};
+  std::vector<std::string> init{"--config", config.string(), "--cluster-state", state.string(), "--init-custody"};
+  init.insert(init.end(), custody.begin(), custody.end());
+  auto [status, output] = run_daemon(init);
+  ASSERT_EQ(status, 0) << output;
+  const std::string journals = "zone changes are journalled under the serials the cluster agrees on";
+  std::vector<std::string> run{"--config", config.string(), "--cluster-state", state.string(), "--node-seconds", "40"};
+  run.insert(run.end(), custody.begin(), custody.end());
+  std::tie(status, output) = run_daemon(run, signal_on(journals, SIGTERM));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, journals)) << output;
+  EXPECT_TRUE(std::filesystem::exists(state / "serials" / "state"));
+  std::tie(status, output) = run_daemon(run, signal_on(journals, SIGTERM));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, journals)) << output;
+  EXPECT_FALSE(contains(output, "waits to catch up")) << output;
+  EXPECT_FALSE(contains(output, "has lost state")) << output;
+
+  // A store that cannot be opened stops no node: it runs, and says why it journals nothing.
+  std::filesystem::remove_all(state / "serials");
+  write_file(state / "serials", "not a directory");
+  const std::string refused = "zone changes are not journalled: the store of the zone serials' agreement cannot be opened: ";
+  std::tie(status, output) = run_daemon(run, signal_on(refused, SIGTERM));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, refused)) << output;
+  EXPECT_FALSE(contains(output, journals)) << output;
+}
+
 TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");
@@ -1236,7 +1272,11 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
       if (at != std::string::npos) {
         const auto value = signed_in.substr(at + 9);
         const auto token = value.substr(0, value.find('"'));
-        status_read = ask_https(port, "/api/v1/status", "GET", {}, token);
+        // Until the node journals: it catches its serials' store up and founds their agreement as it serves.
+        for (int i = 0; i < 100 && !contains(status_read, "\"journalled\":true"); ++i) {
+          if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          status_read = ask_https(port, "/api/v1/status", "GET", {}, token);
+        }
         nodes_read = ask_https(port, "/api/v1/nodes", "GET", {}, token);
       }
       ::kill(child, SIGTERM);
@@ -1255,10 +1295,9 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(status_read, "200 ")) << status_read;
   EXPECT_TRUE(contains(status_read, std::string("\"version\":\"") + manannan::version)) << status_read;
   EXPECT_TRUE(contains(status_read, "\"sealed_older\":{")) << status_read;
-  // With no durable acceptor store handed in, the serials' agreement is neither served nor founded,
-  // and the node says why it journals nothing (Decision 102).
-  EXPECT_TRUE(contains(status_read, "\"journal\":{\"journalled\":false,\"why\":\"no durable acceptor store")) << status_read;
-  EXPECT_TRUE(contains(output, "zone changes are not journalled: no durable acceptor store")) << output;
+  // The daemon's own durable store: a cluster of one journals its zone changes (Decision 155).
+  EXPECT_TRUE(contains(status_read, "\"journal\":{\"journalled\":true")) << status_read;
+  EXPECT_FALSE(contains(output, "zone changes are not journalled")) << output;
   EXPECT_TRUE(contains(nodes_read, "200 ")) << nodes_read;
   EXPECT_TRUE(contains(nodes_read, "\"active\":true")) << nodes_read;
   // Kept for the next start; with admin.local off, the local administrator cannot sign in. Serving DNS

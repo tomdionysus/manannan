@@ -334,11 +334,21 @@ before it serves it. A change that does not alter what is
 answered (an update key's, a key roll's) is not journalled and keeps the
 serial.
 
-A node whose journal is off says why: at start in its log ("zone changes
-are not journalled: ..."), and in the admin API's status, `journal`
-(`journalled`, and `why` while it is off). The journal is off without a
-genesis set, until the agreement is founded, and while the node has no
-durable store for the agreement's acceptors (until Dagda 0.9.0).
+The agreement's votes are kept on each node's disk, in `serials` under its
+state directory, before they are given. A node with no key custody, or whose
+`serials` cannot be opened, serves as usual and journals nothing.
+
+A node whose journal is off says why: in its log ("zone changes are not
+journalled: ...", once for each reason), and in the admin API's status,
+`journal` (`journalled`, and `why` while it is off). The journal is off
+without a genesis set (until the node is started with one), while the node's
+`serials` has not caught up from the other members, and until the agreement
+is founded. The last two are tried again every few seconds while the node
+serves, so neither needs a restart. No zone's journal begins until every
+member says it keeps one. A new `serials` never votes before it has caught
+up, and it catches up only from members that already vote: a cluster of
+several nodes whose `serials` are all new stays without the journal, and says
+so.
 
 Every entry and snapshot is named by the SHA-256 of its text, and checked
 against it on every read. One that fails (damage) is never served: a damaged
