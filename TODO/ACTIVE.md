@@ -25,27 +25,23 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       is ready: scratchpad pair-0160c/build-all.sh (/root/mn-0160c on the Pi).
       The wiped-disk test then also checks Dannan's lone-genesis mend.
       Nothing merges against a private pair.
-   ii. The founding act's admin route and status line. WRITTEN, NOT COMPILED,
-      uncommitted, on feature/serials-founding (from 00ceb21) in scratchpad
-      serials/: daemon/serials_founding.{h,cpp} (one act at a time, run in the
-      background, its last answer kept), POST and GET /api/v1/journal/found
-      (POST needs {"no_backup": true}; 202; 409 while one runs), the status's
-      waits_to_be_founded (JournalStart's `unfounded` part), OpenAPI, tests,
-      docs/running.md, CHANGELOG. Next: two cores on jupiter (in the queue),
-      warm build /root/mn-kit/build: one red build with the faulty copies in
-      scratchpad red/founding/ (filter SerialsFounding.*:JournalStart.*:
-      AdminRoutes.*; model.cpp and routes.cpp go to manannan/admin, the others
-      to manannan/daemon), then the branch's own, green, and the suite once;
-      commit and push. LEFT OUT on purpose: node.cpp hands neither
-      Sources::found_journal, Sources::journal_founding nor
-      JournalStart::Parts::unfounded until Dagda fixes SpaceFounding's names,
-      so POST answers 409 no_agreement everywhere. That wiring, stop() in the
-      node's shutdown, and a test over real nodes follow.
+   ii. The founding act's admin route and status line: committed as 362e4d7 on
+      feature/serials-founding (from 00ceb21), pushed; gate in COMPLETED.md.
+      Left, once Dagda fixes SpaceFounding's names: node.cpp hands over
+      Sources::found_journal, Sources::journal_founding and
+      JournalStart::Parts::unfounded (until then POST answers 409
+      no_agreement everywhere), stop() in the node's shutdown, and a test
+      over real nodes.
       LDC has asked Dagda for the names, the per-member result type and how a
       store reports `unfounded`. The body's word `no_backup` gives way to
       Dagda's own term for the operator's statement, if it has one: one word,
       one meaning across the stack (routes.cpp, openapi.json, admin_test.cpp,
       docs/running.md, Decision 158).
+   mail.tomcully.com's certificate: the name is a CNAME for
+      mail.athenasip.org since 2026-12-25 (COMPLETED.md), but the certificate
+      served on 443 there does not cover it. WAITS on Anghammarad and LDC
+      (asked, on Tom's choice). A challenge zone or key in our DNS needs
+      Tom's yes first.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order

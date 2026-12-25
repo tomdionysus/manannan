@@ -1,5 +1,22 @@
 # Manannan: the record
 
+- The serials founding's route, runner and status line, 362e4d7 on
+  feature/serials-founding (2026-12-25), jupiter, 0160b pair. Six new or
+  changed tests red once against faulty copies, each for its own fault. The
+  first whole run failed AdminRouteTable.NamesEachRouteOnce, whose count of
+  32 routes had not been raised for the two new ones; with 34, the whole
+  suite once: 722 passed, 0 failed, 1 disabled.
+
+- mail.tomcully.com CNAME mail.athenasip.org, TTL 300 (2026-12-25, Tom's
+  direct word), our zone only, serial 1798220713: our three DNS servers and
+  three public resolvers right. Tom chose to leave Route 53's copy without
+  it. Undo: /root/mail-cname-20261225 on macnessa (ours-back.json with
+  change.sh and a fresh recordsets read as BEFORE).
+
+- The live nodes' firewall (LDC's, 2026-12-25), reviewed by us: UDP 53
+  untracked, 53 and 7449 on IPv4. After it, each node linked to the other
+  three, and DNS answered over UDP and TCP on all three DNS nodes.
+
 - forestquest.tomcully.com's DNS (Decision 153, 2026-12-24): A
   78.149.248.154, TTL 60, in our zone and Route 53's copy (accepted
   21:24:52Z); zone _acme-challenge.forestquest.tomcully.com with key
