@@ -43,7 +43,8 @@ class JournalStart : public std::enable_shared_from_this<JournalStart> {
   void begin();
   // No part is called once this returns.
   void stop();
-  // Why zone changes are not journalled; empty once this node says they are.
+  // Why zone changes are not journalled; empty once this node says they are,
+  // for as long as its store may vote (asked each time: it may stop).
   std::string off() const;
 
  private:

@@ -20,6 +20,7 @@ void JournalStart::stop() {
 
 std::string JournalStart::off() const {
   const std::lock_guard lock(_mutex);
+  if (_off.empty() && !_stopping && !_parts.ready()) return "this node's store of the zone serials' agreement does not vote now; its log says why";
   return _off;
 }
 

@@ -101,6 +101,18 @@ TEST(JournalStart, LeavesTheFoundingToTheMembersOfTheGenesisSet) {
   EXPECT_TRUE(fakes.warn.empty());
 }
 
+TEST(JournalStart, SaysSoWhenTheStoreStopsVotingAfterwards) {
+  Fakes fakes;
+  fakes.ready = true;
+  const auto start = fakes.start(false);
+  start->begin();
+  EXPECT_EQ(start->off(), "");
+  fakes.ready = false;
+  EXPECT_EQ(start->off(), "this node's store of the zone serials' agreement does not vote now; its log says why");
+  fakes.ready = true;
+  EXPECT_EQ(start->off(), "");
+}
+
 TEST(JournalStart, DoesNothingOnceStoppedOrGone) {
   Fakes answered, timed, gone;
   const auto first = answered.start(true);
