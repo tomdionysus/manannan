@@ -149,7 +149,8 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
    vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
       when Tir Admin says the trial has ended; Tom's yes covers it, for the
       trial's records only: on macnessa, in /root/trial-dns-20261225,
-      `sh ./change.sh remove.json FRESH` (FRESH a new recordsets read); the
+      `sh ./change.sh remove-mars.json FRESH` (not remove.json: console
+      and aonbharr moved from .169 to .247 on 2026-12-25, on Tom's yes) (FRESH a new recordsets read); the
       key and the zone _acme-challenge.trial.tomcully.com by the admin API;
       the ini and /root/mn-trial on saturn; check the three servers; tell
       Tir Admin and LDC.
