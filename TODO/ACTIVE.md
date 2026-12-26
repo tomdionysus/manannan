@@ -45,12 +45,12 @@ exist:
       commits and aborts a roll without the roll's ETag, which answers 428:
       ours to fix.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
-      WRITTEN, committed locally as ce4a831 on C, not built. Test:
+      WRITTEN, committed locally as 4c91f6f on C (964f62d), not built. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
       Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN, committed locally as 8614226, not built. Code: admin/local_administrator, KeyValue and AdminLog
+      (Decision 167): WRITTEN, committed locally as 536aba9, not built. Code: admin/local_administrator, KeyValue and AdminLog
       list(prefix, newest), node.cpp (files_given, leave_for_node, the
       admin-remove command, take_password). Each command leaves a file of its
       own, admin-password.<ms>, so none replaces another's and there is no
@@ -62,7 +62,7 @@ exist:
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided (Decisions 168 and 169). WRITTEN,
-      committed locally as 4ac3e6d (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
+      committed locally as 0329e5b (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
       node.cpp (the entropy, may_decide), the transfer and zone tests, the
       agreed_registers fixture, running.md, CHANGELOG. How it works is in
       running.md ("A plain change ... is accepted at once") and in the code:
@@ -75,7 +75,7 @@ exist:
       default; tests that make the agreement fail set accepts = false.
       If it needs a fix, mend the worktree and export cmf/ and cmg/ again.
       The second step is WRITTEN with its tests and docs, committed locally as
-      c66b563 on 4ac3e6d, never compiled: a plain UPDATE taken record by record
+      a75aeba on 0329e5b, never compiled: a plain UPDATE taken record by record
       (Decision 170), journal.waiting in the status, and a signed zone's AXFR
       by its stored version (Decision 171). An UPDATE with a prerequisite still
       goes through change(): that is item H, not touched. Tests, in
@@ -89,7 +89,12 @@ exist:
       renewed.
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
-   F. Our own majority count (majority.h), the "every member" checks and the
+   F. NEXT to write, red tests first, outside the gate folders. Update keys
+      keyed by their making (Decision 172): updates.h/.cpp, key_roll.cpp, the
+      five require_majority gates in admin/store_backend.cpp, admin/routes.cpp
+      (list, get, create, roll), keycheck.cpp, transfers.cpp. Read for it, not
+      begun.
+      Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
    G. Removed: cluster.genesis, POST /api/v1/journal/found, the serials' own
@@ -97,13 +102,17 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26): A and B done, C running from 16:30Z. On jupiter in /root/mn-cm (claim until 20:07Z,
-release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
-part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
-takes D part 2 (cme/, 8614226) and pushes it, then E (cmf/); then chain3.sh
-(task bf61ixkfl) pushes 4ac3e6d, then takes the second step (cmg/, c66b563)
-and pushes it. Each stops with "STOP: ..." at the first
-surprise. A later one stops if the one before it did.
+GATES (2026-12-26). Jupiter, claim "main", 2 cores (until 18:08Z; move it):
+1. RUNNING in /root/mn-trust: the outgoing HTTPS trust fix, f0630d6 on
+   feature/lugh-verifier (task baztzjebw): red, green, suite once. It does not
+   push. When good: push to origin and forge, tell LDC how the test covers a
+   real outgoing call and that the IoC check passes.
+2. THEN, on the same two cores: scratchpad chain4.sh, not started, in
+   /root/mn-cm. It compiles a75aeba first, then takes C 964f62d, D1 4c91f6f,
+   D2 536aba9, E 0329e5b and a75aeba: red, green, suite, push each. It stops
+   with "STOP: ..." at the first surprise and ends "ALL DONE". The older
+   chains stopped on a shadowed name in C's test (mended, folded into C); do
+   not start them again. Nothing after B (f12c4d6) has compiled yet.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
@@ -887,6 +896,20 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+172. Each making of an update key has its own register, keyed by its random id,
+     with the name an attribute; a cut-off node may make, roll and remove one.
+     Why: with one register per name, two cut-off nodes making or rolling a
+     key of one name would lose one secret silently. The rulings are that
+     stored data is keyed by identity, and that names fixed by an outside
+     protocol merge item by item, both secrets valid. So two live makings of
+     a name both sign, each with its own zone, subtree, lifetime, algorithm
+     and update flag; the operator is told the key has two secrets, and a roll
+     leaves one. A roll's commit makes the next secret its own making and
+     marks deleted the makings it had seen. A deleted making stays deleted.
+     A secret this node cannot open yet is answered SERVFAIL, not BADKEY. The
+     older register, one per name and possibly with no id, is still read.
+     Roll state stays per node. Not written yet.
 
 171. A signed zone's AXFR goes by its stored version only where that version is
      fixed (2026-12-26, designed, not built). Today it is sent from the live
