@@ -153,10 +153,10 @@ claim "main", 2 cores, to 21:56Z; scratchpad "chain9.sh 10.44.1.170", then
 and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
 (9ca200d) with 19 named red tests. Then chain11: L (9bb4b38). Each says "STOP: ..." at the first surprise and
 "ALL DONE" at its end. The forge refuses every push since 18:56Z: a node's control store there is full,
-and the cure is a new build on live nodes, which Ilmarinen has asked Tom for through
-LDC. So chain9 will say "STOP: push forge" after D1; D1 is then done, and
+and the cure is Ilmarinen's 0.1.2 on the live nodes, with Tom's yes (LDC). Do not
+retry; push once when LDC says it is mended. So chain9 will say "STOP: push forge" after D1; D1 is then done, and
 "chain12.sh 10.44.1.170" goes on with all the rest, D2 to L, pushing to origin only.
-When Ilmarinen says pushes work, push feature/cluster-model and
+Then push feature/cluster-model and
 feature/dannan-0.15-tip to forge. After a STOP and a fix, export the folders again. At the end:
 move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
 passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
@@ -181,7 +181,7 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 131 (last text f3dba9e4e561105e): no objection. Sent, counted by LDC. HOLD from Dannan stands
+Entries 120 to 134 (last text dac7293271f004d0): no objection. Sent to LDC. HOLD from Dannan stands
 (2026-12-26): no one decided change over several keys or several sets is built until
 LDC says so.
 L. NEXT AFTER I (Decision 176): the administrators go to a new space,
@@ -220,7 +220,7 @@ written once, by the node that ran the act and no other, ids derived from the
 founding's id and the entry's sign-in name; only ids with neither record nor marker;
 then a "seeded" mark, kept for good; a restored node never seeds of itself. A
 founding over old stores: judged once, before anything is written, from every named
-node's copy, the answer written first ("seeding" or "nothing to seed"); 0.5's stores
+node's copy, the answer written first ("seeding", "carrying over" or "nothing to seed"); 0.5's stores
 have an administrators' space, so there L's carrying is done and no seed.
 N. On set_reformed for a serial's set opened with no store (4.9, entry 127): the next
 serial is taken from what the zones' journals and served serials show, never from an
