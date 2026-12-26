@@ -853,6 +853,7 @@ class Serving {
       log.info("the store is open");
       // Every member keeps the zones, for its part in the key-signing key and the admin API; only one with DNS serves them.
       serve_zones();
+      open_admin_log();
       if (!_admin_settings.listen.empty()) serve_admin();
     } else {
       log.warn("no key custody: the store is not opened (make it with manannan --init-custody; see docs/running.md)");
@@ -1167,6 +1168,14 @@ class Serving {
     });
   }
 
+  // The administrators and the change log are the cluster's: every node opens
+  // and keeps their space, whether or not it serves the admin API.
+  void open_admin_log() {
+    _admin_log = std::make_unique<AdminLog>(*_port);
+    _admin_log->open();
+    _program.logger("manannan").info(std::string("every space of the store is open, ") + AdminLog::space + " the last");
+  }
+
   // The admin API (spec 11.2) over HTTPS on each admin.listen address: the
   // routes over the store, run on the node's workers, for the dashboard's
   // sessions (the local administrator's, until the authentication plugin).
@@ -1174,8 +1183,6 @@ class Serving {
     const auto log = _program.logger("manannan");
     // The zones the node loads: a space is opened once per node.
     Zones& zones = *_zones;
-    _admin_log = std::make_unique<AdminLog>(*_port);
-    _admin_log->open();
     admin::NodeSources sources;
     sources.majority = [this] { return majority(); };
     sources.nodes = [this] { return admin_nodes(); };

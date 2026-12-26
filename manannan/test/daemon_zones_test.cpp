@@ -1302,7 +1302,7 @@ class ReadingThen final : public manannan::daemon::Store {
  public:
   ReadingThen(Store& store, std::string key, std::function<void()> meanwhile) : _store(store), _key(std::move(key)), _meanwhile(std::move(meanwhile)) {}
 
-  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
+  dagda::SpaceOpened open(const manannan::daemon::Space& space, std::chrono::milliseconds wait) override { return _store.open(space, wait); }
   dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
     return _store.commit(space, std::move(ops), wait);
   }
@@ -4029,7 +4029,7 @@ class JournalCommits final : public manannan::daemon::Store {
  public:
   JournalCommits(Store& store, std::function<void(int)> before) : _store(store), _before(std::move(before)) {}
 
-  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override { return _store.open(name, wait); }
+  dagda::SpaceOpened open(const manannan::daemon::Space& space, std::chrono::milliseconds wait) override { return _store.open(space, wait); }
   dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
     if (std::any_of(ops.begin(), ops.end(), [](const auto& op) { return op.kind == dagda::heads::RegisterOp::Kind::put && op.key.starts_with("journal/"); }))
       _before(++commits);

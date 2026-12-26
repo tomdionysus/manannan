@@ -1436,7 +1436,7 @@ Zones::~Zones() { unwatch(); }
 
 void Zones::open() {
   const Bound bound;  // outside any change
-  const auto opened = _store.open(space, wait(bound));
+  const auto opened = _store.open(spaces::zones, wait(bound));
   _space = opened.space;
   // This node's own head, decoded without asking a peer: what it held when it stopped. Dagda
   // refuses a second open of a space; one already open on this node is joined, as its head reads.

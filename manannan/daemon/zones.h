@@ -634,7 +634,7 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
 // name, type or zone it cannot use.
 class Zones {
  public:
-  static constexpr const char* space = "manannan/zones";
+  static constexpr const char* space = spaces::zones.name;
 
   // How often a change is decided before it is given up, unless the
   // constructor is told otherwise (dns.change_tries).

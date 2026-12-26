@@ -23,7 +23,7 @@ constexpr std::chrono::milliseconds converge_deadline{5000};
 AdminLog::AdminLog(Store& store, std::chrono::milliseconds deadline) : _store(store), _deadline(deadline) {}
 
 void AdminLog::open() {
-  const auto opened = _store.open(space, _deadline);
+  const auto opened = _store.open(spaces::admin, _deadline);
   if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
 }

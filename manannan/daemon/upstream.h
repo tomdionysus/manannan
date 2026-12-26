@@ -158,8 +158,8 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
 // is not on the majority side; a node's own addresses are its own and go on.
 class Upstream {
  public:
-  static constexpr const char* upstream_space = "manannan/upstream";
-  static constexpr const char* nodes_space = "manannan/nodes";
+  static constexpr const char* upstream_space = spaces::upstream.name;
+  static constexpr const char* nodes_space = spaces::nodes.name;
 
   // `sha256` keys the records (record_key) and must outlive this.
   Upstream(Store& store, const dannan::crypto::Hash& sha256, std::function<Majority()> majority, std::chrono::milliseconds deadline = std::chrono::seconds(30));

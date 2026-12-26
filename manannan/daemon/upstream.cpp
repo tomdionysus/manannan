@@ -239,11 +239,11 @@ Upstream::~Upstream() {
 }
 
 void Upstream::open() {
-  for (auto [name, space] : {std::pair{upstream_space, &_upstream}, std::pair{nodes_space, &_nodes}}) {
-    const auto opened = _store.open(name, _deadline);
-    if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + name + ": " + opened.why);
-    *space = opened.space;
-    converge(*space, name);
+  for (const auto& [space, id] : {std::pair{spaces::upstream, &_upstream}, std::pair{spaces::nodes, &_nodes}}) {
+    const auto opened = _store.open(space, _deadline);
+    if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space.name + ": " + opened.why);
+    *id = opened.space;
+    converge(*id, space.name);
   }
 }
 

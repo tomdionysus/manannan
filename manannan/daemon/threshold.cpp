@@ -350,7 +350,7 @@ std::optional<ThresholdKey> Threshold::decode_key(const std::string& value) cons
 }
 
 void Threshold::open() {
-  const auto opened = _store.open(space, _deadline);
+  const auto opened = _store.open(spaces::keys, _deadline);
   if (!opened.opened) throw std::runtime_error(std::string("cannot open ") + space + ": " + opened.why);
   _space = opened.space;
   (void)_store.read_head(_space, dagda::HeadRead::local, _deadline);

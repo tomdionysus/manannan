@@ -27,7 +27,7 @@ constexpr std::chrono::hours audit_retention{24 * 90};
 
 class AdminLog {
  public:
-  static constexpr const char* space = "manannan/admin";
+  static constexpr const char* space = spaces::admin.name;
 
   explicit AdminLog(Store& store, std::chrono::milliseconds deadline = std::chrono::seconds(30));
 

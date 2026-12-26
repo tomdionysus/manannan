@@ -34,9 +34,13 @@ class RecordingStore final : public daemon::Store {
   // `inner` and `time` outlive this.
   RecordingStore(daemon::Store& inner, const dannan::contract::TimeSource& time) : _inner(inner), _time(time) {}
 
-  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override {
+  dagda::SpaceOpened open(const daemon::Space& space, std::chrono::milliseconds wait) override {
     record("open", wait);
-    return _inner.open(name, wait);
+    {
+      std::lock_guard lock(_mutex);
+      _opened.push_back(space);
+    }
+    return _inner.open(space, wait);
   }
   dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
     record("commit", wait);
@@ -90,6 +94,11 @@ class RecordingStore final : public daemon::Store {
     std::lock_guard lock(_mutex);
     return _calls;
   }
+  // The spaces opened, in order, as each was asked for.
+  std::vector<daemon::Space> opened() const {
+    std::lock_guard lock(_mutex);
+    return _opened;
+  }
   void forget() {
     std::lock_guard lock(_mutex);
     _calls.clear();
@@ -105,6 +114,7 @@ class RecordingStore final : public daemon::Store {
   const dannan::contract::TimeSource& _time;
   mutable std::mutex _mutex;
   mutable std::vector<Call> _calls;
+  std::vector<daemon::Space> _opened;
 };
 
 }  // namespace manannan::test

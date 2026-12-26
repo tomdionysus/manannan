@@ -102,7 +102,7 @@ struct RosterView;
 
 class Threshold {
  public:
-  static constexpr const char* space = "manannan/keys";
+  static constexpr const char* space = spaces::keys.name;
   static constexpr const char* lease_scope = "manannan/dnssec";
   static constexpr const char* lease_name = "coordinator";
 

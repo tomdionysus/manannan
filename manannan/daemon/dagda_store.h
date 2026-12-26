@@ -4,8 +4,9 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The store port's adapter: each call onto a Dagda node's context, the
-// space opened with Dagda's default options.
+// The store port's adapter: each call onto a Dagda node's context. Dagda's
+// open takes no kind or merge rule yet, so a space is opened by its name with
+// Dagda's default options, under which the later write stands.
 #pragma once
 
 #include <dagda/context.h>
@@ -23,8 +24,8 @@ class DagdaStore final : public Store {
  public:
   explicit DagdaStore(dagda::Context& context) : _context(context) {}
 
-  dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) override {
-    return _context.registers().open(name, dagda::Context::Registers::defaults(), wait);
+  dagda::SpaceOpened open(const Space& space, std::chrono::milliseconds wait) override {
+    return _context.registers().open(space.name, dagda::Context::Registers::defaults(), wait);
   }
   dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) override {
     return _context.registers().commit(space, std::move(ops), wait);

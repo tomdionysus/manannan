@@ -650,6 +650,8 @@ TEST(Daemon, OpensTheStoreWithThePackagedCredential) {
     std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});
     EXPECT_EQ(status, 0) << output;
     EXPECT_TRUE(contains(output, "the store is open")) << output;
+    // It serves no admin API, and opens the administrators' space all the same.
+    EXPECT_TRUE(contains(output, "every space of the store is open, manannan/admin the last")) << output;
   }
   // Without it the node runs as before, its store closed.
   std::tie(status, output) = run_daemon({"--config", config.string(), "--cluster-state", state, "--node-seconds", "2"});

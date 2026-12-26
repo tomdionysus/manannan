@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "manannan/daemon/spaces.h"
+
 namespace manannan::daemon {
 
 // A commit that did not finish and was not refused on a condition (a
@@ -36,8 +38,8 @@ class Store {
  public:
   virtual ~Store() = default;
 
-  // Registers: a space opened with Dagda's default options.
-  virtual dagda::SpaceOpened open(const std::string& name, std::chrono::milliseconds wait) = 0;
+  // Registers: a space of spaces.h, opened with its kind and merge rule.
+  virtual dagda::SpaceOpened open(const Space& space, std::chrono::milliseconds wait) = 0;
   virtual dagda::RegisterEvidence commit(const dagda::heads::SpaceId& space, std::vector<dagda::heads::RegisterOp> ops, std::chrono::milliseconds wait) = 0;
   virtual dagda::RegisterRead get(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) = 0;
   virtual dagda::RegisterRead get_register(const dagda::heads::SpaceId& space, const std::string& key, std::chrono::milliseconds wait) = 0;
