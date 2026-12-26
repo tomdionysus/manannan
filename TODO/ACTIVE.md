@@ -113,17 +113,12 @@ exist:
       fake, worker), ffff6d9 (the facts: Threshold::late_share, Zones::late_entry,
       and a registry record judged by its two values; tests
       Laws.ALateShareIsKeptOnlyOfTheKeyInUse, Immutable.ALateEntryGoesByTheAgreedSerial,
-      Late.*). LEFT, in order:
-      1. node.cpp's root: the port by NodePorts as Founding does (run_node, line
-         2579 at c69dda3; NoLateData by default), a LateInbox on LateFacts{node id,
-         late_share, late_entry}, stepped in load_zones after _zone_writes.retry()
-         (line 1946), members only.
-      2. The admin API: GET /api/v1/late-data (paged; values only where
-         late_value_shown) and POST /api/v1/late-data/answers {token, space, key,
-         answer}, superseded and not asked told apart; each node lists its own;
-         openapi.json, running.md.
-      3. Compile with 7c52978 (K); red once, green, suite.
-      4. On contract 2: the real adapter, a batch that names no space, and what
+      Late.*), and on them the root's wiring (NodePorts::late, NoLateData by
+      default, stepped in load_zones on a member) and the admin API's
+      /late-data and /late-data/answers (Decision 177; test
+      AdminRoutes.ALateWriteIsListedAndAnswered). LEFT, in order:
+      1. Compile with 7c52978 (K); red once, green, suite.
+      2. On contract 2: the real adapter, a batch that names no space, and what
          keeping a journal entry means (its changes made anew).
       Dagda's LateDataPort, read whole on 2026-12-26
       (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
@@ -983,6 +978,11 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+177. An answer to a late write names its node, and only that node takes it
+     (2026-12-26, mine). Another answers 409 manannan.other_node. Reason: a
+     batch's token means something on the node that brought it alone, so behind
+     a load balancer the same token could name another batch, and the wrong
+     write would be kept or dropped.
 176. The administrators move to a new space, manannan/administrators, and the
      change log stays in manannan/admin (2026-12-26, mine, on Dagda's answer).
      Reason: a space's options are fixed at its founding, so manannan/admin,
