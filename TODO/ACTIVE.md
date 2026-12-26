@@ -124,10 +124,23 @@ exist:
         two, or two nodes folding at once, applies each change once.
       - Still decided, refused by name when cut off: a real If-Match, a key
         roll's steps, an UPDATE with a prerequisite (item H).
-      - TO SETTLE before code: a node with no zone key serving a pending change
-        in a signed zone (likely: serve the agreed data until it is numbered,
-        and say so); a pending change made against a zone removed meanwhile;
-        the bound on pending changes; callers that use the returned serial.
+      - Settled, mine: (1) a node whose key is not in a signed zone's DNSKEY set
+        serves the agreed data until the change is numbered, and its status says
+        how many wait. (2) A removal folds the pending changes it knows of; one
+        that turns up later for a zone that is gone is kept and shown to the
+        operator, never dropped by age. (3) No bound on how many wait: each is
+        held to the entry bound when accepted, and a fold takes whole changes,
+        oldest first, up to that bound, then makes another entry. (4) The
+        serial in an answer becomes optional.
+      - Where it goes: Zones::change (zones.cpp 1754) is the one door. Plain
+        callers: put_record_set, remove_record_set, apply_batch and put_zone
+        without a read stamp. put_key_state, refresh of signatures and any
+        change with a read stamp keep the decided path. create_zone is to be
+        looked at: its "exists" check is on what this node holds.
+      - Order: red tests on the fakes first (a change accepted with the
+        agreement port unable to decide, answered from, then numbered once when
+        it can; two nodes folding at once; a crash between entry and removal),
+        then the code.
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
