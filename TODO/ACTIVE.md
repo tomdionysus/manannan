@@ -154,12 +154,11 @@ its feature branch NOW; the second-pair run waits for contract-2 nodes. A
 found-over revert sets the writes made after the act aside, until Dagda's
 separate layout v20 move. Sections below that wait for a 0.6.0 cut on Dagda
 0.9.0 are superseded by this.
-Waits on Tom, through LDC: whether manannan/admin merges by the later write. He
-ruled so on 2026-12-26; we then raised that an administrator removed on one side
-comes back if they change their password on a cut-off side. Until he answers it
-stays keep_both in spaces.h, one record an administrator under a random id
-(Decision 167). Dagda builds the shared adapter after its step 6; five hosts,
-we among them, will use it, and our own store then goes.
+manannan/admin merges by the later write, a removal final (Decision 174): the
+table and docs are written on feature/cluster-model, to be compiled with the
+next item's gate. Finality is the store's work (Dagda); until it is there,
+running.md does not promise it. Dagda builds the shared adapter after its
+step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
@@ -929,6 +928,12 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+174. manannan/admin merges by the later write, and removing an administrator is
+     final (Tom, 2026-12-26, through LDC). Each administrator is one record
+     under a random id; a removal marker beats any later edit of that id, and
+     Dagda keeps the marker for good; adding the person again makes a new id.
+     Why: under the later write alone, an administrator removed on one side
+     came back if they changed their password on a cut-off side.
 173. Who is retired as a holder of the key-signing key is agreed, not merged:
      one agreed register, dnssec/retired, holds the coordinator's lease number
      and the retired nodes together. A coordinator whose number is behind
