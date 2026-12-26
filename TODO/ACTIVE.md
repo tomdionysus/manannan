@@ -106,40 +106,26 @@ exist:
       Next, after its gate: push. If it needs a fix, mend the worktree, commit,
       and export cmf/ again (compare worktree/manannan with cmf/manannan/manannan).
       Then the second step:
-      - a plain UPDATE (no prerequisite), accepted item by item (Decision 170).
-        DESIGN, no code yet. Whole sets will not do: two nodes adding ACME
-        tokens at one name would lose one. ZoneChange gains `items` {register
-        key, add or remove, ttl, expiry, rdata}: the difference between each
-        changed set before and after apply_update, so every delete, by type or
-        name too, becomes a removal of the records seen. updates.cpp's decide()
-        gives both ops and items; the decided path uses ops, plain_change()
-        keeps the items in their place: pending value "<made> <count>", one
-        line an item, then the entry body. It becomes public with a deadline;
-        updates.cpp calls it when request.answers is empty, else change() as
-        now (item H, not touched). fold() takes the zone's registers and the
-        wire flag, applies items in order made on the last whole write or the
-        register (decode_record_set, set_records, stored_value), and leaves
-        whole puts, so the journal's form does not change. A numbered/ mark
-        names each item (sign, ttl, expiry, rdata, key) beside the whole keys:
-        a late item yields only to a later whole write or a later item of the
-        same record; a late whole write has the later items put back on it.
-        Expiry: the later of the two. A CNAME beside other data after a merge
-        is left to the build's repair, which reports it. An add of a record
-        already there is kept only while cut off, where a removal unseen may
-        come. Tests, each seen red: a plain UPDATE is answered NOERROR cut off
-        and numbered later; two nodes' adds at one name both stand; a removal
-        spares what it did not see; one with a prerequisite is still refused;
-        Settled while reading the code: an item carries wire RDATA (update.cpp
-        compares exact octets); a change whose records do not differ (a TTL, or
-        an ACME set put again) gives an add of every record, so its lease is
-        renewed as now; a set merged past the store's bound drops that item and
-        reports it, never blocks the numbering; fold() reads the sets it builds
-        on from served_view(bound, zone), once; plain_change() falling back to
-        change() must write nothing when only already-held adds are left.
-        Fixtures: Journalled in daemon_zones_test.cpp (cut_off, may_decide),
-        update()/key/sealer in daemon_updates_test.cpp.
-        Seen, not ours to change here: an UPDATE that sends again a record held
-        with the same TTL writes nothing, so its lease is not renewed;
+      - a plain UPDATE (no prerequisite), accepted record by record (Decision
+        170). CODE WRITTEN, uncommitted in the worktree on 4ac3e6d, never
+        compiled, no test yet: zones.h (RecordChange, ZoneChange::items,
+        update_items, plain_change public with a deadline), zones.cpp
+        (update_items, record_line and read_record_line, waiting(), fold()),
+        updates.cpp (decide gives ops and items; plain_change when the request
+        has no prerequisite, else change(), which is item H and not touched).
+        A waiting change is "<made> <count>", one line an item ("+|- ttl
+        expiry rdata-hex key"), then the journal entry; a numbered/ mark holds
+        the same lines beside whole keys. The journal's form does not change.
+        TESTS TO WRITE, each seen red: answered NOERROR cut off and numbered
+        later; two nodes' adds at one name both stand; a removal spares what it
+        did not see; a late removal does not undo a later add; one with a
+        prerequisite is still refused cut off. Fixtures: Journalled in
+        daemon_zones_test.cpp (agreed.cut_off, may_decide), update(), key and
+        sealer in daemon_updates_test.cpp. Then running.md (331, "Making or
+        removing a zone, an UPDATE") and the CHANGELOG's sentence.
+        A gap from before, not changed here: an UPDATE that sends again a
+        record held with the same TTL writes nothing, so its lease is not
+        renewed;
       - the status says how many changes wait for each zone;
       - an AXFR of a SIGNED zone: it does carry waiting changes under the
         agreed serial (transfers.cpp 223: only an unsigned zone goes by its
