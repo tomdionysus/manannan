@@ -37,12 +37,13 @@ exist:
       run.sh green with the same filter, run.sh suite once; then push e7c8d9c.
    B. The daemon waits when not founded: serves DNS and plain changes from its
       stores, holds its own start-up writes, and takes the admin-password hash
-      in at founding, never at a join. IN PROGRESS, uncommitted in the same
-      worktree, not built: daemon/founding.h (the port and password_step()),
-      OwedWrites' "may write" function and its test. Still to write: the port
-      in NodePorts and the root, the password file's two names, load_zones()
-      and build() while waiting, the admin status, the test main and the
-      whole-daemon tests, docs. DESIGN (2026-12-26):
+      in at founding, never at a join. WRITTEN, uncommitted in the same
+      worktree, not built or tested: founding.h, the root (node.cpp), the
+      admin status, fixtures/daemon_founding_main.cpp, two whole-daemon tests
+      (Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded,
+      Daemon.CarriesNoPasswordIntoAClusterItJoins), docs. Left: a red run of
+      each new test, the suite once, a whole-daemon test of not_founded.
+      DESIGN (2026-12-26):
       - A port, daemon/founding.h: the standing (not_founded, unfounded,
         member), whether this node made the founding, the command that founds
         it, and a watch. It goes in NodePorts (node.h) as serials_store does;
