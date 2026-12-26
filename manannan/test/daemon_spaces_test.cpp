@@ -46,7 +46,7 @@ TEST(Spaces, EachIsOpenedOnceWithTheTablesKindAndRule) {
   // Everything of the daemon that opens a space.
   manannan::daemon::Zones zones(store);
   manannan::daemon::Threshold threshold(store, std::string(32, 'a'), sealer, frost, entropy, hashes.sha256);
-  manannan::daemon::Upstream upstream(store, hashes.sha256, [] { return manannan::daemon::Majority{true, 1, 1, 1}; });
+  manannan::daemon::Upstream upstream(store, hashes.sha256);
   manannan::daemon::AdminLog log(store);
   zones.open();
   threshold.open();

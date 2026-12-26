@@ -964,16 +964,16 @@ the serial, until the reseed is decided. Try again once it is.
 
 On a node cut off from the majority of the cluster's members, the changes
 the cluster keeps as one are refused with nothing written: making or
-removing an update key, staging, committing or aborting a roll (one key or
-every key), setting or removing a registry, and adding or removing a registry
-record. The answer is 409
+removing an update key, and staging, committing or aborting a roll (one key or
+every key). The answer is 409
 `no_majority`, its `evidence` giving how many voting members the node
 reaches (`reachable`), how many it needs (`needed`, more than half of those
 that vote) and how many members the cluster has (`members`). Make the change
 on a node on the majority side, or once the cluster is whole. The node goes
-on serving, and its own writes of the same kind (a starting node putting its
-registries in the store, a removed record's deletion at its registry) wait, logged,
-until it is back on the majority side.
+on serving. Everything else is written on a cut-off node as on any other, the
+registries and their records included, and the sides are merged when they
+meet. A registry record removed on one side and added again on the other is
+written at its registry again by the node it is bound to.
 
 A change whose write the store did not finish in time answers 503
 `timed_out`: it may have been made, and may yet land on the other nodes.

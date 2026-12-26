@@ -84,6 +84,7 @@
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/founding.h"
 #include "manannan/daemon/key_roll.h"
+#include "manannan/daemon/majority.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
 #include "manannan/daemon/rollover.h"
@@ -857,7 +858,7 @@ class Serving {
       _store->open_store();
       // The store port, over this node's Dagda context: everything below reaches the store through it.
       _port.emplace(_store->context());
-      _upstream = std::make_unique<Upstream>(*_port, _sha256, [this] { return majority(); });
+      _upstream = std::make_unique<Upstream>(*_port, _sha256);
       _upstream->open();
       _node_id = dannan::identity::to_string(_program.context().identity().id());
       log.info("the store is open");

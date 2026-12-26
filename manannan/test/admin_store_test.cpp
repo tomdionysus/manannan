@@ -24,6 +24,7 @@
 #include "manannan/admin/store_backend.h"
 #include "manannan/daemon/admin_log.h"
 #include "manannan/daemon/dagda_store.h"
+#include "manannan/daemon/majority.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/dnssec.h"

@@ -30,6 +30,7 @@
 #include "dannan/crypto/ports.h"
 #include "manannan/admin/routes.h"
 #include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/majority.h"
 #include "manannan/daemon/threshold.h"
 #include "manannan/daemon/upstream.h"
 #include "manannan/daemon/zones.h"
