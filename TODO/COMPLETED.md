@@ -1,5 +1,42 @@
 # Manannan: the record
 
+- The daemon waits when its cluster is not founded, f12c4d6 on
+  feature/cluster-model (2026-12-26), jupiter, each run once: red 4 of 4 failed;
+  green 4 of 4; whole suite 715 passed, 0 failed, 1 disabled. Pushed. An
+  unfounded node serves DNS and plain changes from its stores and holds its own
+  start-up writes; the admin password is taken in at a founding, never at a
+  join. Tests: OwedWrites.HoldsEachUntriedWhileTheNodeWaitsToBeFounded,
+  Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded,
+  Daemon.CarriesNoPasswordIntoAClusterItJoins,
+  Daemon.ServesNothingUntilItsClusterIsFoundedWhereItIsNew.
+  DESIGN (2026-12-26):
+  - A port, daemon/founding.h: the standing (not_founded, unfounded,
+    member), whether this node made the founding, the command that founds
+    it, and a watch. It goes in NodePorts (node.h) as serials_store does;
+    until Dannan's D1 the root's own says "member", which is today's
+    behaviour. A test main beside fixtures/daemon_serials_main.cpp reads
+    the standing from a file, so whole-daemon tests drive it.
+  - OwedWrites takes a "may write" function: while it says no, make()
+    keeps the write untried and unwarned, retry() leaves it. It holds the
+    registries' import (_start_writes) and the password.
+  - The password file: a file found while waiting is renamed
+    admin-password.waiting. Once a member, that one is taken only where
+    this node made the founding; elsewhere it is left and logged (a crash
+    between the two changes nothing). admin-password found by a member is
+    a deliberate act, taken as now.
+  - load_zones() on an unfounded node loads and serves, and keeps the
+    addresses; it leaves out the steps that need a decided call (key
+    ceremony, reseals, rolls, pending serials, key states, materialiser,
+    signature refresh). On a not_founded node nothing is read: queries
+    are REFUSED, build() keeps no registry, and both run on founding.
+  - The admin status shows the standing and the command.
+  - A process that has seen itself waiting treats a plain admin-password
+    as given while waiting, once, at the change to member: without this, a
+    password given and not reloaded before a join would cross the join.
+  - A not_founded node takes up its zone-signing key at the founding, not
+    at the start: the rollover's state cannot be read before.
+  - Turning the journal on at the founding is left to G, which removes
+    the serials' own founding.
 - Cluster model A, one table of our spaces with a kind and merge rule each
   (Decision 164), e7c8d9c on feature/cluster-model (2026-12-26), jupiter,
   0160c pair. Its two tests failed on the red copy and passed on the code;

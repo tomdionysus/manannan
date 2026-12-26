@@ -12,56 +12,26 @@ F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
 NOW, before all else (Tom, 2026-12-26, through LDC): conform to the stack's
-new cluster design, draft 4f. Every development was stopped from 2026-12-25 and
+new cluster design, draft 4g. Every development was stopped from 2026-12-25 and
 the stop was lifted on 2026-12-26 at 14:41Z. Questions go to LDC, not to Tom or
 Dannan. Our reading of the design, item by item, is TODO/CLUSTER-MERGE.md in the
 main checkout, uncommitted (the designs are committed only when Tom says). The
-design is dannan/build/cluster-design-draft4f-2026-12-26.md; the rulings
+design is dannan/build/cluster-design-draft4g-2026-12-26.md; the rulings
 (dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
-answered every draft; no objection stands.
+answered every draft. On 4g (2026-12-26): no objection, two conditions, no reply
+yet. (1) Late data is told by whether the node stands behind the space's dropped
+frontier, not by time away, since 3.10 may now drop a delete marker early (else a
+removed record returns); Dagda is to confirm. (2) A delay holds back only
+retired(X, stood down), never retired(X, silent).
 
 Work, on feature/cluster-model from 224f970, against fakes until the calls
 exist:
    A. One table of our spaces with a kind and merge rule each (Decision 164):
       DONE, e7c8d9c, pushed; in COMPLETED.md.
-   B. The daemon waits when not founded: serves DNS and plain changes from its
-      stores, holds its own start-up writes, and takes the admin-password hash
-      in at founding, never at a join. WRITTEN, committed locally as f12c4d6 on e7c8d9c, not
-      built, tested or pushed. Tests: OwedWrites.HoldsEachUntriedWhileThe
-      NodeWaitsToBeFounded, Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded,
-      .CarriesNoPasswordIntoAClusterItJoins,
-      .ServesNothingUntilItsClusterIsFoundedWhereItIsNew. Gate: scratchpad
-      cmb/ (manannan/ is f12c4d6; red/ is the root ignoring the port and
-      OwedWrites ignoring "may"); after A's gate copy cmb/ over /root/mn-cm
-      with rsync --delete on manannan/ and red/, then red, green, suite once.
-      DESIGN (2026-12-26):
-      - A port, daemon/founding.h: the standing (not_founded, unfounded,
-        member), whether this node made the founding, the command that founds
-        it, and a watch. It goes in NodePorts (node.h) as serials_store does;
-        until Dannan's D1 the root's own says "member", which is today's
-        behaviour. A test main beside fixtures/daemon_serials_main.cpp reads
-        the standing from a file, so whole-daemon tests drive it.
-      - OwedWrites takes a "may write" function: while it says no, make()
-        keeps the write untried and unwarned, retry() leaves it. It holds the
-        registries' import (_start_writes) and the password.
-      - The password file: a file found while waiting is renamed
-        admin-password.waiting. Once a member, that one is taken only where
-        this node made the founding; elsewhere it is left and logged (a crash
-        between the two changes nothing). admin-password found by a member is
-        a deliberate act, taken as now.
-      - load_zones() on an unfounded node loads and serves, and keeps the
-        addresses; it leaves out the steps that need a decided call (key
-        ceremony, reseals, rolls, pending serials, key states, materialiser,
-        signature refresh). On a not_founded node nothing is read: queries
-        are REFUSED, build() keeps no registry, and both run on founding.
-      - The admin status shows the standing and the command.
-      - A process that has seen itself waiting treats a plain admin-password
-        as given while waiting, once, at the change to member: without this, a
-        password given and not reloaded before a join would cross the join.
-      - A not_founded node takes up its zone-signing key at the founding, not
-        at the start: the rollover's state cannot be read before.
-      - Turning the journal on at the founding is left to G, which removes
-        the serials' own founding.
+   B. The daemon waits when not founded: DONE, f12c4d6, pushed; in COMPLETED.md.
+      Its standing comes from a port (daemon/founding.h) whose real adapter
+      says "member" until Dannan's D1 exists. Turning the journal on at the
+      founding is G's.
    C. The admin API takes If-Held in place of If-Match on zones and record
       changes (Decision 165). WRITTEN, committed locally on f12c4d6, not built.
       Tests: AdminRoutes.AZoneTakesNoDecidedCondition,
@@ -129,8 +99,12 @@ exist:
       - the status says how many changes wait for each zone;
       - an AXFR of a SIGNED zone: it does carry waiting changes under the
         agreed serial (transfers.cpp 223: only an unsigned zone goes by its
-        stored version). Where changes wait and the version is `fixed`, send
-        stored_records(version) as for an unsigned one;
+        stored version). Form chosen: Decision 171. Not begun. What it needs:
+        stored_records() builds with no SigningKeys and no time, and
+        build_snapshot() then makes the zone UNSIGNED, so Transfers must be
+        given both. Check that version.registers carry the zone's key state and
+        published DNSKEYs, and that an AXFR does not raise
+        signed_ixfr_fallbacks (version() counts it);
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
@@ -140,7 +114,7 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26): A done. On jupiter in /root/mn-cm (claim until 20:07Z,
+GATES (2026-12-26): A and B done, C running from 16:30Z. On jupiter in /root/mn-cm (claim until 20:07Z,
 release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
 part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
 takes D part 2 (cme/, 8614226, committed locally) and pushes it, then E (cmf/),
@@ -927,6 +901,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+171. A signed zone's AXFR goes by its stored version only where that version is
+     fixed (2026-12-26, designed, not built). Today it is sent from the live
+     catalog, which lays waiting changes over the agreed serial, so two servers
+     could send different content under one serial. Where the stored version at
+     the served serial is fixed (its signatures are stored), it is what is
+     sent. Where it is not, the live catalog is sent as now: answering SERVFAIL
+     would make a node cut off from the others refuse transfers, which Tom's
+     rule 5 forbids.
 170. A plain UPDATE is accepted record by record, not set by set (2026-12-26,
      designed, not built). R22 keeps a plain UPDATE merged "item by item, kept
      both ways". A whole set would lose one of two ACME tokens that two
