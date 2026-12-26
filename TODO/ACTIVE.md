@@ -95,7 +95,24 @@ exist:
       red copies carry one fault for each new behaviour). zones.cpp was read:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
-      Second part, not begun:
+      Second part, code read, nothing changed yet. Where it is (6779bd4):
+      the majority reading is node.cpp majority() (2242), used for the
+      coordinator (1854), the admin sources (1269) and the zones' journal
+      (1195); threshold.cpp 804 coordinates only on the majority side, 811-864
+      weighs asks to retire a holder (more than half of the holders recorded
+      with the ask), 1251 counts a ceremony's read against agreed_members;
+      Threshold::retire (687) checks the lease, then writes fence and
+      retired/<node> in the merged space manannan/keys on a condition;
+      node.cpp 1868 then retires the node from Dannan's roster.
+      Proposed shape, to be checked against agreed_registers.h and Dannan's
+      contract 2 before it is written: fence and retirements become agreed
+      registers (the port in agreed_registers.h), so half a cluster cannot
+      write them and no majority reading of our own is needed there; the
+      coordinator's own majority check goes only where the lease is itself
+      decided by a majority (contract 2), not before; "deciding half" is
+      Dannan's to compute, never ours. Design 4.5: a hold does not stop
+      retired(X); it names its spaces; a delay is a record like a hold, ended
+      by its version.
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
