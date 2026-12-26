@@ -49,6 +49,24 @@ sudo systemctl start manannan
 which encrypts it to this machine. A node never replaces its custody: to
 start again, remove both `/var/lib/manannan` and the credential.
 
+### While its cluster is not founded
+
+A cluster is founded once, by one act of an operator on one node. Until then
+a node waits, says so in its log with the command that founds the cluster,
+and never reads as whole: `GET /api/v1/status` gives `founding`, with its
+`standing` and the `command`, and `/ready` names the check
+`manannan.founding`.
+
+- `unfounded`, a node with a store from before: it serves the zones it holds,
+  signed with the keys it has, and takes plain changes, which stay on that
+  node until the founding. It holds back what the cluster decides together:
+  key ceremonies and rolls, the renewal of signatures, and putting its
+  configuration's registries in the store. It is `degraded`.
+- `not_founded`, a new node: it serves nothing, answers every query
+  `REFUSED`, and is `not_ready`.
+
+At the founding it does what it held back, without a restart.
+
 ## Making a cluster
 
 Nodes that ran alone become one cluster in two steps: one founds it, with the
@@ -872,6 +890,11 @@ one line from standard input, and leaves its Argon2id hash in the state
 directory; the node takes it into the store at its next start or reload,
 logs `the local administrator is now admin`, and removes the file. Setting
 it again replaces it, for every node.
+
+A password given while the node waits for its cluster's founding is kept
+beside it as `admin-password.waiting`. The node the cluster is founded from
+takes it then. A node that joins instead leaves it and says so in its log:
+the cluster has its own administrators, so remove the file.
 
 Sign in with `POST /session` (outside `/api/v1/`) and `{"username",
 "password"}`: the answer, 200, gives `{"token", "token_type", "subject",

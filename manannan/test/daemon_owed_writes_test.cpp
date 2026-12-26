@@ -62,6 +62,22 @@ TEST(OwedWrites, KeepsWhatIsRefusedAndTriesItAgainInOrder) {
   EXPECT_EQ(warnings.size(), 4u);
 }
 
+TEST(OwedWrites, HoldsEachUntriedWhileTheNodeWaitsToBeFounded) {
+  std::vector<std::string> warnings;
+  int written = 0;
+  bool founded = false;
+  OwedWrites owed([&](const std::string& line) { warnings.push_back(line); }, [&] { return founded; });
+  owed.make("a cannot be written", [&] { ++written; });
+  owed.retry();
+  EXPECT_EQ(written, 0);
+  EXPECT_FALSE(owed.empty());
+  EXPECT_TRUE(warnings.empty());
+  founded = true;
+  owed.retry();
+  EXPECT_EQ(written, 1);
+  EXPECT_TRUE(owed.empty());
+}
+
 TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   // The node judges its clock at each heartbeat, and alone finds it good: once
   // at the start, and then not for an hour, so the refusal below stands.

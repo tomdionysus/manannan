@@ -1198,6 +1198,95 @@ TEST(Daemon, FoundsTheSerialsAgreementFromTheStoreItIsHanded) {
   EXPECT_FALSE(contains(output, "zone changes are not journalled")) << output;
 }
 
+// A node with key custody, run as the stand-in that reads its standing with the founding from a file.
+struct Waiting {
+  explicit Waiting(const std::string& name, const std::string& standing)
+      : config(configuration(name, services.config())), state(config.parent_path() / "state"), standing_file(config.parent_path() / "standing") {
+    stand(standing);
+    run_daemon(with({"--init-custody"}));
+  }
+  void stand(const std::string& standing) const {
+    // Whole or not at all, as the daemon reads it while it runs.
+    std::filesystem::rename(write_file(standing_file.string() + ".new", standing), standing_file);
+  }
+  std::vector<std::string> with(std::vector<std::string> more) const {
+    more.insert(more.begin(), {"--config", config.string(), "--cluster-state", state.string(), "--cluster-custody-passphrase-env", "MANANNAN_TEST_CUSTODY"});
+    return more;
+  }
+  void give_password() const {
+    run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state.string()}, {}, "correct horse battery\n");
+  }
+  std::pair<int, std::string> run(const Watch& watch) const {
+    return run_daemon(with({"--node-seconds", "30", "--admin-listen", "127.0.0.1:" + std::to_string(port)}), watch, {}, MANANNAN_TEST_FOUNDING_DAEMON);
+  }
+
+  Quiet quiet;
+  Services services;
+  std::filesystem::path config;
+  std::filesystem::path state;
+  std::filesystem::path standing_file;
+  ScopedEnvironment passphrase{"MANANNAN_TEST_CUSTODY", "correct horse battery staple"};
+  ScopedEnvironment standing_at{"MANANNAN_TEST_STANDING", standing_file.string()};
+  int port = free_port();
+};
+constexpr const char* imported = "the upstream targets in the store: 1";
+constexpr const char* administrator_taken = "the local administrator is now admin, for every node";
+
+// Waiting, a node holds its start's writes and the password it was given; founded from this node, it makes them.
+TEST(Daemon, HoldsItsOwnWritesUntilItsClusterIsFounded) {
+  const Waiting node("daemon-founding", "unfounded");
+  node.give_password();
+  std::string before;
+  const auto [status, output] =
+      node.run(in_turn({{[](const std::string& so_far) { return contains(so_far, "the admin API is ready"); },
+                         [&](pid_t) {
+                           before = std::filesystem::exists(node.state / "admin-password.waiting") ? "kept" : "lost";
+                           node.stand("founded");
+                         }},
+                        {[](const std::string& so_far) { return contains(so_far, imported) && contains(so_far, administrator_taken); },
+                         [](pid_t child) { ::kill(child, SIGTERM); }}}));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_EQ(before, "kept") << output;
+  EXPECT_TRUE(contains(output, "the cluster is not founded: run \"the test's founding command\" on one node")) << output;
+  const auto founded = output.find("the cluster is founded: this node is a member of it");
+  ASSERT_NE(founded, std::string::npos) << output;
+  ASSERT_NE(output.find(imported), std::string::npos) << output;
+  EXPECT_GT(output.find(administrator_taken), founded) << output;
+  EXPECT_FALSE(contains(output.substr(0, founded), imported)) << output;
+  EXPECT_FALSE(std::filesystem::exists(node.state / "admin-password.waiting"));
+}
+
+// Joining a cluster, the node leaves the password it was given while it waited, reloaded or not: the cluster has its own.
+TEST(Daemon, CarriesNoPasswordIntoAClusterItJoins) {
+  const Waiting node("daemon-joining", "unfounded");
+  const auto [status, output] = node.run(
+      in_turn({{[](const std::string& so_far) { return contains(so_far, "the admin API is ready"); },
+                [&](pid_t) {
+                  node.give_password();
+                  node.stand("joined");
+                }},
+               {[](const std::string& so_far) { return contains(so_far, "admin-password.waiting is not taken") || contains(so_far, administrator_taken); },
+                [](pid_t child) { ::kill(child, SIGTERM); }}}));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "admin-password.waiting is not taken: this node joined a cluster")) << output;
+  EXPECT_FALSE(contains(output, administrator_taken)) << output;
+  EXPECT_TRUE(std::filesystem::exists(node.state / "admin-password.waiting"));
+}
+
+// A new node waiting reads no store and does not say its API is ready; founded, it starts its work without a restart.
+TEST(Daemon, ServesNothingUntilItsClusterIsFoundedWhereItIsNew) {
+  const Waiting node("daemon-new", "not_founded");
+  const auto [status, output] = node.run(
+      in_turn({{[](const std::string& so_far) { return contains(so_far, "until then this node serves nothing"); }, [&](pid_t) { node.stand("founded"); }},
+               {[](const std::string& so_far) { return contains(so_far, imported) && contains(so_far, "the admin API is ready"); },
+                [](pid_t child) { ::kill(child, SIGTERM); }}}));
+  EXPECT_EQ(status, 0) << output;
+  const auto founded = output.find("the cluster is founded: this node is a member of it");
+  ASSERT_NE(founded, std::string::npos) << output;
+  EXPECT_FALSE(contains(output.substr(0, founded), "the admin API is ready")) << output;
+  EXPECT_FALSE(contains(output.substr(0, founded), imported)) << output;
+}
+
 TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   Quiet quiet;
   ScopedEnvironment passphrase("MANANNAN_TEST_CUSTODY", "correct horse battery staple");

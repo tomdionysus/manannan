@@ -82,6 +82,7 @@
 #include "manannan/daemon/dns_server.h"
 #include "manannan/daemon/duration.h"
 #include "manannan/daemon/forwarder.h"
+#include "manannan/daemon/founding.h"
 #include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
@@ -595,6 +596,8 @@ int migrate_command(const dannan::config::Settings& settings) {
 // open the store a running node holds, so the node takes the file at its
 // start and at each reload, and removes it.
 constexpr const char* admin_password_file = "admin-password";
+// The same, given while the node waited to be founded, and kept until it is.
+constexpr const char* waiting_password_file = "admin-password.waiting";
 
 // One line from standard input, without its echo when it is a terminal.
 std::string read_secret(const char* prompt) {
@@ -754,8 +757,9 @@ class Serving {
   // node has custody.
   Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
           std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys,
-          std::shared_ptr<dannan::agree::AcceptorStore> serials_store)
+          std::shared_ptr<dannan::agree::AcceptorStore> serials_store, Founding& founding)
       : _program(program),
+        _founding(founding),
         _suite(suite),
         _derive_v1(std::move(derive_v1)),
         _store(store),
@@ -844,6 +848,12 @@ class Serving {
     _config = plugin_config(_program.settings(), _environment);
     _update_inis = update_key_inis(_config.document);
     if (_store) {
+      // Followed from before the standing is first read, so no change is missed. The notice holds
+      // what it wakes, not this.
+      _founding.watch([wake = _wake, reload = _zone_reload] {
+        wake->reconfigure();
+        reload->request();
+      });
       _store->open_store();
       // The store port, over this node's Dagda context: everything below reaches the store through it.
       _port.emplace(_store->context());
@@ -915,6 +925,7 @@ class Serving {
 
   void reload() {
     _wake->retry();
+    if (waiting()) return hold_password();
     // A password `manannan admin-password` has left, taken on a worker (the store is not read here).
     if (_admin_store) {
       const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan local administrator");
@@ -930,6 +941,7 @@ class Serving {
 
   // On the program's main thread, before the node stops.
   void stop() {
+    _founding.unwatch();
     stop_admin();
     if (_resolver) _resolver->stop();
     _recursion_queue->stop();
@@ -1040,6 +1052,32 @@ class Serving {
     bool _stopping = false;
   };
 
+  // Until the cluster is founded this node waits: its start's own writes and
+  // every step a majority decides are left until it is a member.
+  bool waiting() const { return _founding.standing() != Standing::member; }
+
+  // How the node stands, in its log each time it changes and in its
+  // readiness while it waits: a waiting node never reads as whole. On the zone thread.
+  void say_standing(Standing standing) {
+    if (_standing_said == standing) return;
+    const auto log = _program.logger("manannan");
+    auto& readiness = _program.context().readiness();
+    if (standing == Standing::member) {
+      if (_standing_said) log.info("the cluster is founded: this node is a member of it");
+      readiness.set("manannan.founding", dannan::status::Health::ready);
+    } else {
+      const std::string why = "the cluster is not founded: run \"" + _founding.command() + "\" on one node";
+      if (standing == Standing::not_founded) {
+        log.warn(why + "; until then this node serves nothing");
+        readiness.set("manannan.founding", dannan::status::Health::not_ready, why);
+      } else {
+        log.warn(why + "; until then this node serves the zones it holds, and a change made here stays on this node");
+        readiness.set("manannan.founding", dannan::status::Health::degraded, why);
+      }
+    }
+    _standing_said = standing;
+  }
+
   // Where the zones say what a caller is only told. How long one of their
   // store operations may take is dns.change_deadline.
   // The agreement space the zones' serials are agreed in.
@@ -1121,11 +1159,8 @@ class Serving {
     // It signs under the relaxation "dnssec.sign"; refused, there is none.
     if (_program.context().identity().has_custody()) {
       _signs = admit_relaxation(_sign, {}, _dns ? "this node's Ed25519 zone-signing key" : "this node's Ed25519 share of the key-signing key");
-      if (_signs && _dns) {
-        const auto state = take_up(rollover_keeping(), wall_seconds());
-        _zone_signing = derived_key(state.generation, state);
-        _zone_generation = state.generation;
-      }
+      // A new node's store cannot be read before the founding: taken up then (load_zones).
+      if (_founding.standing() != Standing::not_founded) take_zone_signing();
       // Refusing, it is said in its roster record, so no coordinator chooses it to hold a share.
       if (!_signs) _program.context().nodes().advertise(refuses_signing_advert, dannan::net::Bytes{'1'});
       // Its sealing key (Decision 44), for its share of the threshold
@@ -1196,6 +1231,9 @@ class Serving {
       status.sealed_custody_v1 = _older_forms.custody_v1;
       status.sealed_box = _older_forms.box;
       status.journal_off = _journal_off;
+      const auto standing = _founding.standing();
+      status.standing = standing == Standing::member ? "member" : standing == Standing::unfounded ? "unfounded" : "not_founded";
+      if (standing != Standing::member) status.found_command = _founding.command();
       status.unbuilt = _zones->unbuilt();
       for (const auto& [zone, keys] : _zones->damaged()) status.damaged[zone].assign(keys.begin(), keys.end());
       status.tcp_refused = _dns ? _dns->refused_connections() : 0;
@@ -1444,13 +1482,50 @@ class Serving {
   // the store (Decision 34), and the file removed. One that cannot be read
   // is left for the operator and logged. Run by the start, the service's
   // thread and, on a reload, a worker, which may come after the API stopped.
+  // One given while the node waited is the founding's first administrator:
+  // taken where the founding was made, and never carried into a cluster by
+  // joining it. A later one is the operator's change, taken after it.
   void take_local_administrator() {
     const std::lock_guard lock(_administrator_mutex);
-    if (!_admin_store) return;
-    const auto log = _program.logger("manannan");
-    const auto file = _admin_settings.state / admin_password_file;
+    if (!_admin_store || waiting()) return;
+    if (_password_held) keep_password_waiting();
+    _password_held = false;
+    const auto held = _admin_settings.state / waiting_password_file;
     std::error_code missing;
-    if (!std::filesystem::exists(file, missing)) return;
+    if (std::filesystem::exists(held, missing)) {
+      if (_founding.founded_here())
+        take_password(held);
+      else
+        _program.logger("manannan").warn(held.string() + " is not taken: this node joined a cluster, which has its own administrators; remove the file");
+    }
+    const auto file = _admin_settings.state / admin_password_file;
+    if (std::filesystem::exists(file, missing)) take_password(file);
+  }
+
+  // While the node waits: a password given is kept aside under its own name,
+  // so one given before the founding is told from one given after it, however
+  // the node is stopped between.
+  void hold_password() {
+    const std::lock_guard lock(_administrator_mutex);
+    if (!waiting()) return;
+    _password_held = true;
+    keep_password_waiting();
+  }
+  // With _administrator_mutex held.
+  void keep_password_waiting() {
+    const auto file = _admin_settings.state / admin_password_file;
+    std::error_code failed;
+    if (!std::filesystem::exists(file, failed)) return;
+    std::filesystem::rename(file, _admin_settings.state / waiting_password_file, failed);
+    if (failed)
+      _program.logger("manannan").warn("cannot keep " + file.string() + " until the founding: " + failed.message());  // LCOV_EXCL_LINE
+    else
+      _program.logger("manannan").info("the local administrator's password is kept until the cluster is founded from this node");
+  }
+
+  // With _administrator_mutex held.
+  void take_password(const std::filesystem::path& file) {
+    const auto log = _program.logger("manannan");
     std::ifstream in(file, std::ios::binary);
     const std::string record((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto parsed = admin::json::parse(record);
@@ -1587,6 +1662,14 @@ class Serving {
     const auto label = zone_signing_label(generation);
     const auto secret = generation >= state.sha384_from.value_or(0) ? _program.context().identity().derive_local(label) : _derive_v1(label);
     return std::make_shared<const dns::Ed25519Key>(dns::Ed25519Key::from_seed(_ed25519_signer, secret.reveal().first(32)));
+  }
+
+  // The zone-signing key this node signs with, as its rollover left it.
+  void take_zone_signing() {
+    if (_zone_signing || !_signs || !_dns) return;
+    const auto state = take_up(rollover_keeping(), wall_seconds());
+    _zone_signing = derived_key(state.generation, state);
+    _zone_generation = state.generation;
   }
 
   // Where this node's rollover is kept: the store, and the counter sealed beside its custody.
@@ -1802,61 +1885,18 @@ class Serving {
 
   void load_zones() {
     const auto log = _program.logger("manannan");
+    const auto standing = _founding.standing();
+    say_standing(standing);
+    if (standing != Standing::member) hold_password();
+    if (standing == Standing::not_founded) return;  // no store to read: every query stays REFUSED
+    const bool member = standing == Standing::member;
     _zone_writes.retry();
     check_admin();
-    try {
-      roll_zone_signing();
-    } catch (const std::exception& error) {
-      log.warn(std::string("this node's zone-signing keys cannot be published, and will be tried again: ") + error.what());
-    }
-    try {
-      step_threshold();
-    } catch (const std::exception& error) {
-      log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
-    }
-    // The update keys sealed to each node that has joined since they were
-    // made, and again to each whose sealing is in an older form.
-    // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
-    if (_updates && _threshold) {
-      try {
-        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _zones->deadline_from(_time.now())))
-          log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
-                   " sealings");
-      } catch (const std::exception& error) {
-        log.warn(std::string("the update keys could not be sealed to the nodes that need them: ") + error.what());
-      }
-      // Its part in each staged roll of an update key (Decision 74): the inis it keeps claimed, and each
-      // rewritten to the next secret, or back on an abort; a roll every claimant has taken committed.
-      try {
-        std::set<std::string> kept;
-        for (const auto& [name, path] : _update_inis) kept.insert(name);
-        keep_claims(*_zones, kept, _node_id);
-        for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
-                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _zones->deadline_from(_time.now())))
-          log.info(line);
-      } catch (const std::exception& error) {
-        log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());
-      }
-    }
-    // What is left sealed to this node in a fallback's form (Decision 79),
-    // for the admin status, and a line each time it changes: both reach zero
-    // once all is sealed again, and then both relaxations can be refused.
-    if (_sealing && _threshold) {
-      try {
-        OlderForms counts;
-        _threshold->count_forms(*_sealing, counts);
-        count_forms(*_zones, _node_id, *_sealing, counts);
-        std::lock_guard lock(_repairs_mutex);
-        if (counts != _older_forms)
-          log.info("values sealed to this node in an older form: " + std::to_string(counts.custody_v1) + " to custody version 1's key, " +
-                   std::to_string(counts.box) + " in 0.5's X25519 box");
-        _older_forms = counts;
-      } catch (const std::exception& error) {
-        log.warn(std::string("the values sealed in an older form could not be counted: ") + error.what());
-      }
-    }
+    if (member) step_keys();
+    count_older_forms();
     // A change agreed and not yet applied here (its node lost on the way) is applied first.
-    for (const auto& line : _zones->settle_pending()) log.warn(line);
+    if (member)
+      for (const auto& line : _zones->settle_pending()) log.warn(line);
     // Damage in a journal (an entry or snapshot not matching its name) is
     // never served; each damaged key is logged once, at ERROR.
     for (const auto& [zone, keys] : _zones->damaged())
@@ -1877,7 +1917,7 @@ class Serving {
     }
     // Each zone's key state (Decision 127): the threshold's signed sets, each
     // written where it is later than what the zone holds, by any node.
-    if (_threshold) {
+    if (member && _threshold) {
       try {
         for (const auto& [zone, set] : _threshold->signed_sets()) _zones->put_key_state(zone, set);
       } catch (const std::exception& error) {
@@ -1942,6 +1982,7 @@ class Serving {
         log.info("serving " + std::to_string(snapshot.origins.size()) + " zones" + (names.empty() ? "" : ": " + names));
         _zone_origins = snapshot.origins;
       }
+      if (!member) return;
       // The materialiser's pass (Decision 121): what this node resolves the
       // journalled zones' bound and service sets to, stored for transfers,
       // and the expired sets removed. Its own failure is its own: the zones loaded are served.
@@ -1959,6 +2000,68 @@ class Serving {
       }
     } catch (const std::exception& error) {
       log.error(std::string("cannot load the zones: ") + error.what() + "; the last loaded are still served");  // LCOV_EXCL_LINE
+    }
+  }
+
+  // This node's part in the keys' ceremonies and rolls: each takes a lease or
+  // a decision, so only a member's.
+  void step_keys() {
+    const auto log = _program.logger("manannan");
+    try {
+      take_zone_signing();
+      roll_zone_signing();
+    } catch (const std::exception& error) {
+      log.warn(std::string("this node's zone-signing keys cannot be published, and will be tried again: ") + error.what());
+    }
+    try {
+      step_threshold();
+    } catch (const std::exception& error) {
+      log.warn(std::string("the key-signing key's ceremony could not take its step: ") + error.what());
+    }
+    // The update keys sealed to each node that has joined since they were
+    // made, and again to each whose sealing is in an older form.
+    // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
+    if (_updates && _threshold) {
+      try {
+        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _zones->deadline_from(_time.now())))
+          log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
+                   " sealings");
+      } catch (const std::exception& error) {
+        log.warn(std::string("the update keys could not be sealed to the nodes that need them: ") + error.what());
+      }
+      // Its part in each staged roll of an update key (Decision 74): the inis it keeps claimed, and each
+      // rewritten to the next secret, or back on an abort; a roll every claimant has taken committed.
+      try {
+        std::set<std::string> kept;
+        for (const auto& [name, path] : _update_inis) kept.insert(name);
+        keep_claims(*_zones, kept, _node_id);
+        for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
+                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _zones->deadline_from(_time.now())))
+          log.info(line);
+      } catch (const std::exception& error) {
+        log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());
+      }
+    }
+  }
+
+  // What is left sealed to this node in a fallback's form (Decision 79),
+  // for the admin status, and a line each time it changes: both reach zero
+  // once all is sealed again, and then both relaxations can be refused.
+  void count_older_forms() {
+    const auto log = _program.logger("manannan");
+    if (_sealing && _threshold) {
+      try {
+        OlderForms counts;
+        _threshold->count_forms(*_sealing, counts);
+        count_forms(*_zones, _node_id, *_sealing, counts);
+        std::lock_guard lock(_repairs_mutex);
+        if (counts != _older_forms)
+          log.info("values sealed to this node in an older form: " + std::to_string(counts.custody_v1) + " to custody version 1's key, " +
+                   std::to_string(counts.box) + " in 0.5's X25519 box");
+        _older_forms = counts;
+      } catch (const std::exception& error) {
+        log.warn(std::string("the values sealed in an older form could not be counted: ") + error.what());
+      }
     }
   }
 
@@ -2043,7 +2146,9 @@ class Serving {
       if (add(name, _config.document)->records().empty()) throw std::runtime_error("registry " + name + " has no records configured");
     }
     _kept_records.clear();
-    if (_upstream) {
+    const bool readable = _founding.standing() != Standing::not_founded;
+    if (_upstream && !readable) log.info("no upstream record is kept until the cluster is founded");
+    if (_upstream && readable) {
       const auto targets = _upstream->targets();
       log.info("the upstream targets in the store: " + std::to_string(targets.size()));
       for (const auto& target : targets) {
@@ -2074,6 +2179,7 @@ class Serving {
     // What this node sees of its own addresses, for the cluster.
     if (_upstream)
       _service->on_observed([this](const std::string& ipv4, const std::string& ipv6) {
+        if (_founding.standing() == Standing::not_founded) return;
         const auto now = wall_ns();
         _upstream->record(_node_id, {ipv4, ipv6, now});
       });
@@ -2087,7 +2193,7 @@ class Serving {
   // 148). One this node's running service still keeps waits for the rebuild
   // that drops it, so the service does not write it back.
   void settle_removals() {
-    if (!_upstream) return;
+    if (!_upstream || _founding.standing() == Standing::not_founded) return;
     const auto remover = [this](const Target& one, const NodeAddresses& maintained) {
       const auto& bound = one.records.at(0);
       if (_kept_records.contains(record_key(_sha256, one.plugin, bound.record)))
@@ -2158,6 +2264,7 @@ class Serving {
   }
 
   dannan::supervise::Program& _program;
+  Founding& _founding;  // the root's, outliving this
   const dannan::crypto::Suite& _suite;
   DeriveV1 _derive_v1;
   dagda::Node* _store;
@@ -2241,8 +2348,10 @@ class Serving {
   std::mutex _advert_lines_mutex;
   bool _signs = false;  // "dnssec.sign" admitted: it takes part in the key-signing key
   // What the start still owes the store: tried again at each load of the zones, on their thread, and after each cycle of the service, on its own.
-  OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
-  OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }};
+  // Held while the node waits to be founded.
+  OwedWrites _zone_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }, [this] { return !waiting(); }};
+  OwedWrites _start_writes{[this](const std::string& line) { _program.logger("manannan").warn(line); }, [this] { return !waiting(); }};
+  std::optional<Standing> _standing_said;  // the zone thread's
   // Sealing (Decision 44): this node's sealers once it has custody, the
   // previous hybrid key, and 0.5's box under its relaxation
   // "sealing.x25519". Declared before what holds them.
@@ -2291,6 +2400,7 @@ class Serving {
   std::unique_ptr<admin::StoreBackend> _admin_backend;
   std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
   std::unique_ptr<admin::KeyValue> _admin_store;
+  bool _password_held = false;   // under _administrator_mutex: this run has waited, and not yet taken what it was given meanwhile
   bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded
   bool _admin_serving = false;   // under _administrator_mutex: every admin listener serves
   // The admin API's verifiers and the kit, declared before the server that calls them.
@@ -2412,11 +2522,13 @@ int run_node(int argc, char** argv, NodePorts ports) {
     return custody->derive(hkdf_v1, label);
   };
 
+  FoundedAlready founded_already;
+  Founding& founding = ports.founding ? *ports.founding : founded_already;
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
     std::shared_ptr<dannan::agree::AcceptorStore> serials_store;
     if (ports.serials_store) serials_store = ports.serials_store(program.io().get_executor());
-    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store));
+    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store), founding);
     program.on_reload([&] {
       if (serving) serving->reload();
     });

@@ -526,6 +526,13 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   const auto older_json = status_json(older);
   EXPECT_EQ(older_json.at("sealed_older").at("custody_v1").to_number<int>(), 3);
   EXPECT_EQ(older_json.at("sealed_older").at("box").to_number<int>(), 2);
+  // How the node stands with the founding, and while it waits, what founds it.
+  EXPECT_EQ(older_json.at("founding").at("standing"), "member");
+  EXPECT_FALSE(older_json.at("founding").as_object().contains("command"));
+  older.standing = "unfounded";
+  older.found_command = "found it";
+  EXPECT_EQ(status_json(older).at("founding").at("standing"), "unfounded");
+  EXPECT_EQ(status_json(older).at("founding").at("command"), "found it");
   // Whether zone changes are journalled, and why not.
   EXPECT_EQ(older_json.at("journal").at("journalled"), true);
   older.journal_off = "no acceptor store";

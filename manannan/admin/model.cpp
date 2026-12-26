@@ -373,6 +373,8 @@ json::object status_json(const ClusterStatus& status) {
   for (const auto& [zone, signature] : status.key_set_signatures)
     key_set_zones[zone] = json::object{
         {"key_set_signature_expiration", signature.expiration}, {"key_set_signature_due", signature.due}, {"key_set_signature_expired", signature.expired}};
+  json::object founding{{"standing", status.standing}};
+  if (!status.found_command.empty()) founding["command"] = status.found_command;
   std::size_t active = 0;
   std::size_t serving = 0;
   for (const auto& node : status.nodes) {
@@ -381,6 +383,7 @@ json::object status_json(const ClusterStatus& status) {
   }
   return {{"node", status.node},
           {"version", status.version},
+          {"founding", std::move(founding)},
           {"nodes", json::object{{"known", status.nodes.size()}, {"active", active}, {"serving", serving}}},
           {"zones", status.zones},
           {"repairs", strings_json(status.repairs)},

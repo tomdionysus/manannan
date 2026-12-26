@@ -12,11 +12,11 @@ namespace manannan::daemon {
 
 void OwedWrites::make(std::string what, std::function<void()> write) {
   Owed owed{std::move(what), std::move(write)};
-  if (!taken(owed)) _owed.push_back(std::move(owed));
+  if (!_may() || !taken(owed)) _owed.push_back(std::move(owed));
 }
 
 void OwedWrites::retry() {
-  std::erase_if(_owed, [this](const Owed& owed) { return taken(owed); });
+  if (_may()) std::erase_if(_owed, [this](const Owed& owed) { return taken(owed); });
 }
 
 bool OwedWrites::taken(const Owed& owed) const {

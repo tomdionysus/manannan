@@ -25,6 +25,11 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
 - Errors carry the contract's codes (`not_found`, `duplicate`, `changed`,
   `if_match_required`, `unauthorized`, `rate_limited`, ...) and Manannan's
   own as `manannan.CODE`. A body that is not JSON is 400 `invalid`, not 415.
+- A node whose cluster is not yet founded waits: with a store from before it
+  serves its zones and takes plain changes, without one it serves nothing,
+  and its log, `/ready` and `founding` in `GET /api/v1/status` say so and
+  name the founding command. A local administrator's password given meanwhile
+  is taken at the founding, and never carried into a cluster by joining it.
 - New settings: `admin.tokens` (configured bearer tokens, by SHA3-256),
   `admin.limits`, `admin.cors_origins`, `admin.step_up` and
   `admin.step_up_acr`. `GET /api/v1/openapi.json` describes the API.

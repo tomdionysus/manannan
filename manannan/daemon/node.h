@@ -22,6 +22,8 @@ class AcceptorStore;
 
 namespace manannan::daemon {
 
+class Founding;
+
 // What the process hands the node beyond its settings.
 struct NodePorts {
   // The acceptor store the zones' serials' agreement space is served from,
@@ -29,6 +31,9 @@ struct NodePorts {
   // (Dagda 0.9.0's DurableStore). None: the node neither serves nor founds
   // that space, journals no zone change, and says why in its status.
   std::function<std::shared_ptr<dannan::agree::AcceptorStore>(boost::asio::any_io_executor)> serials_store;
+  // Where the node stands with its cluster's founding (founding.h), outliving
+  // the run. None: a member of a founded cluster, until Dannan says otherwise.
+  Founding* founding = nullptr;
 };
 
 // The process's main: the node program's exit code (0, 1 to start, 2 for a
