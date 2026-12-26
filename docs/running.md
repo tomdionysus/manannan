@@ -922,7 +922,9 @@ directory, in a file of its own; the node takes it into the store at its
 next start or reload, logs `the local administrator admin is set, for every
 node`, and removes the file. The same name again changes that
 administrator's password; another name adds an administrator, up to as many
-as are wanted. `manannan admin-remove NAME` and a reload remove one.
+as are wanted. `manannan admin-remove NAME` and a reload remove one. Of two
+changes to one administrator, made on nodes cut off from each other, the later
+stands.
 
 Two nodes cut off from each other can each be given an administrator of one
 name. Once they meet, the first made signs in; the other is kept, signs

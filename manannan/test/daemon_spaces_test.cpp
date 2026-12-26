@@ -62,6 +62,7 @@ TEST(Spaces, EachIsOpenedOnceWithTheTablesKindAndRule) {
     ASSERT_NE(found, opened.end()) << named.name << " is not opened";
     EXPECT_EQ(found->rule, named.rule) << named.name;
     EXPECT_EQ(found->takes_decided, named.takes_decided) << named.name;
+    EXPECT_EQ(found->removal_final, named.removal_final) << named.name;
   }
 }
 

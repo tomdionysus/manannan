@@ -24,11 +24,15 @@ enum class MergeRule : std::uint8_t {
 
 // A merged space: a write is taken by the node alone. `takes_decided`: some of
 // its keys are also written on a condition or under a lease, which a majority
-// decides; those calls alone wait for one.
+// decides; those calls alone wait for one. `removal_final`: a removal beats
+// every write of its key, later ones too, and its marker is kept for good, so
+// nothing is removed there but what may never be written again, and no key is
+// used twice. An entry that expires leaves no marker.
 struct Space {
   const char* name;
   MergeRule rule;
   bool takes_decided;
+  bool removal_final = false;
 };
 
 namespace spaces {
@@ -42,8 +46,12 @@ inline constexpr Space keys{"manannan/keys", MergeRule::keep_both, true};
 inline constexpr Space upstream{"manannan/upstream", MergeRule::keep_both, false};
 // Each node's own addresses (upstream.h): one writer a key.
 inline constexpr Space nodes{"manannan/nodes", MergeRule::later_write, false};
-// Administrators, their sessions and the change log (admin_log.h).
-inline constexpr Space admin{"manannan/admin", MergeRule::keep_both, false};
+// Administrators and the change log (admin_log.h). Each administrator is a
+// record under a random identity: of two edits of one the later stands, a
+// removed one never comes back, and the same person added again is a new
+// record. A change log entry has an id of its own and is never removed: it
+// expires.
+inline constexpr Space admin{"manannan/admin", MergeRule::later_write, false, true};
 
 inline constexpr std::array all{zones, keys, upstream, nodes, admin};
 

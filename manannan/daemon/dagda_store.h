@@ -6,7 +6,8 @@
 //
 // The store port's adapter: each call onto a Dagda node's context. Dagda's
 // open takes no kind or merge rule yet, so a space is opened by its name with
-// Dagda's default options, under which the later write stands.
+// Dagda's default options, under which the later write stands, a write after a
+// removal among them: Space::removal_final is not yet asked of Dagda.
 #pragma once
 
 #include <dagda/context.h>
