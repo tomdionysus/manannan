@@ -206,7 +206,12 @@ through LDC: may 0.5's entries stay there until they expire? If not, the
 administrators go to a new space instead and the log stays. manannan/admin needs
 tombstone_wins and TombstonePolicy::never from Dagda's step 6, manannan/nodes neither.
 M. At the founding: the administrators' seed written once, under ids derived from the
-founding's id and the entry's place in the seed (3.8, entry 124).
+founding's id and the entry's sign-in name (3.8, entry 128, text ded9142444be5229);
+only ids with neither record nor marker; then a "seeded" mark, kept for good; no seed
+at a founding over old stores that had an administrators' space (0.5's have one).
+N. On set_reformed for a serial's set opened with no store (4.9, entry 127): the next
+serial is taken from what the zones' journals and served serials show, never from an
+empty register. With G.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
 listing of delay_retired (with Dannan); whether our 400 for a real tag on merged
