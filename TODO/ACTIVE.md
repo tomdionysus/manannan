@@ -152,7 +152,12 @@ claim "main", 2 cores, to 21:56Z; scratchpad "chain9.sh 10.44.1.170", then
 "chain10.sh 10.44.1.170" by itself (do not start either again). chain9: D1's green
 and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
 (9ca200d) with 19 named red tests. Then chain11: L (9bb4b38). Each says "STOP: ..." at the first surprise and
-"ALL DONE" at its end. After a STOP and a fix, export the folders again. At the end:
+"ALL DONE" at its end. The forge refuses every push since 18:56Z: a node's control store there is full,
+and the cure is a new build on live nodes, which Ilmarinen has asked Tom for through
+LDC. So chain9 will say "STOP: push forge" after D1; D1 is then done, and
+"chain12.sh 10.44.1.170" goes on with all the rest, D2 to L, pushing to origin only.
+When Ilmarinen says pushes work, push feature/cluster-model and
+feature/dannan-0.15-tip to forge. After a STOP and a fix, export the folders again. At the end:
 move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
 passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
