@@ -145,18 +145,16 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26). RUNNING on jupiter since 18:03Z: claim "main", 2 cores, to
-21:03Z; scratchpad "chain9.sh 10.44.1.169" (do not start the older chains). At
-18:22Z it was building the first item's red: each commit rebuilds much of the tree,
-so it will run past 21:03Z; move the claim's "until" before then. It
-stops with "STOP: ..." at the first surprise and ends "ALL DONE".
-1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
-2. In /root/mn-cm: 1fd0a89 compiled (18:08Z), C 411c049 passed and pushed. Now
-   folders cmd to cmj in turn, D1 4d0aa17, D2 14e6814, E 5b1be9f and ca2b2e1, F 250257f and 72e0ec7,
-   J 1fd0a89: red, green, suite, push each. It holds the commit ids: after a
-   rebase of those, export the folders again and change them there. At the end
-   release the claim, move the items to COMPLETED.md with their counts, and delete
-   the branch saved/cluster-model-f3c1006.
+GATES (2026-12-26). C (411c049) passed and is pushed: 717 passed, 0 failed, 1
+disabled. D1's red (18:41Z) and green (18:47Z) passed on jupiter, which stopped
+answering at 18:47Z in the middle of D1's suite. RUNNING on saturn since 18:57Z:
+claim "main", 2 cores, to 21:56Z; scratchpad "chain9.sh 10.44.1.170", then
+"chain10.sh 10.44.1.170" by itself (do not start either again). chain9: D1's green
+and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
+(9ca200d) with 19 named red tests. Each says "STOP: ..." at the first surprise and
+"ALL DONE" at its end. After a STOP and a fix, export the folders again. At the end:
+move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
+passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
@@ -193,17 +191,16 @@ Dagda's open takes them (step 6).
    after it has caught up; its id derived from the old record; put only where the
    key is absent; then the old record is removed. Never by another node or later: a
    late copy would carry an old password under a new stamp.
-   Shape, settled 2026-12-26: a base class RegisterSpace (daemon/register_space.h:
-   open, get, put, remove, list over one Space) taken out of AdminLog, which keeps
-   append and entries; node.cpp opens a second one on spaces::administrators and
-   makes _admin_store over it. carry_administrator(before, store, digest) in
-   admin/local_administrator, called by check_admin's thread on a member whose
-   Founding::founded_here(): nothing once the new space holds the mark
-   "local/seeded"; else local/administrator goes to local/administrators/<the first
-   16 bytes of its SHA-256> where that is absent, then the mark is put, then the old
-   record is removed (a crash repeats it harmlessly). The mark is M's too. Without
-   it a late 0.5 record, which has no made_ns, would sort first and sign in with an
-   old password.
+   IN PROGRESS, uncommitted in manannan-cluster-model, not built: daemon/register_space
+   (base of AdminLog), spaces::administrators, carry_administrator() in
+   admin/local_administrator, node.cpp (_administrators, carry_old_administrator()
+   before any password is taken, check_administrators() at each load of the zones
+   until done), late.cpp. Two things the first design missed: a name the new space
+   already has is not carried, or the old password, having no made_ns, would sort
+   first and win over one set since; and the node carries whether or not it serves
+   the admin API. The mark "local/seeded" stops a second carrying, and is M's too.
+   Left: manannan/CMakeLists.txt, the call in load_zones, the tests (spaces, late,
+   local_administrator, owed_writes, memory_store.h), running.md, CHANGELOG, its gate.
    From Dagda (lir-develop-cluster/build/dagda-put-vs-removal-1905.txt): a put on a
    key this node holds as removed is refused, its whole commit too (conflict set and
    found->tombstone); a removal made elsewhere and not yet here is not seen, so an
