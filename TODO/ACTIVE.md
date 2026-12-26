@@ -80,8 +80,7 @@ exist:
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
       Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN in the worktree, not built, not committed until
-      it compiles. Code: admin/local_administrator, KeyValue and AdminLog
+      (Decision 167): WRITTEN, committed locally as 8614226, not built. Code: admin/local_administrator, KeyValue and AdminLog
       list(prefix, newest), node.cpp (files_given, leave_for_node, the
       admin-remove command, take_password). Each command leaves a file of its
       own, admin-password.<ms>, so none replaces another's and there is no
@@ -92,125 +91,26 @@ exist:
       with the filter
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
-      numbered when decided.
-      DESIGN, mine, drafted 2026-12-26 after reading journal_change
-      (zones.cpp 2263-2539 in the worktree), no code yet:
-      - Today Zones::journal_change decides, signs, writes the entry's parts
-        and then needs the agreed serial to move, or the change fails. So a
-        cut-off node refuses every record change: rules 2, 3 and 5 broken.
-      - Accept: the decided ops of a plain change go in one merged-space commit
-        as a record of its own, pending/<zone>/<random id>, with when it was
-        made. That commit is the acceptance; the caller is answered then, told
-        the serial if it is agreed within the bound and "not numbered yet" if not.
-      - Serve: queries answer from the agreed zone with the pending changes laid
-        over it in stamp order, signed as served by a node that holds the zone
-        key. The SOA serial, AXFR, IXFR and NOTIFY stay on the agreed chain, so
-        no two contents ever go out to a secondary under one serial.
-      - Number: any node that can reach a majority folds every pending change of
-        a zone into one entry, naming the ids folded, on the agreed chain by the
-        present path. An id named by an applied entry is skipped by the overlay
-        and by later folds; its record is removed after. So a crash between the
-        two, or two nodes folding at once, applies each change once.
-      - Still decided, refused by name when cut off: a real If-Match, a key
-        roll's steps, an UPDATE with a prerequisite (item H).
-      - Settled, mine: (1) a node whose key is not in a signed zone's DNSKEY set
-        serves the agreed data until the change is numbered, and its status says
-        how many wait. (2) A removal folds the pending changes it knows of; one
-        that turns up later for a zone that is gone is kept and shown to the
-        operator, never dropped by age. (3) No bound on how many wait: each is
-        held to the entry bound when accepted, and a fold takes whole changes,
-        oldest first, up to that bound, then makes another entry. (4) The
-        serial in an answer becomes optional.
-      - Where it goes: Zones::change (zones.cpp 1754) is the one door. Plain
-        callers: put_record_set, remove_record_set, apply_batch and put_zone
-        without a read stamp. put_key_state, refresh of signatures and any
-        change with a read stamp keep the decided path. create_zone is to be
-        looked at: its "exists" check is on what this node holds.
-      - How an id stays numbered: the folding entry puts a mark for each id
-        among the zone's own registers (zone_of_key must know the prefix), so
-        every node that builds the zone holds it and skips that id. Any node
-        that applies the entry removes the pending record. How long a mark is
-        kept is open: past the longest a cut-off node may bring the record back.
-      - In the code: the fold goes in settle(), which returns early without an
-        agreed serial and must not then; settle_pending() skips a zone with no
-        entry past the one applied and must look for pending changes too; the
-        overlay goes over served() in list(), held() and load(), never in
-        version() or served_serial().
-      - Code plan, after reading it all: a new Zones::accept(zone, ops, what),
-        used where the journal is on (else commit_zone as now): the zone must be
-        held (NoZone); the change as text is entry_body(nullopt, change), read
-        back by parse_entry; past entry_octets it is refused (EntryTooLarge);
-        one put at pending/<zone>/<random id>, value "<made ms>\n" + text; then
-        one try to number it in the same call, by change() with a decision that
-        reads the pending records in order, skips marked ids, and joins their
-        ops with their marks. That try failing is logged, never the caller's
-        failure. Pending first, always: a round whose outcome is unknown then
-        cannot make the change twice. settle() makes the same try when any are
-        waiting. The overlay is laid in served_view(), not for the deciding
-        change; the random id needs an entropy port on Journal.
-      - A plain UPDATE (no prerequisite) calls change() from updates.cpp with
-        its own decision and must move to accept() too: a second step.
-      - Cut off, the numbering try may wait out its deadline before the caller is
-        answered: use Dannan's may_decide once it is there, or answer first.
-      - Red tests written, uncommitted in the worktree, never compiled:
-        daemon_zones_test.cpp AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached,
-        AnyNodeNumbersAnAcceptedChangeAndNoneNumbersItTwice,
-        RefusesAChangeHeldToAReadWhileCutOff (guards what stays decided; passes on
-        the old code), and cut_off in fixtures/agreed_registers.h. They fix that
-        settle() does the numbering. To change with the code: AnEntryNoSerialNames...
-        (daemon_zones_test.cpp) and others that expect a refused agreement to throw
-        for a plain change. Commit D part 2 (its own files only) before E.
-      - CORRECTED 2026-12-26 (Decision 169); this wins over what is above:
-        - `read` on put_zone and apply_batch is If-Held, a node's own guard: the
-          change is ACCEPTED cut off, judged on the zone as this node holds it
-          with what waits laid over. Only creating a zone, removing one, key
-          states, refresh, materialise and UPDATE go the decided way. The test
-          RefusesAChangeHeldToAReadWhileCutOff turns round: accepted when the
-          zone is as read, ZoneChanged when a waiting change came since.
-        - With changes waiting, the stamp zone() gives and the guard judges is
-          one of its own (a digest over the applied entry and the waiting ids),
-          so it matches no agreed serial. Not put in the registers.
-        - change() numbers what waits BEFORE it decides (split: change() =
-          number_waiting() then decide_change(), the present body), or a
-          waiting change would undo the decided one after it.
-        - Time made = max(now, last made here + 1, newest waiting + 1, newest
-          mark + 1), under a mutex held over guard and commit. A mark
-          numbered/<zone>/<id> holds "<made ms>" and each key it wrote, one a
-          line; an op older than a mark naming its key is left out and warned
-          of (the later write stands). Marks expire after 30 days, and a
-          numbering entry removes the expired ones. remove_zone leaves them.
-        - A batch's ops outside the zone go in the same commit as the pending
-          record, not in its text.
-        - ZoneChange gains `accepted`: its entry is not refused by the bound.
-          Text past the bound is refused at acceptance.
-        - Journal gains entropy and `may_decide` (none: always tried): false
-          skips the try in accept() and settle_pending(), so neither waits.
-        - Bound gains `agreed`, set by journal_change: served_view() lays
-          nothing over. The overlay is apply_in_memory() under the applied
-          entry's own name; load() signs it with sign_change(), and serves the
-          agreed data where stored signatures exist and none could be made.
-          The waiting records are read before the served state.
-        - Waiting changes of a zone that is gone: kept, a settle_pending line.
-      - Settled by the second reading (2026-12-26), where not corrected above:
-        - The entropy port is appended at the end of Journal, so the fixtures'
-          positional Journal{...} still compiles; without it a plain change
-          keeps the present path. node.cpp gives it, and node.cpp is left alone
-          until D part 2 is committed.
-        - pending/ is not in zone_of_key, numbered/ is. A zone unbuilt or being
-          reseeded answers none from held(): that goes the decided way, not
-          NoZone.
-        - The numbering entry removes each pending record by an op outside the
-          zone, which journal_change's finish step applies after the serial is
-          agreed. None left to number: no entry, records removed by a plain
-          commit. Joined changes to one key: the later wins; past entry_octets
-          the oldest go first and the rest make another entry.
-        - The change deciding must read agreed data, so Bound needs a flag for
-          it (bound.deciding is set only for a reseed today).
-        - settle() holds the serial mutex: number after releasing it.
-        - remove_zone must also remove the zone's marks.
-        - Existing tests whose failing plain change no longer throws are kept in
-          meaning by making it a decided one: AnEntryNoSerialNamesIsSwept...,
-          AnyNodeRollsAnAgreedChangeForward, ConcurrentChangesEachGetASerial...
+      numbered when decided (Decisions 168 and 169). WRITTEN in the worktree,
+      uncommitted, never compiled when this was written: zones.h, zones.cpp,
+      node.cpp (the entropy, may_decide), the transfer and zone tests, the
+      agreed_registers fixture, running.md, CHANGELOG. How it works is in
+      running.md ("A plain change ... is accepted at once") and in the code:
+      plain_change() accepts, number_waiting() numbers, fold() joins,
+      lay_over() answers; change() numbers what waits, then decide_change().
+      Tests (all must fail on the red copy, which never accepts):
+      Zones.AcceptsAPlainChange..., .AnyNodeNumbers..., .JudgesAHeldChange...,
+      .ADecidedChangeGoesAfter..., .AnAcceptedChangeArrivingLate...,
+      .ASignedZoneAnswersAnAccepted.... The Journalled fixture accepts by
+      default; tests that make the agreement fail set accepts = false.
+      Next, after its gate: commit and push. Then the second step:
+      - a plain UPDATE (no prerequisite) goes by plain_change() too: today
+        updates.cpp calls change(), so a cut-off node refuses it, against
+        rules 2 and 3 (one WITH a prerequisite is H);
+      - the status says how many changes wait for each zone;
+      - an AXFR of a SIGNED zone: see whether it carries waiting changes under
+        the agreed serial, and stop it if it does;
+      - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
@@ -219,11 +119,12 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26): A done. A background run on jupiter (scratchpad chain.sh,
-claim until 17:56Z) takes B, C and D part 1 each red, green, suite, pushing
-each commit when its suite passes and stopping at the first surprise. Then D
-part 2 by hand from scratchpad cme/: some of its filter (other OwedWrites
-tests) rightly passes on the red copy.
+GATES (2026-12-26): A done. On jupiter in /root/mn-cm (claim until 20:07Z,
+release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
+part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
+takes D part 2 (cme/, 8614226, committed locally) and pushes it, then E (cmf/),
+not pushed since it is not committed. Each stops with "STOP: ..." at the first
+surprise. chain2 also stops if chain.sh did.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
