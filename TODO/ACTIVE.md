@@ -89,23 +89,13 @@ exist:
       renewed.
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
-   F. BEING WRITTEN, outside the gate folders. Update keys keyed by their
-      making (Decision 172). In the worktree, uncommitted and never compiled:
-      updates, key_roll, Zones::change_values, the admin API's key calls,
-      keycheck, node.cpp, the docs, the CHANGELOG, and all of
-      daemon_updates_test.cpp (scratchpad f9.py, applied once), which has the
-      SERVFAIL for a secret not opened. Its test
-      JudgedBeforeItsKeyWasRemovedStandsAndTheNextIsRefused supposes that
-      Zones::change commits on the zone alone, not on the key: check that in
-      zones.cpp before the commit.
-      Next, the other tests: admin_store_test.cpp (UpdateKeysInTheStore: keys
-      made with a hex id, a new id for a key made again; with no majority they
-      are now made, rolled and removed, not refused); daemon_key_roll_test.cpp
-      line 155 (the next by encode_update_next and decode_update_next), and
-      new there: a roll leaving one secret of two, an ini written back after
-      a roll another side ended. daemon_zones, daemon_threshold and
-      daemon_transfers tests were read and stand as they are; so does the
-      admin tests' fake backend.
+   F. IN PROGRESS. First part, update keys kept by their making (Decision
+      172): committed locally as 6779bd4 on a75aeba, code, tests, docs and
+      CHANGELOG, never compiled when this was written; gate folder cmh/ (its
+      red copies carry one fault for each new behaviour). zones.cpp was read:
+      Zones::change commits on the zone's register, not on the key, so an
+      update judged before its key's removal stands.
+      Second part, not begun:
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
@@ -119,9 +109,10 @@ GATES (2026-12-26). Jupiter, claim "main", 2 cores (until 18:08Z; move it):
    feature/lugh-verifier (task baztzjebw): red, green, suite once. It does not
    push. When good: push to origin and forge, tell LDC how the test covers a
    real outgoing call and that the IoC check passes.
-2. THEN, on the same two cores: scratchpad chain4.sh, not started, in
-   /root/mn-cm. It compiles a75aeba first, then takes C 964f62d, D1 4c91f6f,
-   D2 536aba9, E 0329e5b and a75aeba: red, green, suite, push each. It stops
+2. THEN, on the same two cores: scratchpad chain5.sh (chain4.sh with F's
+   first part added; do not start chain4.sh), not started, in /root/mn-cm. It
+   compiles 6779bd4 first, then takes C 964f62d, D1 4c91f6f, D2 536aba9, E
+   0329e5b, a75aeba and F 6779bd4: red, green, suite, push each. It stops
    with "STOP: ..." at the first surprise and ends "ALL DONE". The older
    chains stopped on a shadowed name in C's test (mended, folded into C); do
    not start them again. Nothing after B (f12c4d6) has compiled yet.
