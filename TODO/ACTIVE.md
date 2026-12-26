@@ -119,14 +119,9 @@ exist:
       of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
       data"), and what is asked listed for the operator in the admin API with
       keep and drop. Nothing asked is served or dropped by age.
-   J. After 72e0ec7's gate, one red test and its fix: a zone this node knows of
-      but cannot build yet (Zones::unbuilt(): its serial is agreed, its journal
-      has not all arrived) reads as absent, so the admin API answers 404. It
-      must answer 503 by name (LDC, 2026-12-26). By reading: Zones::held and
-      Zones::list hide it, Zones::zone gives nothing, routes.cpp zone_or_404
-      says 404. Where no head of the space is decoded at all, Dagda refuses the
-      read and we answer 503 already. The state to test is made in
-      daemon_zones_test.cpp near line 3130 (`fresh`).
+   J. 1fd0a89, written, gate last in the same chain (folder cmj): a zone the cluster
+      has and this node cannot build answers 503 manannan.not_built on every read
+      and write of the admin API, never 404 (promised to LDC).
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
