@@ -389,8 +389,10 @@ is logged once at ERROR ("the zone Z's journal holds damage, not served:
 a node cannot build at all (an entry damaged or missing, and nothing built
 before) is not served by that node, rather than served from older keys: its
 log says so at WARN ("the zone Z is not served here: its agreed serial does
-not build: ..."), and the status's `unbuilt` names it with why. Another node
-that has built it goes on serving it.
+not build: ..."), and the status's `unbuilt` names it with why. The admin API
+there answers every read and write of the zone with 503
+`manannan.not_built`, never 404: the zone exists, and this node is not ready
+to tell of it. Another node that has built it goes on serving it.
 
 A node that finds a damaged entry marks it in the store. Every node that has
 built through that entry then writes a snapshot of its state after the entry

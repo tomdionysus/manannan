@@ -127,6 +127,8 @@ class StoreBackend : public Backend {
   StoreBackend(daemon::Zones& zones, daemon::AdminLog& log, const dannan::crypto::Hash& sha256, dannan::crypto::Entropy& entropy, NodeSources sources);
 
   std::vector<std::string> origins() override;
+  // Throws ApiError 503 "not_built" for a zone the cluster has and this node
+  // cannot build yet: it is not told as absent.
   std::optional<daemon::ZoneState> zone(const std::string& origin) override;
   void create_zone(const std::string& origin, const daemon::ZoneSettings& zone) override;
   void put_zone(const std::string& origin, const daemon::ZoneSettings& zone, std::uint64_t read) override;
@@ -165,8 +167,11 @@ class StoreBackend : public Backend {
  private:
   // Throws daemon::ReseedPending while another caller decides a reseed of
   // the zone: the admin API's create, change and removal of it are refused
-  // then, never held until the reseed is decided (Decision 114).
-  void refuse_while_reseeding(const std::string& origin);
+  // then, never held until the reseed is decided (Decision 114). And as
+  // refuse_unbuilt.
+  void refuse_unready(const std::string& origin);
+  // Throws ApiError 503 "not_built", with why, when this node cannot build the zone.
+  void refuse_unbuilt(const std::string& origin);
 
   daemon::Zones& _zones;
   daemon::AdminLog& _log;

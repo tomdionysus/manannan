@@ -3122,6 +3122,56 @@ TEST(Immutable, AStalledApplyCannotMixStates) {
   EXPECT_TRUE(fresh.load().origins.empty());
 }
 
+// A zone the cluster has and this node cannot build yet is not told as absent
+// by the admin API: every read and write of it is refused, 503 by name.
+TEST(Immutable, TheAdminSaysAZoneNotBuiltHereIsNotReadyNeverAbsent) {
+  Journalled j;
+  manannan::daemon::DagdaStore whole_store(j.a.api());
+  Zones whole(whole_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  whole.open();
+  whole.put_zone("example.com", example);
+  whole.put_record_set("example.com", www);
+  whole.put_record_set("example.com", mail);
+  // Entry 2 gone from the store: a node starting now cannot build 3.
+  std::map<std::string, std::optional<std::string>> gone;
+  for (const auto& [key, value] : whole.values("journal/example.com./00000000000000000002/", Zones::Bound{})) gone[key] = std::nullopt;
+  ASSERT_FALSE(gone.empty());
+  whole.write_values(gone);
+  manannan::daemon::DagdaStore fresh_store(j.a.api());
+  Zones fresh(fresh_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  fresh.open();
+  fresh.settle_pending();
+  ASSERT_EQ(fresh.unbuilt().count("example.com."), 1u);
+
+  manannan::daemon::DagdaStore log_store(j.a.api());
+  manannan::daemon::AdminLog log(log_store);
+  log.open();
+  manannan::test::CountingEntropy entropy;
+  manannan::admin::NodeSources sources;
+  sources.bindings = [] { return manannan::daemon::Bindings{}; };
+  manannan::admin::StoreBackend backend(fresh, log, j.hashes.sha256, entropy, std::move(sources));
+  const auto told = [](const std::function<void()>& call) -> std::string {
+    try {
+      call();
+    } catch (const manannan::admin::ApiError& error) {
+      return std::to_string(error.status()) + " " + error.code();
+    } catch (const std::exception& error) {
+      return error.what();
+    }
+    return "answered";
+  };
+  const manannan::admin::Batch batch{backend.new_id(), "example.com.", "", {{manannan::admin::Action::create, ftp}}, "lugh:e", 1};
+  EXPECT_EQ(told([&] { backend.zone("example.com"); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.dnssec("example.com"); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.batch("example.com", batch.id); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.create_zone("example.com", example); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.put_zone("example.com", example, 1); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.remove_zone("example.com", 1); }), "503 not_built");
+  EXPECT_EQ(told([&] { backend.submit(batch, manannan::admin::Resolved{{ftp}, {}}, 1); }), "503 not_built");
+  // One the cluster does not have is still absent.
+  EXPECT_FALSE(backend.zone("example.net"));
+}
+
 // Decision 100, condition 2: a snapshot whose parts do not hash to its name is
 // passed over for the one before it and the entries above; once the chain
 // proves its content, it is written again under its name.
