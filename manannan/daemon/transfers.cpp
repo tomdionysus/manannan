@@ -128,10 +128,12 @@ Transfers::Transfers(Zones& zones, std::string node, const Sealer& sealer, const
                      std::function<void(const std::string&)> warn)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _udp_payload(udp_payload), _warn(std::move(warn)) {}
 
-std::optional<std::vector<dns::Record>> Transfers::stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, bool count) {
+std::optional<std::vector<dns::Record>> Transfers::stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view,
+                                                                  std::uint64_t now, bool count) {
   Bindings from_store;
   from_store.from_store = true;
-  const Snapshot built = build_snapshot(version.registers, from_store);
+  from_store.now_ns = static_cast<std::int64_t>(now) * 1000000000;
+  const Snapshot built = build_snapshot(version.registers, from_store, _zones.signing_keys());
   if (count) _unresolved_left_out += built.unresolved.size();
   std::shared_ptr<const dns::Catalog> catalog = built.catalog;
   if (!view.empty()) {
@@ -145,10 +147,12 @@ std::optional<std::vector<dns::Record>> Transfers::stored_records(const dns::Nam
 }
 
 std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
-                                                               std::uint32_t behind, const std::string& view) {
+                                                               std::uint32_t behind, const std::string& view, std::uint64_t now) {
   // Only where a serial names the content alone (Decision 109): a signed
   // zone's signatures are not. Bound and expiring sets are, as stored (Decision 121).
   if (!settings.provide_ixfr || settings.dnssec) return std::nullopt;
+  // Signed as agreed, while the change that unsigns it waits to be numbered.
+  if (std::any_of(records.begin(), records.end(), [](const dns::Record& r) { return r.type == dns::rr_type::rrsig; })) return std::nullopt;
   const std::string origin = zone.origin().to_text();
   const auto head = _zones.served_serial(origin);
   // The catalog answered from is the state served here, and the client's
@@ -157,7 +161,7 @@ std::optional<std::vector<dns::Record>> Transfers::incremental(const dns::Zone& 
   const auto version = _zones.version(origin, *head - behind);
   if (!version || version->head != *head || !version->fixed || !version->head_fixed) return std::nullopt;
   // The version as this client's view served it: its outside catalog.
-  const auto old = stored_records(zone.origin(), *version, view, false);
+  const auto old = stored_records(zone.origin(), *version, view, now, false);
   if (!old) return std::nullopt;
   const auto& before = *old;
   const auto old_body = body_of(before);
@@ -221,16 +225,18 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
   if (!allowed || !*allowed) return answer(dns::rcode::refused);
 
   auto records = dns::axfr_records(*zone);
-  // An unsigned journalled zone: at its served serial, as its registers hold
-  // it (Decision 121). Where that does not build, SERVFAIL: the live catalog
-  // differs from what the serial names, so it is never sent under it.
-  if (!settings->dnssec)
+  // A journalled zone whose serial names its content alone: at its served
+  // serial, as its registers hold it (Decision 121), without the changes that
+  // wait to be numbered. Where that does not build, SERVFAIL: the live catalog
+  // differs from what the serial names, so it is never sent under it. A signed
+  // zone with no stored signatures is sent as it is answered (Decision 171).
+  if (_zones.served_fixed(zone->origin().to_text()))
     if (const auto head = _zones.served_serial(zone->origin().to_text())) {
       std::optional<std::vector<dns::Record>> stored;
       std::string why = "the zone at that serial does not build";
       try {
         if (const auto version = _zones.version(zone->origin().to_text(), *head))
-          stored = stored_records(zone->origin(), *version, view, true);
+          stored = stored_records(zone->origin(), *version, view, now, true);
         else
           why = "that serial's version is not here";
       } catch (const std::exception& error) {
@@ -261,7 +267,7 @@ std::vector<std::vector<std::uint8_t>> Transfers::handle(std::span<const std::ui
     const std::uint32_t current = soa_serial(records.front());
     const std::uint32_t behind = current - soa_serial(request.authorities.front());
     if (behind == 0 || behind > 0x80000000u) return dns::transfer_messages(request, {records.front()}, largest, opt, signing ? &*signing : nullptr);
-    if (auto changes = incremental(*zone, *settings, records, behind, view)) {
+    if (auto changes = incremental(*zone, *settings, records, behind, view, now)) {
       auto messages = dns::transfer_messages(request, *changes, largest, opt, signing ? &*signing : nullptr);
       if (tcp ? !messages.empty() : messages.size() == 1) return messages;
     }

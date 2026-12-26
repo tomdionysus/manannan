@@ -559,6 +559,11 @@ TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {
   EXPECT_EQ(status.body.at("nodes").at("serving").to_number<int>(), 1);
   EXPECT_EQ(status.body.at("zones").to_number<int>(), 1);
   EXPECT_EQ(status.body.at("sealed_older").at("custody_v1").to_number<int>(), 0);
+  // The accepted changes that wait to be numbered, by zone.
+  EXPECT_TRUE(status.body.at("journal").at("waiting").as_object().empty());
+  ClusterStatus cut_off;
+  cut_off.waiting["example.com."] = 2;
+  EXPECT_EQ(status_json(cut_off).at("journal").at("waiting").at("example.com.").to_number<int>(), 2);
   // What is left sealed in a retired form, each counted (Decision 79).
   ClusterStatus older;
   older.sealed_custody_v1 = 3;

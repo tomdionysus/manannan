@@ -1273,6 +1273,7 @@ class Serving {
       admin::ClusterStatus status;
       status.node = _node_id;
       status.version = version;
+      status.waiting = _zones->waiting_changes();
       std::lock_guard lock(_repairs_mutex);
       status.repairs = _zone_repairs;
       status.sealed_custody_v1 = _older_forms.custody_v1;

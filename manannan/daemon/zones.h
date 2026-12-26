@@ -475,6 +475,19 @@ class Landed : public std::runtime_error {
 // landed unseen). A change that took effect is never decided again.
 enum class Made { no, yes, unknown };
 
+// One record added to a record set, or removed from it (Decision 170): what a
+// plain update is kept as, so that two made apart are both kept.
+struct RecordChange {
+  std::string key;  // the set's register
+  bool add = false;
+  std::uint32_t ttl = 0;              // the set's from then on, for an add
+  std::int64_t expires_ns = 0;        // when the set's lease runs out, unless it has a later one
+  std::vector<std::uint8_t> rdata{};  // in wire form: records are the same when their octets are
+  bool held = false;                  // an add of a record the set has: only a node cut off keeps it
+
+  bool operator==(const RecordChange&) const = default;
+};
+
 // What one change writes, with its zone's register, in one commit.
 struct ZoneChange {
   std::vector<dagda::heads::RegisterOp> ops{};
@@ -491,6 +504,9 @@ struct ZoneChange {
   // Of changes accepted already, each held to the entry bound then: this
   // entry, with their marks and signatures, is not refused by it.
   bool accepted = false;
+  // The same change record by record: what is kept of it, in place of `ops`,
+  // when it is accepted rather than decided (Zones::plain_change).
+  std::vector<RecordChange> items{};
 };
 
 // The journal's text forms (Decision 100). A snapshot is a zone's whole
@@ -522,6 +538,12 @@ JournalEntry parse_entry(const std::string& body);
 // RecordSetTooLarge when any set put would pass the store's bound (stored_value, with `wire`).
 std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, const std::vector<dns::UpdateChange>& changes, std::int64_t expires_ns,
                                                     bool wire);
+// The same changes record by record, from the sets `before` them: the records
+// each set loses, then those it gains; for one whose records stay, an add of
+// each, its TTL and lease being what changes. Last, an add marked `held` of
+// each record `update` adds that its set has already.
+std::vector<RecordChange> update_items(const std::string& origin, const dns::RecordSets& before, const std::vector<dns::UpdateChange>& changes,
+                                       const dns::Message& update, std::int64_t expires_ns);
 
 // What a batch would cost (spec 9.1 and 11.1): the repairs `origin` would need
 // with `puts` written and `removes` removed, later than every register, that
@@ -731,9 +753,17 @@ class Zones {
   // store and agreement call the change makes, each waiting no later than
   // it, and no try begins past it (std::runtime_error, naming `what`).
   Made change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+  // A plain change, one that waits on nothing the cluster has to agree:
+  // accepted at once where it can be (Decision 168), as its `items` when it
+  // has them (Decision 170), else decided as change() does, throwing as it does.
+  void plain_change(const std::string& origin, const std::string& what, const Decide& decide,
+                    std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
   // The deadline of a change asked at `asked`, for change's `deadline`: `asked`
   // and the constructor's `deadline` (dns.change_deadline).
   dannan::contract::TimePoint deadline_from(dannan::contract::TimePoint asked) const;
+  // How many accepted changes wait here to be numbered, by zone: none for a
+  // zone with none.
+  std::map<std::string, std::size_t> waiting_changes();
   // How many changes were refused for waiting past their deadline on a reseed.
   std::uint64_t reseed_waits_refused() const { return _reseed_waits_refused.load(); }
   // The materialiser's pass (Decision 121), for each journalled zone this
@@ -853,6 +883,12 @@ class Zones {
   std::optional<ZoneVersion> version(const std::string& origin, std::uint64_t serial);
   // The serial a journalled zone is served at here; none for any other zone.
   std::optional<std::uint64_t> served_serial(const std::string& origin) const;
+  // Whether that serial names the zone's content alone (ZoneVersion::fixed);
+  // false for a zone not journalled.
+  bool served_fixed(const std::string& origin) const;
+  // What this node signs a journalled zone's changes with; nothing where it
+  // signs none.
+  SigningKeys signing_keys() const { return _journal.signing ? _journal.signing() : SigningKeys{}; }
   // A change batch written whole, in one commit with the zone's register and
   // the batch's record when there is one (expiring `batch_retention` after
   // `now_ns`), or refused whole: std::invalid_argument when a set cannot be
@@ -911,21 +947,25 @@ class Zones {
     std::string id;
     std::uint64_t made = 0;  // wall milliseconds, past those of every change its node held then
     JournalEntry entry;
+    std::vector<RecordChange> items{};
     std::size_t octets = 0;
   };
   // Waiting changes made one: `change` what they write, a later one's write of
   // a register standing over an earlier's, and those already numbered left out.
+  // The records they add and remove are put on what the register holds by then,
+  // so `change` writes whole sets only.
   struct Folded {
     ZoneChange change;
-    std::map<std::string, std::string> marks;  // to put, by key: each change folded, its time and the registers it wrote
+    std::map<std::string, std::string> marks;  // to put, by key: each change folded, its time, and the registers and records it wrote
     std::vector<std::string> done;             // the records (keys) of those numbered already
     std::vector<std::string> passed_over;      // registers a change numbered already wrote later
     bool whole = true;                         // none left out for want of room
   };
   // The changes that wait for `zone`, in the order made; one that cannot be read is left out.
   std::vector<Waiting> waiting(const Bound& bound, const std::string& zone);
-  // `marks`: the zone's numbered/ registers. `most`: the octets taken, but always one change.
-  static Folded fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, std::string>& marks, std::uint64_t most);
+  // `registers`: the zone's as agreed, its numbered/ marks among them. `most`: the octets taken, but always one change.
+  Folded fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, dagda::heads::Register>& registers,
+              std::uint64_t most) const;
   // Lays the changes over `state`, whose serial and applied entry stay as they
   // are. With `sign`, a zone whose signatures are stored is signed with them,
   // or left as agreed when this node cannot sign it.
@@ -934,8 +974,6 @@ class Zones {
   std::uint64_t held_stamp(const std::string& zone, std::uint64_t stamp, const std::vector<Waiting>& waiting) const;
   // Whether a plain change of `zone` is accepted now, rather than decided.
   bool accepts(const Bound& bound, const std::string& zone);
-  // A plain change: accepted where it can be, else decided.
-  void plain_change(const std::string& origin, const std::string& what, const Decide& decide);
   // Numbers the changes that wait for `zone`, if any, in as few entries as the bound allows.
   void number_waiting(const std::string& zone, const std::optional<dannan::contract::TimePoint>& deadline);
   // change(), once what waits is numbered.

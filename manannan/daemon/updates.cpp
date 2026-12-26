@@ -446,6 +446,10 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     return dns::append_tsig(response(request, rcode), signing->key, *_macs.find(signing->key.algorithm), now, signing->fudge, signing->mac);
   };
 
+  // Without a prerequisite it waits on nothing the cluster has to agree
+  // (RFC 2136 2.4), so it is accepted, record by record (Decision 170).
+  const bool plain = request.answers.empty();
+
   // The whole request judged from the zone as it is now, its key included:
   // sets `answer`, and gives what is to be written, if anything is.
   const auto decide = [&](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) -> std::optional<ZoneChange> {
@@ -474,15 +478,18 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
       return answered(dns::rcode::notauth);
     // In a zone with dnssec on, the server makes the DNSSEC types itself: an update naming one is refused.
     const bool server_signs = decode_zone(zone_now->value).dnssec;
-    dns::UpdateResult result = dns::apply_update(request, *zone, _zones.record_sets(key.zone, bound), *subtree, server_signs);
+    const dns::RecordSets sets = _zones.record_sets(key.zone, bound);
+    dns::UpdateResult result = dns::apply_update(request, *zone, sets, *subtree, server_signs);
     if (result.rcode != dns::rcode::noerror) return answered(result.rcode);
     for (auto& change : result.changes)
       if (change.set && is_acme_challenge(change.owner)) change.set->ttl = acme_challenge_ttl;
     const auto expires = static_cast<std::int64_t>(now + key.lifetime) * 1000000000LL;
     auto ops = update_writes(key.zone, result.changes, expires, _zones.writes_wire());
+    std::vector<RecordChange> items;
+    if (plain) items = update_items(key.zone, sets, result.changes, request, expires);
     answer = sign(dns::rcode::noerror);
-    if (ops.empty()) return std::nullopt;
-    return ZoneChange{.ops = std::move(ops)};
+    if (ops.empty() && items.empty()) return std::nullopt;
+    return ZoneChange{.ops = std::move(ops), .items = std::move(items)};
   };
 
   // The zone an update names; none for a request that names none the store could hold.
@@ -493,7 +500,9 @@ std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message,
     // Judged as one for a zone that is not here.
   }
   try {
-    if (origin)
+    if (origin && plain)
+      _zones.plain_change(*origin, "an update to the zone " + *origin, decide, deadline);
+    else if (origin)
       _zones.change(*origin, "an update to the zone " + *origin, decide, deadline);
     else
       decide(std::nullopt, Zones::Bound{});  // no zone: nothing is read under a change
