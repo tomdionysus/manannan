@@ -23,7 +23,7 @@ answered every draft; no objection stands.
 Work, on feature/cluster-model from 224f970, against fakes until the calls
 exist:
    A. One table of our spaces with a kind and merge rule each, the same on
-      every node, all opened while waiting. The kind of manannan/keys is open.
+      every node, all opened while waiting (Decision 164). IN PROGRESS.
    B. The daemon waits when not founded: serves DNS and plain changes from its
       stores, holds its own start-up writes, and takes the admin-password hash
       in at founding, never at a join.
@@ -826,6 +826,17 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+164. The kinds of our spaces, recorded for good at the first open on the new
+    build (2026-12-26). All are merged. manannan/nodes keeps the later write:
+    each register has one writer, its node. The other four keep both, so that
+    a value which loses is seen and can be reported. manannan/keys is merged
+    although a coordinator drives it: a node writes its own registers (kem,
+    held, deal, round1, round2, gone) alone, and must be able to while it waits
+    to be founded; as a decided space each would need a majority for nothing.
+    Its coordinator's registers (ceremony, ksk, retired, sign, rrsig) are
+    decided one by one, under its lease. manannan/zones takes decided calls too
+    (an UPDATE with a prerequisite); the serials go to a decided space of
+    their own. No space of ours is ever ended.
 163. The cluster follows the stack's design, draft 4f, and the rulings of
     rounds 1 to 31 (Tom, 2026-12-25 and 26, through LDC). Record sets, update
     keys, registry settings and records, node addresses, administrators and
