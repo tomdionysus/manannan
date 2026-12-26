@@ -193,6 +193,17 @@ Dagda's open takes them (step 6).
    after it has caught up; its id derived from the old record; put only where the
    key is absent; then the old record is removed. Never by another node or later: a
    late copy would carry an old password under a new stamp.
+   Shape, settled 2026-12-26: a base class RegisterSpace (daemon/register_space.h:
+   open, get, put, remove, list over one Space) taken out of AdminLog, which keeps
+   append and entries; node.cpp opens a second one on spaces::administrators and
+   makes _admin_store over it. carry_administrator(before, store, digest) in
+   admin/local_administrator, called by check_admin's thread on a member whose
+   Founding::founded_here(): nothing once the new space holds the mark
+   "local/seeded"; else local/administrator goes to local/administrators/<the first
+   16 bytes of its SHA-256> where that is absent, then the mark is put, then the old
+   record is removed (a crash repeats it harmlessly). The mark is M's too. Without
+   it a late 0.5 record, which has no made_ns, would sort first and sign in with an
+   old password.
    From Dagda (lir-develop-cluster/build/dagda-put-vs-removal-1905.txt): a put on a
    key this node holds as removed is refused, its whole commit too (conflict set and
    found->tombstone); a removal made elsewhere and not yet here is not seen, so an
