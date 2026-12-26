@@ -92,7 +92,7 @@ exist:
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided (Decisions 168 and 169). WRITTEN,
-      committed locally as 3ddaa90 (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
+      committed locally as 4ac3e6d (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
       node.cpp (the entropy, may_decide), the transfer and zone tests, the
       agreed_registers fixture, running.md, CHANGELOG. How it works is in
       running.md ("A plain change ... is accepted at once") and in the code:
@@ -129,6 +129,17 @@ exist:
         come. Tests, each seen red: a plain UPDATE is answered NOERROR cut off
         and numbered later; two nodes' adds at one name both stand; a removal
         spares what it did not see; one with a prerequisite is still refused;
+        Settled while reading the code: an item carries wire RDATA (update.cpp
+        compares exact octets); a change whose records do not differ (a TTL, or
+        an ACME set put again) gives an add of every record, so its lease is
+        renewed as now; a set merged past the store's bound drops that item and
+        reports it, never blocks the numbering; fold() reads the sets it builds
+        on from served_view(bound, zone), once; plain_change() falling back to
+        change() must write nothing when only already-held adds are left.
+        Fixtures: Journalled in daemon_zones_test.cpp (cut_off, may_decide),
+        update()/key/sealer in daemon_updates_test.cpp.
+        Seen, not ours to change here: an UPDATE that sends again a record held
+        with the same TTL writes nothing, so its lease is not renewed;
       - the status says how many changes wait for each zone;
       - an AXFR of a SIGNED zone: it does carry waiting changes under the
         agreed serial (transfers.cpp 223: only an unsigned zone goes by its
@@ -147,7 +158,7 @@ GATES (2026-12-26): A done. On jupiter in /root/mn-cm (claim until 20:07Z,
 release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
 part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
 takes D part 2 (cme/, 8614226, committed locally) and pushes it, then E (cmf/),
-not pushed by the script: push 3ddaa90 by hand once it passes. Each stops with "STOP: ..." at the first
+not pushed by the script: push 4ac3e6d by hand once it passes. Each stops with "STOP: ..." at the first
 surprise. chain2 also stops if chain.sh did.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
