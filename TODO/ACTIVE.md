@@ -91,8 +91,8 @@ exist:
       with the filter
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
-      numbered when decided (Decisions 168 and 169). WRITTEN in the worktree,
-      uncommitted, never compiled when this was written: zones.h, zones.cpp,
+      numbered when decided (Decisions 168 and 169). WRITTEN,
+      committed locally as 3ddaa90 (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
       node.cpp (the entropy, may_decide), the transfer and zone tests, the
       agreed_registers fixture, running.md, CHANGELOG. How it works is in
       running.md ("A plain change ... is accepted at once") and in the code:
@@ -103,13 +103,37 @@ exist:
       .ADecidedChangeGoesAfter..., .AnAcceptedChangeArrivingLate...,
       .ASignedZoneAnswersAnAccepted.... The Journalled fixture accepts by
       default; tests that make the agreement fail set accepts = false.
-      Next, after its gate: commit and push. Then the second step:
-      - a plain UPDATE (no prerequisite) goes by plain_change() too: today
-        updates.cpp calls change(), so a cut-off node refuses it, against
-        rules 2 and 3 (one WITH a prerequisite is H);
+      Next, after its gate: push. If it needs a fix, mend the worktree, commit,
+      and export cmf/ again (compare worktree/manannan with cmf/manannan/manannan).
+      Then the second step:
+      - a plain UPDATE (no prerequisite), accepted item by item (Decision 170).
+        DESIGN, no code yet. Whole sets will not do: two nodes adding ACME
+        tokens at one name would lose one. ZoneChange gains `items` {register
+        key, add or remove, ttl, expiry, rdata}: the difference between each
+        changed set before and after apply_update, so every delete, by type or
+        name too, becomes a removal of the records seen. updates.cpp's decide()
+        gives both ops and items; the decided path uses ops, plain_change()
+        keeps the items in their place: pending value "<made> <count>", one
+        line an item, then the entry body. It becomes public with a deadline;
+        updates.cpp calls it when request.answers is empty, else change() as
+        now (item H, not touched). fold() takes the zone's registers and the
+        wire flag, applies items in order made on the last whole write or the
+        register (decode_record_set, set_records, stored_value), and leaves
+        whole puts, so the journal's form does not change. A numbered/ mark
+        names each item (sign, ttl, expiry, rdata, key) beside the whole keys:
+        a late item yields only to a later whole write or a later item of the
+        same record; a late whole write has the later items put back on it.
+        Expiry: the later of the two. A CNAME beside other data after a merge
+        is left to the build's repair, which reports it. An add of a record
+        already there is kept only while cut off, where a removal unseen may
+        come. Tests, each seen red: a plain UPDATE is answered NOERROR cut off
+        and numbered later; two nodes' adds at one name both stand; a removal
+        spares what it did not see; one with a prerequisite is still refused;
       - the status says how many changes wait for each zone;
-      - an AXFR of a SIGNED zone: see whether it carries waiting changes under
-        the agreed serial, and stop it if it does;
+      - an AXFR of a SIGNED zone: it does carry waiting changes under the
+        agreed serial (transfers.cpp 223: only an unsigned zone goes by its
+        stored version). Where changes wait and the version is `fixed`, send
+        stored_records(version) as for an unsigned one;
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
@@ -123,7 +147,7 @@ GATES (2026-12-26): A done. On jupiter in /root/mn-cm (claim until 20:07Z,
 release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
 part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
 takes D part 2 (cme/, 8614226, committed locally) and pushes it, then E (cmf/),
-not pushed since it is not committed. Each stops with "STOP: ..." at the first
+not pushed by the script: push 3ddaa90 by hand once it passes. Each stops with "STOP: ..." at the first
 surprise. chain2 also stops if chain.sh did.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
@@ -906,6 +930,12 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+170. A plain UPDATE is accepted record by record, not set by set (2026-12-26,
+     designed, not built). R22 keeps a plain UPDATE merged "item by item, kept
+     both ways". A whole set would lose one of two ACME tokens that two
+     cut-off nodes add at one name. A delete removes only the records it saw.
+     An UPDATE with a prerequisite stays decided, and its new path is not
+     built until the model of 4.7 passes.
 169. If-Held changes are accepted like plain ones, and a late change does not
      beat a newer one (2026-12-26, correcting 168). If-Held is a node's own
      guard (165, 4f 4.4, web standard 1.5), so refusing it cut off would break
