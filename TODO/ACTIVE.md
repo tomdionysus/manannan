@@ -95,49 +95,40 @@ exist:
       red copies carry one fault for each new behaviour). zones.cpp was read:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
-      Second part, code read, nothing changed yet. Where it is (6779bd4):
-      the majority reading is node.cpp majority() (2242), used for the
-      coordinator (1854), the admin sources (1269) and the zones' journal
-      (1195); threshold.cpp 804 coordinates only on the majority side, 811-864
-      weighs asks to retire a holder (more than half of the holders recorded
-      with the ask), 1251 counts a ceremony's read against agreed_members;
-      Threshold::retire (687) checks the lease, then writes fence and
-      retired/<node> in the merged space manannan/keys on a condition;
-      node.cpp 1868 then retires the node from Dannan's roster.
-      Shape, checked against agreed_registers.h (its change() fits; the
-      fake is test/fixtures/agreed_registers.h): ONE agreed register holds
-      the fence's epoch and the retired nodes, each with its epoch. retire()
-      changes it, and declines when it holds a later epoch; lifting changes
-      it too; retired() is a strict read, and on a cut-off node the last read
-      stands, so nothing there fails. Threshold takes the port through its
-      constructor (none for manannan-keycheck). The merged records
-      retired/<node> and fence/retire go, with no migration: a retirement of
-      an older lease is weighed again already. Red test: two sides of a split
-      cannot both retire; a cut-off side keeps its last read. The
-      coordinator's own majority check stays until the lease itself is
-      decided by a majority (contract 2); "deciding half" is Dannan's to
-      compute, never ours. Design 4.5: a hold does not stop retired(X); it
-      names its spaces; a delay is a record like a hold, ended by its version.
-      Our own majority count (majority.h), the "every member" checks and the
-      merged-space fence on retiring a key holder go. A hold names
-      manannan/keys; our own stand-down is delayed until the key is re-shared.
+      Second part, first piece: who is retired is agreed, not merged (Decision
+      173). WRITTEN with tests, docs and CHANGELOG, committed locally on
+      6779bd4, never compiled when this was written; it has no gate folder yet
+      (red copy: threshold.cpp whose retire() writes with no agreement). Tests:
+      Laws.OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead,
+      Laws.ALaterCoordinatorsRetirementsAreNotWrittenOver,
+      Decode.UnreadableRetirementsHoldNoEpoch.
+      Left, where contract 2 allows: our own majority count (majority.h;
+      node.cpp majority(), used by the journal, the admin sources and the
+      coordinator) and the "every member" checks (every_member_reads_wire) go;
+      a hold names manannan/keys; our own stand-down is delayed until the key
+      is re-shared, by a marked delay ended by its version; whether a node
+      holds a share never follows the member list by itself. The coordinator's
+      own majority check stays until the lease itself is decided by a majority;
+      "deciding half" is Dannan's to compute, never ours.
    G. Removed: cluster.genesis, POST /api/v1/journal/found, the serials' own
       engine use. Nothing more is built on feature/serials-founding.
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
 GATES (2026-12-26). Jupiter, claim "main", 2 cores (until 18:08Z; move it):
-1. RUNNING in /root/mn-trust: the outgoing HTTPS trust fix, f0630d6 on
-   feature/lugh-verifier (task baztzjebw): red, green, suite once. It does not
-   push. When good: push to origin and forge, tell LDC how the test covers a
-   real outgoing call and that the IoC check passes.
-2. THEN, on the same two cores: scratchpad chain5.sh (chain4.sh with F's
-   first part added; do not start chain4.sh), not started, in /root/mn-cm. It
-   compiles 6779bd4 first, then takes C 964f62d, D1 4c91f6f, D2 536aba9, E
-   0329e5b, a75aeba and F 6779bd4: red, green, suite, push each. It stops
-   with "STOP: ..." at the first surprise and ends "ALL DONE". The older
-   chains stopped on a shadowed name in C's test (mended, folded into C); do
-   not start them again. Nothing after B (f12c4d6) has compiled yet.
+1. The outgoing HTTPS trust fix, f0630d6 on feature/lugh-verifier: red 1 of 1
+   failed, green passed; the whole suite 711 passed, 1 failed, 1 disabled. The
+   failure, Immutable.ADamagedEntryIsNeverServed, was the test's own order: B
+   could read the whole entry before the damage reached it, build it, and
+   rightly go on serving. The test now waits until B holds the damage. RUNNING
+   in /root/mn-trust: that test once (task bjw1wfqns, its first lines). When
+   good: commit, push to origin and forge, tell LDC.
+2. THEN, in the same task: scratchpad chain5.sh in /root/mn-cm (do not start
+   the older chains). It compiles 6779bd4 first, then takes C 964f62d, D1
+   4c91f6f, D2 536aba9, E 0329e5b, a75aeba and F 6779bd4: red, green, suite,
+   push each. It stops with "STOP: ..." at the first surprise and ends "ALL
+   DONE". Its trees have the test above in its old order, so that one test may
+   stop it: read the log before anything else. Claim to 21:18Z.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
@@ -915,6 +906,16 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+173. Who is retired as a holder of the key-signing key is agreed, not merged:
+     one agreed register, dnssec/retired, holds the coordinator's lease number
+     and the retired nodes together. A coordinator whose number is behind
+     writes nothing, and a cut-off node keeps what it last read, so nothing
+     there fails. Why: the fence was a condition on a register in the merged
+     space manannan/keys, which both sides of a split can write, so each could
+     retire the other. The old records retired/<node> and fence/retire go with
+     no migration: a retirement under an older lease is weighed again anyway.
+     manannan-keycheck has only a store, so it no longer names the retired.
 
 172. Each making of an update key has its own register, keyed by its random id,
      with the name an attribute; a cut-off node may make, roll and remove one.
