@@ -34,6 +34,11 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   and its log, `/ready` and `founding` in `GET /api/v1/status` say so and
   name the founding command. A local administrator's password given meanwhile
   is taken at the founding, and never carried into a cluster by joining it.
+- There may be several local administrators, each with a password of its own.
+  `manannan admin-password NAME` changes that name's or adds it, and no longer
+  replaces another's; `manannan admin-remove NAME` removes one. The one set
+  before stays. Of two of one name set on nodes cut off from each other, the
+  first made signs in and the other is logged.
 - New settings: `admin.tokens` (configured bearer tokens, by SHA3-256),
   `admin.limits`, `admin.cors_origins`, `admin.step_up` and
   `admin.step_up_acr`. `GET /api/v1/openapi.json` describes the API.

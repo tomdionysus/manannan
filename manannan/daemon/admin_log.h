@@ -43,13 +43,17 @@ class AdminLog {
   std::vector<std::pair<std::string, std::string>> entries(const std::optional<std::string>& before, std::size_t limit);
 
   // The space's other registers, by key: the dashboard's sessions
-  // ("session/...") and the local administrator ("local/...") (Decisions 33
-  // and 34). `get` reads this replica, and when the key is not there, the
+  // ("session/...") and the local administrators ("local/...") (Decisions 33,
+  // 34 and 167). `get` reads this replica, and when the key is not there, the
   // cluster's newest head, so a session made on another node is found.
   std::optional<std::string> get(const std::string& key);
   // Expiring at `expires_ns` (wall nanoseconds); 0: never.
   void put(const std::string& key, const std::string& value, std::int64_t expires_ns = 0);
   void remove(const std::string& key);
+  // Those under `prefix`, each key and value, in the order of their keys:
+  // this replica's, and the cluster's newest head's when it holds none or
+  // `newest` asks for it. A head that cannot be had soon is done without.
+  std::vector<std::pair<std::string, std::string>> list(const std::string& prefix, bool newest);
 
  private:
   Store& _store;

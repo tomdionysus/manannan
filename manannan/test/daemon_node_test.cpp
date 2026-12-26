@@ -1198,6 +1198,16 @@ TEST(Daemon, FoundsTheSerialsAgreementFromTheStoreItIsHanded) {
   EXPECT_FALSE(contains(output, "zone changes are not journalled")) << output;
 }
 
+// The files the commands left for the node in `state` under `name`, each "<name>.<when it was given>".
+std::vector<std::filesystem::path> given_in(const std::filesystem::path& state, const std::string& name) {
+  std::vector<std::filesystem::path> found;
+  for (const auto& entry : std::filesystem::directory_iterator(state)) {
+    const auto file = entry.path().filename().string();
+    if (file.starts_with(name + ".") && file.find_first_not_of("0123456789", name.size() + 1) == std::string::npos) found.push_back(entry.path());
+  }
+  return found;
+}
+
 // A node with key custody, run as the stand-in that reads its standing with the founding from a file.
 struct Waiting {
   explicit Waiting(const std::string& name, const std::string& standing)
@@ -1227,10 +1237,13 @@ struct Waiting {
   std::filesystem::path standing_file;
   ScopedEnvironment passphrase{"MANANNAN_TEST_CUSTODY", "correct horse battery staple"};
   ScopedEnvironment standing_at{"MANANNAN_TEST_STANDING", standing_file.string()};
+  // The files the commands left for the node under `name`, each "<name>.<when it was given>".
+  std::vector<std::filesystem::path> given(const std::string& name) const { return given_in(state, name); }
+
   int port = free_port();
 };
 constexpr const char* imported = "the upstream targets in the store: 1";
-constexpr const char* administrator_taken = "the local administrator is now admin, for every node";
+constexpr const char* administrator_taken = "the local administrator admin is set, for every node";
 
 // Waiting, a node holds its start's writes and the password it was given; founded from this node, it makes them.
 TEST(Daemon, HoldsItsOwnWritesUntilItsClusterIsFounded) {
@@ -1240,7 +1253,7 @@ TEST(Daemon, HoldsItsOwnWritesUntilItsClusterIsFounded) {
   const auto [status, output] =
       node.run(in_turn({{[](const std::string& so_far) { return contains(so_far, "the admin API is ready"); },
                          [&](pid_t) {
-                           before = std::filesystem::exists(node.state / "admin-password.waiting") ? "kept" : "lost";
+                           before = node.given("admin-password.waiting").size() == 1 ? "kept" : "lost";
                            node.stand("founded");
                          }},
                         {[](const std::string& so_far) { return contains(so_far, imported) && contains(so_far, administrator_taken); },
@@ -1253,24 +1266,24 @@ TEST(Daemon, HoldsItsOwnWritesUntilItsClusterIsFounded) {
   ASSERT_NE(output.find(imported), std::string::npos) << output;
   EXPECT_GT(output.find(administrator_taken), founded) << output;
   EXPECT_FALSE(contains(output.substr(0, founded), imported)) << output;
-  EXPECT_FALSE(std::filesystem::exists(node.state / "admin-password.waiting"));
+  EXPECT_TRUE(node.given("admin-password.waiting").empty());
 }
 
 // Joining a cluster, the node leaves the password it was given while it waited, reloaded or not: the cluster has its own.
 TEST(Daemon, CarriesNoPasswordIntoAClusterItJoins) {
   const Waiting node("daemon-joining", "unfounded");
-  const auto [status, output] = node.run(
-      in_turn({{[](const std::string& so_far) { return contains(so_far, "the admin API is ready"); },
-                [&](pid_t) {
-                  node.give_password();
-                  node.stand("joined");
-                }},
-               {[](const std::string& so_far) { return contains(so_far, "admin-password.waiting is not taken") || contains(so_far, administrator_taken); },
-                [](pid_t child) { ::kill(child, SIGTERM); }}}));
+  const auto [status, output] = node.run(in_turn(
+      {{[](const std::string& so_far) { return contains(so_far, "the admin API is ready"); },
+        [&](pid_t) {
+          node.give_password();
+          node.stand("joined");
+        }},
+       {[](const std::string& so_far) { return contains(so_far, " is not taken: this node joined a cluster") || contains(so_far, administrator_taken); },
+        [](pid_t child) { ::kill(child, SIGTERM); }}}));
   EXPECT_EQ(status, 0) << output;
-  EXPECT_TRUE(contains(output, "admin-password.waiting is not taken: this node joined a cluster")) << output;
+  EXPECT_TRUE(contains(output, " is not taken: this node joined a cluster")) << output;
   EXPECT_FALSE(contains(output, administrator_taken)) << output;
-  EXPECT_TRUE(std::filesystem::exists(node.state / "admin-password.waiting"));
+  EXPECT_EQ(node.given("admin-password.waiting").size(), 1u);
 }
 
 // A new node waiting reads no store and does not say its API is ready; founded, it starts its work without a restart.
@@ -1309,7 +1322,14 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_EQ(status, 1) << output;
   std::tie(status, output) = run_daemon({"admin-password", "admin", "--config", config.string(), "--cluster-state", state}, {}, "correct horse battery\n");
   ASSERT_EQ(status, 0) << output;
-  EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
+  // A second administrator set, and one that is not there removed, before the node takes the first: none replaces another.
+  std::tie(status, output) = run_daemon({"admin-password", "ana", "--config", config.string(), "--cluster-state", state}, {}, "another long password\n");
+  ASSERT_EQ(status, 0) << output;
+  std::tie(status, output) = run_daemon({"admin-remove", "--config", config.string(), "--cluster-state", state});
+  EXPECT_EQ(status, 2) << output;
+  std::tie(status, output) = run_daemon({"admin-remove", "ben", "--config", config.string(), "--cluster-state", state});
+  ASSERT_EQ(status, 0) << output;
+  EXPECT_EQ(given_in(state, "admin-password").size(), 3u);
 
   // HTTPS with a certificate the node made: nobody without a session; the local administrator signs in.
   const int port = free_port();
@@ -1336,8 +1356,10 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_EQ(status, 0) << output;
   EXPECT_TRUE(contains(output, "made the admin API's self-signed certificate, SHA-256 fingerprint ")) << output;
   EXPECT_TRUE(contains(output, "serving the admin API over HTTPS on 127.0.0.1 port " + std::to_string(port))) << output;
-  EXPECT_TRUE(contains(output, "the local administrator is now admin, for every node")) << output;
-  EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(state) / "admin-password"));
+  EXPECT_TRUE(contains(output, "the local administrator admin is set, for every node")) << output;
+  EXPECT_TRUE(contains(output, "the local administrator ana is set, for every node")) << output;
+  EXPECT_TRUE(contains(output, "there is no local administrator ben to remove")) << output;
+  EXPECT_TRUE(given_in(state, "admin-password").empty());
   EXPECT_TRUE(contains(nobody, "401 ")) << nobody;
   EXPECT_TRUE(contains(nobody, "\"unauthorized\"")) << nobody;
   EXPECT_TRUE(contains(signed_in, "200 ")) << signed_in;
@@ -1358,7 +1380,10 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   run.push_back("--dns-listen");
   run.push_back("127.0.0.1:" + std::to_string(free_port()));
   std::string off;
-  // A record it cannot read is left for the operator; a reload looks again.
+  // Removed by the operator, taken at the start.
+  std::tie(status, output) = run_daemon({"admin-remove", "ana", "--config", config.string(), "--cluster-state", state});
+  ASSERT_EQ(status, 0) << output;
+  // A record it cannot read (here where an earlier version left one) is left for the operator; a reload looks again.
   write_file(std::filesystem::path(state) / "admin-password", "not a record");
   std::tie(status, output) = run_daemon(run, [&, asked = false, reloaded = false](pid_t child, const std::string& so_far) mutable {
     if (!asked && contains(so_far, "serving the admin API over HTTPS")) {
@@ -1377,6 +1402,7 @@ TEST(Daemon, ServesTheAdminApiOnlyWhereItIsToldTo) {
   EXPECT_TRUE(contains(off, "401 ")) << off;
   EXPECT_TRUE(contains(off, "\"unauthorized\"")) << off;
   EXPECT_TRUE(contains(output, "admin-password: set it again with manannan admin-password")) << output;
+  EXPECT_TRUE(contains(output, "the local administrator ana is removed, for every node")) << output;
   EXPECT_TRUE(contains(output, "reload: retrying every record now")) << output;
   std::filesystem::remove(std::filesystem::path(state) / "admin-password");
   // A state directory it cannot write to.
@@ -1594,7 +1620,7 @@ TEST(Daemon, SaysTheAdminApiIsReadyOnlyOnceEveryListenerServes) {
   std::tie(status, output) =
       node.run_with_second_admin(60, second,
                                  {{[](const std::string& so_far) {
-                                     return contains(so_far, "the local administrator is now admin") && contains(so_far, "serving the admin API over HTTPS");
+                                     return contains(so_far, "the local administrator admin is set") && contains(so_far, "serving the admin API over HTTPS");
                                    },
                                    [&](pid_t) { zone = node.make_zone("example.com.", false); }},
                                   {[](const std::string& so_far) { return contains(so_far, "serving 1 zones: example.com."); },
@@ -1626,7 +1652,7 @@ TEST(Daemon, StartsOverAStoreThatRefusesItsFirstWrites) {
   const std::string registries = "the configuration's registries cannot be put in the store";
   const std::vector<std::string> warnings{"this node's sealing key cannot be published", "this node's zone-signing keys cannot be published",
                                           "the local administrator's password cannot be put in the store", registries};
-  const std::vector<std::string> landings{"this node's zone-signing key is published", "the local administrator is now admin",
+  const std::vector<std::string> landings{"this node's zone-signing key is published", "the local administrator admin is set",
                                           "the upstream targets in the store: 1", "key-signing key: ceremony 1 closed"};
   std::string while_refused, zone;
   int refusals = 0, empty = -1, served = -1;

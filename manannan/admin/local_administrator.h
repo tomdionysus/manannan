@@ -4,17 +4,21 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The local administrator (spec 11.4, Decision 34): one username and an
-// Argon2id form of its password, kept in the admin space of the store so one
-// password serves the cluster, and signed on through the kit's password
-// sign-on (dannan::admin::PasswordSignOn), whose sessions are the node's own.
+// The local administrators (spec 11.4, Decisions 34 and 167): each a username
+// and an Argon2id form of its password, kept in the admin space of the store
+// so one password serves the cluster, and signed on through the kit's
+// password sign-on (dannan::admin::PasswordSignOn), whose sessions are the
+// node's own. Each is a record under a random identity, its username an
+// attribute, so two made on two sides of a partition are both there after it.
 #pragma once
 #include <dannan/admin/sign_on.h>
 
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dannan/crypto/ports.h"
@@ -25,14 +29,21 @@ class AdminLog;
 
 namespace manannan::admin {
 
+// The one administrator's key before each had an identity: read as one more
+// record, the first made, and changed or removed where it is.
 inline constexpr const char* local_administrator_key = "local/administrator";
+// Before the 32 hex digits of a record's identity.
+inline constexpr const char* local_administrators_prefix = "local/administrators/";
 
 // The registers of the admin space: get, put (expiring at wall nanoseconds,
-// 0 never) and remove. Each may block and may throw.
+// 0 never), remove, and list, those under a prefix in the order of their
+// keys, from the cluster's newest head first when `newest`. Each may block
+// and may throw.
 struct KeyValue {
   std::function<std::optional<std::string>(const std::string& key)> get;
   std::function<void(const std::string& key, const std::string& value, std::int64_t expires_ns)> put;
   std::function<void(const std::string& key)> remove;
+  std::function<std::vector<std::pair<std::string, std::string>>(const std::string& prefix, bool newest)> list;
 };
 // Over the admin space; `log` must outlive what is returned.
 KeyValue key_value(daemon::AdminLog& log);
@@ -42,33 +53,56 @@ KeyValue key_value(daemon::AdminLog& log);
 // same cost, so timing tells no name.
 inline constexpr dannan::crypto::PasswordCost local_administrator_cost{64 * 1024, 3, 4};
 
-// The local administrator's record: {"username", "password": an Argon2id PHC
-// string}. Throws std::invalid_argument for a username that is empty, past
-// 64 bytes or not printable ASCII without spaces.
-std::string encode_local_administrator(const std::string& username, const std::string& phc);
+// A local administrator's record: {"username", "password": an Argon2id PHC
+// string, "made_ns": when it was made, by the wall clock; left out at 0}.
+// Throws std::invalid_argument for a username that is empty, past 64 bytes or
+// not printable ASCII without spaces.
+std::string encode_local_administrator(const std::string& username, const std::string& phc, std::int64_t made_ns = 0);
 
-// The local administrator as the kit's sign-on reads it: the store's record
-// as one user, subject "local:<username>", with every scope (roles.h). No
-// user while admin.local is off or when no record is there, and none while
-// the store has never yet been read (a node listens before its admin space
-// has a head).
+struct StoredAdministrator {
+  std::string key;
+  std::string username;
+  std::string phc;
+  std::int64_t made_ns = 0;
+};
+// The record `value` holds, under `key`; none when it is not one
+// encode_local_administrator() makes.
+std::optional<StoredAdministrator> decode_local_administrator(const std::string& key, const std::string& value);
+
+// Gives `username` this password: the first made of the records of that name
+// is changed, and any other of that name removed; with none, one is made
+// under a random identity. No other name's record is touched. Reads the
+// cluster's newest head when it can be had soon. Done again, it changes
+// nothing more. Throws as encode_local_administrator() and the store do.
+void set_local_administrator(const KeyValue& store, const std::string& username, const std::string& phc, std::int64_t now_ns, dannan::crypto::Entropy& entropy);
+// Removes every record of that name; whether there was one.
+bool remove_local_administrator(const KeyValue& store, const std::string& username);
+
+// The local administrators as the kit's sign-on reads them: each record in
+// the store as a user, subject "local:<username>", with every scope
+// (roles.h). Of two records of one name, the first made (then the lower key)
+// is the user; the other is kept, and cannot sign in until an administrator
+// sets or removes that name. A record that cannot be read is left out, the
+// rest still served. `warn` is told of either when it is first seen. No user
+// while admin.local is off, and none while the store has never yet been read
+// (a node listens before its admin space has a head).
 //
 // users() reads the store, and so blocks. Not thread-safe: its caller
 // serialises the calls. `store` must outlive it.
 class LocalAdministrator final : public dannan::admin::UserStore {
  public:
-  LocalAdministrator(KeyValue& store, bool enabled);
+  LocalAdministrator(KeyValue& store, bool enabled, std::function<void(const std::string&)> warn);
 
-  // Once the store has been read, throws what the store throws; and
-  // std::invalid_argument for a record that is not one
-  // encode_local_administrator() makes. The sign-on then keeps the users it
-  // had.
+  // Once the store has been read, throws what the store throws. The sign-on
+  // then keeps the users it had.
   std::vector<dannan::admin::User> users() override;
 
  private:
   KeyValue& _store;
   const bool _enabled;
-  bool _read = false;  // whether a read of the store has succeeded
+  const std::function<void(const std::string&)> _warn;
+  bool _read = false;           // whether a read of the store has succeeded
+  std::set<std::string> _told;  // what the last read warned of
 };
 
 }  // namespace manannan::admin

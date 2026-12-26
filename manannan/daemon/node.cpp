@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <boost/asio/thread_pool.hpp>
+#include <boost/json/serialize.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -592,13 +593,59 @@ int migrate_command(const dannan::config::Settings& settings) {
   return 0;
 }
 
-// Where `manannan admin-password` leaves the local administrator's record
-// for the node to take into the store (Decision 34): the command cannot
-// open the store a running node holds, so the node takes the file at its
-// start and at each reload, and removes it.
+// Where `manannan admin-password` and `admin-remove` leave what they were told
+// for the node to take into the store (Decisions 34 and 167): a command cannot
+// open the store a running node holds, so the node takes the files at its
+// start and at each reload, and removes them. Each command leaves a file of
+// its own, "admin-password.<when it was given>", so none replaces another's.
 constexpr const char* admin_password_file = "admin-password";
 // The same, given while the node waited to be founded, and kept until it is.
 constexpr const char* waiting_password_file = "admin-password.waiting";
+
+// The files left under `name` in `state`: that of an earlier version, `name`
+// itself, then each command's in the order given.
+std::vector<std::filesystem::path> files_given(const std::filesystem::path& state, const std::string& name) {
+  std::vector<std::filesystem::path> files;
+  std::error_code failed;
+  const std::string prefix = name + ".";
+  for (std::filesystem::directory_iterator at(state, failed), end; !failed && at != end; at.increment(failed)) {
+    const auto file = at->path().filename().string();
+    const bool numbered = file.size() > prefix.size() && file.starts_with(prefix) && file.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+    if (file == name || numbered) files.push_back(at->path());
+  }
+  // The times are of one length, so by name is by time.
+  std::ranges::sort(files);
+  return files;
+}
+
+// Leaves `told` for the node in the state directory, whole or not at all,
+// owned as the directory is and readable by its owner alone: the node's user,
+// not root, must read it. The command's exit status.
+int leave_for_node(const dannan::config::Settings& settings, const dannan::contract::WallClock& wall, const std::string& told) {
+  namespace fs = std::filesystem;
+  const fs::path state = settings.path_of("cluster.state").value_or(MANANNAN_DEFAULT_STATE);
+  auto given = wall.unix_ms();
+  std::error_code failed;
+  while (fs::exists(state / (admin_password_file + ("." + std::to_string(given))), failed)) ++given;  // LCOV_EXCL_LINE: two in one millisecond
+  const fs::path file = state / (admin_password_file + ("." + std::to_string(given)));
+  const fs::path staged = state / ("." + file.filename().string());
+  {
+    std::ofstream out(staged, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      std::cerr << "cannot write " << staged.string() << "\n";
+      return 1;
+    }
+    fs::permissions(staged, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+    out << told;
+  }
+  struct stat owner{};
+  if (::stat(state.c_str(), &owner) == 0 && ::chown(staged.c_str(), owner.st_uid, owner.st_gid) != 0) {
+    std::cerr << "cannot give " << staged.string() << " to the state directory's owner\n";  // LCOV_EXCL_LINE
+    return 1;                                                                               // LCOV_EXCL_LINE
+  }
+  fs::rename(staged, file);
+  return 0;
+}
 
 // One line from standard input, without its echo when it is a terminal.
 std::string read_secret(const char* prompt) {
@@ -622,9 +669,8 @@ std::string read_secret(const char* prompt) {
 }
 
 // manannan admin-password <username>: the password from standard input
-// (asked twice at a terminal), hashed with Argon2id, left in the state
-// directory for the node, owned as the directory is and readable by it alone.
-int admin_password_command(const dannan::config::Settings& settings) {
+// (asked twice at a terminal), hashed with Argon2id, left for the node.
+int admin_password_command(const dannan::config::Settings& settings, const dannan::contract::WallClock& wall) {
   const auto& words = settings.positional;
   if (words.size() != 2) {
     std::cerr << "usage: manannan admin-password <username>   (the password is read from standard input)\n";
@@ -649,25 +695,20 @@ int admin_password_command(const dannan::config::Settings& settings) {
     std::cerr << error.what() << "\n";
     return 1;
   }
-  namespace fs = std::filesystem;
-  const fs::path state = settings.path_of("cluster.state").value_or(MANANNAN_DEFAULT_STATE);
-  const fs::path file = state / admin_password_file;
-  {
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      std::cerr << "cannot write " << file.string() << "\n";
-      return 1;
-    }
-    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
-    out << record;
-  }
-  // The node's user, not root, must read it.
-  struct stat owner{};
-  if (::stat(state.c_str(), &owner) == 0 && ::chown(file.c_str(), owner.st_uid, owner.st_gid) != 0) {
-    std::cerr << "cannot give " << file.string() << " to the state directory's owner\n";  // LCOV_EXCL_LINE
-    return 1;                                                                             // LCOV_EXCL_LINE
-  }
+  if (const int failed = leave_for_node(settings, wall, record); failed != 0) return failed;
   std::cout << "the local administrator " << words[1] << " is set for the node to take at its next start or reload (systemctl reload manannan)\n";
+  return 0;
+}
+
+// manannan admin-remove <username>: that local administrator removed, left for the node as a password is.
+int admin_remove_command(const dannan::config::Settings& settings, const dannan::contract::WallClock& wall) {
+  const auto& words = settings.positional;
+  if (words.size() != 2) {
+    std::cerr << "usage: manannan admin-remove <username>\n";
+    return 2;
+  }
+  if (const int failed = leave_for_node(settings, wall, boost::json::serialize(admin::json::object{{"remove", words[1]}})); failed != 0) return failed;
+  std::cout << "the local administrator " << words[1] << " is to be removed by the node at its next start or reload (systemctl reload manannan)\n";
   return 0;
 }
 
@@ -1371,7 +1412,7 @@ class Serving {
     // The kit (Decisions 144 and 148): the local administrator's sessions (dss_), then admin.tokens.
     _admin_tokens = std::make_unique<ConfiguredTokens>(_admin_settings.tokens);
     _token_verifier = std::make_unique<dannan::admin::TokenVerifier>(*_admin_tokens, _sha3_256);
-    _local_administrator = std::make_unique<admin::LocalAdministrator>(*_admin_store, _admin_settings.local);
+    _local_administrator = std::make_unique<admin::LocalAdministrator>(*_admin_store, _admin_settings.local, warn);
     _hashing = std::make_unique<boost::asio::thread_pool>(1);  // passwords are hashed here, never on the server's executor
     dannan::admin::SignOnOptions sign_on;
     sign_on.unknown_cost = admin::local_administrator_cost;
@@ -1479,11 +1520,11 @@ class Serving {
     check_admin();  // ready now if the store could already be read
   }
 
-  // The record `manannan admin-password` left in the state directory, into
-  // the store (Decision 34), and the file removed. One that cannot be read
+  // What `manannan admin-password` and `admin-remove` left in the state
+  // directory, into the store, and each file removed. One that cannot be read
   // is left for the operator and logged. Run by the start, the service's
   // thread and, on a reload, a worker, which may come after the API stopped.
-  // One given while the node waited is the founding's first administrator:
+  // What was given while the node waited is the founding's:
   // taken where the founding was made, and never carried into a cluster by
   // joining it. A later one is the operator's change, taken after it.
   void take_local_administrator() {
@@ -1491,16 +1532,13 @@ class Serving {
     if (!_admin_store || waiting()) return;
     if (_password_held) keep_password_waiting();
     _password_held = false;
-    const auto held = _admin_settings.state / waiting_password_file;
-    std::error_code missing;
-    if (std::filesystem::exists(held, missing)) {
+    for (const auto& held : files_given(_admin_settings.state, waiting_password_file)) {
       if (_founding.founded_here())
         take_password(held);
       else
         _program.logger("manannan").warn(held.string() + " is not taken: this node joined a cluster, which has its own administrators; remove the file");
     }
-    const auto file = _admin_settings.state / admin_password_file;
-    if (std::filesystem::exists(file, missing)) take_password(file);
+    for (const auto& file : files_given(_admin_settings.state, admin_password_file)) take_password(file);
   }
 
   // While the node waits: a password given is kept aside under its own name,
@@ -1514,14 +1552,15 @@ class Serving {
   }
   // With _administrator_mutex held.
   void keep_password_waiting() {
-    const auto file = _admin_settings.state / admin_password_file;
-    std::error_code failed;
-    if (!std::filesystem::exists(file, failed)) return;
-    std::filesystem::rename(file, _admin_settings.state / waiting_password_file, failed);
-    if (failed)
-      _program.logger("manannan").warn("cannot keep " + file.string() + " until the founding: " + failed.message());  // LCOV_EXCL_LINE
-    else
-      _program.logger("manannan").info("the local administrator's password is kept until the cluster is founded from this node");
+    for (const auto& file : files_given(_admin_settings.state, admin_password_file)) {
+      const auto given = file.filename().string().substr(std::string(admin_password_file).size());
+      std::error_code failed;
+      std::filesystem::rename(file, _admin_settings.state / (waiting_password_file + given), failed);
+      if (failed)
+        _program.logger("manannan").warn("cannot keep " + file.string() + " until the founding: " + failed.message());  // LCOV_EXCL_LINE
+      else
+        _program.logger("manannan").info("the local administrator's password is kept until the cluster is founded from this node");
+    }
   }
 
   // With _administrator_mutex held.
@@ -1530,16 +1569,23 @@ class Serving {
     std::ifstream in(file, std::ios::binary);
     const std::string record((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto parsed = admin::json::parse(record);
-    const auto* name = parsed && parsed->is_object() ? parsed->as_object().if_contains("username") : nullptr;
-    const auto* phc = parsed && parsed->is_object() ? parsed->as_object().if_contains("password") : nullptr;
-    if (!name || !name->is_string() || !phc || !phc->is_string() || !dannan::identity::from_phc(std::string_view(phc->as_string()))) {
+    const auto* removed = parsed && parsed->is_object() ? parsed->as_object().if_contains("remove") : nullptr;
+    const auto set = admin::decode_local_administrator({}, record);
+    std::string done;
+    if (removed && removed->is_string()) {
+      const std::string name(removed->as_string());
+      done = admin::remove_local_administrator(*_admin_store, name) ? "the local administrator " + name + " is removed, for every node"
+                                                                    : "there is no local administrator " + name + " to remove";
+    } else if (set && dannan::identity::from_phc(set->phc)) {
+      admin::set_local_administrator(*_admin_store, set->username, set->phc, wall_ns(), _entropy);
+      done = "the local administrator " + set->username + " is set, for every node";
+    } else {
       log.warn("cannot read " + file.string() + ": set it again with manannan admin-password");
       return;
     }
-    _admin_store->put(admin::local_administrator_key, record, 0);
     std::filesystem::remove(file);
     reload_sign_on();
-    log.info("the local administrator is now " + std::string(name->as_string()) + ", for every node");
+    log.info(done);
   }
 
   // The sign-on's users read again from the store, with _administrator_mutex held: a store that
@@ -1565,7 +1611,7 @@ class Serving {
       if (!_admin_store || !_admin_serving) return;
       const bool was_readable = _admin_readable;
       if (!_admin_readable) try {
-          (void)_admin_store->get(admin::local_administrator_key);
+          (void)_admin_store->list(admin::local_administrator_key, false);
           _admin_readable = true;
         } catch (const std::exception& error) {
           why = std::string("the admin API cannot read its store yet: ") + error.what();
@@ -2459,7 +2505,8 @@ int run_node(int argc, char** argv, NodePorts ports) {
   const dannan::contract::SystemWallClock store_wall;
   dagda::store::PosixLocalStoreFiles store_files;
   spec.commands["migrate"] = migrate_command;
-  spec.commands["admin-password"] = admin_password_command;
+  spec.commands["admin-password"] = [&](const dannan::config::Settings& settings) { return admin_password_command(settings, store_wall); };
+  spec.commands["admin-remove"] = [&](const dannan::config::Settings& settings) { return admin_remove_command(settings, store_wall); };
   spec.commands["upgrade-custody"] = [&](const dannan::config::Settings& settings) { return upgrade_custody_command(settings, suite, files, environment); };
   const dagda::domain::WrapSuite store_wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
   std::optional<dagda::NodeOptions> store_options;

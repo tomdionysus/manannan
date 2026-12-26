@@ -78,4 +78,21 @@ void AdminLog::remove(const std::string& key) {
   if (!written.mutation.finished) throw OutcomeUnknown("cannot remove " + key + ": " + written.mutation.why);
 }
 
+std::vector<std::pair<std::string, std::string>> AdminLog::list(const std::string& prefix, bool newest) {
+  std::vector<std::pair<std::string, std::string>> held;
+  for (bool converged : {newest, true}) {
+    if (converged) (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(_deadline, converge_deadline));
+    dannan::sched::Cursor<std::string> from;
+    for (bool more = true; more;) {
+      const auto listed = _store.list(_space, prefix, from, page_operations, _deadline);
+      if (!listed.finished) throw std::runtime_error("cannot list " + prefix + ": " + listed.why);
+      for (const auto& [key, found] : listed.page.items) held.emplace_back(key, std::string(found.value.begin(), found.value.end()));
+      more = !listed.page.complete();
+      from = listed.page.next;
+    }
+    if (converged || !held.empty()) break;
+  }
+  return held;
+}
+
 }  // namespace manannan::daemon

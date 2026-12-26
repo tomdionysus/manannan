@@ -217,7 +217,7 @@ struct WithSignOn {
   dannan::listen::StreamListener listener{io.context, plain(), &time};
   std::unique_ptr<http::Server> server;
 
-  explicit WithSignOn(bool enabled = true) : local(records, enabled) {
+  explicit WithSignOn(bool enabled = true) : local(records, enabled, [](const std::string&) {}) {
     store.local_administrator("admin", "correct horse battery", passwords.argon2id);
     kit::SignOnOptions options;
     options.unknown_cost = {64, 1, 1};  // the record's own cost (tests only)

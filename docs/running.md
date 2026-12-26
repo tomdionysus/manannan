@@ -878,7 +878,7 @@ screens' manifest and module (`admin.plugin`). At `manannan:read`,
 version, start and checks) and `GET /api/v1/cluster` the cluster's id and
 its members, each `up`, `down` or `leaving`.
 
-To set the local administrator, on any node:
+To set a local administrator, on any node:
 
 ```sh
 sudo manannan admin-password admin
@@ -887,12 +887,20 @@ sudo systemctl reload manannan
 
 The command asks for the password twice (at least 12 characters), or reads
 one line from standard input, and leaves its Argon2id hash in the state
-directory; the node takes it into the store at its next start or reload,
-logs `the local administrator is now admin`, and removes the file. Setting
-it again replaces it, for every node.
+directory, in a file of its own; the node takes it into the store at its
+next start or reload, logs `the local administrator admin is set, for every
+node`, and removes the file. The same name again changes that
+administrator's password; another name adds an administrator, up to as many
+as are wanted. `manannan admin-remove NAME` and a reload remove one.
+
+Two nodes cut off from each other can each be given an administrator of one
+name. Once they meet, the first made signs in; the other is kept, signs
+nobody in, and each node's log names it. Set the name's password again to
+keep one record. A record a node cannot read is left out and logged, and the
+other administrators still sign in.
 
 A password given while the node waits for its cluster's founding is kept
-beside it as `admin-password.waiting`. The node the cluster is founded from
+beside it as `admin-password.waiting.TIME`. The node the cluster is founded from
 takes it then. A node that joins instead leaves it and says so in its log:
 the cluster has its own administrators, so remove the file.
 
@@ -905,7 +913,7 @@ cookie. `DELETE /session` with the token ends it. A wrong name or password
 is 401 `unauthorized`, as is any sign-in while `admin.local` is off. A
 session ends after 30 minutes idle or 12 hours in all, and is held by the
 node that made it alone: sign in again at another node, or after a restart.
-The local administrator set at any node signs in at every node once that
+An administrator set at any node signs in at every node once that
 node next reads its store (at least once a minute). Failed sign-ins back
 off, doubling from one second, up to five minutes for an address and 30
 seconds for a username (429 `rate_limited` with `Retry-After`), and each is
