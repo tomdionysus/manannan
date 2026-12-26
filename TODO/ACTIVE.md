@@ -121,6 +121,20 @@ exist:
       operator's list in the admin API with keep and drop (each node lists its
       own); the docs; the real adapter on contract 2, with a batch that names
       no space, and what keeping a journal entry means (its changes made anew).
+      Commits 965c78b and c69dda3, local, never compiled. Read for the next step
+      (node.cpp at c69dda3): the port comes in by NodePorts as Founding does
+      (run_node, line 2579, NoLateData by default); step it in load_zones after
+      `_zone_writes.retry()` (line 1946), members only. The facts:
+      - share: Threshold::my_share and "held/" (threshold.cpp 446-490, 1188-1259).
+        The generation in use is kept; an older one is erased (enough old shares
+        rebuild the key); with no key readable in the cluster it is asked, so
+        LateFacts::share_wanted must give a verdict, not a bool.
+      - entry: journal/<zone>/<serial>/<digest>/<part> (zones.cpp 477-480) against
+        the zone's agreed serial and digest.
+      - record: upstream.cpp record_key (192) and ListedRecord (405).
+      Then the admin API: GET /api/v1/late-data (paged; values only where
+      late_value_shown) and POST /api/v1/late-data/answers {token, space, key,
+      answer}, superseded and not asked told apart.
       Dagda's LateDataPort, read whole on 2026-12-26
       (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
       and watch() give batches (token, why, space); keys() pages a batch's keys,
@@ -145,7 +159,9 @@ exist:
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
 GATES (2026-12-26). RUNNING on jupiter since 18:03Z: claim "main", 2 cores, to
-21:03Z; scratchpad "chain9.sh 10.44.1.169" (do not start the older chains). It
+21:03Z; scratchpad "chain9.sh 10.44.1.169" (do not start the older chains). At
+18:22Z it was building the first item's red: each commit rebuilds much of the tree,
+so it will run past 21:03Z; move the claim's "until" before then. It
 stops with "STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
 2. In /root/mn-cm: 1fd0a89 compiled (18:08Z). Now folders cmc to cmj in turn, C
@@ -175,7 +191,9 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 125 (text bd7fcb47e89810c1): no objection. HOLD from Dannan
+Entries 120 to 125 (text bd7fcb47e89810c1): no objection. NOT DELIVERED: the send to
+LDC timed out at 18:20Z; send it again, with the question in L and that the change
+log does move after all (LDC had accepted the opposite). HOLD from Dannan
 (2026-12-26): nothing over several keys or several sets is built until LDC says so.
 L. NEXT AFTER I: 3.8 lets the administrators' space hold nothing else that expires,
 so the change log moves out of manannan/admin to a space of its own. Asked of Dagda
