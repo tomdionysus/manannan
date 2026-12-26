@@ -125,13 +125,19 @@ exist:
       (node.cpp at c69dda3): the port comes in by NodePorts as Founding does
       (run_node, line 2579, NoLateData by default); step it in load_zones after
       `_zone_writes.retry()` (line 1946), members only. The facts:
-      - share: Threshold::my_share and "held/" (threshold.cpp 446-490, 1188-1259).
-        The generation in use is kept; an older one is erased (enough old shares
-        rebuild the key); with no key readable in the cluster it is asked, so
-        LateFacts::share_wanted must give a verdict, not a bool.
-      - entry: journal/<zone>/<serial>/<digest>/<part> (zones.cpp 477-480) against
-        the zone's agreed serial and digest.
-      - record: upstream.cpp record_key (192) and ListedRecord (405).
+      LateFacts becomes {share(key, value) -> verdict, entry(key) -> verdict, node}:
+      - share, in Threshold (held_generation and share_of, threshold.cpp ~400):
+        no key readable, or the share is of a later generation than the key: ask;
+        its node retired or no holder: drop; of the generation in use: keep;
+        older: drop, since enough old shares rebuild the key.
+      - entry, in Zones (entry_of_key, zones.cpp 483): the very entry the agreed
+        serial names, its body missing here: KEEP, not drop as c69dda3 has it;
+        of a serial below the oldest entry held (in a snapshot by now): drop;
+        any other: ask.
+      - record: no outside fact. decode_record (upstream.h) of both values: bound to
+        this node, and nothing held or held bound to this node too: keep; else ask.
+        record_unclaimed goes. A late batch is kept on the node that brought it.
+      Each needs its space caught up, and throws until it is.
       Then the admin API: GET /api/v1/late-data (paged; values only where
       late_value_shown) and POST /api/v1/late-data/answers {token, space, key,
       answer}, superseded and not asked told apart.
@@ -191,9 +197,8 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 125 (text bd7fcb47e89810c1): no objection. NOT DELIVERED: the send to
-LDC timed out at 18:20Z; send it again, with the question in L and that the change
-log does move after all (LDC had accepted the opposite). HOLD from Dannan
+Entries 120 to 125 (text bd7fcb47e89810c1): no objection. Sent 18:27Z, with the
+question in L; no answer yet. HOLD from Dannan
 (2026-12-26): nothing over several keys or several sets is built until LDC says so.
 L. NEXT AFTER I: 3.8 lets the administrators' space hold nothing else that expires,
 so the change log moves out of manannan/admin to a space of its own. Asked of Dagda
