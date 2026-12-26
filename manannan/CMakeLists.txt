@@ -28,6 +28,7 @@ add_library(manannan_core STATIC
   daemon/migrate.cpp
   daemon/owed_writes.cpp
   daemon/keycheck.cpp
+  daemon/late.cpp
   daemon/rollover.cpp
   daemon/sealing.cpp
   daemon/secret_files.cpp
