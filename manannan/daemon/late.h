@@ -34,7 +34,8 @@ struct LateWrite {
   std::optional<std::string> brought;  // none for a removal
 };
 
-// What a verdict needs of the daemon beyond the write itself.
+// What a verdict needs of the daemon beyond the write itself. Each throws for
+// what the node cannot tell yet, so nothing is judged on a guess.
 struct LateFacts {
   // Whether a held/ register has the share of a key in use, or of an older one
   // a DS still names, and its holder is not retired.
