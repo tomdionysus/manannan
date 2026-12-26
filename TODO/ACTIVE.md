@@ -38,7 +38,7 @@ exist:
       the Tir Admin library's client sends the tag as If-Match only. Until
       both, our page cannot change a zone against this API.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
-      WRITTEN, committed locally as 4d0aa17 on C (411c049), not built. Test:
+      DONE, 4d0aa17: whole suite 717 passed, 0 failed, 1 disabled (saturn, 19:24Z), pushed. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
@@ -154,8 +154,11 @@ and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
 (9ca200d) with 19 named red tests. Then chain11: L (9bb4b38). Each says "STOP: ..." at the first surprise and
 "ALL DONE" at its end. The forge refuses every push since 18:56Z: a node's control store there is full,
 and the cure is Ilmarinen's 0.1.2 on the live nodes, with Tom's yes (LDC). Do not
-retry; push once when LDC says it is mended. So chain9 will say "STOP: push forge" after D1; D1 is then done, and
-"chain12.sh 10.44.1.170" goes on with all the rest, D2 to L, pushing to origin only.
+retry; push once when LDC says it is mended. It took 4d0aa17
+all the same, then answered 503 at 19:37Z. So chain9 and chain10 may say
+"STOP: push forge" after any item: that item is then done, and
+"chain12.sh 10.44.1.170 NEXT-ITEM" goes on from the next (cme D2, cmf E, cmg E2, cmh
+F1, cmi F2, cmj J, cml K to I, cmm L), pushing to origin only.
 Then push feature/cluster-model and
 feature/dannan-0.15-tip to forge. After a STOP and a fix, export the folders again. At the end:
 move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
@@ -181,7 +184,7 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 134 (last text dac7293271f004d0): no objection. Sent to LDC. HOLD from Dannan stands
+Entries 120 to 134 (last text dac7293271f004d0): no objection. The answer on 132 to 134 is NOT delivered yet (LDC's session timed out twice, 19:37Z): send it again. HOLD from Dannan stands
 (2026-12-26): no one decided change over several keys or several sets is built until
 LDC says so.
 L. NEXT AFTER I (Decision 176): the administrators go to a new space,
