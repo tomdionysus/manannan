@@ -147,6 +147,22 @@ exist:
         entry past the one applied and must look for pending changes too; the
         overlay goes over served() in list(), held() and load(), never in
         version() or served_serial().
+      - Code plan, after reading it all: a new Zones::accept(zone, ops, what),
+        used where the journal is on (else commit_zone as now): the zone must be
+        held (NoZone); the change as text is entry_body(nullopt, change), read
+        back by parse_entry; past entry_octets it is refused (EntryTooLarge);
+        one put at pending/<zone>/<random id>, value "<made ms>\n" + text; then
+        one try to number it in the same call, by change() with a decision that
+        reads the pending records in order, skips marked ids, and joins their
+        ops with their marks. That try failing is logged, never the caller's
+        failure. Pending first, always: a round whose outcome is unknown then
+        cannot make the change twice. settle() makes the same try when any are
+        waiting. The overlay is laid in served_view(), not for the deciding
+        change; the random id needs an entropy port on Journal.
+      - A plain UPDATE (no prerequisite) calls change() from updates.cpp with
+        its own decision and must move to accept() too: a second step.
+      - Cut off, the numbering try may wait out its deadline before the caller is
+        answered: use Dannan's may_decide once it is there, or answer first.
       - Red tests written, uncommitted in the worktree, never compiled:
         daemon_zones_test.cpp AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached,
         AnyNodeNumbersAnAcceptedChangeAndNoneNumbersItTwice,
