@@ -151,7 +151,7 @@ answering at 18:47Z in the middle of D1's suite. RUNNING on saturn since 18:57Z:
 claim "main", 2 cores, to 21:56Z; scratchpad "chain9.sh 10.44.1.170", then
 "chain10.sh 10.44.1.170" by itself (do not start either again). chain9: D1's green
 and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
-(9ca200d) with 19 named red tests. Each says "STOP: ..." at the first surprise and
+(9ca200d) with 19 named red tests. Then chain11: L (9bb4b38). Each says "STOP: ..." at the first surprise and
 "ALL DONE" at its end. After a STOP and a fix, export the folders again. At the end:
 move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
 passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
@@ -191,16 +191,13 @@ Dagda's open takes them (step 6).
    after it has caught up; its id derived from the old record; put only where the
    key is absent; then the old record is removed. Never by another node or later: a
    late copy would carry an old password under a new stamp.
-   IN PROGRESS, uncommitted in manannan-cluster-model, not built: daemon/register_space
-   (base of AdminLog), spaces::administrators, carry_administrator() in
-   admin/local_administrator, node.cpp (_administrators, carry_old_administrator()
-   before any password is taken, check_administrators() at each load of the zones
-   until done), late.cpp. Two things the first design missed: a name the new space
-   already has is not carried, or the old password, having no made_ns, would sort
-   first and win over one set since; and the node carries whether or not it serves
-   the admin API. The mark "local/seeded" stops a second carrying, and is M's too.
-   Left: manannan/CMakeLists.txt, the call in load_zones, the tests (spaces, late,
-   local_administrator, owed_writes, memory_store.h), running.md, CHANGELOG, its gate.
+   WRITTEN with tests and docs, committed locally as 9bb4b38 on 9ca200d, not built:
+   daemon/register_space (base of AdminLog), spaces::administrators,
+   carry_administrator() in admin/local_administrator (Decision 179), node.cpp
+   (check_administrators() after each load on the zone thread until done, and before a
+   password given is taken), late.cpp. Gate: scratchpad "chain11.sh 10.44.1.170", to be
+   started by hand once chain10 says ALL DONE. No test drives the node's own carrying
+   over a store of 0.5: the proof on a copy of production does.
    From Dagda (lir-develop-cluster/build/dagda-put-vs-removal-1905.txt): a put on a
    key this node holds as removed is refused, its whole commit too (conflict set and
    found->tombstone); a removal made elsewhere and not yet here is not seen, so an
@@ -990,6 +987,13 @@ D. Docs: running.md's retirement passage, configuration.md's
    dnssec.retire_after (reports only, and the answer window), openapi.
 
 ## Decisions
+
+179. 0.5's administrator is carried only when its record is seen, and not over a
+name set since (2026-12-26). With no old record nothing is written, the "seeded"
+mark included: a node that only has not received it yet would otherwise stop the
+carrying for good. So M must write the mark itself where there is nothing to carry.
+A name the new space already has is not carried: the old record has no time of its
+own, would sort first, and its password would win over the one set since.
 
 178. Break-glass: "Removal stops it" (Tom, 2026-12-26 18:48Z, through LDC;
      entry 133). A node's settings never let in a token, credential or
