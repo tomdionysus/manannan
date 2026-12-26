@@ -100,6 +100,21 @@ exist:
       names both sign in; the same name set twice keeps one record; two records
       of one name, the first made signs in and the other is told of; the old
       key's record still signs in; a removed one does not.
+      Shape: KeyValue gains list(prefix) (this replica, then the newest head
+      when nothing is there, as get does). In local_administrator: a stored
+      record {key, username, phc, made_ns}; administrators(store), first made
+      first; set_administrator(store, name, phc, now_ns, entropy), which
+      changes the first of that name and removes any other of it, since that
+      is the administrator's act; remove_administrator(store, name), all of
+      that name. LocalAdministrator takes a warn function: a record it cannot
+      read or a second of one name is skipped and told once, not every minute,
+      so one bad record locks nobody else out. check_admin lists, not gets.
+      The commands' file: with several names, a second command before the
+      reload would overwrite the first, so each command appends a line (set or
+      remove); the node moves the file aside (admin-password.taking) before
+      its writes, which wait on the store, and deletes it when all are taken; a
+      replay changes nothing. The waiting file is appended to, not renamed
+      over. A file with a line that cannot be read is left whole, as today.
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided.
    F. Our own majority count (majority.h), the "every member" checks and the
