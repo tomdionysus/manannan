@@ -2032,6 +2032,19 @@ class Serving {
     return tuning;
   }
 
+  // The system's roots, which an external system's certificate chain is checked against: read
+  // once and shared. None when they cannot be read: its calls then fail, and DNS is still served.
+  std::shared_ptr<const dannan::listen::ClientTrust> system_trust() {
+    if (!_system_trust) {
+      try {
+        _system_trust = std::make_shared<const dannan::listen::ClientTrust>(_environment);
+      } catch (const std::exception& error) {
+        _program.logger("manannan").error(std::string("no external service can be reached over HTTPS: the system's CA certificates: ") + error.what());
+      }
+    }
+    return _system_trust;
+  }
+
   // The kind's block at `route` (source.<kind>, registry.<kind>); throws when there is none.
   static YAML::Node block_at(const YAML::Node& document, const std::string& route) {
     auto block = resolve_yaml_root(document, route);
@@ -2046,12 +2059,14 @@ class Serving {
     const auto block = block_at(document, "source." + kind);
     if (kind == "cloudflare_trace") {
       auto settings = trace::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), trace::client_options(settings, tls_tuning(), _cloudflare_trace), _time);
+      _source_http = std::make_unique<ClientRequester>(
+          executor, http_names(), trace::client_options(settings, tls_tuning(), _cloudflare_trace, settings.ca_file.empty() ? system_trust() : nullptr), _time);
       return std::make_unique<trace::CloudflareTrace>(std::move(settings), *_source_http, executor, _logger);
     }
     if (kind == "amazon_check_ip") {
       auto settings = check_ip::read_settings(block);
-      _source_http = std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings, tls_tuning(), _aws_checkip), _time);
+      _source_http =
+          std::make_unique<ClientRequester>(executor, http_names(), check_ip::client_options(settings, tls_tuning(), _aws_checkip, system_trust()), _time);
       return std::make_unique<check_ip::AmazonCheckIp>(std::move(settings), *_source_http, executor, _logger);
     }
     throw std::runtime_error("unknown source: " + kind + " (amazon_check_ip or cloudflare_trace)");
@@ -2063,7 +2078,8 @@ class Serving {
     if (kind == "aws_route53") {
       auto settings = aws::read_settings(block_at(document, "registry.aws_route53"), _environment);
       if (!_route53_http)
-        _route53_http = std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings, tls_tuning(), _aws_route53), _time);
+        _route53_http =
+            std::make_unique<ClientRequester>(executor, http_names(), aws::client_options(settings, tls_tuning(), _aws_route53, system_trust()), _time);
       return std::make_unique<aws::AwsRoute53>(std::move(settings), *_route53_http, executor, _wall, aws::Signing{_sha256, _hmac_sha256}, _logger);
     }
     throw std::runtime_error("unknown registry: " + kind + " (aws_route53)");
@@ -2365,6 +2381,7 @@ class Serving {
   // The ports the kinds are built on, declared before the kinds, which hold them.
   const dannan::config::ProcessEnvironment _environment{};
   std::unique_ptr<dannan::dns::Resolver> _http_names;
+  std::shared_ptr<const dannan::listen::ClientTrust> _system_trust;  // system_trust() reads it
   std::unique_ptr<ClientRequester> _source_http;
   std::unique_ptr<ClientRequester> _route53_http;
   std::unique_ptr<SourcePlugin> _source;

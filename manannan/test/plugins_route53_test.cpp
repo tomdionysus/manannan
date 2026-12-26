@@ -24,6 +24,7 @@
 #include "fixtures/crypto.h"
 #include "fixtures/requester.h"
 #include "fixtures/support.h"
+#include "fixtures/tls_server.h"
 #include "fixtures/tls_tuning.h"
 #include "manannan/version.h"
 #include "route53_response.h"
@@ -294,9 +295,13 @@ TEST_F(Route53Requests, ReportsAFailedExchange) {
 TEST_F(Route53Requests, AllowsRsaForThisConnectionAlone) {
   // Route 53 serves only RSA certificates: an external system that forces it,
   // taken under aws.route53 with the hybrid group still offered first.
+  const auto roots = std::make_shared<const dannan::listen::ClientTrust>(
+      manannan::test::write_file(manannan::test::work_directory("route53-roots") / "root.pem",
+                                 manannan::test::TestChain(manannan::test::KeyKind::ecdsa, manannan::test::KeyKind::ecdsa).root_pem()));
   const auto options = manannan::aws::client_options(manannan::aws::Settings{}, manannan::test::suite_tuning(std::make_shared<manannan::test::RecordingSink>()),
-                                                     manannan::test::relaxation(manannan::aws::relaxation_name, manannan::aws::relaxation_allows));
+                                                     manannan::test::relaxation(manannan::aws::relaxation_name, manannan::aws::relaxation_allows), roots);
   EXPECT_TRUE(options.tls.allow_rsa);
+  EXPECT_EQ(options.tls.trust, roots);
   EXPECT_EQ(options.answer_limit, manannan::aws::max_response_bytes);
   EXPECT_EQ(options.tls.tuning.groups, "X25519MLKEM768:X25519");
   EXPECT_EQ(options.tls.tuning.signature_algorithms, "mldsa65:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pkcs1_sha256");

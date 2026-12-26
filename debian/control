@@ -27,6 +27,7 @@ Architecture: any
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
+ ca-certificates,
  systemd | systemd-standalone-sysusers | systemd-sysusers,
 Recommends:
  systemd (>= 254),

@@ -52,9 +52,11 @@ inline constexpr const char* relaxation_allows = "the trace endpoint's ECDSA cer
 // The connection's client: the Suite's key exchange alone (Cloudflare offers
 // the hybrid), its ECDSA chain under `relaxation` (ecdsa_external_tls), RSA
 // anywhere in the chain refused (ClientTls's default), the roots ca_file
-// names trusted when it names any, and no more than max_body_bytes of body.
+// names trusted when it names any and `trust` otherwise (with neither, no
+// connection is made), and no more than max_body_bytes of body.
 // `tuning` is the Suite's groups and signature algorithms, and the logger.
-dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation);
+dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation,
+                                           std::shared_ptr<const dannan::listen::ClientTrust> trust);
 
 class CloudflareTrace final : public SourcePlugin {
  public:

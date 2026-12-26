@@ -56,10 +56,14 @@ class Trace : public ::testing::Test {
     return ipv6 ? source.get_ipv6_value() : source.get_value();
   }
 
+  // The roots handed over where a block names no ca_file: a CA that vouches for no server here.
+  const std::shared_ptr<const dannan::listen::ClientTrust> system = std::make_shared<const dannan::listen::ClientTrust>(
+      manannan::test::write_file(manannan::test::work_directory("trace-system") / "root.pem", TestChain(KeyKind::ecdsa, KeyKind::ecdsa).root_pem()));
+
   // The kind's options on the Suite's tuning, its relaxation accepted unless `refuse`.
   dannan::http::ClientOptions options(const manannan::trace::Settings& settings, bool refuse = false) {
     return manannan::trace::client_options(settings, manannan::test::suite_tuning(tls),
-                                           manannan::test::relaxation(manannan::trace::relaxation_name, manannan::trace::relaxation_allows, refuse));
+                                           manannan::test::relaxation(manannan::trace::relaxation_name, manannan::trace::relaxation_allows, refuse), system);
   }
 
   // The answer of a server with `chain`, trusting its root.
@@ -136,10 +140,10 @@ TEST_F(Trace, RefusesRsaOnlyForWantOfAllowingIt) {
   auto rsa = options(read_settings);
   // checkip's TLS alone: RSA allowed, under aws.checkip.
   rsa.tls = manannan::check_ip::client_options({}, manannan::test::suite_tuning(tls),
-                                               manannan::test::relaxation(manannan::check_ip::relaxation_name, manannan::check_ip::relaxation_allows))
+                                               manannan::test::relaxation(manannan::check_ip::relaxation_name, manannan::check_ip::relaxation_allows),
+                                               std::make_shared<const dannan::listen::ClientTrust>(ca))
                 .tls;
   ASSERT_TRUE(rsa.tls.allow_rsa);
-  rsa.tls.trust = std::make_shared<const dannan::listen::ClientTrust>(ca);
   EXPECT_EQ(read(read_settings, rsa), "192.0.2.7");
   EXPECT_TRUE(tls->logged(LogLevel::warn, "relaxation aws.checkip used"));
 }
@@ -147,7 +151,7 @@ TEST_F(Trace, RefusesRsaOnlyForWantOfAllowingIt) {
 TEST_F(Trace, RefusesAnUntrustedChain) {
   const TestChain chain(KeyKind::ecdsa, KeyKind::ecdsa);
   TlsServer server(chain, 200, trace_body);
-  const auto untrusted = settings("{endpoint: '" + server.url() + "', timeout_seconds: 5}");  // the system's roots only
+  const auto untrusted = settings("{endpoint: '" + server.url() + "', timeout_seconds: 5}");  // the roots handed over only
   try {
     (void)read(untrusted, options(untrusted));
     FAIL() << "an untrusted chain was read";
@@ -184,7 +188,7 @@ TEST_F(Trace, HasDefaults) {
   EXPECT_EQ(settings("{}").endpoint_ipv6, "https://[2606:4700:4700::1111]/cdn-cgi/trace");
   const auto made = options(defaults);
   EXPECT_FALSE(made.tls.allow_rsa);
-  EXPECT_EQ(made.tls.trust, nullptr);
+  EXPECT_EQ(made.tls.trust, system);
   EXPECT_EQ(made.answer_limit, manannan::trace::max_body_bytes);
   // The Suite's key exchange alone; ECDSA signatures added under the peer relaxation.
   EXPECT_EQ(made.tls.tuning.groups, "X25519MLKEM768");

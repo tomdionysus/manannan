@@ -75,7 +75,10 @@ inline constexpr const char* relaxation_allows = "Route 53's RSA certificate cha
 // of `tuning` (the Suite's groups and signature algorithms, and the logger)
 // its RSA chain and X25519 are taken under `relaxation`, for this connection
 // alone (rsa_external_tls); no more than max_response_bytes of body.
-dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation);
+// `trust` is the roots its chain is checked against: with none, no
+// connection is made.
+dannan::http::ClientOptions client_options(const Settings& settings, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation,
+                                           std::shared_ptr<const dannan::listen::ClientTrust> trust);
 
 class AwsRoute53 final : public RegistryPlugin {
  public:

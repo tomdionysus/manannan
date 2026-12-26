@@ -38,10 +38,12 @@ Settings read_settings(const YAML::Node& block) {
 
 SettingsSchema schema() { return settings_schema; }
 
-dannan::http::ClientOptions client_options(const Settings&, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation) {
+dannan::http::ClientOptions client_options(const Settings&, dannan::listen::TlsTuning tuning, dannan::crypto::Relaxation relaxation,
+                                           std::shared_ptr<const dannan::listen::ClientTrust> trust) {
   dannan::http::ClientOptions options;
   options.answer_limit = max_body_bytes;
   options.tls = rsa_external_tls(std::move(tuning), std::move(relaxation));
+  options.tls.trust = std::move(trust);
   return options;
 }
 

@@ -1117,6 +1117,37 @@ TEST(Daemon, AMemberWithoutDnsKeepsTheZonesAndTheKeys) {
   EXPECT_TRUE(contains(zones_b, "\"example.com.\"")) << zones_b << output_b;
 }
 
+// The outgoing HTTPS clients check a server against the system's roots, which the composition root
+// names: Dannan 0.16 has no default and refuses the connection. A real call over TLS, unlike the
+// other daemon tests' plain HTTP, and with no ca_file, unlike the trace source's own tests.
+TEST(Daemon, ReadsItsAddressOverHttpsOnTheSystemsRoots) {
+  Quiet quiet;
+  using manannan::test::KeyKind;
+  const manannan::test::TestChain chain(KeyKind::ecdsa, KeyKind::ecdsa);
+  manannan::test::TlsServer trace(chain, 200, "h=x\nip=192.0.2.7\n");
+  const Services services;
+  const auto directory = work_directory("daemon-system-roots");
+  const auto config = write_file(directory / "config.yaml",
+                                 "manannan:\n  cadence: 1h\n  source: cloudflare_trace\n  registries: [aws_route53]\nsource:\n"
+                                 "  cloudflare_trace:\n    endpoint: " +
+                                     trace.url() + "\nregistry:\n  aws_route53:\n    endpoint: " + services.route53.url() +
+                                     "\n    credentials: {access_key_id: AKID, secret_access_key: secret}\n"
+                                     "    records: [{name: a.example.com, hosted_zone_id: Z1}]\n");
+  const auto run = [&](const std::filesystem::path& roots) {
+    ScopedEnvironment system("SSL_CERT_FILE", roots.string());
+    return run_daemon({"--config", config.string(), "--cluster-state", (directory / "state").string(), "--node-seconds", "3", "--log-level", "debug"});
+  };
+  const auto [status, output] = run(write_file(directory / "roots.pem", chain.root_pem()));
+  EXPECT_EQ(status, 0) << output;
+  EXPECT_TRUE(contains(output, "source value is 192.0.2.7")) << output;
+
+  // Roots that do not vouch for the server: refused.
+  const auto [other_status, other_output] = run(write_file(directory / "others.pem", manannan::test::TestChain(KeyKind::ecdsa, KeyKind::ecdsa).root_pem()));
+  EXPECT_EQ(other_status, 0) << other_output;
+  EXPECT_FALSE(contains(other_output, "source value is")) << other_output;
+  EXPECT_TRUE(contains(other_output, "trace request failed: ")) << other_output;
+}
+
 // Lugh's sign-on (Decisions 159 and 161): admin.issuers' access tokens are taken beside the local
 // administrator's sessions, each at its own scopes here. The keys come over TLS from an issuer
 // with an ML-DSA-65 certificate, which admin.issuer_ca vouches for, with the Suite's algorithms.
