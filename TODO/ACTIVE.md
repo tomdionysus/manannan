@@ -96,15 +96,24 @@ exist:
         A gap from before, not changed here: an UPDATE that sends again a
         record held with the same TTL writes nothing, so its lease is not
         renewed;
-      - the status says how many changes wait for each zone;
-      - an AXFR of a SIGNED zone: it does carry waiting changes under the
-        agreed serial (transfers.cpp 223: only an unsigned zone goes by its
-        stored version). Form chosen: Decision 171. Not begun. What it needs:
-        stored_records() builds with no SigningKeys and no time, and
-        build_snapshot() then makes the zone UNSIGNED, so Transfers must be
-        given both. Check that version.registers carry the zone's key state and
-        published DNSKEYs, and that an AXFR does not raise
-        signed_ixfr_fallbacks (version() counts it);
+      - the status says how many changes wait for each zone: CODE WRITTEN,
+        uncommitted, never compiled: Zones::waiting_changes(),
+        ClusterStatus::waiting, status_json journal.waiting {zone: count},
+        node.cpp sources.status. Left: openapi.json line 590 (a `waiting`
+        object of integers in "journal"), a check in admin_test.cpp's
+        TheClusterItsDnssecAndTheChangeLog, one on waiting_changes() in
+        Zones.AcceptsAPlainChangeCutOff...;
+      - an AXFR of a SIGNED zone (Decision 171): CODE WRITTEN, uncommitted,
+        never compiled: Zones::served_fixed() and signing_keys(); transfers.cpp
+        sends stored_records(), now given the keys and the time, wherever
+        served_fixed() holds, whatever the settings say. Left: a test in
+        daemon_zones_test.cpp with SignedJournalled and a Transfers over it
+        (SealingAdapters hybrid(9), j.hashes.tsig, a zone with acl
+        AclRule{"transfer", {}, {}, false}): cut off, change www, AXFR gives
+        the agreed serial, the old www and signatures that verify. Red: the
+        settings->dnssec test put back;
+      - the UPDATE tests go in daemon_zones_test.cpp too (Journalled is there;
+        it includes updates.h, crypto.h and writer.h), signed at j.wall's time;
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
