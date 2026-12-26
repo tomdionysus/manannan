@@ -1,5 +1,12 @@
 # Manannan: the record
 
+- The Tir Admin trial ended (2026-12-26; Tom's word through LDC, confirmed by
+  Tir Admin). Removed: the eight A record sets under trial.tomcully.com (26
+  record sets before, 18 after, none other changed), the key
+  saturn.acme.trial.tomcully.com and the zone _acme-challenge.trial.tomcully.com,
+  and on saturn the trial node, its tree, its ini and its claim. The three
+  servers answer NXDOMAIN for the names tried and agree on tomcully.com.
+
 - Lugh's sign-on on the admin API (2026-12-25), cfeb7ba on
   feature/lugh-verifier, from the kit 224f970: `admin.issuers` and
   `admin.issuer_ca` (Decisions 159 and 161), Lugh's RelyingParty and
@@ -17,7 +24,8 @@
   _acme-challenge.trial.tomcully.com with key saturn.acme.trial.tomcully.com,
   its ini on saturn only (mode 600). A signed TXT add and remove read right
   on the three; an update to tomcully.com was refused, NOTAUTH. Route 53 was
-  not touched. Temporary: the removal is in ACTIVE.md.
+  not touched. Temporary; removed on
+  2026-12-26, below.
 
 - The serials founding's route, runner and status line, 362e4d7 on
   feature/serials-founding (2026-12-25), jupiter, 0160b pair. Six new or

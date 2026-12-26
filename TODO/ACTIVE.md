@@ -85,8 +85,15 @@ exist:
       both, our page cannot change a zone against this API. The page also
       commits and aborts a roll without the roll's ETag, which answers 428:
       ours to fix.
-   D. Registry writes are not refused by a partition; one record for each
-      administrator, under a random identity.
+   D. Part 1, registry writes are not refused by a partition (Decision 166):
+      WRITTEN, committed locally as 9b5f1d1 on C, not built. Test:
+      Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
+      for the majority as before. Gate folder still to make (scratchpad cmd/,
+      as the others), after C's.
+      Part 2, one record for each administrator under a random identity: not
+      designed. KeyValue has get, put and remove only and needs a list by
+      prefix; the fixed key is local_administrator_key
+      (admin/local_administrator.h).
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided.
    F. Our own majority count (majority.h), the "every member" checks and the
@@ -97,10 +104,22 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-Waits on LDC: header drafts of the calls we need (sent 2026-12-26: Dannan D1 to
-D5, Dagda G1 to G6; first G1 open with kind and rule, G2 keep-both, D1 founding
-state); whether Dagda 0.9.0 and Dannan 0.16.0 still come, or the new line
-replaces them, which decides the 0.6.0 cut and items i, ii, v-a3 and 1 below.
+A's gate is running on jupiter (2 cores claimed, /root/mn-cm); B's and C's
+follow there, each pushed when it passes.
+Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
+~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
+data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
+Mapping: Came::founded in List says whether this node was in the founding;
+standing is NodeState not_founded, unfounded, member. Sent 2026-12-26, no answer
+yet: a late batch's register keys cannot be listed; how a host ends its own
+delay_retired and finds it again after a restart. reason.h and store.h unread.
+Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
+G4 decided spaces (step 10); Q1, whether Dagda 0.9.0 and Dannan 0.16.0 still
+come, with Tom in LDC's next batch. Until Q1: no 0.6.0 cut, no second-pair run,
+no trust fix run. LDC passes the If-Held gaps to Dannan and Tir Admin, and
+checks what depends on Manannan before the all-stop upgrade is put to Tom.
+Feature branches, designs included, may be committed and pushed (Tom, through
+LDC, 2026-12-26); merges to develop, tags and releases need his yes.
 Production, later, each step on Tom's word: a proof on a copy, then all three
 stopped, backed up, installed, started waiting, and founded by one act.
 
@@ -108,7 +127,8 @@ Small and owed:
    - The Nodes screen showed the wrong health: the API numbers 0 ready,
      1 degraded, 2 draining, 3 not ready. The fix and its test are uncommitted
      in the main checkout (admin/app/screens.tsx, admin/test), not gated; it is
-     needed on feature/lugh-verifier too.
+     needed on feature/lugh-verifier too. Gate it when cores are idle, behind
+     Dannan and Dagda (LDC).
    - The outgoing trust fix (v-a) is local commit f0630d6 on
      feature/lugh-verifier, whose worktree is now
      ~/devroot/manannan-lugh-verifier; not built, tested or pushed.
@@ -161,12 +181,7 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       and needs a Lugh release with the admin verifier and a lugh-dev
       package beside Dannan 0.16.0. Owed, through Tir Admin: a real token
       from the trial issuer.
-      The trial node runs on saturn: /root/mn-trial (bin, lib, admin,
-      config.yaml, state, secrets root only), unit mn-trial (start.sh;
-      systemctl stop mn-trial), a light claim named "trial" held for it.
-      When the trial ends: stop it, remove /root/mn-trial, release the
-      claim, then vi. Real tokens and a browser are not tested yet.
-   v-a. NOW: Dannan 0.16 refuses outgoing HTTPS where ClientTls::trust names
+   v-a. HELD until Q1: Dannan 0.16 refuses outgoing HTTPS where ClientTls::trust names
       no roots, and our three clients (trace, checkip, Route 53) name none:
       the trial node's address lookup failed on it. It would stop address
       updates after the repin. Fix on feature/lugh-verifier as a commit of
@@ -178,29 +193,18 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       is a loopback HTTPS server, its CA known only through SSL_CERT_FILE,
       reads the address. The suite missed it because every daemon test's
       services are plain HTTP and the plugin tests name their own ca_file;
-      tell LDC so with the result. Then the suite once, and the fixed binary
-      on the trial node, after telling Tir Admin (it asked to hear before
-      any restart). State: code and tests written in the lughv worktree
-      (12 files), not built, not committed. READY, on any Pi: scratchpad
+      tell LDC so with the result. Then the suite once.
+      State: f0630d6, not built. READY, on any Pi: scratchpad
       trust-0160c (lugh, red, green, run.sh): copy it to /root/mn-trust with
       `rsync -rlc --no-times`, no excludes, and run `bash run.sh` under a
       claim of 2 cores. It builds Lugh's client 902ce5f (so v-a2 too) and our
       tree on Dagda's installed 0160c pair, sees the one test fail on
-      cfeb7ba's code, then takes the fix and runs the whole suite. The warm
-      build and the older trial set are on corvus-jupiter alone, which is
-      down again (21:29Z, 2026-12-25; cause unknown): do not wait for it.
-      Gives way to waiting Tir Admin trial builds (LDC): a watch joins the
-      core queue once none waits. After it, pair-0160c/run.sh (i, above).
-      Trial node: reachable through all three trial proxies, 401 without a
-      token, a 40 KiB Authorization header accepted (Tir Admin, by curl); a
-      real token, any screen and step-up not checked.
+      cfeb7ba's code, then takes the fix and runs the whole suite. After it,
+      pair-0160c/run.sh (i, above).
       OPEN, small: "relaxation admin.browser used" is a WARN for every
       connection a proxy makes and would bury other lines on a busy node.
       The WARN at each handshake is Dannan's; ask Dannan whether it can be
       said less often.
-      The trial set's prefix and the warm build are only on jupiter, which
-      restarted on 2026-12-25 (down from 20:14Z, up by 20:42Z); both are
-      still there, with no empty object, library or header.
    v-a2. Take Lugh's client at 902ce5f (forge, feature/admin-verifier,
       untagged) in place of d71d9ad at the next build made from a new
       prefix, and rebuild all that includes its headers. It mends a fault
@@ -221,8 +225,8 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       cluster must be founded at the upgrade, and by what.
    v-b. The admin's shape and routing (Decision 162). The one reference is
       Tir Admin's docs/admin-base.md (accepted by LDC, 2026-12-25;
-      nothing built), and LDC accepted our plan. NOTHING changes during the
-      trial. WAITS, in order, on: the trial's end; Tir Admin's word that
+      nothing built), and LDC accepted our plan.
+      WAITS, in order, on: Tir Admin's word that
       HAProxy and Aonbharr pass %2F unchanged (build nothing on it
       before); the library's tag (shared standalone host, page template,
       path helper, source check, checkRouting on Playwright Test 1.66.1);
@@ -266,14 +270,6 @@ Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
       Dannan's kit will answer 403 to an Origin neither its own nor in
       admin.cors_origins; no check of ours, a test at the repin.
       LDC drafts the web standard's amendment; do not edit it.
-   vi. The trial's DNS: live and tested (COMPLETED.md). Its removal is ours
-      when Tir Admin says the trial has ended; Tom's yes covers it, for the
-      trial's records only: on macnessa, in /root/trial-dns-20261225,
-      `sh ./change.sh remove-mars.json FRESH` (not remove.json: console
-      and aonbharr moved from .169 to .247 on 2026-12-25, on Tom's yes) (FRESH a new recordsets read); the
-      key and the zone _acme-challenge.trial.tomcully.com by the admin API;
-      the ini and /root/mn-trial on saturn; check the three servers; tell
-      Tir Admin and LDC.
    iii. Low priority: common dependencies brought up to date. The 0.6.0 branch's tip is 469d936: 701 passed, 0 failed, 1 disabled.
 
 NEXT, in order
@@ -883,6 +879,14 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+166. A registry, its records and their removals are written on a node cut off
+    from its cluster (2026-12-26). They are merged data (Decision 164) and each
+    write is conditional on the version it read, so the majority asked for
+    since Decision 139 protected nothing and broke the stack's rule that no
+    operation fails for a partition unless it must involve a majority.
+    Settling a removal while cut off is safe: where the other side added the
+    record again, the node it is bound to writes it again after the merge.
+    Keys, rolls and the ceremony still ask, until F.
 165. A change to a zone or its record sets takes If-Held, never a version in
     If-Match (2026-12-26). They are merged data (the web standard, 1.5; ruling
     R9): If-Match would promise that nobody else changed the zone, which a
