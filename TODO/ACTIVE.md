@@ -41,9 +41,7 @@ exist:
       Gaps, sent to LDC 2026-12-26: Dannan's admin kit allows a page of another origin
       only Authorization, Content-Type and If-Match, so If-Held needs adding;
       the Tir Admin library's client sends the tag as If-Match only. Until
-      both, our page cannot change a zone against this API. The page also
-      commits and aborts a roll without the roll's ETag, which answers 428:
-      ours to fix.
+      both, our page cannot change a zone against this API.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
       WRITTEN, committed locally as 4c91f6f on C (964f62d), not built. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
@@ -96,9 +94,10 @@ exist:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
       Second part, first piece: who is retired is agreed, not merged (Decision
-      173). WRITTEN with tests, docs and CHANGELOG, committed locally on
-      6779bd4, never compiled when this was written; it has no gate folder yet
-      (red copy: threshold.cpp whose retire() writes with no agreement). Tests:
+      173). WRITTEN with tests, docs and CHANGELOG, committed locally as
+      f3c1006 on 8e0d6b9 (the test's order, below) on 6779bd4, never compiled
+      when this was written. Gate folder cmi/, its red copy with one fault for
+      each test; scratchpad chain6.sh runs it, after chain5.sh. Tests:
       Laws.OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead,
       Laws.ALaterCoordinatorsRetirementsAreNotWrittenOver,
       Decode.UnreadableRetirementsHoldNoEpoch.
@@ -129,6 +128,8 @@ GATES (2026-12-26). Jupiter, claim "main", 2 cores (until 18:08Z; move it):
    push each. It stops with "STOP: ..." at the first surprise and ends "ALL
    DONE". Its trees have the test above in its old order, so that one test may
    stop it: read the log before anything else. Claim to 21:18Z.
+3. THEN scratchpad chain6.sh on the same cores: f3c1006, red, green, suite,
+   push. Then release the claim, and move the items to COMPLETED.md.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
@@ -155,11 +156,15 @@ Production, later, each step on Tom's word: a proof on a copy, then all three
 stopped, backed up, installed, started waiting, and founded by one act.
 
 Small and owed:
-   - The Nodes screen showed the wrong health: the API numbers 0 ready,
-     1 degraded, 2 draining, 3 not ready. The fix and its test are uncommitted
-     in the main checkout (admin/app/screens.tsx, admin/test), not gated; it is
-     needed on feature/lugh-verifier too. Gate it when cores are idle, behind
-     Dannan and Dagda (LDC).
+   - Two faults in our admin page, both mended with their tests, uncommitted in
+     the main checkout (admin/app/api.ts, screens.tsx, admin/test), not gated.
+     The Nodes screen showed the wrong health (the API numbers 0 ready, 1
+     degraded, 2 draining, 3 not ready). A roll's commit and abort went without
+     the roll's ETag, which the API answers 428; the test's stand took them, and
+     now refuses as the API does. Gate: red with the new tests on 224f970's
+     api.ts and screens.tsx (2 fail), green, the whole web suite once; commit on
+     feature/tir-admin-kit and carry to feature/lugh-verifier. When cores are
+     idle, behind Dannan and Dagda (LDC).
    - Tir Admin's trial, 2026-12-25: our plugin works with a real Lugh token,
      every screen opens and a deep reload works; no change was tried. The You
      screen shows the subject twice.
