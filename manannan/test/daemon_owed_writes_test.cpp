@@ -120,14 +120,14 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   owed.make("the zone-signing key", [&] { zones.publish_keys(node, {dnskey}); });
   owed.make("the sealing key", [&] { threshold.publish_sealing_key(); });
   owed.make("the registries", [&] { upstream.import(node, {target}); });
-  owed.make("the administrator", [&] { store.put(manannan::admin::local_administrator_key, "a record", 0); });
+  owed.make("the administrator", [&] { manannan::admin::set_local_administrator(store, "admin", "$argon2id$x", 7, entropy); });
 
   ASSERT_EQ(warnings.size(), 4u);
   for (const auto& line : warnings) EXPECT_NE(line.find(", and will be tried again: cannot "), std::string::npos) << line;
   // Nothing half written, and the store still read.
   EXPECT_TRUE(threshold.sealing_keys().empty());
   EXPECT_TRUE(upstream.targets().empty());
-  EXPECT_FALSE(store.get(manannan::admin::local_administrator_key));
+  EXPECT_TRUE(store.list(manannan::admin::local_administrator_key, true).empty());
 
   ASSERT_FALSE(a.context().hlc().issuing());
   a.context().hlc().set_out_of_bounds(false);
@@ -136,7 +136,12 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   EXPECT_EQ(warnings.size(), 4u);
   EXPECT_EQ(threshold.sealing_keys().count(node), 1u);
   EXPECT_EQ(upstream.targets().size(), 1u);
-  EXPECT_EQ(store.get(manannan::admin::local_administrator_key), "a record");
+  // Through the store itself: under an identity of its own, listed by its prefix and found by its key.
+  const auto administrators = store.list(manannan::admin::local_administrator_key, false);
+  ASSERT_EQ(administrators.size(), 1u);
+  EXPECT_TRUE(administrators[0].first.starts_with(manannan::admin::local_administrators_prefix)) << administrators[0].first;
+  EXPECT_EQ(administrators[0].second, manannan::admin::encode_local_administrator("admin", "$argon2id$x", 7));
+  EXPECT_EQ(store.get(administrators[0].first), administrators[0].second);
 }
 
 }  // namespace

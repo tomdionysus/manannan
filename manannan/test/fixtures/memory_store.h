@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "manannan/admin/local_administrator.h"
 
@@ -43,6 +44,14 @@ struct MemoryStore {
               std::lock_guard lock(mutex);
               if (unreachable) throw std::runtime_error("the store is not answering");
               held.erase(key);
+            },
+            [this](const std::string& prefix, bool) {
+              std::lock_guard lock(mutex);
+              if (unreachable) throw std::runtime_error("the store is not answering");
+              std::vector<std::pair<std::string, std::string>> found;
+              for (const auto& [key, value] : held)
+                if (key.starts_with(prefix)) found.emplace_back(key, value.first);
+              return found;
             }};
   }
 

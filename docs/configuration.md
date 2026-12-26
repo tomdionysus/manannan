@@ -227,9 +227,10 @@ makes, serves or accepts an RSA key of its own. Forwarded answers are passed on 
 | `plugin` | the packaged screens (`/usr/share/manannan/admin`) | The directory holding the admin screens, a Tir Admin plugin, with its `tir-admin.json`; with none there, no screens are served |
 
 With no `listen` there is no admin API, and it needs the store (key
-custody), as the zones do. The local administrator is one username and
-password for the whole cluster, kept in the store as an Argon2id hash and
-set with `manannan admin-password` (see [running.md](running.md)); turn
+custody), as the zones do. The local administrators are each a username
+and password for the whole cluster, kept in the store as an Argon2id hash,
+set with `manannan admin-password` and removed with `manannan admin-remove`
+(see [running.md](running.md)); turn
 `local` off on nodes where it should not be used. It is private by default: open it to the
 internet only on purpose, and prefer a VPN or an SSH tunnel.
 
@@ -238,7 +239,7 @@ Every route needs one scope, and no scope implies another:
 upstreams, the change log), `manannan:records.write` (submitting changes),
 `manannan:keys.write` (update keys and rolls) and `manannan:admin` (creating,
 changing and deleting zones, rolling every key, retiring and forgetting
-nodes, changing upstreams). The local administrator holds all four. A token
+nodes, changing upstreams). A local administrator holds all four. A token
 in `tokens` is kept by the SHA3-256 of its text, in hex
 (`printf %s "$TOKEN" | openssl dgst -sha3-256`), never by the text, with
 the scopes it holds:
