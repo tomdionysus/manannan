@@ -11,7 +11,12 @@ State, 2026-12-26. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-NOW, before all else (Tom, 2026-12-26, through LDC): conform to the stack's
+STOOD DOWN (Tom, 2026-12-26 19:40Z, through LDC): "Everyone is to finish up their
+current task and stand down, except: Dannan, Dagda, TirML and Forestquest. You
+must fix the Ilmarinen fault first." Start nothing, no run, branch or design
+question, until LDC says work begins again. No cores are claimed, nothing runs.
+
+THE WORK WHEN IT BEGINS AGAIN (Tom, 2026-12-26, through LDC): conform to the stack's
 new cluster design, draft 4g. Every development was stopped from 2026-12-25 and
 the stop was lifted on 2026-12-26 at 14:41Z. Questions go to LDC, not to Tom or
 Dannan. Our reading of the design, item by item, is TODO/CLUSTER-MERGE.md in the
@@ -43,7 +48,7 @@ exist:
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
       Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN, committed locally as 14e6814, not built. Code: admin/local_administrator, KeyValue and AdminLog
+      (Decision 167): WRITTEN, DONE, 14e6814: whole suite 720 passed, 0 failed, 1 disabled (saturn, 19:40Z), pushed to GitHub. Code: admin/local_administrator, KeyValue and AdminLog
       list(prefix, newest), node.cpp (files_given, leave_for_node, the
       admin-remove command, take_password). Each command leaves a file of its
       own, admin-password.<ms>, so none replaces another's and there is no
@@ -145,22 +150,19 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26). C (411c049) passed and is pushed: 717 passed, 0 failed, 1
-disabled. D1's red (18:41Z) and green (18:47Z) passed on jupiter, which stopped
-answering at 18:47Z in the middle of D1's suite. RUNNING on saturn since 18:57Z:
-claim "main", 2 cores, to 21:56Z; scratchpad "chain9.sh 10.44.1.170", then
-"chain10.sh 10.44.1.170" by itself (do not start either again). chain9: D1's green
-and suite, then D2, E, E2, F1, F2, J, each red, green, suite, push. chain10: I
-(9ca200d) with 19 named red tests. Then chain11: L (9bb4b38). Each says "STOP: ..." at the first surprise and
-"ALL DONE" at its end. The forge refuses every push since 18:56Z: a node's control store there is full,
-and the cure is Ilmarinen's 0.1.2 on the live nodes, with Tom's yes (LDC). Do not
-retry; push once when LDC says it is mended. It took 4d0aa17
-all the same, then answered 503 at 19:37Z. So chain9 and chain10 may say
-"STOP: push forge" after any item: that item is then done, and
-"chain12.sh 10.44.1.170 NEXT-ITEM" goes on from the next (cme D2, cmf E, cmg E2, cmh
-F1, cmi F2, cmj J, cml K to I, cmm L), pushing to origin only.
-Then push feature/cluster-model and
-feature/dannan-0.15-tip to forge. After a STOP and a fix, export the folders again. At the end:
+GATES (2026-12-26), stopped at the stand-down. Passed and on GitHub: C 411c049
+(717 passed, 0 failed, 1 disabled), D1 4d0aa17 (717, 0, 1), D2 14e6814 (720, 0, 1).
+Left, in this order, committed locally only and never compiled unless their item
+says so: E 5b1be9f, E2 ca2b2e1, F1 250257f, F2 72e0ec7, J 1fd0a89, K to I 9ca200d,
+L 9bb4b38. To go on: claim 2 cores, then "chain12.sh HOST-IP cmf" (cmf E, cmg E2,
+cmh F1, cmi F2, cmj J, cml K to I, cmm L), each red, green, suite and a push to
+GitHub only. It says "STOP: ..." at the first surprise and "ALL DONE" at its end;
+do not use chain9 to chain11. It is in the session's scratchpad, and with its
+folders in the main checkout's build/saved-gates-20261226: run from there, set S
+in the script to that directory. After a STOP and a fix, export the folders again.
+The forge refuses most pushes: a node's control store there is full, and the cure
+is Ilmarinen's 0.1.2. Do not retry. When LDC says it is mended, push
+feature/cluster-model and feature/dannan-0.15-tip there once. At the end:
 move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
 passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
@@ -1008,6 +1010,12 @@ own, would sort first, and its password would win over the one set since.
      administrator that the node's copy of the cluster's data shows as removed; an
      operator who needs break-glass puts a new one in the file. A node cut off
      honours its own setting until the removal reaches it. Binds M.
+     Found 2026-12-26, nothing written: admin.tokens is our only standing
+     setting that lets anybody in (the password files are taken into the store
+     once), and the cluster has no record of a token, so nothing can show one
+     as removed. Next: an entry of our own in manannan/administrators, kept
+     for good under the token's SHA3-256, which every node's list is read
+     against, and an operator's act that writes it. It needs no store marker.
 177. An answer to a late write names its node, and only that node takes it
      (2026-12-26, mine). Another answers 409 manannan.other_node. Reason: a
      batch's token means something on the node that brought it alone, so behind
