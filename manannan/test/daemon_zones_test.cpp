@@ -2897,6 +2897,16 @@ TEST(Immutable, ADamagedEntryIsNeverServed) {
   ASSERT_EQ(entry.size(), 1u);
   plain.write_values({{entry.begin()->first, std::string("damaged")}});
   const std::string damaged_key = entry.begin()->first.substr(0, entry.begin()->first.rfind('/') + 1);
+  // B looks only once it holds the damaged entry: the whole one, had it come
+  // first, B would have built and gone on serving.
+  manannan::daemon::DagdaStore plain_b_store(j.b.api());
+  Zones plain_b(plain_b_store);
+  plain_b.open();
+  ASSERT_TRUE(dagda::test::wait_until([&] {
+    plain_b.converge();
+    const auto held = plain_b.values(entry.begin()->first, Zones::Bound{});
+    return held.size() == 1 && held.begin()->second == "damaged";
+  }));
   EXPECT_TRUE(dagda::test::wait_until([&] {
     on_b.converge();
     return !on_b.settle_pending().empty() && on_b.damaged().count("example.com.");
