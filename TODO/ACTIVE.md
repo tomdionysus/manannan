@@ -63,6 +63,13 @@ exist:
         signature refresh). On a not_founded node nothing is read: queries
         are REFUSED, build() keeps no registry, and both run on founding.
       - The admin status shows the standing and the command.
+      - A process that has seen itself waiting treats a plain admin-password
+        as given while waiting, once, at the change to member: without this, a
+        password given and not reloaded before a join would cross the join.
+      - A not_founded node takes up its zone-signing key at the founding, not
+        at the start: the rollover's state cannot be read before.
+      - Turning the journal on at the founding is left to G, which removes
+        the serials' own founding.
    C. The admin API takes If-Held in place of If-Match on merged data.
    D. Registry writes are not refused by a partition; one record for each
       administrator, under a random identity.
