@@ -1746,9 +1746,15 @@ struct Journalled {
   manannan::test::FakeAgreedRegisters agreed;
   manannan::test::Sha256Ports hashes;
   dannan::test::SteppedWall wall{1700000000000};
+  manannan::test::CountingEntropy ids;
   bool every_member = true;
+  bool accepts = true;     // false: a plain change is decided like any other, so what the agreement does shows
+  bool may_decide = true;  // whether an agreement is known to be in reach
   Journal journal() {
-    return Journal{&agreed, &hashes.sha256, [this] { return every_member; }, &wall};
+    Journal made{&agreed, &hashes.sha256, [this] { return every_member; }, &wall};
+    if (accepts) made.entropy = &ids;
+    made.may_decide = [this] { return may_decide; };
+    return made;
   }
   Journalled() {
     cluster.start_all();
@@ -1861,11 +1867,154 @@ TEST(Zones, JournalsOnlyWhileEveryMemberKeepsIt) {
   EXPECT_EQ(j.served(zones), counted + 1);
 }
 
+// A plain change is accepted at once, and numbered when a majority can be
+// reached: cut off, it is kept and answered from, while the serial, and so what
+// a secondary is sent, stays the agreed one.
+TEST(Zones, AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached) {
+  Journalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  zones.put_record_set("example.com", ftp);
+  j.agreed.cut_off = true;
+  zones.put_record_set("example.com", www);
+  zones.apply_batch("example.com", {mail}, {}, {});
+  zones.remove_record_set("example.com", "ftp.example.com.", "A");
+  EXPECT_EQ(zones.values("pending/example.com./", Zones::Bound{}).size(), 3u);
+  const auto alone = zones.load();
+  EXPECT_EQ(ask(alone, "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(alone, "mail.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_TRUE(ask(alone, "ftp.example.com.", rr_type::a).answers.empty());
+  EXPECT_EQ(j.served(zones), 2u);
+  EXPECT_EQ(Journalled::ixfr_sets(zones, 2), (std::set<std::string>{"rrset/example.com./ftp.example.com./A"}));
+
+  // In reach again: numbered, in the order made, and nothing left waiting.
+  j.agreed.cut_off = false;
+  zones.settle("example.com");
+  EXPECT_GT(j.agreed_serial(), 2u);
+  EXPECT_EQ(j.served(zones), j.agreed_serial());
+  EXPECT_TRUE(zones.values("pending/example.com./", Zones::Bound{}).empty());
+  EXPECT_EQ(Journalled::ixfr_sets(zones, j.agreed_serial()), (std::set<std::string>{www_key, mail_key}));
+  // Numbered once: looking again changes nothing.
+  const auto numbered = j.agreed_serial();
+  zones.settle("example.com");
+  EXPECT_EQ(j.agreed_serial(), numbered);
+}
+
+// Another node numbers what this one accepted, and a change found numbered
+// already (its record not yet removed when the node stopped) is not made again.
+TEST(Zones, AnyNodeNumbersAnAcceptedChangeAndNoneNumbersItTwice) {
+  Journalled j;
+  manannan::daemon::DagdaStore on_a_store(j.a.api());
+  manannan::daemon::DagdaStore on_b_store(j.b.api());
+  Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  Zones on_b(on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  on_a.open();
+  on_b.open();
+  on_a.put_zone("example.com", example);
+  j.agreed.cut_off = true;
+  on_a.put_record_set("example.com", www);
+  const auto waiting = on_a.values("pending/example.com./", Zones::Bound{});
+  ASSERT_EQ(waiting.size(), 1u);
+  j.agreed.cut_off = false;
+  ASSERT_TRUE(j.cluster.converged());
+  on_b.settle("example.com");
+  EXPECT_EQ(j.agreed_serial(), 2u);
+  EXPECT_EQ(ask(on_b.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
+  // Set again since, and the numbered change's record back as a stopped node leaves it.
+  RecordSet moved = www;
+  moved.records = {"192.0.2.99"};
+  on_b.put_record_set("example.com", moved);
+  ASSERT_EQ(j.agreed_serial(), 3u);
+  on_b.put_value(waiting.begin()->first, waiting.begin()->second);
+  on_b.settle("example.com");
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_TRUE(on_b.values("pending/example.com./", Zones::Bound{}).empty());
+  const auto held = on_b.zone("example.com");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.records, moved.records);
+}
+
+// If-Held is this node's own guard: cut off, a change held to what its caller
+// read is judged on the zone as this node holds it, the changes that wait
+// included, and is refused only when that has moved on, with nothing kept.
+TEST(Zones, JudgesAHeldChangeOnWhatThisNodeHoldsWhileCutOff) {
+  Journalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  const auto read = zones.zone("example.com")->stamp;
+  j.agreed.cut_off = true;
+  zones.apply_batch("example.com", {www}, {}, {}, std::nullopt, 0, read);
+  EXPECT_THROW(zones.apply_batch("example.com", {mail}, {}, {}, std::nullopt, 0, read), manannan::daemon::ZoneChanged);
+  EXPECT_EQ(zones.values("pending/", Zones::Bound{}).size(), 1u);
+  const auto held = zones.zone("example.com");
+  ASSERT_TRUE(held);
+  EXPECT_NE(held->stamp, read);
+  zones.apply_batch("example.com", {mail}, {}, {}, std::nullopt, 0, held->stamp);
+  EXPECT_EQ(ask(zones.load(), "www.example.com.", rr_type::a).answers.size(), 1u);
+  EXPECT_EQ(ask(zones.load(), "mail.example.com.", rr_type::a).answers.size(), 1u);
+}
+
+// A change that has to be decided goes after those accepted before it, so
+// none of them, numbered later, undoes it.
+TEST(Zones, ADecidedChangeGoesAfterTheAcceptedOnesBeforeIt) {
+  Journalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  j.agreed.cut_off = true;
+  zones.put_record_set("example.com", www);
+  j.agreed.cut_off = false;
+  zones.change("example.com", "the removal of www", [](const std::optional<StoredRegister>&, const Zones::Bound&) {
+    return std::optional(manannan::daemon::ZoneChange{.ops = {dagda::heads::RegisterOp::remove(www_key)}});
+  });
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  zones.settle("example.com");
+  EXPECT_EQ(j.agreed_serial(), 3u);
+  EXPECT_TRUE(ask(zones.load(), "www.example.com.", rr_type::a).answers.empty());
+}
+
+// A change that reaches the others late, made before one numbered already,
+// does not undo it: the later write stands, whichever is numbered first.
+TEST(Zones, AnAcceptedChangeArrivingLateDoesNotUndoALaterOne) {
+  Journalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
+  zones.open();
+  zones.put_zone("example.com", example);
+  j.agreed.cut_off = true;
+  zones.put_record_set("example.com", www);
+  const auto early = zones.values("pending/example.com./", Zones::Bound{});
+  ASSERT_EQ(early.size(), 1u);
+  // Not here yet, as on a node that never saw it.
+  j.agreed.cut_off = false;
+  const auto space = zones_store.open(manannan::daemon::spaces::zones, std::chrono::seconds(30)).space;
+  const auto away = zones_store.commit(space, {dagda::heads::RegisterOp::remove(early.begin()->first)}, std::chrono::seconds(30));
+  ASSERT_TRUE(away.mutation.finished);
+  RecordSet moved = www;
+  moved.records = {"192.0.2.99"};
+  j.wall.advance(std::chrono::seconds(1));
+  zones.put_record_set("example.com", moved);
+  zones.put_value(early.begin()->first, early.begin()->second);
+  zones.settle("example.com");
+  const auto held = zones.zone("example.com");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->sets.size(), 1u);
+  EXPECT_EQ(held->sets[0].set.records, moved.records);
+  EXPECT_TRUE(zones.values("pending/", Zones::Bound{}).empty());
+}
+
 // (a) Lost after the entry is written, before its serial is agreed: the entry
 // names nothing, the old serial still serves the old content, and the entry
 // is swept once an agreed serial passes it.
 TEST(Zones, AnEntryNoSerialNamesIsSweptOnceTheAgreedSerialPassesIt) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore zones_store(j.a.api());
   Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
@@ -1891,6 +2040,7 @@ TEST(Zones, AnEntryNoSerialNamesIsSweptOnceTheAgreedSerialPassesIt) {
 // rolls it forward from the entry, and serves it.
 TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   manannan::daemon::DagdaStore on_b_store(j.b.api());
@@ -1916,6 +2066,7 @@ TEST(Zones, AnyNodeRollsAnAgreedChangeForward) {
 // again under the next serial.
 TEST(Zones, ConcurrentChangesEachGetASerialOfTheirOwn) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore first_store(j.a.api());
   Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   manannan::daemon::DagdaStore second_store(j.a.api());
@@ -1938,6 +2089,7 @@ TEST(Zones, ConcurrentChangesEachGetASerialOfTheirOwn) {
 // its entry is still there, and it is applied.
 TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   manannan::daemon::DagdaStore on_b_store(j.b.api());
@@ -1965,6 +2117,7 @@ TEST(Zones, TheSweepKeepsAnEntryWhoseChangeMayYetLand) {
 // used again for other content; entries never applied are passed and swept.
 TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore zones_store(j.a.api());
   Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
@@ -1997,6 +2150,7 @@ TEST(Zones, ReseedsPastTheJournalWhenTheAgreedSerialIsLost) {
 // winner seeds past the loser's entry (3), the loser then takes the next (4).
 TEST(Zones, OneOfTwoReseedsWins) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore first_store(j.a.api());
   Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   manannan::daemon::DagdaStore second_store(j.a.api());
@@ -2050,6 +2204,7 @@ TEST(Zones, AReseedElsewhereSeedsPastWhatIsApplied) {
 // from, and served only once its reseed commits.
 TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
@@ -2074,6 +2229,7 @@ TEST(Zones, AReseedNotAgreedServesNothingUnproven) {
 // Once the reseed fails, there is no zone again.
 TEST(Zones, AReseedBeingDecidedShowsTheAdminNothingUnproven) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
@@ -2140,6 +2296,7 @@ TEST(Zones, AChangesReadsOnAnotherThreadAreTheChanges) {
 // never a second zone, and never held until the reseed is decided.
 TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
@@ -2194,6 +2351,7 @@ TEST(Zones, TheAdminsWritesToAZoneWithAReseedPendingAreRefusedAtOnce) {
 // refused for the reseed (Decision 114).
 TEST(Zones, AnUpdateDuringAReseedWaitsForItAndIsTakenAfter) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   on_a.open();
@@ -2272,6 +2430,7 @@ struct Waiting : Journalled {
   const std::string name = key.name.to_text();
   const std::uint64_t now = static_cast<std::uint64_t>(manannan::test::RealClocks{}.wall.unix_ms() / 1000);
 
+  Waiting() { accepts = false; }
   ~Waiting() {
     work.reset();
     runner.join();
@@ -2560,6 +2719,7 @@ TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
 // though the journal holds an entry past it that no serial names.
 TEST(Zones, ARestartThatKeepsTheAgreedSerialDoesNotReseed) {
   Journalled j;
+  j.accepts = false;
   {
     manannan::daemon::DagdaStore before_store(j.a.api());
     Zones before(before_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3319,6 +3479,7 @@ TEST(Materialise, AWriteKeepsTheConflictOrderWithTheBoundSetsLaterDecision122) {
 // overtaken) is not written, so no stamp is ever made for it, and is counted.
 TEST(Materialise, ASetGoneByTheDecisionIsNotWrittenAndIsCountedDecision122) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3396,6 +3557,7 @@ TEST(Immutable, AnEntryWithAnUnknownOpIsRefusedByNameDecision122) {
 // identical entry agreed: whose it is cannot be told, so b counts it unknown.
 TEST(Materialise, TheLoserOfARaceCountsNoWriteButAnUnknownOutcome) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   manannan::daemon::DagdaStore on_a_store(j.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3425,6 +3587,7 @@ TEST(Materialise, TheLoserOfARaceCountsNoWriteButAnUnknownOutcome) {
 TEST(Materialise, AnOutcomeNotKnownIsCountedAsSuchNeverAsAWrite) {
   const auto after = [](const std::function<void(manannan::test::FakeAgreedRegisters&)>& arm) {
     Journalled j;
+    j.accepts = false;
     dannan::test::SteppedTime time;
     manannan::daemon::DagdaStore zones_store(j.a.api());
     Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3510,6 +3673,7 @@ void drop_entry(dagda::Context& api, std::uint64_t serial) {
 // decided again, and is counted unknown, never as nothing written.
 TEST(Materialise, AWriteLandedUnseenAndBuiltOnIsCountedUnknownNeverNo) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   manannan::daemon::DagdaStore zones_store(j.a.api());
   Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3536,6 +3700,7 @@ TEST(Materialise, AWriteLandedUnseenAndBuiltOnIsCountedUnknownNeverNo) {
 TEST(Zones, AChangeLandedUnseenAndBuiltOnIsNeverAppliedAgain) {
   {
     Journalled j;
+    j.accepts = false;
     manannan::daemon::DagdaStore zones_store(j.a.api());
     Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
     manannan::daemon::DagdaStore peer_store(j.a.api());
@@ -3573,6 +3738,7 @@ TEST(Zones, AChangeLandedUnseenAndBuiltOnIsNeverAppliedAgain) {
 TEST(Materialise, AChangeWhoseLandingCannotBeReadIsCountedUnknown) {
   const auto after = [](const std::function<void(Journalled&, Zones&)>& between) {
     Journalled j;
+    j.accepts = false;
     dannan::test::SteppedTime time;
     manannan::daemon::DagdaStore zones_store(j.a.api());
     Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3604,6 +3770,7 @@ TEST(Materialise, AChangeWhoseLandingCannotBeReadIsCountedUnknown) {
 TEST(Materialise, WhatIsKnownIsCountedWhenTheChangeThrows) {
   {
     Journalled j;
+    j.accepts = false;
     dannan::test::SteppedTime time;
     manannan::daemon::DagdaStore zones_store(j.a.api());
     Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3675,6 +3842,7 @@ TEST(Zones, AKeepAppliedWhereItsRegisterIsGoneIsCounted) {
 // from it sits: it is never decided again.
 TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
   Journalled j;
+  j.accepts = false;
   auto journal = j.journal();
   journal.snapshot_entries = 2;
   journal.snapshot_octets = 0;
@@ -3717,6 +3885,7 @@ TEST(Zones, AChangeLandedBelowTheNewestSnapshotIsNeverDecidedAgain) {
 // walk reaches the seed, not an entry below it: never decided again.
 TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
   Journalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore zones_store(j.a.api());
   Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
   zones.open();
@@ -3755,6 +3924,7 @@ TEST(Zones, AChangeLandedUnderASeedIsNeverDecidedAgain) {
 // took effect is not known, so it is counted unknown, not as a failure.
 TEST(Materialise, AReadBackRefusedAfterAnOutcomeNotKnownIsCountedUnknown) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   manannan::daemon::DagdaStore zones_store(j.a.api());
   Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -3775,6 +3945,7 @@ TEST(Materialise, AReadBackRefusedAfterAnOutcomeNotKnownIsCountedUnknown) {
 // of the change's span, not the floor.
 TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   auto journal = j.journal();
   journal.time = &time;
@@ -3810,6 +3981,7 @@ TEST(Zones, WhatFollowsAnAgreementHasAWindowOfItsOwn) {
 // against 3000ms left.
 TEST(Zones, EveryStoreCallOfAChangeWaitsAtMostWhatIsLeftOfItsBound) {
   Journalled j;
+  j.accepts = false;
   dannan::test::SteppedTime time;
   auto journal = j.journal();
   journal.time = &time;
@@ -3853,6 +4025,7 @@ TEST(Zones, EveryStoreCallOfAChangeWaitsAtMostWhatIsLeftOfItsBound) {
 TEST(Materialise, EveryCallOfThePassIsBoundedByItsInterval) {
   {
     Journalled j;
+    j.accepts = false;
     dannan::test::SteppedTime time;
     auto journal = j.journal();
     journal.time = &time;
@@ -3929,6 +4102,7 @@ TEST(Zones, AStampKeepingChangeSeededOnTheWholeZoneKeepsItsSets) {
 TEST(Materialise, AnOutcomeNotKnownWhoseReadingIsLostOrUnreadableIsNeverDecidedAgain) {
   const auto after = [](const std::function<void(Journalled&, Zones&, std::uint64_t)>& before_read) {
     Journalled j;
+    j.accepts = false;
     dannan::test::SteppedTime time;
     manannan::daemon::DagdaStore zones_store(j.a.api());
     Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.journal());
@@ -4190,6 +4364,35 @@ TEST(Zones, TheBuildSignsWhatNoStoredSignatureCoversAndSaysWhy) {
   }
 }
 
+// A signed zone's accepted change is answered signed, though no entry holds
+// its signatures yet; a set taken away is denied with records that verify.
+TEST(Zones, ASignedZoneAnswersAnAcceptedChangeSignedWhileCutOff) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.publish_keys("a", {j.dnskey()});
+  zones.put_record_set("example.com", www);
+  const auto agreed = serial_of(j.load(zones), "example.com.");
+  j.agreed.cut_off = true;
+  RecordSet moved = www;
+  moved.records = {"192.0.2.99"};
+  zones.put_record_set("example.com", moved);
+  zones.put_record_set("example.com", mail);
+  const auto snapshot = j.load(zones);
+  EXPECT_EQ(serial_of(snapshot, "example.com."), agreed);
+  for (const auto* name : {"www", "mail"}) {
+    const auto answers = ask_signed(snapshot, std::string(name) + ".example.com.", rr_type::a).answers;
+    EXPECT_TRUE(signed_by(answers, rr_type::a, j.dnskey(), j.dnssec.ed25519)) << name;
+  }
+  EXPECT_EQ(rrset_in(ask_signed(snapshot, "www.example.com.", rr_type::a).answers, rr_type::a).rdatas,
+            (std::vector<std::vector<std::uint8_t>>{{192, 0, 2, 99}}));
+  j.agreed.cut_off = false;
+  zones.settle("example.com");
+  EXPECT_GT(serial_of(j.load(zones), "example.com."), agreed);
+}
+
 TEST(Zones, AZoneSigningKeyStaysInTheDnskeySetWhileAStoredSignatureNamesIt) {
   SignedJournalled j;
   manannan::daemon::DagdaStore zones_store(j.a.api());
@@ -4252,6 +4455,7 @@ TEST(Zones, AStoredSignatureThatCannotBeReadIsSignedAgainAtBuild) {
 
 TEST(Zones, ADecisionTakenAgainSignsAgainAndOnlyTheCommittedSignaturesAreServed) {
   SignedJournalled j;
+  j.accepts = false;
   manannan::daemon::DagdaStore first_store(j.a.api());
   Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
   manannan::daemon::DagdaStore second_store(j.a.api());
@@ -4506,6 +4710,7 @@ TEST(Zones, AKeyOnItsWayOutHasItsSignaturesRefreshedFirstAndThenLeaves) {
 
 TEST(Zones, TwoNodesDueTogetherMakeOneRefreshAndServeTheSameSignatures) {
   Refreshing j;
+  j.accepts = false;
   manannan::daemon::DagdaStore first_store(j.a.api());
   Zones first(first_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
   manannan::daemon::DagdaStore second_store(j.a.api());

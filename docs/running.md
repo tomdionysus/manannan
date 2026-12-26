@@ -314,9 +314,24 @@ snapshot, the newest changes are kept for IXFR, within `dns.journal_octets`
 and `dns.journal_depth`. A change holds what it writes, not what it
 replaced, so the oldest version answered from is built from a snapshot at or
 below it: when the next snapshot is written, changes, snapshots and damage
-marks below the newest such snapshot are removed. A change whose serial
-cannot be agreed (a node cut off from the majority) is refused, and
-nothing it wrote is served; entries no serial
+marks below the newest such snapshot are removed.
+
+A plain change (a zone's settings, its record sets, a batch) is accepted at
+once by any node, cut off or not: it is kept in the store as
+`pending/ZONE/ID`, and every node that has it answers with it, signed where
+the zone is and the node can sign, while the SOA serial, and what IXFR sends,
+stay the agreed ones. It is numbered straight away where a majority can be
+reached, and otherwise by the first node that can, together with the others
+that wait, oldest first. Of two changes to one record set the later made
+stands, whichever is numbered first; one left out for that is logged. A change
+that waits for a zone since removed is kept, and logged at each check.
+`If-Held` on such a change is judged by what the node asked holds, the waiting
+changes included.
+
+Making or removing a zone, an UPDATE, a key's state and the daemon's own
+writes to a zone are decided: on a node cut off from the majority they are
+refused, and nothing they wrote is served. A decided change is made after the
+accepted ones its node holds. Entries no serial
 names are swept once a later serial passes them. One change's entry is
 bounded at 128 MiB: a change past it is refused, nothing written, and
 counted. A seed, which holds the whole zone, is written in parts of at most
