@@ -91,13 +91,12 @@ exist:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. BEING WRITTEN, outside the gate folders. Update keys keyed by their
       making (Decision 172). In the worktree, uncommitted and never compiled:
-      updates.h/.cpp and three tests (TwoMakings in daemon_updates_test.cpp).
-      Next: key_roll.cpp and .h, the five require_majority gates in
-      admin/store_backend.cpp, admin/routes.cpp (list, get, create, roll),
-      keycheck.cpp, node.cpp's deadline arguments, transfers.cpp, then the
-      existing tests that write the older registers. Tests written in
-      the worktree, uncommitted (TwoMakings, daemon_updates_test.cpp); the
-      code is next.
+      updates, key_roll, Zones::change_values, the admin API's key calls,
+      keycheck, node.cpp and three tests (TwoMakings in
+      daemon_updates_test.cpp). Next: the existing tests that write the older
+      registers, new tests (SERVFAIL for a secret not opened yet, a roll
+      leaving one secret of two, keys made, rolled and removed with no
+      majority, an ini written back), the docs, the CHANGELOG.
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
@@ -148,12 +147,6 @@ Small and owed:
      in the main checkout (admin/app/screens.tsx, admin/test), not gated; it is
      needed on feature/lugh-verifier too. Gate it when cores are idle, behind
      Dannan and Dagda (LDC).
-   - The outgoing trust fix (v-a) is local commit f0630d6 on
-     feature/lugh-verifier, whose worktree is now
-     ~/devroot/manannan-lugh-verifier; not built, tested or pushed. In line
-     for 2 cores on any machine since 16:40Z. On the grant: rsync scratchpad
-     trust-0160c/ to that Pi's /root/mn-trust, run run.sh there (red, green,
-     suite with the IoC check), record the counts, push f0630d6, release.
    - Tir Admin's trial, 2026-12-25: our plugin works with a real Lugh token,
      every screen opens and a deep reload works; no change was tried. The You
      screen shows the subject twice.
@@ -933,6 +926,16 @@ D. Docs: running.md's retirement passage, configuration.md's
      the current making's secret back into it.
      A key's making asks no agreement, so a create is refused as existing only
      by what this node holds.
+     What a node last said of a roll (tsig-roll/<name>/<node>) is no longer
+     removed when the roll ends: it tells which secret its ini holds, and the
+     write back above goes by it. A removal and a roll's commit made at the
+     same time on two sides leave the new making standing: a removal takes only
+     what it saw, and the operator still sees the key. One roll of a name at a
+     time, whatever the zone, since inis and what is said of them go by name.
+     The API gives a key's count of secrets ("secrets", 1 as a rule). Rolling
+     every key no longer passes over a zone whose reseed is pending (this ends
+     that part of Decision 114): a key change touches no serial, so there is
+     nothing to wait for.
 
 171. A signed zone's AXFR goes by its stored version only where that version is
      fixed (2026-12-26, designed, not built). Today it is sent from the live
