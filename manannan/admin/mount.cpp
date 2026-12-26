@@ -84,6 +84,7 @@ void mount(kit::Api& api, Backend& backend, MountOptions options) {
             request.paging = call->paging();
             const auto& head = call->exchange()->head();
             if (const auto match = head.find(field::field::if_match); match != head.end()) request.if_match = std::string(match->value());
+            if (const auto held = head.find("If-Held"); held != head.end()) request.if_held = std::string(held->value());
             if (!body->is_null()) request.body = std::move(*body);
             request.identity = identity_from(call->principal(), shared->limits);
             const bool taken = shared->run([&route, &backend, shared, call, request = std::move(request)]() mutable {

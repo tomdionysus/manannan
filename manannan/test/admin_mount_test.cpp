@@ -280,16 +280,17 @@ TEST(AdminMount, AnswersTheRoutesWithTheirHeaders) {
   EXPECT_EQ(code_of(mounted.ask("GET", "/api/v1/zones?colour=blue")), "manannan.unknown_parameter");
   EXPECT_EQ(mounted.ask("GET", "/api/v1/zones/example%2Ecom").result_int(), 200);
 
-  // If-Match is carried to the route: missing, stale, then current.
-  EXPECT_EQ(code_of(mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})")), "if_match_required");
-  EXPECT_EQ(code_of(mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})", "Authorization: Bearer admin\r\nIf-Match: \"0\"\r\n")), "changed");
-  const auto patched = mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})", "Authorization: Bearer admin\r\nIf-Match: " + tag + "\r\n");
+  // If-Held is carried to the route, another zone's then this one's, and If-Match, which a zone does not take.
+  EXPECT_EQ(code_of(mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})", "Authorization: Bearer admin\r\nIf-Held: \"0\"\r\n")),
+            "manannan.not_held");
+  EXPECT_EQ(code_of(mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})", "Authorization: Bearer admin\r\nIf-Match: \"0\"\r\n")), "invalid");
+  const auto patched = mounted.ask("PATCH", "/api/v1/zones/example.com", R"({"ttl":60})", "Authorization: Bearer admin\r\nIf-Held: " + tag + "\r\n");
   ASSERT_EQ(patched.result_int(), 200) << patched.body();
   const std::string newer(patched[bhttp::field::etag]);
   EXPECT_NE(newer, tag);
 
   // A removal answers 204 with no body.
-  const auto removed = mounted.ask("DELETE", "/api/v1/zones/example.com", {}, "Authorization: Bearer admin\r\nIf-Match: " + newer + "\r\n");
+  const auto removed = mounted.ask("DELETE", "/api/v1/zones/example.com", {}, "Authorization: Bearer admin\r\nIf-Held: " + newer + "\r\n");
   EXPECT_EQ(removed.result_int(), 204);
   EXPECT_TRUE(removed.body().empty());
   EXPECT_EQ(removed.count(bhttp::field::content_type), 0u);
@@ -359,7 +360,7 @@ TEST(AdminMount, AsksForAStrongerSignOnWhereTheOperatorSays) {
   EXPECT_EQ(code_of(weak), "step_up_required");
   EXPECT_TRUE(mounted.backend.zones.count("example.com."));
   const std::string tag(mounted.ask("GET", "/api/v1/zones/example.com")[bhttp::field::etag]);
-  EXPECT_EQ(mounted.ask("DELETE", "/api/v1/zones/example.com", {}, "Authorization: Bearer strong\r\nIf-Match: " + tag + "\r\n").result_int(), 204);
+  EXPECT_EQ(mounted.ask("DELETE", "/api/v1/zones/example.com", {}, "Authorization: Bearer strong\r\nIf-Held: " + tag + "\r\n").result_int(), 204);
   EXPECT_TRUE(mounted.backend.zones.empty());
   EXPECT_TRUE(is_route("DELETE /api/v1/zones/{zone}"));
   EXPECT_FALSE(is_route("DELETE /api/v1/zones/{name}"));

@@ -7,9 +7,11 @@
 // The admin API's routes (spec 11.2), as pure functions of a call and a
 // backend, with no HTTP server: Dannan 0.13.0's server mounts the table.
 //
-// Every route is named once, here, with the role it needs. A change or a
-// removal needs If-Match with the zone's ETag: 428 without it, 412 when it
-// is stale. Failures answer {"error":{"code","message"}}.
+// Every route is named once, here, with the role it needs. A zone and its
+// record sets are merged data: a change may carry If-Held with the ETag it was
+// made from, judged on what this node holds (412 not_held), and never a tag in
+// If-Match, which promises a decision. A key's roll is decided: its commit and
+// abort need If-Match with its ETag. Failures answer {"error":{"code","message"}}.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -33,6 +35,7 @@ struct Call {
   std::map<std::string, std::string> parameters;  // the route's {name} captures, decoded
   std::multimap<std::string, std::string> query;
   std::optional<std::string> if_match;
+  std::optional<std::string> if_held;
   std::optional<json::value> body;  // none: no body
   Identity identity;
   std::int64_t now_ns = 0;  // wall nanoseconds
