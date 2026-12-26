@@ -137,6 +137,16 @@ exist:
         without a read stamp. put_key_state, refresh of signatures and any
         change with a read stamp keep the decided path. create_zone is to be
         looked at: its "exists" check is on what this node holds.
+      - How an id stays numbered: the folding entry puts a mark for each id
+        among the zone's own registers (zone_of_key must know the prefix), so
+        every node that builds the zone holds it and skips that id. Any node
+        that applies the entry removes the pending record. How long a mark is
+        kept is open: past the longest a cut-off node may bring the record back.
+      - In the code: the fold goes in settle(), which returns early without an
+        agreed serial and must not then; settle_pending() skips a zone with no
+        entry past the one applied and must look for pending changes too; the
+        overlay goes over served() in list(), held() and load(), never in
+        version() or served_serial().
       - Red tests written, uncommitted in the worktree, never compiled:
         daemon_zones_test.cpp AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached,
         AnyNodeNumbersAnAcceptedChangeAndNoneNumbersItTwice,
