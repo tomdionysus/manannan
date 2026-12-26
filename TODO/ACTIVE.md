@@ -7,7 +7,7 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 ## Resume here
 
-State, 2026-12-25. Older plan text and the finished designs (S3, S4, F3 to
+State, 2026-12-26. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
@@ -37,12 +37,14 @@ exist:
       run.sh green with the same filter, run.sh suite once; then push e7c8d9c.
    B. The daemon waits when not founded: serves DNS and plain changes from its
       stores, holds its own start-up writes, and takes the admin-password hash
-      in at founding, never at a join. WRITTEN, uncommitted in the same
-      worktree, not built or tested: founding.h, the root (node.cpp), the
-      admin status, fixtures/daemon_founding_main.cpp, two whole-daemon tests
-      (Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded,
-      Daemon.CarriesNoPasswordIntoAClusterItJoins), docs. Left: a red run of
-      each new test, the suite once, a whole-daemon test of not_founded.
+      in at founding, never at a join. WRITTEN, committed locally as f12c4d6 on e7c8d9c, not
+      built, tested or pushed. Tests: OwedWrites.HoldsEachUntriedWhileThe
+      NodeWaitsToBeFounded, Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded,
+      .CarriesNoPasswordIntoAClusterItJoins,
+      .ServesNothingUntilItsClusterIsFoundedWhereItIsNew. Gate: scratchpad
+      cmb/ (manannan/ is f12c4d6; red/ is the root ignoring the port and
+      OwedWrites ignoring "may"); after A's gate copy cmb/ over /root/mn-cm
+      with rsync --delete on manannan/ and red/, then red, green, suite once.
       DESIGN (2026-12-26):
       - A port, daemon/founding.h: the standing (not_founded, unfounded,
         member), whether this node made the founding, the command that founds
@@ -71,7 +73,18 @@ exist:
         at the start: the rollover's state cannot be read before.
       - Turning the journal on at the founding is left to G, which removes
         the serials' own founding.
-   C. The admin API takes If-Held in place of If-Match on merged data.
+   C. The admin API takes If-Held in place of If-Match on zones and record
+      changes (Decision 165). WRITTEN, committed locally on f12c4d6, not built.
+      Tests: AdminRoutes.AZoneTakesNoDecidedCondition,
+      .AnUnguardedChangeIsMadeAgainFromWhatOvertookIt,
+      .AChangeHeldToAnOlderZoneIsRefused, AdminMount.AnswersTheRoutesWithTheirHeaders. Gate: scratchpad cmc/, after
+      B's, in the same way.
+      Gaps, sent to LDC 2026-12-26: Dannan's admin kit allows a page of another origin
+      only Authorization, Content-Type and If-Match, so If-Held needs adding;
+      the Tir Admin library's client sends the tag as If-Match only. Until
+      both, our page cannot change a zone against this API. The page also
+      commits and aborts a roll without the roll's ETag, which answers 428:
+      ours to fix.
    D. Registry writes are not refused by a partition; one record for each
       administrator, under a random identity.
    E. A record change comes apart from its journal entry: accepted at once,
@@ -870,6 +883,15 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+165. A change to a zone or its record sets takes If-Held, never a version in
+    If-Match (2026-12-26). They are merged data (the web standard, 1.5; ruling
+    R9): If-Match would promise that nobody else changed the zone, which a
+    node cut off cannot know, and requiring a tag refused plain writes for
+    nothing. If-Held is optional and judged on what this node holds (412
+    manannan.not_held). Without it, a write overtaken on the node is made
+    again from what then stands, up to eight times, then 503 busy. If-Match
+    with a version is 400; "*" is allowed, since it names none. A key's roll
+    keeps If-Match, required on commit and abort: its steps are decided.
 164. The kinds of our spaces, recorded for good at the first open on the new
     build (2026-12-26). All are merged. manannan/nodes keeps the later write:
     each register has one writer, its node. The other four keep both, so that
