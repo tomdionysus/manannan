@@ -90,10 +90,16 @@ exist:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
-      Part 2, one record for each administrator under a random identity: not
-      designed. KeyValue has get, put and remove only and needs a list by
-      prefix; the fixed key is local_administrator_key
-      (admin/local_administrator.h).
+      Part 2, one record for each administrator under a random identity
+      (Decision 167): DESIGNED, no code yet. Touches admin/local_administrator
+      (users() lists), KeyValue and AdminLog (a list by prefix, paged as
+      AdminLog::entries is), node.cpp (take_password and the commands), the
+      tests that use local_administrator_key (admin_local_administrator,
+      daemon_owed_writes, fixtures/memory_store.h), docs/running.md and
+      docs/configuration.md ("one username and password"). Tests first: two
+      names both sign in; the same name set twice keeps one record; two records
+      of one name, the first made signs in and the other is told of; the old
+      key's record still signs in; a removed one does not.
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided.
    F. Our own majority count (majority.h), the "every member" checks and the
@@ -879,6 +885,17 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+167. Each local administrator is a record of its own (2026-12-26), at
+    local/administrators/<32 random hex>, holding the username, the Argon2id
+    hash and when it was made. One fixed key let two nodes cut off from each
+    other each set a password and lose one of them unsaid at the merge.
+    `manannan admin-password NAME` changes the record of that name, or makes
+    one; it no longer replaces another name's, so `manannan admin-remove NAME`
+    comes with it, taken by the node through a file in the same way. Two
+    records of one name can only come from two sides: the first made (then the
+    lower identity) signs in, the other is kept, cannot, and is logged (the
+    design's 3.8). The old key, local/administrator, is read as one more
+    record, the first made, and changed or removed in place: no migration.
 166. A registry, its records and their removals are written on a node cut off
     from its cluster (2026-12-26). They are merged data (Decision 164) and each
     write is conditional on the version it read, so the majority asked for
