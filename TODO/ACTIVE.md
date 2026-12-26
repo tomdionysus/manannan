@@ -104,15 +104,20 @@ exist:
       Threshold::retire (687) checks the lease, then writes fence and
       retired/<node> in the merged space manannan/keys on a condition;
       node.cpp 1868 then retires the node from Dannan's roster.
-      Proposed shape, to be checked against agreed_registers.h and Dannan's
-      contract 2 before it is written: fence and retirements become agreed
-      registers (the port in agreed_registers.h), so half a cluster cannot
-      write them and no majority reading of our own is needed there; the
-      coordinator's own majority check goes only where the lease is itself
-      decided by a majority (contract 2), not before; "deciding half" is
-      Dannan's to compute, never ours. Design 4.5: a hold does not stop
-      retired(X); it names its spaces; a delay is a record like a hold, ended
-      by its version.
+      Shape, checked against agreed_registers.h (its change() fits; the
+      fake is test/fixtures/agreed_registers.h): ONE agreed register holds
+      the fence's epoch and the retired nodes, each with its epoch. retire()
+      changes it, and declines when it holds a later epoch; lifting changes
+      it too; retired() is a strict read, and on a cut-off node the last read
+      stands, so nothing there fails. Threshold takes the port through its
+      constructor (none for manannan-keycheck). The merged records
+      retired/<node> and fence/retire go, with no migration: a retirement of
+      an older lease is weighed again already. Red test: two sides of a split
+      cannot both retire; a cut-off side keeps its last read. The
+      coordinator's own majority check stays until the lease itself is
+      decided by a majority (contract 2); "deciding half" is Dannan's to
+      compute, never ours. Design 4.5: a hold does not stop retired(X); it
+      names its spaces; a delay is a record like a hold, ended by its version.
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
