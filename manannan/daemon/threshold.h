@@ -75,6 +75,7 @@
 #include "dannan/crypto/ports.h"
 #include "manannan/daemon/agreed_registers.h"
 #include "manannan/daemon/key_set.h"
+#include "manannan/daemon/late.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/store.h"
 #include "manannan/daemon/threshold_scheme.h"
@@ -171,6 +172,13 @@ class Threshold {
   // The nodes retired under an epoch the lease record admits; where no
   // majority is reached, as this node last read them.
   std::set<std::string> retired();
+
+  // What becomes of a held/ register brought back late (late.h). Kept: a
+  // holder's share of the key in use. Dropped: one of an earlier generation,
+  // or of a node retired or no holder, since enough of those rebuild the key.
+  // Asked: one of a key this node cannot read, or later than it. Throws while
+  // the space, or who is retired, cannot be read as the cluster has it.
+  LateVerdict late_share(const std::string& register_key, const std::string& value);
 
   // An operator's ask to retire a holder (Decisions 132, 134): the
   // coordinator retires it only on yes answers to this ask's id from more

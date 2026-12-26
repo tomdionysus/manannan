@@ -3072,6 +3072,33 @@ TEST(Immutable, TheSnapshotIntervalAndJournalFloorAreSettings) {
   }
 }
 
+// An entry brought back late: the one the agreed serial names is kept, since the zone cannot be built without it;
+// one a snapshot has by now goes; one nobody numbered is the operator's.
+TEST(Immutable, ALateEntryGoesByTheAgreedSerial) {
+  using manannan::daemon::LateVerdict;
+  Journalled j;
+  auto journal = j.journal();
+  journal.snapshot_entries = 1;
+  journal.snapshot_octets = 0;
+  journal.journal_depth = 2;
+  manannan::daemon::DagdaStore store(j.a.api());
+  Zones zones(store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal);
+  zones.open();
+  // The second zone's name holds a "/" (RFC 2317).
+  for (const std::string zone : {"example.com.", "0/25.2.0.192.in-addr.arpa."}) {
+    zones.put_zone(zone, example);
+    for (const char* address : {"192.0.2.1", "192.0.2.2", "192.0.2.3"}) zones.put_record_set(zone, RecordSet{"www." + zone, "A", 60, {address}});
+    const auto head = *j.agreed.value("zone-serial/" + zone);
+    const std::string serial = std::to_string(std::stoull(head));
+    const std::string named = "journal/" + zone + "/" + std::string(20 - serial.size(), '0') + serial + "/";
+    const std::string other(64, 'a');
+    EXPECT_EQ(zones.late_entry(named + head.substr(head.find(' ') + 1) + "/000000"), LateVerdict::keep) << zone;
+    EXPECT_EQ(zones.late_entry(named + other + "/000000"), LateVerdict::ask) << zone;
+    EXPECT_EQ(zones.late_entry("journal/" + zone + "/00000000000000000001/" + other + "/000000"), LateVerdict::drop) << zone;
+  }
+  EXPECT_EQ(zones.late_entry("journal/"), LateVerdict::ask);
+}
+
 // Decision 100: a node whose chain is not whole (an entry not here, or gone)
 // goes on serving the state it built, whole; it never serves part of the
 // chain, nor the store's older keys.

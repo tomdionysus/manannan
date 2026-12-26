@@ -719,6 +719,23 @@ std::set<std::string> Threshold::retired() {
   return nodes;
 }
 
+LateVerdict Threshold::late_share(const std::string& register_key, const std::string& value) {
+  const auto caught_up = _store.read_head(_space, dagda::HeadRead::converged, _deadline);
+  if (!caught_up.finished) throw std::runtime_error("cannot read the keys: " + caught_up.why);
+  // Who is retired is asked of the cluster, never taken from what was last read.
+  if (_agreed != nullptr) {
+    const auto agreed = _agreed->read(retired_name, std::min<std::chrono::milliseconds>(_deadline, agreed_wait));
+    if (!agreed.committed) throw std::runtime_error("cannot read who is retired: " + agreed.why);
+  }
+  const std::string node = register_key.substr(std::string_view("held/").size());
+  if (retired().contains(node)) return LateVerdict::drop;
+  const auto current = key();
+  const auto generation = held_generation(&value);
+  if (!current || !generation || *generation > current->generation) return LateVerdict::ask;
+  if (std::ranges::find(current->holders, node) == current->holders.end()) return LateVerdict::drop;
+  return share_of(value, current->generation) ? LateVerdict::keep : LateVerdict::drop;
+}
+
 std::vector<std::string> Threshold::step(const Wanted& wanted) {
   std::vector<std::string> lines;
   auto all = read_all();

@@ -922,6 +922,30 @@ TEST_F(Laws, NoNodeHoldsAPastGenerationsShare) {
   for (std::size_t i = 0; i < 2; ++i) EXPECT_NE(held(0, members[i].node)->find("generation: " + std::to_string(generation)), std::string::npos);
 }
 
+// A share brought back late is kept only while it is a holder's, of the key in use: enough old ones rebuild it.
+TEST_F(Laws, ALateShareIsKeptOnlyOfTheKeyInUse) {
+  using manannan::daemon::LateVerdict;
+  start(3);
+  make_key();
+  const std::string a = "held/" + members[0].node;
+  const std::string c = "held/" + members[2].node;
+  const auto old_a = *held(0, members[0].node);
+  const auto old_c = *held(0, members[2].node);
+  EXPECT_EQ(members[0].threshold->late_share(a, old_a), LateVerdict::keep);
+  EXPECT_EQ(members[0].threshold->late_share("held/nobody", old_a), LateVerdict::drop);
+  EXPECT_EQ(members[0].threshold->late_share(a, "{generation: 1000}"), LateVerdict::ask);
+  EXPECT_EQ(members[0].threshold->late_share(a, "unreadable"), LateVerdict::ask);
+  ask(0, 2);
+  const auto gone_c = [&](std::size_t) {
+    Threshold::Wanted w = whole();
+    w.absent = w.gone = {members[2].node};
+    return w;
+  };
+  ASSERT_TRUE(run_views({0, 1}, gone_c, [&] { return members[0].threshold->key()->holders.size() == 2; }));
+  EXPECT_EQ(members[0].threshold->late_share(a, old_a), LateVerdict::drop);
+  EXPECT_EQ(members[0].threshold->late_share(c, old_c), LateVerdict::drop);
+}
+
 // c comes back after its retirement: its old share is gone, and it is a holder
 // again by a re-sharing, as a new one.
 TEST_F(Laws, ARetiredNodeRejoinsAsNewHoldingNoOldShare) {

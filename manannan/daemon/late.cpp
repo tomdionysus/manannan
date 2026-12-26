@@ -7,10 +7,12 @@
 #include "manannan/daemon/late.h"
 
 #include <algorithm>
+#include <exception>
 #include <initializer_list>
 #include <string_view>
 
 #include "manannan/daemon/spaces.h"
+#include "manannan/daemon/upstream.h"
 
 namespace manannan::daemon {
 namespace {
@@ -20,8 +22,7 @@ bool under(const std::string& key, std::initializer_list<std::string_view> prefi
 }
 
 LateVerdict judge_zones(const LateWrite& write, const LateFacts& facts) {
-  // An entry of an agreed serial is the cluster's already; another holds a change nobody numbered.
-  if (write.key.starts_with("journal/")) return facts.entry_agreed(write.key) ? LateVerdict::drop : LateVerdict::ask;
+  if (write.key.starts_with("journal/")) return write.removal ? LateVerdict::drop : facts.entry(write.key);
   // Made again from the zone as it stands, or by each node for itself: a roll under way starts again.
   if (under(write.key, {"applied/", "zone-serial/", "serial/", "snapshot/", "snapshot-index/", "journalled/", "damage/", "numbered/", "sig/", "denial/",
                         "keystate/", "dnskey/", "rollover/", "tsig-ini/", "tsig-roll/"}))
@@ -32,15 +33,26 @@ LateVerdict judge_zones(const LateWrite& write, const LateFacts& facts) {
 }
 
 LateVerdict judge_keys(const LateWrite& write, const LateFacts& facts) {
-  if (write.key.starts_with("held/"))
-    return !write.removal && write.brought && facts.share_wanted(write.key, *write.brought) ? LateVerdict::keep : LateVerdict::drop;
+  if (write.key.starts_with("held/")) return write.removal || !write.brought ? LateVerdict::drop : facts.share(write.key, *write.brought);
   // The rounds of ceremonies and signatures long over, and what each node says of itself again.
   if (write.key == "ceremony" || under(write.key, {"kem/", "box/", "deal/", "gone/", "sign/", "round1/", "round2/", "rrsig/"})) return LateVerdict::drop;
   return LateVerdict::ask;
 }
 
+// A registry record that cannot be read is nobody's.
+bool bound_to(const std::string& node, const std::string& value) {
+  try {
+    return decode_record(value).node == node;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 LateVerdict judge_upstream(const LateWrite& write, const LateFacts& facts) {
-  if (write.key.starts_with("record/") && !write.removal && write.brought && facts.record_unclaimed(write.key, *write.brought)) return LateVerdict::keep;
+  // A record this node publishes, which no other has taken over meanwhile.
+  if (write.key.starts_with("record/") && !write.removal && write.brought && bound_to(facts.node, *write.brought) &&
+      (!write.held || bound_to(facts.node, *write.held)))
+    return LateVerdict::keep;
   return LateVerdict::ask;
 }
 

@@ -2069,6 +2069,29 @@ void Zones::converge(const Bound& bound) {
   (void)_store.read_head(_space, dagda::HeadRead::converged, std::min(wait(bound), converge_deadline));
 }
 
+LateVerdict Zones::late_entry(const std::string& register_key) {
+  // journal/<zone>/<serial>/<digest>/<part>, read from its end: a zone's name may hold a "/" (RFC 2317).
+  std::size_t end = register_key.size();
+  for (int part = 0; part < 3 && end != std::string::npos && end > 0; ++part) end = register_key.rfind('/', end - 1);
+  const std::size_t start = std::string_view(journal_prefix).size();
+  if (end == std::string::npos || end <= start || !_journal.agreed) return LateVerdict::ask;
+  const std::string zone = register_key.substr(start, end - start);
+  const auto entry = entry_of_key(zone, register_key);
+  if (!entry) return LateVerdict::ask;
+  const Bound bound;
+  const auto caught_up = _store.read_head(_space, dagda::HeadRead::converged, wait(bound));
+  if (!caught_up.finished) throw std::runtime_error("cannot read the zone " + zone + "'s journal: " + caught_up.why);
+  const auto head = _journal.agreed->read(agreed_name(zone), wait(bound));
+  if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
+  if (head.value && *head.value == entry->text()) return LateVerdict::keep;
+  std::optional<EntryName> oldest;
+  journal_from(bound, zone, std::nullopt, [&](const std::string& key) {
+    oldest = entry_of_key(zone, key);
+    return !oldest;
+  });
+  return oldest && entry->serial < oldest->serial ? LateVerdict::drop : LateVerdict::ask;
+}
+
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   const Bound bound;
   converge(bound);

@@ -17,6 +17,7 @@
 namespace {
 using manannan::daemon::LateFacts;
 using manannan::daemon::LateInbox;
+using manannan::daemon::LateVerdict;
 using Answered = LateInbox::Answered;
 using Item = LateInbox::Item;
 namespace spaces = manannan::daemon::spaces;
@@ -27,8 +28,7 @@ const std::string mail = "rrset/example.com./mail.example.com./A";
 struct LateInboxTest : testing::Test {
   manannan::test::FakeLatePort port;
   std::vector<std::string> warnings;
-  LateFacts facts{[](const std::string&, const std::string&) { return true; }, [](const std::string&) { return true; },
-                  [](const std::string&, const std::string&) { return true; }};
+  LateFacts facts{"a", [](const std::string&, const std::string&) { return LateVerdict::keep; }, [](const std::string&) { return LateVerdict::keep; }};
   LateInbox inbox{port, facts, [this](const std::string& line) { warnings.push_back(line); }};
   const std::string zones = spaces::zones.name;
 };

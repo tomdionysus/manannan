@@ -34,20 +34,17 @@ struct LateWrite {
   std::optional<std::string> brought;  // none for a removal
 };
 
-// What a verdict needs of the daemon beyond the write itself. Each throws for
-// what the node cannot tell yet, so nothing is judged on a guess.
-struct LateFacts {
-  // Whether a held/ register has the share of a key in use, or of an older one
-  // a DS still names, and its holder is not retired.
-  std::function<bool(const std::string& key, const std::string& value)> share_wanted;
-  // Whether a journal/ register belongs to a serial the cluster agreed.
-  std::function<bool(const std::string& key)> entry_agreed;
-  // Whether a record/ register is the returning node's own, with no other node
-  // holding the outside record now.
-  std::function<bool(const std::string& key, const std::string& value)> record_unclaimed;
-};
-
 enum class LateVerdict : std::uint8_t { keep, drop, ask };
+
+// What a verdict needs of the daemon beyond the write itself. Each call throws
+// for what the node cannot tell yet, so nothing is judged on a guess.
+struct LateFacts {
+  std::string node;  // this one, which brought the write
+  // Of a held/ register: Threshold::late_share.
+  std::function<LateVerdict(const std::string& key, const std::string& value)> share;
+  // Of a journal/ register: Zones::late_entry.
+  std::function<LateVerdict(const std::string& key)> entry;
+};
 
 // A key of no kind this knows is asked, so nothing is lost for being new.
 LateVerdict judge_late(const LateWrite& write, const LateFacts& facts);

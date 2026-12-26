@@ -77,6 +77,7 @@
 
 #include "manannan/daemon/agreed_registers.h"
 #include "manannan/daemon/key_set.h"
+#include "manannan/daemon/late.h"
 #include "manannan/daemon/store.h"
 #include "manannan/dns/dnssec.h"
 #include "manannan/dns/update.h"
@@ -720,6 +721,12 @@ class Zones {
   // no more than a few seconds; otherwise leaves it as it is.
   void converge();
   void converge(const Bound& bound);
+  // What becomes of a journal/ register brought back late (late.h). Kept: a
+  // part of the entry the agreed serial names. Dropped: one below the oldest
+  // entry held, which a snapshot has by now. Asked: any other, a change nobody
+  // numbered. Throws while the journal or the agreed serial cannot be read as
+  // the cluster has it.
+  LateVerdict late_entry(const std::string& register_key);
   // The catalogs from this node's replica, converged first.
   Snapshot load(const Bindings& bindings = {}, const SigningKeys& keys = {});
   // Publishes `node`'s zone-signing keys (their DNSKEY RDATA: the current,
