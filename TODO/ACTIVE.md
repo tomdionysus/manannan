@@ -112,33 +112,42 @@ exist:
       engine use. Nothing more is built on feature/serials-founding.
       Order: cluster.genesis goes only when Dannan's founding act exists, since
       until then it alone turns the journal on.
-   I. NEXT, once 72e0ec7 has compiled: late data, against a fake. Dagda's
-      LateDataPort (2bd42dd22) has what it takes: keys() lists a batch's keys
-      with their standing, read_handover() gives both sides, keep_as_written()
-      merges one without a new stamp, answer(take) ends the batch. Ours: a port
-      of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
-      data"), and what is asked listed for the operator in the admin API with
-      keep and drop. Nothing asked is served or dropped by age.
-   J. 1fd0a89, written, gate last in the same chain (folder cmj): a zone the cluster
-      has and this node cannot build answers 503 manannan.not_built on every read
-      and write of the admin API, never 404 (promised to LDC).
+   I. NEXT, not started (the head compiles since 2026-12-26 18:08Z): late data,
+      against a fake. Dagda's LateDataPort, read whole on 2026-12-26
+      (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
+      and watch() give batches (token, why, space); keys() pages a batch's keys,
+      each unseen, seen_and_removed or below_frontier, or a removal;
+      read_handover() gives both sides; keep_as_written() merges one key at its
+      own stamp, below the frontier only when told to; answer(take or drop)
+      ends the batch WHOLE, so it is answered only when every asked key of it is
+      kept or dropped. Ours: a port of that shape in manannan/daemon, one pure
+      rule from (space, key, standing, both values) to keep, drop or ask
+      (CLUSTER-MERGE.md, "Late data"), and what is asked listed for the operator
+      in the admin API with keep and drop. Nothing asked is served or dropped by
+      age. Prefixes of each space: zones.cpp from line 31, updates.h from 95
+      (tsig-key/, tsig-seal/, tsig-next/, tsig-gone/), threshold.cpp (held/,
+      kem/, gone/, rrsig/), upstream.cpp from 21 (target/, record/, removed/).
+      To settle there: what CLUSTER-MERGE.md does not name (views, batches, roll
+      state, signatures, administrators, the change log).
+   J. 1fd0a89, written, gate last in the same chain (folder cmj): a zone the
+      cluster has and this node cannot build answers 503 manannan.not_built on
+      every read and write of the admin API, never 404 (LDC told).
+   K. 7c52978, written, on 1fd0a89, never compiled and in no gate: Decision 174 in
+      the table (spaces.h, removal_final), its docs, and Spaces.EachIsOpenedOnce...
+      comparing it. Compile it with item I.
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26). Jupiter, claim "main", 2 cores, to 21:31Z. One task runs
-them all, scratchpad chain7.sh (do not start the older chains). It stops with
-"STOP: ..." at the first surprise and ends "ALL DONE".
+GATES (2026-12-26). RUNNING on jupiter since 18:03Z: claim "main", 2 cores, to
+21:03Z; scratchpad "chain9.sh 10.44.1.169" (do not start the older chains). It
+stops with "STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
-2. IN PROGRESS, in /root/mn-cm: 72e0ec7 must compile, then scratchpad chain9.sh HOST
-   runs folders cmc to cmi in turn, C 411c049, D1 4d0aa17, D2 14e6814, E 5b1be9f
-   and ca2b2e1, F 250257f and 72e0ec7: red, green, suite, push each. It holds the
-   commit ids: after a rebase, export the folders again and change them there.
-   Then release the claim and move the items to COMPLETED.md. Compile errors were left in
-   daemon_zones_test.cpp only, and are mended (not compiled yet): an include,
-   and two tests that waited for a reseed. A key change is merged data and no
-   longer waits, so they now say that a sealing is dropped, and a roll aborted,
-   while the zone's reseed is undecided. Waits in the board's queue for 2 cores.
-   Delete the branch saved/cluster-model-f3c1006 once all are pushed.
+2. In /root/mn-cm: 1fd0a89 compiled (18:08Z). Now folders cmc to cmj in turn, C
+   411c049, D1 4d0aa17, D2 14e6814, E 5b1be9f and ca2b2e1, F 250257f and 72e0ec7,
+   J 1fd0a89: red, green, suite, push each. It holds the commit ids: after a
+   rebase of those, export the folders again and change them there. At the end
+   release the claim, move the items to COMPLETED.md with their counts, and delete
+   the branch saved/cluster-model-f3c1006.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
@@ -160,6 +169,11 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
+TO SEND to LDC (two sends timed out, 2026-12-26 18:13Z, delivery unconfirmed): the
+change log stays in manannan/admin, since its entries have ids of their own, are
+never removed and only expire; from Dagda's step 6 we need manannan/admin with later
+write, tombstone_wins and TombstonePolicy::never, and manannan/nodes with later write
+WITHOUT tombstone_wins; until then a removal is not final.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
 listing of delay_retired (with Dannan); whether our 400 for a real tag on merged
