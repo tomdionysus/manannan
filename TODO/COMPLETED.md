@@ -1,5 +1,10 @@
 # Manannan: the record
 
+- Cluster model A, one table of our spaces with a kind and merge rule each
+  (Decision 164), e7c8d9c on feature/cluster-model (2026-12-26), jupiter,
+  0160c pair. Its two tests failed on the red copy and passed on the code;
+  whole suite once: 711 passed, 0 failed, 1 disabled.
+
 - The Tir Admin trial ended (2026-12-26; Tom's word through LDC, confirmed by
   Tir Admin). Removed: the eight A record sets under trial.tomcully.com (26
   record sets before, 18 after, none other changed), the key

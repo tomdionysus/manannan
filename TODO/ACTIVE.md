@@ -22,19 +22,8 @@ answered every draft; no objection stands.
 
 Work, on feature/cluster-model from 224f970, against fakes until the calls
 exist:
-   A. One table of our spaces with a kind and merge rule each, the same on
-      every node, all opened while waiting (Decision 164). WRITTEN, not built or
-      tested; committed as e7c8d9c in ~/devroot/manannan-cluster-model, not
-      pushed (the queue wait for 2 cores is running): daemon/spaces.h, the
-      open() of the store port and its implementations, the admin space opened
-      by the root on every node, test/daemon_spaces_test.cpp and a line in
-      Daemon.OpensTheStoreWithThePackagedCredential. To run on a claimed Pi:
-      scratchpad cm/ holds run.sh and red/ (the root opening the admin space
-      only with admin.listen; the nodes space opened with another rule). Copy
-      all of cm/ to /root/mn-cm (cm/manannan is e7c8d9c exported, so B's
-      edits in the worktree stay out of A's gate), then: run.sh red
-      'Spaces.*:Daemon.OpensTheStoreWithThePackagedCredential' (both fail),
-      run.sh green with the same filter, run.sh suite once; then push e7c8d9c.
+   A. One table of our spaces with a kind and merge rule each (Decision 164):
+      DONE, e7c8d9c, pushed; in COMPLETED.md.
    B. The daemon waits when not founded: serves DNS and plain changes from its
       stores, holds its own start-up writes, and takes the admin-password hash
       in at founding, never at a join. WRITTEN, committed locally as f12c4d6 on e7c8d9c, not
@@ -171,10 +160,26 @@ exist:
         settle() does the numbering. To change with the code: AnEntryNoSerialNames...
         (daemon_zones_test.cpp) and others that expect a refused agreement to throw
         for a plain change. Commit D part 2 (its own files only) before E.
-      - Order: red tests on the fakes first (a change accepted with the
-        agreement port unable to decide, answered from, then numbered once when
-        it can; two nodes folding at once; a crash between entry and removal),
-        then the code.
+      - Settled by the second reading (2026-12-26), all still to be written:
+        - The entropy port is appended at the end of Journal, so the fixtures'
+          positional Journal{...} still compiles; without it a plain change
+          keeps the present path. node.cpp gives it, and node.cpp is left alone
+          until D part 2 is committed.
+        - pending/ is not in zone_of_key, numbered/ is. A zone unbuilt or being
+          reseeded answers none from held(): that goes the decided way, not
+          NoZone.
+        - The numbering entry removes each pending record by an op outside the
+          zone, which journal_change's finish step applies after the serial is
+          agreed. None left to number: no entry, records removed by a plain
+          commit. Joined changes to one key: the later wins; past entry_octets
+          the oldest go first and the rest make another entry.
+        - The change deciding must read agreed data, so Bound needs a flag for
+          it (bound.deciding is set only for a reseed today).
+        - settle() holds the serial mutex: number after releasing it.
+        - remove_zone must also remove the zone's marks.
+        - Existing tests whose failing plain change no longer throws are kept in
+          meaning by making it a decided one: AnEntryNoSerialNamesIsSwept...,
+          AnyNodeRollsAnAgreedChangeForward, ConcurrentChangesEachGetASerial...
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
@@ -183,10 +188,11 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26): A red as meant and green, 2 of 2 each way. One background
-run on jupiter now takes A's suite, then B, C and D part 1 each red, green, suite,
-pushing each commit when its suite passes and stopping at the first surprise
-(claim until 17:56Z; part 2's folder is scratchpad cme/).
+GATES (2026-12-26): A done. A background run on jupiter (scratchpad chain.sh,
+claim until 17:56Z) takes B, C and D part 1 each red, green, suite, pushing
+each commit when its suite passes and stopping at the first surprise. Then D
+part 2 by hand from scratchpad cme/: some of its filter (other OwedWrites
+tests) rightly passes on the red copy.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
