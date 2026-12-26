@@ -1,5 +1,14 @@
 # Manannan: the record
 
+- The daemon's outgoing HTTPS trusts the system's roots, f0630d6 with the
+  test's order in ffff44d on feature/lugh-verifier (2026-12-26), jupiter: red 1
+  of 1 failed; green 1 of 1; whole suite 712 passed, 0 failed, 1 disabled.
+  Pushed. The roots are made in the composition root; the 4 IoC checks pass.
+  The test runs a whole daemon whose trace source is a loopback HTTPS server,
+  its CA known only through SSL_CERT_FILE. An earlier suite run failed
+  Immutable.ADamagedEntryIsNeverServed by the test's own order: B could build
+  the entry before the damage reached it. It now waits, with converge(), until
+  B holds the damage.
 - The daemon waits when its cluster is not founded, f12c4d6 on
   feature/cluster-model (2026-12-26), jupiter, each run once: red 4 of 4 failed;
   green 4 of 4; whole suite 715 passed, 0 failed, 1 disabled. Pushed. An

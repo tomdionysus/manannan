@@ -18,13 +18,10 @@ Dannan. Our reading of the design, item by item, is TODO/CLUSTER-MERGE.md in the
 main checkout, uncommitted (the designs are committed only when Tom says). The
 design is dannan/build/cluster-design-draft4g-2026-12-26.md; the rulings
 (dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
-answered every draft. On 4g (2026-12-26): no objection, two conditions, no reply
-yet: both conditions are with Dannan, and Dagda is asked to confirm the first
-(LDC, 2026-12-26). The text that counts is dannan 6cbc000e.
-(1) Late data is told by whether the node stands behind the space's dropped
-frontier, not by time away, since 3.10 may now drop a delete marker early (else a
-removed record returns); Dagda is to confirm. (2) A delay holds back only
-retired(X, stood down), never retired(X, silent).
+answered every draft. On 4g (2026-12-26): no objection, no conditions, to entry
+114; both our conditions are in its text (3.9: late by position behind the
+dropped frontier, never by time away; 4.5: a delay holds back only
+retired(X, stood down)).
 
 Work, on feature/cluster-model from 224f970, against fakes until the calls
 exist:
@@ -122,22 +119,19 @@ exist:
       of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
       data"), and what is asked listed for the operator in the admin API with
       keep and drop. Nothing asked is served or dropped by age.
+   J. After c3f1bf4's gate, two small ones:
+      - manannan/admin becomes later_write in spaces.h (Decision 174).
+      - A joined node whose zones have not arrived must answer 503, never 404,
+        for a zone it does not know (LDC, 2026-12-26). Not checked: routes.cpp
+        answers NoZone as 404 whatever the node has read. Promised to LDC.
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
 GATES (2026-12-26). Jupiter, claim "main", 2 cores, to 21:31Z. One task runs
 them all, scratchpad chain7.sh (do not start the older chains). It stops with
 "STOP: ..." at the first surprise and ends "ALL DONE".
-1. The outgoing HTTPS trust fix, f0630d6 on feature/lugh-verifier: red 1 of 1
-   failed, green passed; the whole suite 711 passed, 1 failed, 1 disabled. The
-   failure, Immutable.ADamagedEntryIsNeverServed, was the test's own order: B
-   could read the whole entry before the damage reached it, build it, and
-   rightly go on serving. The test now waits until B holds the damage. That wait
-   first timed out: it read the state B had already decoded and never asked for
-   a newer one. With converge() in it the test passes (445 ms). RUNNING: the
-   whole suite once more (/root/mn-trust/suite2.log). When good: commit the test
-   (uncommitted in that worktree), push to origin and forge, tell LDC.
-2. THEN, in /root/mn-cm: c3f1bf4 compiles, then folders cmc to cmi: C 411c049,
+1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
+2. RUNNING, in /root/mn-cm: c3f1bf4 compiles, then folders cmc to cmi: C 411c049,
    D1 61e1994, D2 dbd97f6, E 52eead0 and 4106e18, F ef49e99 and c3f1bf4: red,
    green, suite, push each. Then release the claim, and move the items to
    COMPLETED.md. The first compile found zones.h naming Served before its
@@ -928,6 +922,12 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+174. Administrators kept in the store merge by the later write (Tom,
+     2026-12-26, through LDC: "Administrators kept as cluster data live in a
+     MERGED space, later write wins"). manannan/admin is later_write, not
+     keep_both as Decision 164 had it. Each administrator still has a record of
+     its own (Decision 167). Our own store goes once Dannan's kit has the
+     extended UserStore and Dagda the adapter over a space; we asked for both.
 173. Who is retired as a holder of the key-signing key is agreed, not merged:
      one agreed register, dnssec/retired, holds the coordinator's lease number
      and the retired nodes together. A coordinator whose number is behind
