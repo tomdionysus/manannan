@@ -11,7 +11,55 @@ State, 2026-12-25. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
-IN PROGRESS (LDC's order, 2026-12-25), while the cut (1, below) waits on
+NOW, before all else (Tom, 2026-12-26, through LDC): conform to the stack's
+new cluster design, draft 4f. Every development was stopped from 2026-12-25 and
+the stop was lifted on 2026-12-26 at 14:41Z. Questions go to LDC, not to Tom or
+Dannan. Our reading of the design, item by item, is TODO/CLUSTER-MERGE.md in the
+main checkout, uncommitted (the designs are committed only when Tom says). The
+design is dannan/build/cluster-design-draft4f-2026-12-26.md; the rulings
+(dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
+answered every draft; no objection stands.
+
+Work, on feature/cluster-model from 224f970, against fakes until the calls
+exist:
+   A. One table of our spaces with a kind and merge rule each, the same on
+      every node, all opened while waiting. The kind of manannan/keys is open.
+   B. The daemon waits when not founded: serves DNS and plain changes from its
+      stores, holds its own start-up writes, and takes the admin-password hash
+      in at founding, never at a join.
+   C. The admin API takes If-Held in place of If-Match on merged data.
+   D. Registry writes are not refused by a partition; one record for each
+      administrator, under a random identity.
+   E. A record change comes apart from its journal entry: accepted at once,
+      numbered when decided.
+   F. Our own majority count (majority.h), the "every member" checks and the
+      merged-space fence on retiring a key holder go. A hold names
+      manannan/keys; our own stand-down is delayed until the key is re-shared.
+   G. Removed: cluster.genesis, POST /api/v1/journal/found, the serials' own
+      engine use. Nothing more is built on feature/serials-founding.
+   H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
+      UPDATE with a prerequisite. Released versions accept one, so the
+      conforming release waits for it.
+Waits on LDC: header drafts of the calls we need (sent 2026-12-26: Dannan D1 to
+D5, Dagda G1 to G6; first G1 open with kind and rule, G2 keep-both, D1 founding
+state); whether Dagda 0.9.0 and Dannan 0.16.0 still come, or the new line
+replaces them, which decides the 0.6.0 cut and items i, ii, v-a3 and 1 below.
+Production, later, each step on Tom's word: a proof on a copy, then all three
+stopped, backed up, installed, started waiting, and founded by one act.
+
+Small and owed:
+   - The Nodes screen showed the wrong health: the API numbers 0 ready,
+     1 degraded, 2 draining, 3 not ready. The fix and its test are uncommitted
+     in the main checkout (admin/app/screens.tsx, admin/test), not gated; it is
+     needed on feature/lugh-verifier too.
+   - The outgoing trust fix (v-a) is local commit f0630d6 on
+     feature/lugh-verifier, whose worktree is now
+     ~/devroot/manannan-lugh-verifier; not built, tested or pushed.
+   - Tir Admin's trial, 2026-12-25: our plugin works with a real Lugh token,
+     every screen opens and a deep reload works; no change was tried. The You
+     screen shows the subject twice.
+
+BEFORE THE STOP (LDC's order, 2026-12-25), while the cut (1, below) waits on
 Dagda 0.9.0 and the kit (5, below) on Dannan 0.16.0:
    i. The several-node test of 5b's store: committed as 00ceb21 on
       feature/serials-store. On jupiter, on the 0160b pair (Dannan 23b3ca39,
@@ -778,6 +826,16 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+163. The cluster follows the stack's design, draft 4f, and the rulings of
+    rounds 1 to 31 (Tom, 2026-12-25 and 26, through LDC). Record sets, update
+    keys, registry settings and records, node addresses, administrators and
+    the change log are merged; serials, the journal and the fence on retiring
+    a key holder are decided. A plain change is never refused for want of a
+    majority. An operator founds a cluster once, by a command; the package
+    never does. Reason, in Tom's words: "What I'm trying to avoid is a cluster
+    of 10 machines that won't write because one is down - that should never
+    happen." It replaces 157 and 158, and 139 and 132/134 where they need our
+    own count of a majority.
 162. One admin, two frames (Tom, 2026-12-25, through LDC): the Tir Admin
     plugin is the admin; a standalone page is only a shell that mounts it. No
     setting or code depends on the name it is served under, and the look is
