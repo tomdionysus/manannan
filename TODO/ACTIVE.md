@@ -112,7 +112,10 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-A's gate is running on jupiter (2 cores claimed, /root/mn-cm); B's and C's
+GATES (2026-12-26): A red as meant, both tests. One background run on jupiter
+now takes A green and suite, then B, C and D part 1 each red, green, suite,
+pushing each commit when its suite passes and stopping at the first surprise
+(claim until 17:56Z; part 2's folder is scratchpad cme/). Before that: B's and C's
 follow there, each pushed when it passes.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
