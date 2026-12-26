@@ -316,19 +316,25 @@ replaced, so the oldest version answered from is built from a snapshot at or
 below it: when the next snapshot is written, changes, snapshots and damage
 marks below the newest such snapshot are removed.
 
-A plain change (a zone's settings, its record sets, a batch) is accepted at
-once by any node, cut off or not: it is kept in the store as
+A plain change (a zone's settings, its record sets, a batch, an UPDATE with
+no prerequisite) is accepted at once by any node, cut off or not: it is kept
+in the store as
 `pending/ZONE/ID`, and every node that has it answers with it, signed where
-the zone is and the node can sign, while the SOA serial, and what IXFR sends,
-stay the agreed ones. It is numbered straight away where a majority can be
+the zone is and the node can sign, while the SOA serial, and what a transfer
+sends, stay the agreed ones. A signed zone whose signatures are not stored yet
+is the exception: it is transferred as it is answered, waiting changes
+included. It is numbered straight away where a majority can be
 reached, and otherwise by the first node that can, together with the others
 that wait, oldest first. Of two changes to one record set the later made
-stands, whichever is numbered first; one left out for that is logged. A change
-that waits for a zone since removed is kept, and logged at each check.
+stands, whichever is numbered first; one left out for that is logged. An
+UPDATE is kept record by record instead: what two nodes add to one record set
+both stands, and a delete removes only the records the node that took it held.
+The status counts what waits on the node asked, by zone (`journal.waiting`). A
+change that waits for a zone since removed is kept, and logged at each check.
 `If-Held` on such a change is judged by what the node asked holds, the waiting
 changes included.
 
-Making or removing a zone, an UPDATE, a key's state and the daemon's own
+Making or removing a zone, an UPDATE with a prerequisite, a key's state and the daemon's own
 writes to a zone are decided: on a node cut off from the majority they are
 refused, and nothing they wrote is served. A decided change is made after the
 accepted ones its node holds. Entries no serial
@@ -352,7 +358,7 @@ pending, with the serial the reseed proposes (`"reseed_pending": N`) and
 none of its content, and refuses a create, change or removal of it, or a
 read of its record sets, DNSSEC or keys, with 409 `reseed_pending` until
 the reseed is decided. A change that does not come through the admin API
-(an RFC 2136 UPDATE, a key roll's step, the dropping of a sealing to a node
+(an RFC 2136 UPDATE that is decided, a key roll's step, the dropping of a sealing to a node
 that stopped serving) waits for the decision instead, and is then made on
 the agreed content. Each waits no longer than its own deadline,
 `dns.change_deadline` (30 seconds unless set): an UPDATE's from its arrival,
@@ -463,10 +469,9 @@ Records an update writes at an `_acme-challenge` name are kept with TTL 0,
 whatever TTL the client sent, so a CA's resolver never answers one
 certificate's DNS-01 check from a cached copy of another's. Two clients
 proving names under the same challenge name each add their own TXT value
-beside the other's, and each delete removes only its own. One node takes
-its updates one at a time; two nodes taking updates to the same record set
-at the same moment can lose one of them, so point every client for a name
-at the same server.
+beside the other's, and each delete removes only its own, whichever nodes
+take them. An update with a prerequisite is decided by a majority: a node cut
+off from it answers SERVFAIL.
 
 Making or removing a key counts as a change to its zone: the zone's ETag in
 the admin API moves with it, and its SOA serial may rise.
@@ -666,7 +671,7 @@ entry was applied to what the node serves because their record set was by
 then gone (the set stays removed; counted once per node, not again by a
 transfer's build of an older version); `failures`, the sets whose resolution failed and were left as
 stored; and `stored_build_failures`, the transfers answered SERVFAIL as
-above. A signed zone is transferred as served, whole, as before.
+above. A signed zone is transferred whole, with its stored signatures.
 
 ## DNSSEC
 

@@ -131,6 +131,7 @@ struct ClusterStatus {
   std::map<std::string, std::string> unbuilt{};               // journalled zones not served here, each with why (Decision 100)
   std::map<std::string, std::vector<std::string>> damaged{};  // their entries and snapshots found damaged, by key
   std::uint64_t tcp_refused = 0;                              // DNS connections over TCP closed past dns.tcp_connections or dns.tcp_per_client
+  std::map<std::string, std::size_t> waiting{};               // accepted changes that wait on this node to be numbered, by zone (Decision 168)
   std::uint64_t reseed_waits_refused = 0;                     // changes refused when their deadline passed while their zone's reseed was decided
   // The materialiser (Decision 121): the bound and service sets it stored, those of them stored back to the value before,
   // the expired sets it removed, and the sets transfers left out for never having been stored resolved; its changes whose
@@ -157,7 +158,7 @@ struct ClusterStatus {
   std::map<std::string, daemon::Snapshot::KeySetSignature> key_set_signatures{};
 };
 // {"node", "version", "founding": {"standing", "command"?}, "nodes": {"known", "active", "serving"}, "zones", "repairs",
-//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "reseed_waits_refused"},
+//  "sealed_older": {"custody_v1", "box"}, "journal": {"journalled", "why"?, "waiting": {zone: count}, "reseed_waits_refused"},
 //  "unbuilt": {zone: why}, "damaged": {zone: [key]}, "dns": {"tcp_refused"},
 //  "materialise": {"writes", "restores", "expired_removed", "unresolved_left_out", "unknown", "absent", "failures",
 //  "stored_build_failures"},

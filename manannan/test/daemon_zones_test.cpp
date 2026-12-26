@@ -36,9 +36,11 @@
 #include "manannan/daemon/dagda_store.h"
 #include "manannan/daemon/key_roll.h"
 #include "manannan/daemon/sealing.h"
+#include "manannan/daemon/transfers.h"
 #include "manannan/daemon/updates.h"
 #include "manannan/daemon/zones.h"
 #include "manannan/dns/engine.h"
+#include "manannan/dns/transfer.h"
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/update.h"
 #include "manannan/dns/writer.h"
@@ -1882,6 +1884,7 @@ TEST(Zones, AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached) {
   zones.apply_batch("example.com", {mail}, {}, {});
   zones.remove_record_set("example.com", "ftp.example.com.", "A");
   EXPECT_EQ(zones.values("pending/example.com./", Zones::Bound{}).size(), 3u);
+  EXPECT_EQ(zones.waiting_changes(), (std::map<std::string, std::size_t>{{"example.com.", 3}}));
   const auto alone = zones.load();
   EXPECT_EQ(ask(alone, "www.example.com.", rr_type::a).answers.size(), 1u);
   EXPECT_EQ(ask(alone, "mail.example.com.", rr_type::a).answers.size(), 1u);
@@ -1895,6 +1898,7 @@ TEST(Zones, AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached) {
   EXPECT_GT(j.agreed_serial(), 2u);
   EXPECT_EQ(j.served(zones), j.agreed_serial());
   EXPECT_TRUE(zones.values("pending/example.com./", Zones::Bound{}).empty());
+  EXPECT_TRUE(zones.waiting_changes().empty());
   EXPECT_EQ(Journalled::ixfr_sets(zones, j.agreed_serial()), (std::set<std::string>{www_key, mail_key}));
   // Numbered once: looking again changes nothing.
   const auto numbered = j.agreed_serial();
@@ -2007,6 +2011,150 @@ TEST(Zones, AnAcceptedChangeArrivingLateDoesNotUndoALaterOne) {
   ASSERT_EQ(held->sets.size(), 1u);
   EXPECT_EQ(held->sets[0].set.records, moved.records);
   EXPECT_TRUE(zones.values("pending/", Zones::Bound{}).empty());
+}
+
+// Two nodes of a Journalled with example.com, each taking updates signed with
+// one key of the zone's (Decision 170).
+struct TwoUpdated : Journalled {
+  const manannan::test::SealingAdapters adapters;
+  const manannan::daemon::HybridSealer sealer = adapters.hybrid(9);
+  const std::string node = std::string(32, 'a');
+  const manannan::dns::TsigKey key{manannan::test::dns_name("host-key.example.com"), std::vector<std::uint8_t>(32, 0x77)};
+  manannan::daemon::DagdaStore on_a_store{a.api()};
+  manannan::daemon::DagdaStore on_b_store{b.api()};
+  Zones on_a{on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal()};
+  Zones on_b{on_b_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, journal()};
+  manannan::daemon::Updates at_a{on_a, node, sealer, hashes.tsig};
+  manannan::daemon::Updates at_b{on_b, node, sealer, hashes.tsig};
+
+  TwoUpdated() {
+    on_a.open();
+    on_b.open();
+    on_a.put_zone("example.com", example);
+    const std::string name = key.name.to_text();
+    manannan::daemon::UpdateKey stored{
+        name,
+        "example.com.",
+        "example.com.",
+        600,
+        {{node, *manannan::daemon::seal_secret(sealer, key.secret, sealer.public_key(), manannan::daemon::update_key_context(name, node))}}};
+    on_a.put_value("tsig/" + name, manannan::daemon::encode_update_key(stored));
+    EXPECT_TRUE(cluster.converged());
+    on_b.settle("example.com");
+  }
+  static constexpr std::uint16_t class_any = 255;  // RFC 1035 3.2.5
+  static manannan::dns::Record address(std::uint8_t last) {
+    return {manannan::test::dns_name("www.example.com"), rr_type::a, manannan::dns::rr_class::in, 60, manannan::test::a_rdata(last)};
+  }
+  // The one record taken away (RFC 2136 2.5.4).
+  static manannan::dns::Record without(std::uint8_t last) {
+    auto record = address(last);
+    record.klass = manannan::dns::rr_class_none;
+    record.ttl = 0;
+    return record;
+  }
+  // The whole set taken away (RFC 2136 2.5.2).
+  static manannan::dns::Record without_all() { return {manannan::test::dns_name("www.example.com"), rr_type::a, class_any, 0, {}}; }
+  // The answer's rcode to an update of `records`, sent now.
+  std::uint16_t send(manannan::daemon::Updates& to, const std::vector<manannan::dns::Record>& records,
+                     const std::vector<manannan::dns::Record>& prerequisites = {}) {
+    manannan::dns::Writer writer;
+    writer.header().opcode = manannan::dns::opcode_update;
+    EXPECT_TRUE(writer.add_question({manannan::test::dns_name("example.com"), rr_type::soa, manannan::dns::rr_class::in}));
+    for (const auto& r : prerequisites) EXPECT_TRUE(writer.add_record(manannan::dns::Writer::Section::answer, r));
+    for (const auto& r : records) EXPECT_TRUE(writer.add_record(manannan::dns::Writer::Section::authority, r));
+    const std::uint64_t now = wall.unix_ms() / 1000;
+    Message answer;
+    EXPECT_EQ(manannan::dns::parse_message(to.handle(manannan::dns::append_tsig(writer.finish(), key, hashes.hmac_sha256, now, 300, {}), now), answer),
+              manannan::dns::ParseError::none);
+    return answer.header.rcode;
+  }
+  // The last octets of www's addresses, as `zones` answers them.
+  static std::set<int> addresses(Zones& zones) {
+    std::set<int> found;
+    for (const auto& r : ask(zones.load(), "www.example.com.", rr_type::a).answers) found.insert(r.rdata.back());
+    return found;
+  }
+  // The two in reach of each other and of a majority again, all numbered.
+  void heal() {
+    agreed.cut_off = false;
+    EXPECT_TRUE(cluster.converged());
+    on_a.settle("example.com");
+    EXPECT_TRUE(cluster.converged());
+    on_b.settle("example.com");
+    EXPECT_TRUE(on_a.waiting_changes().empty());
+  }
+};
+
+TEST(Zones, AnUpdateWithNoPrerequisiteIsTakenCutOffAndNumberedLater) {
+  TwoUpdated j;
+  const auto before = j.agreed_serial();
+  j.agreed.cut_off = true;
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(1)}), manannan::dns::rcode::noerror);
+  EXPECT_EQ(TwoUpdated::addresses(j.on_a), (std::set<int>{1}));
+  EXPECT_EQ(j.served(j.on_a), before);
+  EXPECT_EQ(j.on_a.waiting_changes(), (std::map<std::string, std::size_t>{{"example.com.", 1}}));
+  // One with a prerequisite is decided, so not here, and leaves nothing.
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(2)}, {TwoUpdated::without_all()}), manannan::dns::rcode::servfail);
+  EXPECT_EQ(TwoUpdated::addresses(j.on_a), (std::set<int>{1}));
+  j.heal();
+  EXPECT_EQ(j.agreed_serial(), before + 1);
+  EXPECT_EQ(TwoUpdated::addresses(j.on_b), (std::set<int>{1}));
+}
+
+TEST(Zones, WhatTwoNodesAddToOneSetCutOffBothStands) {
+  TwoUpdated j;
+  j.agreed.cut_off = true;
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(1)}), manannan::dns::rcode::noerror);
+  EXPECT_EQ(j.send(j.at_b, {TwoUpdated::address(2)}), manannan::dns::rcode::noerror);
+  j.heal();
+  EXPECT_EQ(TwoUpdated::addresses(j.on_a), (std::set<int>{1, 2}));
+  EXPECT_EQ(TwoUpdated::addresses(j.on_b), (std::set<int>{1, 2}));
+}
+
+// The records a delete of the whole set did not see stay, though it was made
+// after they were and is numbered after them.
+TEST(Zones, ADeleteTakesOnlyTheRecordsItsNodeHeld) {
+  TwoUpdated j;
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(1)}), manannan::dns::rcode::noerror);
+  ASSERT_TRUE(j.cluster.converged());
+  j.on_b.settle("example.com");
+  j.agreed.cut_off = true;
+  // Taken at a, and held back from b as a partition holds it.
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(2)}), manannan::dns::rcode::noerror);
+  const auto held_back = j.on_a.values("pending/example.com./", Zones::Bound{});
+  ASSERT_EQ(held_back.size(), 1u);
+  const auto space = j.on_a_store.open(manannan::daemon::spaces::zones, std::chrono::seconds(30)).space;
+  ASSERT_TRUE(j.on_a_store.commit(space, {dagda::heads::RegisterOp::remove(held_back.begin()->first)}, std::chrono::seconds(30)).mutation.finished);
+  ASSERT_TRUE(j.cluster.converged());
+  j.wall.advance(std::chrono::seconds(1));
+  EXPECT_EQ(j.send(j.at_b, {TwoUpdated::without_all()}), manannan::dns::rcode::noerror);
+  EXPECT_TRUE(TwoUpdated::addresses(j.on_b).empty());
+  j.on_a.put_value(held_back.begin()->first, held_back.begin()->second);
+  j.heal();
+  EXPECT_EQ(TwoUpdated::addresses(j.on_a), (std::set<int>{2}));
+}
+
+// A delete made before an add of the same record, and numbered after it, does
+// not take it away again.
+TEST(Zones, ALateDeleteDoesNotUndoALaterAdd) {
+  TwoUpdated j;
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::address(1), TwoUpdated::address(2)}), manannan::dns::rcode::noerror);
+  j.agreed.cut_off = true;
+  EXPECT_EQ(j.send(j.at_a, {TwoUpdated::without(1)}), manannan::dns::rcode::noerror);
+  const auto late = j.on_a.values("pending/example.com./", Zones::Bound{});
+  ASSERT_EQ(late.size(), 1u);
+  const auto space = j.on_a_store.open(manannan::daemon::spaces::zones, std::chrono::seconds(30)).space;
+  ASSERT_TRUE(j.on_a_store.commit(space, {dagda::heads::RegisterOp::remove(late.begin()->first)}, std::chrono::seconds(30)).mutation.finished);
+  j.agreed.cut_off = false;
+  j.wall.advance(std::chrono::seconds(1));
+  // Sent again with another TTL, so it writes.
+  auto again = TwoUpdated::address(1);
+  again.ttl = 120;
+  EXPECT_EQ(j.send(j.at_a, {again}), manannan::dns::rcode::noerror);
+  j.on_a.put_value(late.begin()->first, late.begin()->second);
+  j.heal();
+  EXPECT_EQ(TwoUpdated::addresses(j.on_a), (std::set<int>{1, 2}));
 }
 
 // (a) Lost after the entry is written, before its serial is agreed: the entry
@@ -4391,6 +4539,55 @@ TEST(Zones, ASignedZoneAnswersAnAcceptedChangeSignedWhileCutOff) {
   j.agreed.cut_off = false;
   zones.settle("example.com");
   EXPECT_GT(serial_of(j.load(zones), "example.com."), agreed);
+}
+
+// Decision 171: under the agreed serial a secondary is sent the agreed
+// content, signed as it was decided, while a change waits to be numbered.
+TEST(Zones, ASignedZoneIsTransferredAsAgreedWhileAChangeWaits) {
+  SignedJournalled j;
+  manannan::daemon::DagdaStore zones_store(j.a.api());
+  Zones zones(zones_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, j.signed_journal());
+  zones.open();
+  j.make(zones);
+  zones.publish_keys("a", {j.dnskey()});
+  ZoneSettings settings = example;
+  settings.dnssec = true;
+  settings.acl = {AclRule{"transfer", {}, {}, false}};
+  zones.put_zone("example.com", settings);
+  zones.put_record_set("example.com", www);
+  const auto agreed = serial_of(j.load(zones), "example.com.");
+  j.agreed.cut_off = true;
+  RecordSet moved = www;
+  moved.records = {"192.0.2.99"};
+  zones.put_record_set("example.com", moved);
+  zones.put_record_set("example.com", mail);
+
+  const manannan::test::SealingAdapters adapters;
+  const auto sealer = adapters.hybrid(9);
+  manannan::daemon::Transfers transfers(zones, std::string(32, 'a'), sealer, j.hashes.tsig, 1232, {});
+  manannan::dns::Writer writer;
+  ASSERT_TRUE(writer.add_question({manannan::test::dns_name("example.com"), manannan::dns::rr_type_axfr, manannan::dns::rr_class::in}));
+  std::vector<manannan::dns::Record> sent;
+  const auto snapshot = j.load(zones);
+  for (const auto& octets : transfers.handle(writer.finish(), std::vector<std::uint8_t>{192, 0, 2, 5}, true, *snapshot.catalog, "", decided_at)) {
+    Message message;
+    ASSERT_EQ(manannan::dns::parse_message(octets, message, manannan::dns::ParseLimits{.max_records = 256}), manannan::dns::ParseError::none);
+    sent.insert(sent.end(), message.answers.begin(), message.answers.end());
+  }
+  ASSERT_FALSE(sent.empty());
+  const auto& soa = sent.front().rdata;
+  ASSERT_GE(soa.size(), 20u);
+  const auto* serial = soa.data() + soa.size() - 20;
+  EXPECT_EQ(std::uint32_t{serial[0]} << 24 | std::uint32_t{serial[1]} << 16 | std::uint32_t{serial[2]} << 8 | serial[3], agreed);
+  // The agreed www alone, with a signature that verifies; no sign of mail.
+  std::vector<manannan::dns::Record> at_www;
+  for (const auto& r : sent) {
+    if (r.name.to_text() == "www.example.com.") at_www.push_back(r);
+    EXPECT_NE(r.name.to_text(), "mail.example.com.");
+  }
+  EXPECT_EQ(rrset_in(at_www, rr_type::a).rdatas, (std::vector<std::vector<std::uint8_t>>{{192, 0, 2, 1}}));
+  EXPECT_TRUE(signed_by(at_www, rr_type::a, j.dnskey(), j.dnssec.ed25519));
+  EXPECT_EQ(transfers.stored_build_failures(), 0u);
 }
 
 TEST(Zones, AZoneSigningKeyStaysInTheDnskeySetWhileAStoredSignatureNamesIt) {

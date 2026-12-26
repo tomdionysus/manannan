@@ -34,10 +34,14 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   and its log, `/ready` and `founding` in `GET /api/v1/status` say so and
   name the founding command. A local administrator's password given meanwhile
   is taken at the founding, and never carried into a cluster by joining it.
-- A change to a zone's settings or record sets is accepted by a node cut off
-  from the others, and answered from at once; the zone's serial rises when a
-  majority can be reached. Making or removing a zone, and an UPDATE, still
-  need one.
+- A change to a zone's settings or record sets, and an UPDATE with no
+  prerequisite, is accepted by a node cut off from the others, and answered
+  from at once; the zone's serial rises when a majority can be reached, and
+  `journal.waiting` in `GET /api/v1/status` counts what waits. Two nodes'
+  updates to one record set both stand. Making or removing a zone, and an
+  UPDATE with a prerequisite, still need a majority.
+- A signed zone whose signatures are stored is transferred as its serial names
+  it, without changes that wait to be numbered.
 - There may be several local administrators, each with a password of its own.
   `manannan admin-password NAME` changes that name's or adds it, and no longer
   replaces another's; `manannan admin-remove NAME` removes one. The one set

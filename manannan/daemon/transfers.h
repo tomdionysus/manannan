@@ -57,9 +57,9 @@ class Transfers {
   // How many dynamic sets transfers left out for never having been resolved
   // (Decision 121), one per set per transfer.
   std::uint64_t unresolved_left_out() const { return _unresolved_left_out.load(); }
-  // How many transfers of an unsigned journalled zone were answered SERVFAIL
-  // because its stored build at the served serial failed: never live state
-  // under that serial (Decision 121).
+  // How many transfers of a journalled zone whose serial names its content
+  // alone were answered SERVFAIL because its stored build at the served serial
+  // failed: never live state under that serial (Decisions 121, 171).
   std::uint64_t stored_build_failures() const { return _stored_build_failures.load(); }
 
  private:
@@ -68,13 +68,15 @@ class Transfers {
   // and taken from what the view's outside catalog served then; none where
   // the serial does not name the content alone, or the version is not here.
   std::optional<std::vector<dns::Record>> incremental(const dns::Zone& zone, const ZoneSettings& settings, const std::vector<dns::Record>& records,
-                                                      std::uint32_t behind, const std::string& view);
+                                                      std::uint32_t behind, const std::string& view, std::uint64_t now);
   // A version of a zone's AXFR records as its registers hold it, through the
   // view's outside catalog (Decision 121): a set bound to nodes or a service
   // as the materialiser stored it, one never resolved left out (counted when
-  // `count`), and an expired one until a pass removes it. None: the version
-  // is not here, or does not build the zone.
-  std::optional<std::vector<dns::Record>> stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, bool count);
+  // `count`), and an expired one until a pass removes it; a signed zone with
+  // its stored signatures, at `now` (unix seconds). None: the version is not
+  // here, or does not build the zone.
+  std::optional<std::vector<dns::Record>> stored_records(const dns::Name& origin, const ZoneVersion& version, const std::string& view, std::uint64_t now,
+                                                         bool count);
 
   Zones& _zones;
   std::string _node;

@@ -381,6 +381,10 @@ json::object status_json(const ClusterStatus& status) {
     active += node.active ? 1 : 0;
     serving += node.active && node.serves ? 1 : 0;
   }
+  json::object waiting;
+  for (const auto& [zone, count] : status.waiting) waiting[zone] = count;
+  json::object journal{{"journalled", status.journal_off.empty()}, {"waiting", std::move(waiting)}, {"reseed_waits_refused", status.reseed_waits_refused}};
+  if (!status.journal_off.empty()) journal["why"] = status.journal_off;
   return {{"node", status.node},
           {"version", status.version},
           {"founding", std::move(founding)},
@@ -388,9 +392,7 @@ json::object status_json(const ClusterStatus& status) {
           {"zones", status.zones},
           {"repairs", strings_json(status.repairs)},
           {"sealed_older", json::object{{"custody_v1", status.sealed_custody_v1}, {"box", status.sealed_box}}},
-          {"journal", status.journal_off.empty()
-                          ? json::object{{"journalled", true}, {"reseed_waits_refused", status.reseed_waits_refused}}
-                          : json::object{{"journalled", false}, {"why", status.journal_off}, {"reseed_waits_refused", status.reseed_waits_refused}}},
+          {"journal", std::move(journal)},
           {"unbuilt", std::move(unbuilt)},
           {"damaged", std::move(damaged)},
           {"dns", json::object{{"tcp_refused", status.tcp_refused}}},

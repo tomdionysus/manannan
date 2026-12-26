@@ -640,6 +640,45 @@ JournalEntry parse_entry(const std::string& body) {
   return entry;
 }
 
+namespace {
+
+// A record change as one line, in a waiting change and in the mark of one
+// numbered: "+" or "-", the TTL, the expiry, the RDATA in hex, and the set's
+// key, last since an owner may hold a space. A mark's other lines are keys,
+// which begin with neither.
+std::string record_line(const RecordChange& item) {
+  return std::string(item.add ? "+" : "-") + " " + std::to_string(item.ttl) + " " + std::to_string(item.expires_ns) + " " + to_hex(item.rdata) + " " +
+         item.key + "\n";
+}
+
+// None for a line that is not one.
+std::optional<RecordChange> read_record_line(std::string_view line) {
+  if (!line.starts_with("+ ") && !line.starts_with("- ")) return std::nullopt;
+  RecordChange item{.key = {}, .add = line.front() == '+'};
+  line.remove_prefix(2);
+  const auto take = [&]() -> std::optional<std::string_view> {
+    const auto space = line.find(' ');
+    if (space == std::string_view::npos) return std::nullopt;
+    const auto part = line.substr(0, space);
+    line.remove_prefix(space + 1);
+    return part;
+  };
+  const auto number = [](const std::optional<std::string_view>& part, auto& out) {
+    if (!part) return false;
+    const auto read = std::from_chars(part->data(), part->data() + part->size(), out);
+    return read.ec == std::errc() && read.ptr == part->data() + part->size();
+  };
+  if (!number(take(), item.ttl) || !number(take(), item.expires_ns)) return std::nullopt;
+  const auto hex = take();
+  const auto rdata = hex ? from_hex(std::string(*hex)) : std::nullopt;
+  if (!rdata || line.empty()) return std::nullopt;
+  item.rdata.assign(rdata->begin(), rdata->end());
+  item.key = std::string(line);
+  return item;
+}
+
+}  // namespace
+
 std::string signature_key(const std::string& origin, const std::string& view, const std::string& owner, const std::string& type) {
   return sig_prefix + origin + "/" + view + "/" + owner + "/" + type;
 }
@@ -1378,6 +1417,43 @@ std::vector<dagda::heads::RegisterOp> update_writes(const std::string& origin, c
   return ops;
 }
 
+std::vector<RecordChange> update_items(const std::string& origin, const dns::RecordSets& before, const std::vector<dns::UpdateChange>& changes,
+                                       const dns::Message& update, std::int64_t expires_ns) {
+  const std::string zone = key_name(origin);
+  const auto key_of = [&](const dns::Name& owner, std::uint16_t type) { return set_key(zone, key_name(owner.to_text()), store_type(type)); };
+  const auto has = [](const std::vector<std::vector<std::uint8_t>>& rdatas, const std::vector<std::uint8_t>& rdata) {
+    return std::find(rdatas.begin(), rdatas.end(), rdata) != rdatas.end();
+  };
+  std::vector<RecordChange> items;
+  std::set<std::string> changed;
+  for (const auto& change : changes) {
+    const std::string key = key_of(change.owner, change.type);
+    changed.insert(key);
+    static const std::vector<std::vector<std::uint8_t>> none;
+    const auto held = before.find({change.owner.lowered().to_text(), change.type});
+    const auto& old = held == before.end() ? none : held->second.rdatas;
+    const auto& now = change.set ? change.set->rdatas : none;
+    const std::uint32_t ttl = change.set ? change.set->ttl : 0;
+    const std::size_t first = items.size();
+    for (const auto& rdata : old)
+      if (!has(now, rdata)) items.push_back({.key = key, .expires_ns = expires_ns, .rdata = rdata});
+    const std::size_t removed = items.size() - first;
+    for (const auto& rdata : now)
+      if (!has(old, rdata)) items.push_back({.key = key, .add = true, .ttl = ttl, .expires_ns = expires_ns, .rdata = rdata});
+    // No record gained, so nothing carries the TTL: every record does.
+    if (change.set && items.size() == first + removed && (removed == 0 || held->second.ttl != ttl))
+      for (const auto& rdata : now) items.push_back({.key = key, .add = true, .ttl = ttl, .expires_ns = expires_ns, .rdata = rdata});
+  }
+  for (const auto& record : update.authorities) {
+    if (record.klass != dns::rr_class::in) continue;
+    const std::string key = key_of(record.name, record.type);
+    const auto held = before.find({record.name.lowered().to_text(), record.type});
+    if (changed.count(key) || held == before.end() || !has(held->second.rdatas, record.rdata)) continue;
+    items.push_back({.key = key, .add = true, .ttl = held->second.ttl, .expires_ns = expires_ns, .rdata = record.rdata, .held = true});
+  }
+  return items;
+}
+
 std::vector<std::string> batch_repairs(std::vector<StoredRegister> registers, const std::string& origin, const std::vector<RecordSet>& puts,
                                        const std::vector<SetKey>& removes, const Bindings& bindings) {
   const std::string zone = key_name(origin);
@@ -1557,6 +1633,23 @@ bool fixed_content(const std::string& zone, const std::map<std::string, dagda::h
 
 }  // namespace
 
+bool Zones::served_fixed(const std::string& origin) const {
+  const std::string zone = key_name(origin);
+  const auto state = served(zone);
+  return state && !state->applied.empty() && fixed_content(zone, state->registers);
+}
+
+std::map<std::string, std::size_t> Zones::waiting_changes() {
+  std::map<std::string, std::size_t> found;
+  if (!journal_ports()) return found;
+  const std::string prefix = pending_prefix;
+  for (const auto& [key, held] : store_list(Bound{}, prefix)) {
+    const auto slash = key.find('/', prefix.size());
+    if (slash != std::string::npos) ++found[key.substr(prefix.size(), slash - prefix.size())];
+  }
+  return found;
+}
+
 std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64_t serial) {
   const Bound bound;  // outside any change
   const std::string zone = key_name(origin);
@@ -1633,10 +1726,26 @@ std::vector<Zones::Waiting> Zones::waiting(const Bound& bound, const std::string
     const auto line = value.find('\n');
     if (line == std::string::npos) continue;
     Waiting change{.key = key, .id = key.substr(prefix.size()), .made = 0, .entry = {}, .octets = value.size() - line - 1};
+    // "<made>", or "<made> <count>" and as many record changes, then the entry.
     const auto made = std::from_chars(value.data(), value.data() + line, change.made);
-    if (made.ec != std::errc() || made.ptr != value.data() + line) continue;
+    if (made.ec != std::errc()) continue;
+    std::size_t count = 0;
+    if (made.ptr != value.data() + line) {
+      if (*made.ptr != ' ') continue;
+      const auto counted = std::from_chars(made.ptr + 1, value.data() + line, count);
+      if (counted.ec != std::errc() || counted.ptr != value.data() + line) continue;
+    }
+    std::size_t at = line + 1;
+    while (change.items.size() < count) {
+      const auto end = value.find('\n', at);
+      auto item = end == std::string::npos ? std::nullopt : read_record_line(std::string_view(value).substr(at, end - at));
+      if (!item) break;
+      change.items.push_back(std::move(*item));
+      at = end + 1;
+    }
+    if (change.items.size() < count) continue;  // kept, as below
     try {
-      change.entry = parse_entry(value.substr(line + 1));
+      change.entry = parse_entry(value.substr(at));
     } catch (const std::runtime_error&) {
       continue;  // kept, and named by settle_pending
     }
@@ -1646,30 +1755,116 @@ std::vector<Zones::Waiting> Zones::waiting(const Bound& bound, const std::string
   return found;
 }
 
-Zones::Folded Zones::fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, std::string>& marks, std::uint64_t most) {
+Zones::Folded Zones::fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, dagda::heads::Register>& registers,
+                          std::uint64_t most) const {
   using dagda::heads::RegisterOp;
-  // When each register was last written by a change numbered already.
+  // What the changes numbered already wrote last: each register whole, and
+  // each record of one, the record changes in the order made.
+  struct Numbered {
+    std::uint64_t made = 0;
+    RecordChange item;
+  };
   std::map<std::string, std::uint64_t> latest;
-  for (const auto& [key, value] : marks) {
+  std::map<std::string, std::vector<Numbered>> latest_items;
+  std::set<std::string> numbered;
+  const std::string mark_prefix = numbered_prefix + zone + "/";
+  for (auto found = registers.lower_bound(mark_prefix); found != registers.end() && found->first.starts_with(mark_prefix); ++found) {
+    numbered.insert(found->first);
+    const std::string value = text(found->second.value);
     std::uint64_t made = 0;
     std::size_t at = value.find('\n');
     if (at == std::string::npos) continue;
     std::from_chars(value.data(), value.data() + at, made);
     for (++at; at < value.size();) {
       const auto end = std::min(value.find('\n', at), value.size());
-      auto& newest = latest[value.substr(at, end - at)];
-      newest = std::max(newest, made);
+      const std::string line = value.substr(at, end - at);
       at = end + 1;
+      if (auto item = read_record_line(line)) {
+        const std::string key = item->key;
+        latest_items[key].push_back({made, std::move(*item)});
+        continue;
+      }
+      auto& newest = latest[line];
+      newest = std::max(newest, made);
     }
   }
+  for (auto& [key, items] : latest_items) std::stable_sort(items.begin(), items.end(), [](const Numbered& a, const Numbered& b) { return a.made < b.made; });
+
   Folded folded;
   folded.change.accepted = true;
   std::map<std::string, RegisterOp> ops;
+  const std::int64_t now_ns = static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000;
+  const auto origin = dns::Name::from_text(zone);
+  // Puts one record change on its set as it is by now. False when the set
+  // would be past what the store holds: it stays as it was.
+  const auto apply = [&](const RecordChange& item) {
+    const auto rest = item.key.substr(std::min(item.key.size(), std::string(set_prefix).size() + zone.size() + 1));
+    const auto slash = rest.rfind('/');  // an owner may hold one
+    if (slash == std::string::npos) return false;
+    const std::string owner = rest.substr(0, slash);
+    const std::string type = rest.substr(slash + 1);
+    const auto name = dns::Name::from_text(owner);
+    const auto code = dns::type_from_text(type);
+    if (!name || !code) return false;
+    std::optional<std::string> value;
+    std::optional<std::int64_t> expires;
+    if (const auto written = ops.find(item.key); written != ops.end()) {
+      if (written->second.kind == RegisterOp::Kind::put) {
+        value = text(written->second.value);
+        expires = written->second.expires_ns;
+      }
+    } else if (const auto held = registers.find(item.key); held != registers.end()) {
+      value = text(held->second.value);
+      expires = held->second.expires_ns;
+    }
+    if (expires && *expires <= now_ns) value.reset();  // its lease has run out: the set is gone
+    RecordSet set{owner, canonical_type(type), item.ttl, {}};
+    std::vector<std::vector<std::uint8_t>> rdatas;
+    if (value) {
+      try {
+        RecordSet held = decode_record_set(owner, type, *value);
+        // One bound to nodes or a service holds no records an update sees: replaced, as ever.
+        if (held.nodes.empty() && !held.service) {
+          for (const auto& record : set_records(*origin, held)) rdatas.push_back(record.rdata);
+          set = std::move(held);
+        } else {
+          value.reset();
+        }
+      } catch (const std::exception&) {
+        value.reset();  // one that cannot be read is not there for an update
+        rdatas.clear();
+      }
+    }
+    if (!value) expires.reset();
+    const auto same = std::find(rdatas.begin(), rdatas.end(), item.rdata);
+    if (!item.add) {
+      if (same == rdatas.end()) return true;  // not there: nothing to remove
+      rdatas.erase(same);
+    } else {
+      if (*code == dns::rr_type::cname) rdatas.clear();  // one CNAME at a name: the new replaces it
+      if (*code == dns::rr_type::cname || same == rdatas.end()) rdatas.push_back(item.rdata);
+      set.ttl = item.ttl;
+    }
+    if (rdatas.empty()) {
+      ops.insert_or_assign(item.key, RegisterOp::remove(item.key));
+      return true;
+    }
+    set.records.clear();
+    for (const auto& rdata : rdatas) set.records.push_back(rdata_text_of(*name, *code, set.ttl, rdata));
+    try {
+      const std::string stored = stored_value(zone, set, writes_wire());
+      ops.insert_or_assign(item.key, RegisterOp::put(item.key, bytes(stored), {}, expires ? std::max(*expires, item.expires_ns) : item.expires_ns));
+    } catch (const RecordSetTooLarge&) {
+      return false;
+    }
+    return true;
+  };
+
   const std::string settings_key = zone_prefix + zone;
   std::uint64_t taken = 0;
   for (const auto& change : waiting) {
-    const std::string mark = numbered_prefix + zone + "/" + change.id;
-    if (marks.count(mark)) {
+    const std::string mark = mark_prefix + change.id;
+    if (numbered.count(mark)) {
       folded.done.push_back(change.key);
       continue;
     }
@@ -1679,16 +1874,35 @@ Zones::Folded Zones::fold(const std::string& zone, const std::vector<Waiting>& w
     }
     taken += change.octets;
     std::string wrote = std::to_string(change.made) + "\n";
+    // Whether no whole write of the register made later is numbered already.
     const auto stands = [&](const std::string& key) {
-      wrote += key + "\n";
       const auto later = latest.find(key);
       if (later == latest.end() || later->second < change.made) return true;
       folded.passed_over.push_back(key);
       return false;
     };
-    if (change.entry.zone == JournalEntry::Zone::put && stands(settings_key)) folded.change.settings = decode_zone(change.entry.settings);
-    for (const auto& op : change.entry.ops)
-      if (stands(op.key)) ops.insert_or_assign(op.key, op);
+    if (change.entry.zone == JournalEntry::Zone::put) {
+      wrote += settings_key + "\n";
+      if (stands(settings_key)) folded.change.settings = decode_zone(change.entry.settings);
+    }
+    for (const auto& op : change.entry.ops) {
+      wrote += op.key + "\n";
+      if (!stands(op.key)) continue;
+      ops.insert_or_assign(op.key, op);
+      // The records changed since it was made, and numbered before it, stay changed.
+      if (const auto items = latest_items.find(op.key); items != latest_items.end())
+        for (const auto& later : items->second)
+          if (later.made >= change.made && !apply(later.item)) folded.passed_over.push_back(op.key);
+    }
+    for (const auto& item : change.items) {
+      wrote += record_line(item);
+      if (!stands(item.key)) continue;
+      const auto items = latest_items.find(item.key);
+      const bool changed_since = items != latest_items.end() && std::any_of(items->second.begin(), items->second.end(), [&](const Numbered& later) {
+                                   return later.made >= change.made && later.item.rdata == item.rdata;
+                                 });
+      if (changed_since || !apply(item)) folded.passed_over.push_back(item.key);
+    }
     folded.marks.emplace(mark, std::move(wrote));
   }
   for (auto& [key, op] : ops) folded.change.ops.push_back(std::move(op));
@@ -1698,11 +1912,7 @@ Zones::Folded Zones::fold(const std::string& zone, const std::vector<Waiting>& w
 void Zones::lay_over(const Bound& bound, const std::string& zone, const std::vector<Waiting>& waiting, bool sign, Served& state) {
   // A zone that is gone answers nothing: what waits for it is kept (settle_pending).
   if (!state.registers.count(zone_prefix + zone)) return;
-  std::map<std::string, std::string> marks;
-  const std::string prefix = numbered_prefix + zone + "/";
-  for (auto at = state.registers.lower_bound(prefix); at != state.registers.end() && at->first.starts_with(prefix); ++at)
-    marks.emplace(at->first, text(at->second.value));
-  auto folded = fold(zone, waiting, marks, std::numeric_limits<std::uint64_t>::max());
+  auto folded = fold(zone, waiting, state.registers, std::numeric_limits<std::uint64_t>::max());
   if (folded.marks.empty()) return;
   const auto unsigned_ops = folded.change.ops.size();
   if (sign) {
@@ -1735,14 +1945,21 @@ bool Zones::accepts(const Bound& bound, const std::string& zone) {
   return _journal.entropy && journal_ports() && served(zone) && held(zone_prefix + zone, bound);
 }
 
-void Zones::plain_change(const std::string& origin, const std::string& what, const Decide& decide) {
+void Zones::plain_change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   using dagda::heads::RegisterOp;
-  const Bound bound;  // outside any decided change
+  const Bound bound{deadline, {}, deadline};  // outside any decided change
   const std::string zone = key_name(origin);
   if (!accepts(bound, zone)) {
-    change(zone, what, decide);
+    const auto decided = [&](const std::optional<StoredRegister>& held, const Bound& by) {
+      auto made = decide(held, by);
+      // Only adds of records the zone has: nothing to decide.
+      if (made && made->ops.empty() && !made->items.empty()) made.reset();
+      return made;
+    };
+    change(zone, what, decided, deadline);
     return;
   }
+  const bool cut_off = _journal.may_decide && !_journal.may_decide();
   {
     std::lock_guard lock(_accept_mutex);
     const auto before = waiting(bound, zone);
@@ -1750,12 +1967,24 @@ void Zones::plain_change(const std::string& origin, const std::string& what, con
     if (stored) stored->stamp = held_stamp(zone, stored->stamp, before);
     auto decided = decide(stored, bound);
     if (!decided) return;
+    std::string items;
+    std::size_t count = 0;
+    if (!decided->items.empty()) {
+      decided->ops.clear();
+      for (const auto& item : decided->items) {
+        // A record the set has: added again only where a removal of it may be unseen.
+        if (item.held && !cut_off) continue;
+        items += record_line(item);
+        ++count;
+      }
+      if (count == 0) return;
+    }
     // What it writes outside the zone (a batch's record) is on no serial: written with it.
     std::vector<RegisterOp> writes;
     std::vector<RegisterOp> inside;
     for (auto& op : decided->ops) (zone_of_key(op.key) == zone ? inside : writes).push_back(std::move(op));
     decided->ops = std::move(inside);
-    const std::string body = entry_body(std::nullopt, *decided);
+    const std::string body = items + entry_body(std::nullopt, *decided);
     if (body.size() > _journal.entry_octets) {
       ++_entries_refused_too_large;
       throw EntryTooLarge("cannot write " + what + ": its journal entry is " + std::to_string(body.size()) + " octets, past the bound of " +
@@ -1771,7 +2000,8 @@ void Zones::plain_change(const std::string& origin, const std::string& what, con
     }
     std::vector<std::uint8_t> id(16);
     _journal.entropy->fill(id);
-    writes.push_back(RegisterOp::put(pending_prefix + zone + "/" + to_hex(id), bytes(std::to_string(made) + "\n" + body)));
+    writes.push_back(
+        RegisterOp::put(pending_prefix + zone + "/" + to_hex(id), bytes(std::to_string(made) + (count ? " " + std::to_string(count) : "") + "\n" + body)));
     const auto written = _store.commit(_space, std::move(writes), wait(bound));
     if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": " + written.mutation.why);
     _last_made = made;
@@ -1779,7 +2009,7 @@ void Zones::plain_change(const std::string& origin, const std::string& what, con
   // Accepted. Numbering it now is a try: what stops it stops only the number.
   if (_journal.may_decide && !_journal.may_decide()) return;
   try {
-    number_waiting(zone, std::nullopt);
+    number_waiting(zone, deadline);
   } catch (const std::exception& error) {
     if (_warn) _warn(what + " is accepted, and not numbered yet: " + error.what());
   }
@@ -1800,7 +2030,10 @@ void Zones::number_waiting(const std::string& zone, const std::optional<dannan::
           passed_over.clear();
           if (!held) return std::nullopt;  // gone: kept, and named by settle_pending
           const auto changes = waiting(bound, zone);
-          auto folded = fold(zone, changes, values(numbered_prefix + zone + "/", bound), _journal.entry_octets);
+          // The agreed zone, which the records that wait are put on.
+          const auto registers = served_view(bound, zone);
+          if (!registers) return std::nullopt;  // not built here: another try numbers them
+          auto folded = fold(zone, changes, *registers, _journal.entry_octets);
           done = std::move(folded.done);
           if (folded.marks.empty()) return std::nullopt;
           more = !folded.whole;
