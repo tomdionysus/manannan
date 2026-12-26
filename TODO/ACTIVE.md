@@ -171,11 +171,15 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-TO SEND to LDC (two sends timed out, 2026-12-26 18:13Z, delivery unconfirmed): the
-change log stays in manannan/admin, since its entries have ids of their own, are
-never removed and only expire; from Dagda's step 6 we need manannan/admin with later
-write, tombstone_wins and TombstonePolicy::never, and manannan/nodes with later write
-WITHOUT tombstone_wins; until then a removal is not final.
+Entries 120 to 125 (text bd7fcb47e89810c1): no objection. HOLD from Dannan
+(2026-12-26): nothing over several keys or several sets is built until LDC says so.
+L. NEXT AFTER I: 3.8 lets the administrators' space hold nothing else that expires,
+so the change log moves out of manannan/admin to a space of its own. Asked of Dagda
+through LDC: may 0.5's entries stay there until they expire? If not, the
+administrators go to a new space instead and the log stays. manannan/admin needs
+tombstone_wins and TombstonePolicy::never from Dagda's step 6, manannan/nodes neither.
+M. At the founding: the administrators' seed written once, under ids derived from the
+founding's id and the entry's place in the seed (3.8, entry 124).
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
 listing of delay_retired (with Dannan); whether our 400 for a real tag on merged
