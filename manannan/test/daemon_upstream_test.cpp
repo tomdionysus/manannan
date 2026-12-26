@@ -43,8 +43,6 @@ const std::string node_b(32, 'b');
 
 YAML::Node yaml(const std::string& text) { return YAML::Load(text); }
 std::string text(const YAML::Node& node) { return node.as<std::string>(); }
-// The majority side, for an Upstream whose writes are not the test.
-manannan::daemon::Majority whole_side() { return {true, 1, 1, 1}; }
 // A target in the store with its records, as an operator puts them there:
 // founded without them, then each added to its node.
 void seed(Upstream& upstream, const Target& target) {
@@ -194,9 +192,9 @@ TEST(Upstream, KeepsTargetsAndAddressesOnEveryNode) {
 
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore on_a_store(a.api());
-  Upstream on_a(on_a_store, ports.sha256, whole_side);
+  Upstream on_a(on_a_store, ports.sha256);
   manannan::daemon::DagdaStore on_b_store(b.api());
-  Upstream on_b(on_b_store, ports.sha256, whole_side);
+  Upstream on_b(on_b_store, ports.sha256);
   on_a.open();
   on_b.open();
   EXPECT_TRUE(on_a.targets().empty());
@@ -247,9 +245,9 @@ TEST(Upstream, FoundsARegistryAndPutsNoRecordInTheStore) {
   ASSERT_TRUE(cluster.converged());
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore on_a_store(a.api());
-  Upstream on_a(on_a_store, ports.sha256, whole_side);
+  Upstream on_a(on_a_store, ports.sha256);
   manannan::daemon::DagdaStore on_b_store(b.api());
-  Upstream on_b(on_b_store, ports.sha256, whole_side);
+  Upstream on_b(on_b_store, ports.sha256);
   on_a.open();
   on_b.open();
 
@@ -288,7 +286,7 @@ TEST(Upstream, SaysWhatItCannotDo) {
   // Nothing is open yet: every call is refused with the store's reason.
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore upstream_store(a.api());
-  Upstream upstream(upstream_store, ports.sha256, whole_side);
+  Upstream upstream(upstream_store, ports.sha256);
   boost::asio::io_context io;
   EXPECT_THROW(upstream.targets(), std::runtime_error);
   EXPECT_THROW(upstream.put(Target{"x", yaml("{}"), {}, {}}), std::runtime_error);
@@ -312,7 +310,7 @@ TEST(Upstream, ReadsEveryNodesAddressesPastOneThatCannotBeRead) {
   ASSERT_TRUE(cluster.converged());
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore upstream_store(a.api());
-  Upstream upstream(upstream_store, ports.sha256, whole_side);
+  Upstream upstream(upstream_store, ports.sha256);
   upstream.open();
 
   // Upstream holds the space open on this node: the writes go to it by its id.
@@ -359,13 +357,11 @@ class UpstreamPair : public ::testing::Test, protected StartedPair {
     on_a.open();
     on_b.open();
   }
-  // Whether the pair is on the majority side (Decision 139).
-  bool on_majority = true;
   manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore a_store{a.api()};
   manannan::daemon::DagdaStore b_store{b.api()};
-  Upstream on_a{a_store, ports.sha256, [this] { return manannan::daemon::Majority{on_majority, 1, 2, 2}; }};
-  Upstream on_b{b_store, ports.sha256, [this] { return manannan::daemon::Majority{on_majority, 1, 2, 2}; }};
+  Upstream on_a{a_store, ports.sha256};
+  Upstream on_b{b_store, ports.sha256};
 };
 
 // F4: a record removed through the store is gone on every node and stays
@@ -575,7 +571,7 @@ TEST(Upstream, SaysAnUnfinishedWriteMayYetLand) {
   const manannan::test::Sha256Ports ports;
   manannan::daemon::DagdaStore real(a.api());
   manannan::test::RefusedCommits store(real);
-  Upstream upstream(store, ports.sha256, whole_side);
+  Upstream upstream(store, ports.sha256);
   upstream.open();
   const Target target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}};
   seed(upstream, target);
@@ -630,10 +626,6 @@ TEST_F(UpstreamPair, PutsSettingsAndRemovesAnEmptyRegistry) {
 
   EXPECT_EQ(on_a.remove_registry("aws_route53"), RegistryRemoval::has_records);
   ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
-  on_majority = false;
-  EXPECT_THROW(on_a.put_settings("aws_route53", yaml("{ttl: 60}"), secrets), manannan::daemon::NoMajority);
-  EXPECT_THROW(on_a.remove_registry("aws_route53"), manannan::daemon::NoMajority);
-  on_majority = true;
   EXPECT_EQ(on_a.remove_registry("aws_route53"), RegistryRemoval::removed);
   EXPECT_TRUE(on_a.targets().empty());
 }
@@ -653,31 +645,37 @@ TEST(Upstream, EncodesATombstoneAndBack) {
     EXPECT_THROW(manannan::daemon::decode_tombstone("x", "d", value), std::runtime_error) << value;
 }
 
-// Decision 139: off the majority side no target, record or removal is
-// written and no registry is asked to delete; the node's own addresses go on.
-TEST_F(UpstreamPair, WritesNothingOffTheMajoritySide) {
-  using manannan::daemon::NoMajority;
-  seed(on_a, Target{"aws_route53", yaml("{ttl: 60}"), {{node_a, yaml("{name: one}")}, {node_a, yaml("{name: two}")}}, {"credentials"}});
-  ASSERT_TRUE(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: two}"))));
-  on_majority = false;
+// The stack's rule: no operation fails because of a partition unless it must
+// involve a majority, and none of these must (Decision 166). A node whose only
+// peer has gone writes and settles as it does with the peer there.
+TEST(Upstream, WritesAllTheSameWhenItsPeerIsGone) {
+  using manannan::daemon::RegistryRemoval;
+  using manannan::daemon::SettingsPut;
+  StartedPair pair;
+  ASSERT_TRUE(pair.cluster.converged());
+  const manannan::test::Sha256Ports ports;
+  manannan::daemon::DagdaStore store(pair.a.api());
+  Upstream upstream(store, ports.sha256);
+  upstream.open();
+  const auto gone = pair.b.id();
+  pair.b.stop();
+  ASSERT_TRUE(pair.cluster.dead_to(pair.a, gone));
+
+  EXPECT_EQ(upstream.put_settings("aws_route53", yaml("{ttl: 60}"), {"credentials"}), SettingsPut::founded);
+  EXPECT_TRUE(upstream.add_record("aws_route53", node_a, yaml("{name: one}")).added);
+  EXPECT_TRUE(upstream.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))));
   int asked = 0;
   const auto remover = [&asked](const Target&, const manannan::daemon::NodeAddresses&) {
     ++asked;
-    return manannan::Removal{};
+    return manannan::Removal{manannan::Removal::Outcome::removed, "deleted"};
   };
-  EXPECT_THROW(on_a.put(Target{"cloudflare_dns", yaml("{}"), {}, {}}), NoMajority);
-  EXPECT_THROW(on_a.remove("aws_route53"), NoMajority);
-  EXPECT_THROW(on_a.import(node_b, {Target{"cloudflare_dns", yaml("{}"), {}, {"token"}}}), NoMajority);
-  EXPECT_THROW(on_a.remove_record("aws_route53", digest_of("aws_route53", yaml("{name: one}"))), NoMajority);
-  EXPECT_THROW(on_a.add_record("aws_route53", node_b, yaml("{name: four}")), NoMajority);
-  EXPECT_THROW(on_a.settle(node_a, remover), NoMajority);
-  EXPECT_EQ(asked, 0);
-  EXPECT_NO_THROW(on_a.record(node_a, {"192.0.2.1", "", 5}));
-  EXPECT_EQ(on_a.targets().size(), 1u);
-  EXPECT_EQ(on_a.records().size(), 1u);
-  const auto removals = on_a.removals();
-  ASSERT_EQ(removals.size(), 1u);
-  EXPECT_TRUE(removals[0].owed);
+  EXPECT_EQ(upstream.settle(node_a, remover), 1u);
+  EXPECT_EQ(asked, 1);
+  EXPECT_EQ(upstream.remove_registry("aws_route53"), RegistryRemoval::removed);
+  (void)upstream.import(node_a, {Target{"cloudflare_dns", yaml("{}"), {}, {"token"}}});
+  const auto targets = upstream.targets();
+  ASSERT_EQ(targets.size(), 1u);
+  EXPECT_EQ(targets[0].plugin, "cloudflare_dns");
 }
 
 }  // namespace

@@ -37,7 +37,6 @@
 #include <vector>
 
 #include "dannan/crypto/ports.h"
-#include "manannan/daemon/majority.h"
 #include "manannan/daemon/store.h"
 #include "manannan/plugin.h"
 
@@ -153,16 +152,17 @@ YAML::Node document_for(const Target& target, const std::string& node, const YAM
 
 // The two spaces, through Dagda's registers. Every call waits on the store
 // and must not run on an io thread; each throws std::runtime_error with the
-// store's reason when it cannot be done. The writes to targets, records and
-// removals throw NoMajority, writing nothing, while `majority` says this node
-// is not on the majority side; a node's own addresses are its own and go on.
+// store's reason when it cannot be done. Both are merged data: a node cut off
+// from the others writes them all the same, and the sides are merged register
+// by register when they meet. A record deleted at its registry on one side and
+// added again on the other is written there again by the node it is bound to.
 class Upstream {
  public:
   static constexpr const char* upstream_space = spaces::upstream.name;
   static constexpr const char* nodes_space = spaces::nodes.name;
 
   // `sha256` keys the records (record_key) and must outlive this.
-  Upstream(Store& store, const dannan::crypto::Hash& sha256, std::function<Majority()> majority, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+  Upstream(Store& store, const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
   ~Upstream();
   Upstream(const Upstream&) = delete;
   Upstream& operator=(const Upstream&) = delete;
@@ -221,7 +221,6 @@ class Upstream {
 
   Store& _store;
   const dannan::crypto::Hash& _sha256;
-  std::function<Majority()> _majority;
   std::chrono::milliseconds _deadline;
   dagda::heads::SpaceId _upstream{};
   dagda::heads::SpaceId _nodes{};

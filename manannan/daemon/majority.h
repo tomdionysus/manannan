@@ -6,10 +6,10 @@
 //
 // The majority gate (Decision 139). A register write taken on both sides of a
 // split is dropped unflagged at the heal, so the writes the cluster keeps as
-// one (update keys and their rolls, the upstream targets, records and removal
-// markers, the threshold coordinator's) are refused, with nothing written, on
-// a node that is not on the majority side of the agreed roster. The API
-// answers 409 no_majority with the evidence.
+// one (update keys and their rolls, the threshold coordinator's) are refused,
+// with nothing written, on a node that is not on the majority side of the
+// agreed roster. The API answers 409 no_majority with the evidence. The
+// registries' writes are not among them (Decision 166).
 #pragma once
 #include <cstddef>
 #include <stdexcept>

@@ -78,9 +78,10 @@ is no longer retired by itself: an operator asks for it (docs/running.md).
   registry. Before, any node did once that node had left the cluster; now the
   deletion stays owed and listed.
 - A node cut off from the majority of the cluster writes nothing the
-  cluster keeps as one: update keys and their rolls, registry targets,
-  records and removals, and, for the lease holder, the key's ceremony and
-  signing. The admin API answers 409 `no_majority` with the node's
+  cluster keeps as one: update keys and their rolls, and, for the lease
+  holder, the key's ceremony and signing. Registries, their records and
+  removals are written on such a node all the same and merged when the sides
+  meet. The admin API answers 409 `no_majority` with the node's
   `reachable`, `needed` and `members`; the node's own writes wait, logged,
   until it is back. Before, a write made on each side of a split could be
   dropped unflagged when the cluster healed.
