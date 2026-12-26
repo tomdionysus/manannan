@@ -72,7 +72,7 @@ exist:
       default; tests that make the agreement fail set accepts = false.
       If it needs a fix, mend the worktree and export cmf/ and cmg/ again.
       The second step is WRITTEN with its tests and docs, committed locally as
-      7becdac on 5b1be9f, never compiled: a plain UPDATE taken record by record
+      ca2b2e1 on 5b1be9f, never compiled: a plain UPDATE taken record by record
       (Decision 170), journal.waiting in the status, and a signed zone's AXFR
       by its stored version (Decision 171). An UPDATE with a prerequisite still
       goes through change(): that is item H, not touched. Tests, in
@@ -87,14 +87,14 @@ exist:
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. IN PROGRESS. First part, update keys kept by their making (Decision
-      172): committed locally as 1a2e018 on 7becdac, code, tests, docs and
+      172): committed locally as 250257f on ca2b2e1, code, tests, docs and
       CHANGELOG, never compiled when this was written; gate folder cmh/ (its
       red copies carry one fault for each new behaviour). zones.cpp was read:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
       Second part, first piece: who is retired is agreed, not merged (Decision
       173). WRITTEN with tests, docs and CHANGELOG, committed locally as
-      0106307 on 1a2e018, never compiled
+      72e0ec7 on 250257f, never compiled
       when this was written. Gate folder cmi/, its red copy with one fault for
       each test. Tests:
       Laws.OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead,
@@ -112,14 +112,14 @@ exist:
       engine use. Nothing more is built on feature/serials-founding.
       Order: cluster.genesis goes only when Dannan's founding act exists, since
       until then it alone turns the journal on.
-   I. NEXT, once 0106307 has compiled: late data, against a fake. Dagda's
+   I. NEXT, once 72e0ec7 has compiled: late data, against a fake. Dagda's
       LateDataPort (2bd42dd22) has what it takes: keys() lists a batch's keys
       with their standing, read_handover() gives both sides, keep_as_written()
       merges one without a new stamp, answer(take) ends the batch. Ours: a port
       of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
       data"), and what is asked listed for the operator in the admin API with
       keep and drop. Nothing asked is served or dropped by age.
-   J. After 0106307's gate, one red test and its fix: a zone this node knows of
+   J. After 72e0ec7's gate, one red test and its fix: a zone this node knows of
       but cannot build yet (Zones::unbuilt(): its serial is agreed, its journal
       has not all arrived) reads as absent, so the admin API answers 404. It
       must answer 503 by name (LDC, 2026-12-26). By reading: Zones::held and
@@ -134,19 +134,16 @@ GATES (2026-12-26). Jupiter, claim "main", 2 cores, to 21:31Z. One task runs
 them all, scratchpad chain7.sh (do not start the older chains). It stops with
 "STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
-2. IN PROGRESS, in /root/mn-cm: 0106307 must compile, then scratchpad chain8.sh
+2. IN PROGRESS, in /root/mn-cm: 72e0ec7 must compile, then scratchpad chain9.sh HOST
    runs folders cmc to cmi in turn, C 411c049, D1 4d0aa17, D2 14e6814, E 5b1be9f
-   and 7becdac, F 1a2e018 and 0106307: red, green, suite, push each. It holds the
+   and ca2b2e1, F 250257f and 72e0ec7: red, green, suite, push each. It holds the
    commit ids: after a rebase, export the folders again and change them there.
-   Then release the claim and move the items to COMPLETED.md. The daemon and all
-   but one test file compile. Left, in daemon_zones_test.cpp:
-   - lines 2747, 2760, 2841, 2858 pass a deadline that reseal_update_keys and
-     step_rolls no longer take (1a2e018): whether those two tests still say
-     anything, now keys are merged data of their own, is to be read first;
-   - line 4568 names dns::rr_type_axfr, which is not in that namespace (7becdac).
-   Mend each in its own commit (fixup, then rebase --autosquash f12c4d6). The
-   unpushed commits have been rewritten twice for compile errors; the branch
-   saved/cluster-model-f3c1006 is the oldest form, to delete once all are pushed.
+   Then release the claim and move the items to COMPLETED.md. Compile errors were left in
+   daemon_zones_test.cpp only, and are mended (not compiled yet): an include,
+   and two tests that waited for a reseed. A key change is merged data and no
+   longer waits, so they now say that a sealing is dropped, and a roll aborted,
+   while the zone's reseed is undecided. Waits in the board's queue for 2 cores.
+   Delete the branch saved/cluster-model-f3c1006 once all are pushed.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
