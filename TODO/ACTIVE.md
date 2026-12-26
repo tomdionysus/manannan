@@ -112,8 +112,12 @@ exist:
       engine use. Nothing more is built on feature/serials-founding.
       Order: cluster.genesis goes only when Dannan's founding act exists, since
       until then it alone turns the journal on.
-   I. NEXT, not started (the head compiles since 2026-12-26 18:08Z): late data,
-      against a fake. Dagda's LateDataPort, read whole on 2026-12-26
+   I. IN PROGRESS: late data, against a fake. WRITTEN, committed on 7c52978,
+      never compiled: the verdicts, daemon/late.h (judge_late) with
+      daemon_late_test.cpp (Decision 175). Left: the port and its fake, the facts
+      from Threshold, Zones and Upstream, the worker that reads batches, the
+      operator's list in the admin API with keep and drop, and the docs.
+      Dagda's LateDataPort, read whole on 2026-12-26
       (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
       and watch() give batches (token, why, space); keys() pages a batch's keys,
       each unseen, seen_and_removed or below_frontier, or a removal;
@@ -127,8 +131,6 @@ exist:
       age. Prefixes of each space: zones.cpp from line 31, updates.h from 95
       (tsig-key/, tsig-seal/, tsig-next/, tsig-gone/), threshold.cpp (held/,
       kem/, gone/, rrsig/), upstream.cpp from 21 (target/, record/, removed/).
-      To settle there: what CLUSTER-MERGE.md does not name (views, batches, roll
-      state, signatures, administrators, the change log).
    J. 1fd0a89, written, gate last in the same chain (folder cmj): a zone the
       cluster has and this node cannot build answers 503 manannan.not_built on
       every read and write of the admin API, never 404 (LDC told).
@@ -942,6 +944,15 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+175. What becomes of each kind of late write that CLUSTER-MERGE.md does not name
+     (2026-12-26). Asked: views, registry settings, removals owed at a registry,
+     accepted changes not yet numbered, administrators, and any kind not known.
+     Kept: the change log, change batches, and the mark that an update key was
+     removed. Dropped: signatures, snapshots and the other parts made again from
+     the zone; ceremony and signing rounds; what each node says of itself. A
+     removal is asked where the cluster still holds the thing. Why: only what
+     gives nobody anything is kept unasked, only what is made again is dropped,
+     and a late administrator could restore a password changed since.
 174. manannan/admin merges by the later write, and removing an administrator is
      final (Tom, 2026-12-26, through LDC). Each administrator is one record
      under a random id; a removal marker beats any later edit of that id, and
