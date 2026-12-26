@@ -209,10 +209,13 @@ Dagda's open takes them (step 6).
    found->tombstone); a removal made elsewhere and not yet here is not seen, so an
    edit is "saved here" and may be lost later. The adapter must say so, watch the
    space, and report an edit lost to a removal.
-   WAITS on Dagda (LDC passed it on; the carrying rule went to Dannan for 3.8): which ConcurrentRule a space founded by Dagda 0.8.2
-   on its defaults carries (0.5.0 to 0.5.5 founded all five so), as manannan/admin
-   and manannan/nodes are declared later_write and a keep-both space opened so is
-   refused.
+   Answered by Dagda (lir-develop-cluster/build/tom-ruling-1915.txt): every space a
+   released Dagda founded, up to 0.8.6, is later_write_wins, so manannan/admin and
+   manannan/nodes open as declared. The real open starts from Registers::defaults()
+   and always NAMES the rule: on 0.9.0 an unnamed one is keep_both in a new space and
+   later_write_wins in an old one. So 0.5's zones, keys and upstream spaces are
+   later_write_wins too, and become keep_both only by Dagda's reform (register_map.h):
+   a step of the upgrade, with step 6. Entry 132 takes our carrying rule.
 M. At the founding (3.8, entry 128, text f3dba9e4e561105e): the administrators' seed
 written once, by the node that ran the act and no other, ids derived from the
 founding's id and the entry's sign-in name; only ids with neither record nor marker;
@@ -991,6 +994,11 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+178. Break-glass: "Removal stops it" (Tom, 2026-12-26 18:48Z, through LDC;
+     entry 133). A node's settings never let in a token, credential or
+     administrator that the node's copy of the cluster's data shows as removed; an
+     operator who needs break-glass puts a new one in the file. A node cut off
+     honours its own setting until the removal reaches it. Binds M.
 177. An answer to a late write names its node, and only that node takes it
      (2026-12-26, mine). Another answers 409 manannan.other_node. Reason: a
      batch's token means something on the node that brought it alone, so behind
