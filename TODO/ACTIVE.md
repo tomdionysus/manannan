@@ -42,12 +42,12 @@ exist:
       the Tir Admin library's client sends the tag as If-Match only. Until
       both, our page cannot change a zone against this API.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
-      WRITTEN, committed locally as 61e1994 on C (411c049), not built. Test:
+      WRITTEN, committed locally as 4d0aa17 on C (411c049), not built. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
       Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN, committed locally as dbd97f6, not built. Code: admin/local_administrator, KeyValue and AdminLog
+      (Decision 167): WRITTEN, committed locally as 14e6814, not built. Code: admin/local_administrator, KeyValue and AdminLog
       list(prefix, newest), node.cpp (files_given, leave_for_node, the
       admin-remove command, take_password). Each command leaves a file of its
       own, admin-password.<ms>, so none replaces another's and there is no
@@ -59,7 +59,7 @@ exist:
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided (Decisions 168 and 169). WRITTEN,
-      committed locally as 52eead0 (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
+      committed locally as 5b1be9f (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
       node.cpp (the entropy, may_decide), the transfer and zone tests, the
       agreed_registers fixture, running.md, CHANGELOG. How it works is in
       running.md ("A plain change ... is accepted at once") and in the code:
@@ -72,7 +72,7 @@ exist:
       default; tests that make the agreement fail set accepts = false.
       If it needs a fix, mend the worktree and export cmf/ and cmg/ again.
       The second step is WRITTEN with its tests and docs, committed locally as
-      4106e18 on 52eead0, never compiled: a plain UPDATE taken record by record
+      7becdac on 5b1be9f, never compiled: a plain UPDATE taken record by record
       (Decision 170), journal.waiting in the status, and a signed zone's AXFR
       by its stored version (Decision 171). An UPDATE with a prerequisite still
       goes through change(): that is item H, not touched. Tests, in
@@ -87,14 +87,14 @@ exist:
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. IN PROGRESS. First part, update keys kept by their making (Decision
-      172): committed locally as ef49e99 on 4106e18, code, tests, docs and
+      172): committed locally as 1a2e018 on 7becdac, code, tests, docs and
       CHANGELOG, never compiled when this was written; gate folder cmh/ (its
       red copies carry one fault for each new behaviour). zones.cpp was read:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
       Second part, first piece: who is retired is agreed, not merged (Decision
       173). WRITTEN with tests, docs and CHANGELOG, committed locally as
-      c3f1bf4 on ef49e99, never compiled
+      0106307 on 1a2e018, never compiled
       when this was written. Gate folder cmi/, its red copy with one fault for
       each test. Tests:
       Laws.OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead,
@@ -112,18 +112,21 @@ exist:
       engine use. Nothing more is built on feature/serials-founding.
       Order: cluster.genesis goes only when Dannan's founding act exists, since
       until then it alone turns the journal on.
-   I. NEXT, once c3f1bf4 has compiled: late data, against a fake. Dagda's
+   I. NEXT, once 0106307 has compiled: late data, against a fake. Dagda's
       LateDataPort (2bd42dd22) has what it takes: keys() lists a batch's keys
       with their standing, read_handover() gives both sides, keep_as_written()
       merges one without a new stamp, answer(take) ends the batch. Ours: a port
       of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
       data"), and what is asked listed for the operator in the admin API with
       keep and drop. Nothing asked is served or dropped by age.
-   J. After c3f1bf4's gate, two small ones:
-      - manannan/admin becomes later_write in spaces.h (Decision 174).
-      - A joined node whose zones have not arrived must answer 503, never 404,
-        for a zone it does not know (LDC, 2026-12-26). Not checked: routes.cpp
-        answers NoZone as 404 whatever the node has read. Promised to LDC.
+   J. After 0106307's gate, one red test and its fix: a zone this node knows of
+      but cannot build yet (Zones::unbuilt(): its serial is agreed, its journal
+      has not all arrived) reads as absent, so the admin API answers 404. It
+      must answer 503 by name (LDC, 2026-12-26). By reading: Zones::held and
+      Zones::list hide it, Zones::zone gives nothing, routes.cpp zone_or_404
+      says 404. Where no head of the space is decoded at all, Dagda refuses the
+      read and we answer 503 already. The state to test is made in
+      daemon_zones_test.cpp near line 3130 (`fresh`).
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
@@ -131,14 +134,19 @@ GATES (2026-12-26). Jupiter, claim "main", 2 cores, to 21:31Z. One task runs
 them all, scratchpad chain7.sh (do not start the older chains). It stops with
 "STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
-2. RUNNING, in /root/mn-cm: c3f1bf4 compiles, then folders cmc to cmi: C 411c049,
-   D1 61e1994, D2 dbd97f6, E 52eead0 and 4106e18, F ef49e99 and c3f1bf4: red,
-   green, suite, push each. Then release the claim, and move the items to
-   COMPLETED.md. The first compile found zones.h naming Served before its
-   declaration; mended in 52eead0. The commits after f12c4d6 were rewritten for
-   that before any was pushed, with the test's order (2f8f4db) now first; the
-   old ones are the local branch saved/cluster-model-f3c1006, to be deleted
-   once all are pushed.
+2. IN PROGRESS, in /root/mn-cm: 0106307 must compile, then scratchpad chain8.sh
+   runs folders cmc to cmi in turn, C 411c049, D1 4d0aa17, D2 14e6814, E 5b1be9f
+   and 7becdac, F 1a2e018 and 0106307: red, green, suite, push each. It holds the
+   commit ids: after a rebase, export the folders again and change them there.
+   Then release the claim and move the items to COMPLETED.md. The daemon and all
+   but one test file compile. Left, in daemon_zones_test.cpp:
+   - lines 2747, 2760, 2841, 2858 pass a deadline that reseal_update_keys and
+     step_rolls no longer take (1a2e018): whether those two tests still say
+     anything, now keys are merged data of their own, is to be read first;
+   - line 4568 names dns::rr_type_axfr, which is not in that namespace (7becdac).
+   Mend each in its own commit (fixup, then rebase --autosquash f12c4d6). The
+   unpushed commits have been rewritten twice for compile errors; the branch
+   saved/cluster-model-f3c1006 is the oldest form, to delete once all are pushed.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
@@ -154,6 +162,13 @@ its feature branch NOW; the second-pair run waits for contract-2 nodes. A
 found-over revert sets the writes made after the act aside, until Dagda's
 separate layout v20 move. Sections below that wait for a 0.6.0 cut on Dagda
 0.9.0 are superseded by this.
+Waits on Tom, through LDC: whether manannan/admin merges by the later write. He
+ruled so on 2026-12-26; we then raised that an administrator removed on one side
+comes back if they change their password on a cut-off side. Until he answers it
+stays keep_both in spaces.h, one record an administrator under a random id
+(Decision 167). Dagda builds the shared adapter after its step 6; five hosts,
+we among them, will use it, and our own store then goes.
+Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
 listing of delay_retired (with Dannan); whether our 400 for a real tag on merged
@@ -922,12 +937,6 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
-174. Administrators kept in the store merge by the later write (Tom,
-     2026-12-26, through LDC: "Administrators kept as cluster data live in a
-     MERGED space, later write wins"). manannan/admin is later_write, not
-     keep_both as Decision 164 had it. Each administrator still has a record of
-     its own (Decision 167). Our own store goes once Dannan's kit has the
-     extended UserStore and Dagda the adapter over a space; we asked for both.
 173. Who is retired as a holder of the key-signing key is agreed, not merged:
      one agreed register, dnssec/retired, holds the coordinator's lease number
      and the retired nodes together. A coordinator whose number is behind
