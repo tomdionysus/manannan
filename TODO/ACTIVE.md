@@ -20,7 +20,8 @@ design is dannan/build/cluster-design-draft4g-2026-12-26.md; the rulings
 (dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
 answered every draft. On 4g (2026-12-26): no objection, two conditions, no reply
 yet: both conditions are with Dannan, and Dagda is asked to confirm the first
-(LDC, 2026-12-26). The text that counts is dannan 6cbc000e. (1) Late data is told by whether the node stands behind the space's dropped
+(LDC, 2026-12-26). The text that counts is dannan 6cbc000e.
+(1) Late data is told by whether the node stands behind the space's dropped
 frontier, not by time away, since 3.10 may now drop a delete marker early (else a
 removed record returns); Dagda is to confirm. (2) A delay holds back only
 retired(X, stood down), never retired(X, silent).
@@ -112,6 +113,15 @@ exist:
       "deciding half" is Dannan's to compute, never ours.
    G. Removed: cluster.genesis, POST /api/v1/journal/found, the serials' own
       engine use. Nothing more is built on feature/serials-founding.
+      Order: cluster.genesis goes only when Dannan's founding act exists, since
+      until then it alone turns the journal on.
+   I. NEXT, once c3f1bf4 has compiled: late data, against a fake. Dagda's
+      LateDataPort (2bd42dd22) has what it takes: keys() lists a batch's keys
+      with their standing, read_handover() gives both sides, keep_as_written()
+      merges one without a new stamp, answer(take) ends the batch. Ours: a port
+      of that shape, one rule for each kind of key (CLUSTER-MERGE.md, "Late
+      data"), and what is asked listed for the operator in the admin API with
+      keep and drop. Nothing asked is served or dropped by age.
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
@@ -141,7 +151,7 @@ data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
 feature/cluster-contract; it now has LateDataPort::keys and keep_as_written).
 Mapping: Came::founded in List says whether this node was in the founding;
 standing is NodeState not_founded, unfounded, member. Sent 2026-12-26, no answer
-yet: a late batch's register keys cannot be listed; how a host ends its own
+yet: how a host ends its own
 delay_retired and finds it again after a restart. reason.h needs no change; store.h is not ours.
 Q1 ANSWERED (Tom, 2026-12-26 16:00Z, through LDC): the 4f line replaces Dannan
 0.16.0 and Dagda 0.9.0 as releases. No 0.6.0 on the old line: our next release
