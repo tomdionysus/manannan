@@ -86,10 +86,10 @@ exist:
       commits and aborts a roll without the roll's ETag, which answers 428:
       ours to fix.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
-      WRITTEN, committed locally as 9b5f1d1 on C, not built. Test:
+      WRITTEN, committed locally as ce4a831 on C, not built. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
-      for the majority as before. Gate folder still to make (scratchpad cmd/,
-      as the others), after C's.
+      for the majority as before. Gate: scratchpad cmd/, run
+      as the others, after C's.
       Part 2, one record for each administrator under a random identity: not
       designed. KeyValue has get, put and remove only and needs a list by
       prefix; the fixed key is local_administrator_key
@@ -112,7 +112,7 @@ data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
 Mapping: Came::founded in List says whether this node was in the founding;
 standing is NodeState not_founded, unfounded, member. Sent 2026-12-26, no answer
 yet: a late batch's register keys cannot be listed; how a host ends its own
-delay_retired and finds it again after a restart. reason.h and store.h unread.
+delay_retired and finds it again after a restart. reason.h needs no change; store.h is not ours.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
 G4 decided spaces (step 10); Q1, whether Dagda 0.9.0 and Dannan 0.16.0 still
 come, with Tom in LDC's next batch. Until Q1: no 0.6.0 cut, no second-pair run,
