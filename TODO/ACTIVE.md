@@ -23,10 +23,39 @@ answered every draft; no objection stands.
 Work, on feature/cluster-model from 224f970, against fakes until the calls
 exist:
    A. One table of our spaces with a kind and merge rule each, the same on
-      every node, all opened while waiting (Decision 164). IN PROGRESS.
+      every node, all opened while waiting (Decision 164). WRITTEN, not built,
+      uncommitted in ~/devroot/manannan-cluster-model: daemon/spaces.h, the
+      open() of the store port and its implementations, the admin space opened
+      by the root on every node, test/daemon_spaces_test.cpp and a line in
+      Daemon.OpensTheStoreWithThePackagedCredential. To run on a claimed Pi:
+      scratchpad cm/ holds run.sh and red/ (the root opening the admin space
+      only with admin.listen; the nodes space opened with another rule). Copy
+      it to /root/mn-cm with the worktree as manannan/, then: run.sh red
+      'Spaces.*:Daemon.OpensTheStoreWithThePackagedCredential' (both fail),
+      run.sh green with the same filter, run.sh suite once; then commit, push.
    B. The daemon waits when not founded: serves DNS and plain changes from its
       stores, holds its own start-up writes, and takes the admin-password hash
-      in at founding, never at a join.
+      in at founding, never at a join. DESIGN (2026-12-26), nothing written:
+      - A port, daemon/founding.h: the standing (not_founded, unfounded,
+        member), whether this node made the founding, the command that founds
+        it, and a watch. It goes in NodePorts (node.h) as serials_store does;
+        until Dannan's D1 the root's own says "member", which is today's
+        behaviour. A test main beside fixtures/daemon_serials_main.cpp reads
+        the standing from a file, so whole-daemon tests drive it.
+      - OwedWrites takes a "may write" function: while it says no, make()
+        keeps the write untried and unwarned, retry() leaves it. It holds the
+        registries' import (_start_writes) and the password.
+      - The password file: a file found while waiting is renamed
+        admin-password.waiting. Once a member, that one is taken only where
+        this node made the founding; elsewhere it is left and logged (a crash
+        between the two changes nothing). admin-password found by a member is
+        a deliberate act, taken as now.
+      - load_zones() on an unfounded node loads and serves, and keeps the
+        addresses; it leaves out the steps that need a decided call (key
+        ceremony, reseals, rolls, pending serials, key states, materialiser,
+        signature refresh). On a not_founded node nothing is read: queries
+        are REFUSED, build() keeps no registry, and both run on founding.
+      - The admin status shows the standing and the command.
    C. The admin API takes If-Held in place of If-Match on merged data.
    D. Registry writes are not refused by a partition; one record for each
       administrator, under a random identity.
