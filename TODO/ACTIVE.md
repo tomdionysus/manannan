@@ -92,8 +92,9 @@ exist:
    F. NEXT to write, red tests first, outside the gate folders. Update keys
       keyed by their making (Decision 172): updates.h/.cpp, key_roll.cpp, the
       five require_majority gates in admin/store_backend.cpp, admin/routes.cpp
-      (list, get, create, roll), keycheck.cpp, transfers.cpp. Read for it, not
-      begun.
+      (list, get, create, roll), keycheck.cpp, transfers.cpp. Tests written in
+      the worktree, uncommitted (TwoMakings, daemon_updates_test.cpp); the
+      code is next.
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
@@ -909,7 +910,16 @@ D. Docs: running.md's retirement passage, configuration.md's
      marks deleted the makings it had seen. A deleted making stays deleted.
      A secret this node cannot open yet is answered SERVFAIL, not BADKEY. The
      older register, one per name and possibly with no id, is still read.
-     Roll state stays per node. Not written yet.
+     Roll state stays per node.
+     Form: tsig-key/<id> holds the making, its name in the value;
+     tsig-seal/<id>/<node> its later sealings; tsig-gone/<id> its removal, in
+     a register of its own so that no write made at the same time on another
+     side brings it back. The older tsig/<name> and tsig-seal/<name>/<node>
+     are read as before. read_makings gives every live making;
+     read_update_keys gives one a name (the older form first, then the lowest
+     id) with the rest in it. A roll is staged on that one, and its commit
+     removes every making of the name it sees in that zone. Key changes no
+     longer go through Zones::change: they touch no serial.
 
 171. A signed zone's AXFR goes by its stored version only where that version is
      fixed (2026-12-26, designed, not built). Today it is sent from the live
