@@ -934,6 +934,12 @@ D. Docs: running.md's retirement passage, configuration.md's
      Dagda keeps the marker for good; adding the person again makes a new id.
      Why: under the later write alone, an administrator removed on one side
      came back if they changed their password on a cut-off side.
+     In Dagda this is tombstone_wins with TombstonePolicy::never, for the whole
+     space (Space::removal_final in spaces.h); asked for when its open takes
+     the rule. The change log stays in the space: its entries have ids of their
+     own, are never removed and only expire, which leaves no marker, and
+     sessions are no longer kept there. manannan/nodes is later write without
+     it: its keys are used again.
 173. Who is retired as a holder of the key-signing key is agreed, not merged:
      one agreed register, dnssec/retired, holds the coordinator's lease number
      and the retired nodes together. A coordinator whose number is behind
