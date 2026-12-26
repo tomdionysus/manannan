@@ -23,6 +23,7 @@ class AcceptorStore;
 namespace manannan::daemon {
 
 class Founding;
+class LatePort;
 
 // What the process hands the node beyond its settings.
 struct NodePorts {
@@ -34,6 +35,9 @@ struct NodePorts {
   // Where the node stands with its cluster's founding (founding.h), outliving
   // the run. None: a member of a founded cluster, until Dannan says otherwise.
   Founding* founding = nullptr;
+  // The writes this node brings back that the store will not merge unasked
+  // (late_inbox.h), outliving the run. None: the store hands none over.
+  LatePort* late = nullptr;
 };
 
 // The process's main: the node program's exit code (0, 1 to start, 2 for a

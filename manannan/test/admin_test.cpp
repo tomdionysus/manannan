@@ -1175,6 +1175,49 @@ TEST_F(AdminRoutes, UpstreamRecordsAreListedAndRemoved) {
   EXPECT_EQ(call("GET", "/api/v1/upstreams").status, 503);
 }
 
+// The late writes a node asks about: listed with their values but a secret's,
+// and answered by an administrator on that node alone, each answer in the log.
+TEST_F(AdminRoutes, ALateWriteIsListedAndAnswered) {
+  const std::string www = "rrset/example.com./www.example.com./A";
+  const std::string list = "/api/v1/late-data";
+  const std::string answers = "/api/v1/late-data/answers";
+  const Identity reader{"local:reader", "Reader", {scopes::read}, std::nullopt};
+  const auto answer = [&](const std::string& node, const std::string& key, const std::string& wanted) {
+    return call("POST", answers, {},
+                R"({"node": ")" + node + R"(", "token": "7", "space": "manannan/zones", "key": ")" + key + R"(", "answer": ")" + wanted + R"("})");
+  };
+  backend.late_port.bring(7, "manannan/zones", www);
+  backend.late_port.bring(7, "manannan/zones", "tsig-key/home");
+  backend.late.step();
+
+  const auto page = call("GET", list, {}, std::nullopt, std::nullopt, reader);
+  ASSERT_EQ(page.status, 200);
+  const auto& items = page.body.at("items").as_array();
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_EQ(items[0].at("key").as_string(), www);
+  EXPECT_EQ(items[0].at("token").as_string(), "7");
+  EXPECT_EQ(items[0].at("brought").as_string(), "brought");
+  EXPECT_TRUE(items[0].at("held").is_null());
+  EXPECT_FALSE(items[1].at("values_shown").as_bool());
+  EXPECT_TRUE(items[1].at("brought").is_null());
+
+  EXPECT_EQ(call("POST", answers, {}, "{}", std::nullopt, reader).status, 403);
+  EXPECT_EQ(code(call("POST", answers, {}, "{}")), "invalid");
+  EXPECT_EQ(code(answer("aa", www, "perhaps")), "invalid");
+  EXPECT_EQ(code(answer("bb", www, "keep")), "manannan.other_node");
+  EXPECT_TRUE(backend.late_port.kept.empty());
+  const auto logged = backend.log.size();
+
+  backend.late_port.superseded.insert(www);
+  EXPECT_EQ(answer("aa", www, "keep").body.at("outcome").as_string(), "superseded");
+  EXPECT_EQ(answer("aa", "tsig-key/home", "drop").body.at("outcome").as_string(), "dropped");
+  EXPECT_EQ(answer("aa", www, "keep").status, 404);
+  ASSERT_EQ(backend.log.size(), logged + 2);
+  EXPECT_EQ(backend.log[logged].action, "late.answer");
+  EXPECT_EQ(backend.log[logged].target, "manannan/zones/" + www);
+  EXPECT_EQ(backend.log[logged].detail, "superseded");
+}
+
 // The operator's ask to retire a key holder (Decisions 132, 134): asked by
 // an administrator, 202, recorded; read back with its answers; a refusal is
 // 409 with its reason; no ask is 404.

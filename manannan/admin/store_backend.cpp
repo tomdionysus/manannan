@@ -448,4 +448,10 @@ std::vector<daemon::Threshold::RetireAsk> StoreBackend::retire_asks() { return _
 
 bool StoreBackend::forget_member(const std::string& node) { return _sources.forget_member(node); }
 
+LateData StoreBackend::late_data() { return _sources.late_data(); }
+
+std::optional<daemon::LateWrite> StoreBackend::read_late(const daemon::LateInbox::Item& item) { return _sources.read_late(item); }
+
+daemon::LateInbox::Answered StoreBackend::answer_late(const daemon::LateInbox::Item& item, bool keep) { return _sources.answer_late(item, keep); }
+
 }  // namespace manannan::admin

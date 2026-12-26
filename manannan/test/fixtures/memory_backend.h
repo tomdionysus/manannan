@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "manannan/admin/routes.h"
+#include "manannan/daemon/late_inbox.h"
+#include "manannan/test/fixtures/late_port.h"
 
 namespace manannan::test {
 
@@ -213,6 +215,16 @@ class MemoryBackend : public admin::Backend {
     if (unreachable) throw std::runtime_error("the store is not answering");
     return asks;
   }
+
+  // Late writes: every one a node brings here is asked about.
+  test::FakeLatePort late_port;
+  daemon::LateInbox late{
+      late_port,
+      {"aa", [](const std::string&, const std::string&) { return daemon::LateVerdict::ask; }, [](const std::string&) { return daemon::LateVerdict::ask; }},
+      [](const std::string&) {}};
+  admin::LateData late_data() override { return {"aa", late.asked()}; }
+  std::optional<daemon::LateWrite> read_late(const daemon::LateInbox::Item& item) override { return late.read(item); }
+  daemon::LateInbox::Answered answer_late(const daemon::LateInbox::Item& item, bool keep) override { return late.answer(item, keep); }
 
   // Writes a zone's settings as they are given, with no condition.
   void store_zone(const std::string& origin, const daemon::ZoneSettings& settings) {

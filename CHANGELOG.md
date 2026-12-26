@@ -48,6 +48,9 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   `POST /api/v1/keys/roll` rolls the keys of every zone, a pending reseed or
   not, and its answer has no `skipped`. A certbot file left with a secret that
   no longer signs is given the current one.
+- Writes a node brings back too late to merge unasked are listed by that node
+  at `GET /api/v1/late-data`, and an administrator keeps or drops each with
+  `POST /api/v1/late-data/answers`.
 - A signed zone whose signatures are stored is transferred as its serial names
   it, without changes that wait to be numbered.
 - There may be several local administrators, each with a password of its own.

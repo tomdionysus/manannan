@@ -25,6 +25,7 @@
 #include "manannan/admin/model.h"
 #include "manannan/admin/roles.h"
 #include "manannan/daemon/key_roll.h"
+#include "manannan/daemon/late_inbox.h"
 #include "manannan/daemon/threshold.h"
 
 namespace manannan::admin {
@@ -94,6 +95,12 @@ struct AddedUpstream {
 // What setting a registry's settings did, and removing a registry.
 enum class PutUpstream : std::uint8_t { founded, replaced, kept };
 enum class RemovedUpstream : std::uint8_t { removed, absent, has_records };
+
+// The late writes one node asks the operator about (daemon/late_inbox.h).
+struct LateData {
+  std::string node;
+  std::vector<daemon::LateInbox::Item> asked;
+};
 
 // What the routes read and write. The daemon's runs over Zones and the admin
 // space; the tests' is in memory. Each call may block. A refusal of what was
@@ -177,6 +184,11 @@ class Backend {
   // (Decision 138): whether it was in the roster; one refused throws
   // daemon::Threshold::RetireRefused.
   virtual bool forget_member(const std::string& node) = 0;
+  // The late writes this node asks about, no other node's; one with its
+  // values, none when it is no longer asked; and the operator's answer.
+  virtual LateData late_data() = 0;
+  virtual std::optional<daemon::LateWrite> read_late(const daemon::LateInbox::Item& item) = 0;
+  virtual daemon::LateInbox::Answered answer_late(const daemon::LateInbox::Item& item, bool keep) = 0;
 };
 
 struct Route {

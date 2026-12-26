@@ -264,6 +264,28 @@
         }
       }
     },
+    "/late-data": {
+      "get": {
+        "summary": "The writes the answering node brought back too late to merge unasked, each waiting for the operator to keep or drop it; no other node's are listed",
+        "x-scope": "manannan:read",
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}, {"$ref": "#/components/parameters/sort"}, {"$ref": "#/components/parameters/q"}, {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "description": "filter[f]=v,w keeps the items whose f is one of them. Fields: space, key (q)", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
+        "responses": {
+          "200": {"description": "A page of late writes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Page", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/LateWrite"}}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/late-data/answers": {
+      "post": {
+        "summary": "Keep or drop one late write, on the node that brought it; 409 with other_node elsewhere, 404 when nothing is asked of it any more",
+        "x-scope": "manannan:admin",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["node", "token", "space", "key", "answer"], "properties": {"node": {"type": "string"}, "token": {"type": "string"}, "space": {"type": "string"}, "key": {"type": "string"}, "answer": {"enum": ["keep", "drop"]}}}}}},
+        "responses": {
+          "200": {"description": "Answered", "content": {"application/json": {"schema": {"type": "object", "properties": {"outcome": {"enum": ["kept", "superseded", "dropped"], "description": "superseded: kept, and what the cluster holds is later and stands"}}}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/status": {
       "get": {
         "summary": "The cluster as the answering node sees it",
@@ -561,6 +583,7 @@
           "threshold": {"type": "object", "properties": {"t": {"type": "integer"}, "holders": {"type": "array", "items": {"type": "string"}}}}
         }
       },
+      "LateWrite": {"type": "object", "properties": {"node": {"type": "string", "description": "the node that brought it"}, "token": {"type": "string", "description": "its batch on that node"}, "space": {"type": "string"}, "key": {"type": "string"}, "standing": {"enum": ["unseen", "seen_and_removed", "below_frontier"], "description": "what the cluster knows of it"}, "removal": {"type": "boolean"}, "held_here": {"type": "boolean", "description": "whether the cluster holds a value there now"}, "values_shown": {"type": "boolean", "description": "false where a value is a secret's, or no text"}, "held": {"type": ["string", "null"]}, "brought": {"type": ["string", "null"]}}},
       "RetireAsk": {
         "type": "object",
         "properties": {

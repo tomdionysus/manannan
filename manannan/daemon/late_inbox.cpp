@@ -69,16 +69,11 @@ void LateInbox::step() {
   std::erase_if(_batches, [&](const auto& batch) { return !waiting.contains(batch.first); });
 }
 
-std::vector<LateInbox::Item> LateInbox::asked(const std::optional<Item>& after, std::size_t limit) const {
+std::vector<LateInbox::Item> LateInbox::asked() const {
   const std::lock_guard lock(_mutex);
   std::vector<Item> items;
-  for (auto batch = after ? _batches.lower_bound(after->token) : _batches.begin(); batch != _batches.end(); ++batch) {
-    const auto& [space, keys] = batch->second;
-    for (auto key = after && after->token == batch->first ? keys.upper_bound(after->key) : keys.begin(); key != keys.end(); ++key) {
-      if (items.size() == limit) return items;
-      items.push_back({batch->first, space, *key});
-    }
-  }
+  for (const auto& [token, batch] : _batches)
+    for (const auto& key : batch.second) items.push_back({token, batch.first, key});
   return items;
 }
 

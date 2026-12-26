@@ -1016,6 +1016,19 @@ registries and their records included, and the sides are merged when they
 meet. A registry record removed on one side and added again on the other is
 written at its registry again by the node it is bound to.
 
+A node that was away for long can bring back writes the cluster will not
+merge unasked. Those the node can judge by what the cluster holds, it settles
+itself; it asks an administrator about the rest. `GET /api/v1/late-data`
+lists the ones the answering node asks about, and no other node's, so ask
+each node that was away. Each gives its `space` and `key`, the value it
+`brought` and the one `held` now; `values_shown` is false where a value is a
+secret's, or not plain text. Answer each on the node that lists it, with
+`POST /api/v1/late-data/answers` and
+`{"node", "token", "space", "key", "answer"}`, the first four as listed and
+the answer `keep` or `drop`. The `outcome` is `kept`, `dropped`, or
+`superseded`: kept, but a later write stands. Another node answers 409
+`manannan.other_node`. Each answer goes in the change log.
+
 A change whose write the store did not finish in time answers 503
 `timed_out`: it may have been made, and may yet land on the other nodes.
 Read what it changed before trying again (a fresh ETag tells), rather than

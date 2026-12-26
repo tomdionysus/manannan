@@ -80,8 +80,8 @@ class LateInbox {
   // Reads each batch not read yet, and lets go of each with no question left. Never throws: a batch the store
   // refuses is tried again at the next step.
   void step();
-  // What is asked, in order, after `after`, `limit` at most.
-  std::vector<Item> asked(const std::optional<Item>& after, std::size_t limit) const;
+  // What is asked, in order.
+  std::vector<Item> asked() const;
   // An asked write with both its values; none when it is not asked. Throws as the port does.
   std::optional<LateWrite> read(const Item& item);
   // The operator's answer. Throws as the port does, and the write is then still asked. Answers are kept in

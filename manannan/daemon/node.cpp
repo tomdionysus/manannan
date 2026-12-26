@@ -85,6 +85,7 @@
 #include "manannan/daemon/forwarder.h"
 #include "manannan/daemon/founding.h"
 #include "manannan/daemon/key_roll.h"
+#include "manannan/daemon/late_inbox.h"
 #include "manannan/daemon/majority.h"
 #include "manannan/daemon/migrate.h"
 #include "manannan/daemon/owed_writes.h"
@@ -799,9 +800,10 @@ class Serving {
   // node has custody.
   Serving(dannan::supervise::Program& program, const dannan::crypto::Suite& suite, DeriveV1 derive_v1, dagda::Node* store, DnsServerSettings dns,
           std::optional<ResolverSettings> resolver, AdminSettings admin, RelaxationSettings relaxations, KeySettings keys,
-          std::shared_ptr<dannan::agree::AcceptorStore> serials_store, Founding& founding)
+          std::shared_ptr<dannan::agree::AcceptorStore> serials_store, Founding& founding, LatePort& late)
       : _program(program),
         _founding(founding),
+        _late_port(late),
         _suite(suite),
         _derive_v1(std::move(derive_v1)),
         _store(store),
@@ -1238,6 +1240,13 @@ class Serving {
       log_inis_unkept("this node does not serve DNS with key custody, so it holds no update key");
       _update_inis.clear();
     }
+    _late = std::make_unique<LateInbox>(
+        _late_port,
+        LateFacts{_node_id,
+                  // With no custody it reads no key to judge a share by.
+                  [this](const std::string& key, const std::string& value) { return _threshold ? _threshold->late_share(key, value) : LateVerdict::ask; },
+                  [this](const std::string& key) { return _zones->late_entry(key); }},
+        [this](const std::string& line) { _program.logger("manannan").warn(line); });
     // A record set bound to nodes answers anew when a node's address, liveness or reachability changes.
     _zones->watch(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
     _upstream->watch_nodes(_program.io().get_executor(), [reload = _zone_reload] { reload->request(); });
@@ -1401,6 +1410,13 @@ class Serving {
       } catch (const RecordBound& bound) {
         return admin::AddedUpstream{admin::AddedUpstream::Outcome::bound, "", bound.holder, false};
       }
+    };
+    sources.late_data = [this] { return admin::LateData{_node_id, _late->asked()}; };
+    sources.read_late = [this](const LateInbox::Item& item) { return _late->read(item); };
+    sources.answer_late = [this](const LateInbox::Item& item, bool keep) {
+      const auto answered = _late->answer(item, keep);
+      _zone_reload->request();  // a batch with no question left goes then
+      return answered;
     };
     const auto warn = [this](const std::string& line) { _program.logger("manannan").warn("admin API: " + line); };
     sources.warn = warn;
@@ -1946,6 +1962,8 @@ class Serving {
     _zone_writes.retry();
     check_admin();
     if (member) step_keys();
+    // Only a member can tell what the cluster has removed.
+    if (member) _late->step();
     count_older_forms();
     // A change agreed and not yet applied here (its node lost on the way) is applied first.
     if (member)
@@ -2317,7 +2335,8 @@ class Serving {
   }
 
   dannan::supervise::Program& _program;
-  Founding& _founding;  // the root's, outliving this
+  Founding& _founding;   // the root's, outliving this
+  LatePort& _late_port;  // likewise
   const dannan::crypto::Suite& _suite;
   DeriveV1 _derive_v1;
   dagda::Node* _store;
@@ -2423,6 +2442,7 @@ class Serving {
   std::unique_ptr<Threshold> _threshold;
   std::unique_ptr<Updates> _updates;
   std::unique_ptr<Transfers> _transfers;
+  std::unique_ptr<LateInbox> _late;  // asks _threshold and _zones: declared after them
   // The certbot inis kept through an update key's roll (update_keys), read and replaced only when the
   // service's own user owns them and their directory, and no one else can write them.
   std::map<std::string, std::filesystem::path> _update_inis;
@@ -2577,12 +2597,15 @@ int run_node(int argc, char** argv, NodePorts ports) {
   };
 
   FoundedAlready founded_already;
+  NoLateData no_late_data;
   Founding& founding = ports.founding ? *ports.founding : founded_already;
+  LatePort& late = ports.late ? *ports.late : no_late_data;
   std::unique_ptr<Serving> serving;
   return dannan::supervise::run_node_program(argc, argv, suite, std::move(spec), [&](dannan::supervise::Program& program) {
     std::shared_ptr<dannan::agree::AcceptorStore> serials_store;
     if (ports.serials_store) serials_store = ports.serials_store(program.io().get_executor());
-    serving = std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store), founding);
+    serving =
+        std::make_unique<Serving>(program, suite, derive_v1, store.get(), dns, resolver, admin, relaxations, keys, std::move(serials_store), founding, late);
     program.on_reload([&] {
       if (serving) serving->reload();
     });

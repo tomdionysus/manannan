@@ -97,6 +97,10 @@ struct NodeSources {
   std::function<std::vector<daemon::Threshold::RetireAsk>()> retire_asks;
   // A member forgotten on the operator's word (Backend::forget_member).
   std::function<bool(const std::string& node)> forget_member;
+  // The late writes this node asks about (Backend::late_data, read_late and answer_late).
+  std::function<LateData()> late_data;
+  std::function<std::optional<daemon::LateWrite>(const daemon::LateInbox::Item& item)> read_late;
+  std::function<daemon::LateInbox::Answered(const daemon::LateInbox::Item& item, bool keep)> answer_late;
   // Told what the backend could not do and need not fail for: a change log
   // entry not written, one not read.
   std::function<void(const std::string& line)> warn;
@@ -161,6 +165,9 @@ class StoreBackend : public Backend {
   AddedUpstream add_upstream_record(const std::string& plugin, const std::string& node, const std::string& record) override;
   daemon::Threshold::RetireAsk ask_retire(const std::string& node, std::uint64_t now) override;
   std::vector<daemon::Threshold::RetireAsk> retire_asks() override;
+  LateData late_data() override;
+  std::optional<daemon::LateWrite> read_late(const daemon::LateInbox::Item& item) override;
+  daemon::LateInbox::Answered answer_late(const daemon::LateInbox::Item& item, bool keep) override;
   bool forget_member(const std::string& node) override;
   bool remove_upstream_record(const std::string& plugin, const std::string& digest) override;
 

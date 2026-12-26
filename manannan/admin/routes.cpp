@@ -7,6 +7,7 @@
 #include "manannan/admin/routes.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
@@ -204,6 +205,47 @@ json::value registry_json(const UpstreamRegistry& registry) {
 const kit::ListSpec<UpstreamRegistry> registry_list(
     {{kit::ListField("plugin", kit::FieldKind::string, {}, true), [](const UpstreamRegistry& registry) -> kit::FieldValue { return registry.plugin; }}},
     [](const UpstreamRegistry& registry) { return registry.plugin; }, registry_json);
+
+// A late write asked about, its values read for the page alone.
+struct LateItem {
+  std::string node;
+  daemon::LateInbox::Item item;
+  daemon::LateWrite write{};
+};
+
+std::string late_id(const LateItem& late) {
+  const auto token = std::to_string(late.item.token);  // 20 digits at most
+  return std::string(20 - token.size(), '0') + token + " " + late.item.space + " " + late.item.key;
+}
+
+// The token is text, since a JSON number holds only 53 bits of it. A value is
+// left out where it is a secret's, or no text.
+json::value late_json(const LateItem& late) {
+  const auto plain = [](const std::optional<std::string>& value) {
+    return !value || std::ranges::all_of(*value, [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+  };
+  const auto& write = late.write;
+  const bool shown = daemon::late_value_shown(write) && plain(write.held) && plain(write.brought);
+  const auto value = [&](const std::optional<std::string>& text) { return shown && text ? json::value(json::string(*text)) : json::value(nullptr); };
+  const char* standing = write.standing == daemon::LateStanding::unseen             ? "unseen"
+                         : write.standing == daemon::LateStanding::seen_and_removed ? "seen_and_removed"
+                                                                                    : "below_frontier";
+  return json::object{{"node", late.node},
+                      {"token", std::to_string(late.item.token)},
+                      {"space", late.item.space},
+                      {"key", late.item.key},
+                      {"standing", standing},
+                      {"removal", write.removal},
+                      {"held_here", write.held.has_value()},
+                      {"values_shown", shown},
+                      {"held", value(write.held)},
+                      {"brought", value(write.brought)}};
+}
+
+const kit::ListSpec<LateItem> late_list({{kit::ListField("space"), [](const LateItem& late) -> kit::FieldValue { return late.item.space; }},
+                                         {kit::ListField("key", kit::FieldKind::string, {}, true),
+                                          [](const LateItem& late) -> kit::FieldValue { return late.item.key; }}},
+                                        late_id, late_json);
 
 template <class T>
 struct Page {
@@ -458,6 +500,61 @@ Reply forget_member(const Call& call, Backend& backend) {
                        {"forgotten", forgotten},
                        {"warning", "unfenced: this node forgot " + node +
                                        " alone; in a split, a node on the other side may forget this one. Forget only a node known to be gone for good."}}};
+}
+
+// The late writes the answering node asks about, and no other node's.
+Reply list_late(const Call& call, Backend& backend) {
+  auto held = backend.late_data();
+  std::vector<LateItem> items;
+  for (auto& item : held.asked) items.push_back({held.node, std::move(item)});
+  auto page = page_of(call, late_list, std::move(items));
+  json::array out;
+  for (auto& late : page.items) {
+    auto write = backend.read_late(late.item);
+    if (!write) continue;  // answered since it was listed
+    late.write = std::move(*write);
+    out.emplace_back(late_json(late));
+  }
+  return {200, page_body(std::move(out), std::move(page.next))};
+}
+
+// The operator's answer to one of them. Another node's is refused, for its
+// token names a batch on that node alone.
+Reply answer_late(const Call& call, Backend& backend) {
+  check_query(call, {});
+  const auto refuse = [] {
+    return ApiError(400, "invalid", R"(the body is {"node": id, "token": digits, "space": name, "key": key, "answer": "keep" or "drop"})");
+  };
+  const auto* body = body_of(call).if_object();
+  if (!body || body->size() != 5) throw refuse();
+  const auto field = [&](const char* name) {
+    const auto* found = body->if_contains(name);
+    if (!found || !found->is_string()) throw refuse();
+    return std::string(found->get_string());
+  };
+  daemon::LateInbox::Item item{0, field("space"), field("key")};
+  const auto token = field("token");
+  const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), item.token);
+  if (error != std::errc{} || end != token.data() + token.size()) throw refuse();
+  const auto wanted = field("answer");
+  if (wanted != "keep" && wanted != "drop") throw refuse();
+  const auto here = backend.late_data().node;
+  if (field("node") != here) throw ApiError(409, "other_node", "this node is " + here + ": a late write is answered on the node that brought it");
+  const char* outcome = "kept";
+  switch (backend.answer_late(item, wanted == "keep")) {
+    case daemon::LateInbox::Answered::not_asked:
+      throw ApiError(404, "not_asked", "nothing is asked of that late write, or no longer");
+    case daemon::LateInbox::Answered::superseded:
+      outcome = "superseded";
+      break;
+    case daemon::LateInbox::Answered::dropped:
+      outcome = "dropped";
+      break;
+    case daemon::LateInbox::Answered::kept:
+      break;
+  }
+  note(call, backend, "late.answer", item.space + "/" + item.key, outcome);
+  return {200, json::object{{"outcome", outcome}}};
 }
 
 Reply get_status(const Call& call, Backend& backend) {
@@ -838,6 +935,8 @@ std::vector<Route> make_routes() {
       {"GET", root + "/nodes/{node}/retire", read_cluster, get_retire},
       {"POST", root + "/nodes/{node}/retire", admin_cluster, ask_retire},
       {"POST", root + "/nodes/{node}/forget", admin_cluster, forget_member},
+      {"GET", root + "/late-data", read_cluster, list_late, false, &late_list.schema()},
+      {"POST", root + "/late-data/answers", admin_cluster, answer_late},
       {"GET", root + "/status", read_cluster, get_status},
       // Narrowed to a limited caller's zones.
       {"GET", root + "/audit", {scopes::read, Reach::some_zone}, list_audit, false, &audit_list.schema()},
