@@ -121,7 +121,10 @@ exist:
       operator's list in the admin API with keep and drop (each node lists its
       own); the docs; the real adapter on contract 2, with a batch that names
       no space, and what keeping a journal entry means (its changes made anew).
-      Commits 965c78b and c69dda3, local, never compiled. Read for the next step
+      Commits 965c78b and c69dda3, local, never compiled. The verdicts below are
+      now written in late.h, late.cpp and their two tests (uncompiled); the share
+      fact in Threshold, the entry fact in Zones, the wiring and the API are not.
+      Read for the next step
       (node.cpp at c69dda3): the port comes in by NodePorts as Founding does
       (run_node, line 2579, NoLateData by default); step it in load_zones after
       `_zone_writes.retry()` (line 1946), members only. The facts:
@@ -212,7 +215,8 @@ Dagda's open takes them (step 6).
    after it has caught up; its id derived from the old record; put only where the
    key is absent; then the old record is removed. Never by another node or later: a
    late copy would carry an old password under a new stamp.
-   ASKED of Dagda through LDC: which ConcurrentRule a space founded by Dagda 0.8.2
+   TO ASK Dagda through LDC (sent twice 2026-12-26 18:32Z with the answer to 128-131
+   and the 0.5 confirmation, neither send confirmed: send again): which ConcurrentRule a space founded by Dagda 0.8.2
    on its defaults carries (0.5.0 to 0.5.5 founded all five so), as manannan/admin
    and manannan/nodes are declared later_write and a keep-both space opened so is
    refused.
