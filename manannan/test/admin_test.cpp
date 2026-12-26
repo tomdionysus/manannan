@@ -494,10 +494,9 @@ TEST_F(AdminRoutes, AZoneWithAReseedPendingShowsItsSerialAndNothingElse) {
   EXPECT_TRUE(backend.keys.empty());
 }
 
-// Every key's roll at once passes over a zone with a reseed pending and goes
-// on with the rest, never stopping halfway; the zone passed over is named,
-// with why and the serial pending, where a script can read it (Decision 114).
-TEST_F(AdminRoutes, RollingEveryKeySkipsAZoneWithAReseedPendingAndNamesIt) {
+// A key change touches no serial, so a zone whose reseed waits for a majority
+// has its keys rolled with the rest (Decision 172).
+TEST_F(AdminRoutes, RollingEveryKeyRollsThoseOfAZoneWithAReseedPendingToo) {
   backend.store_zone("example.org.", backend.zones.at("example.com.").settings);
   backend.keys["acme.example.com."] = {"acme.example.com.", "example.com.", "example.com.", 600, {}};
   backend.keys["acme.example.org."] = {"acme.example.org.", "example.org.", "example.org.", 600, {}};
@@ -507,28 +506,27 @@ TEST_F(AdminRoutes, RollingEveryKeySkipsAZoneWithAReseedPendingAndNamesIt) {
 
   const auto every = call("POST", "/api/v1/keys/roll");
   ASSERT_EQ(every.status, 200);
-  // Only the other zone's key is staged.
-  EXPECT_EQ(backend.roll_calls, std::vector<std::string>{"stage example.org. acme.example.org."});
+  EXPECT_EQ(backend.roll_calls, (std::vector<std::string>{"stage example.com. acme.example.com.", "stage example.org. acme.example.org."}));
   const auto& keys = every.body.at("keys").as_array();
-  ASSERT_EQ(keys.size(), 1u);
-  EXPECT_EQ(keys[0].at("key"), "acme.example.org.");
+  ASSERT_EQ(keys.size(), 2u);
   EXPECT_EQ(keys[0].at("outcome"), "staged");
-  ASSERT_TRUE(every.body.as_object().contains("skipped"));
-  const auto& skipped = every.body.at("skipped").as_array();
-  ASSERT_EQ(skipped.size(), 1u);
-  EXPECT_EQ(skipped[0].at("zone"), "example.com.");
-  EXPECT_EQ(skipped[0].at("reason"), "reseed pending");
-  EXPECT_EQ(skipped[0].at("reseed_pending").to_number<int>(), 3);
-  EXPECT_EQ(skipped[0].as_object().size(), 3u);
+  EXPECT_EQ(keys[1].at("outcome"), "staged");
+  EXPECT_EQ(every.body.as_object().size(), 1u);
+}
 
-  // With none pending, none is skipped, and the list is there, empty.
-  backend.zones.erase("example.com.");
-  backend.keys.erase("acme.example.com.");
-  backend.rolls.clear();
-  const auto again = call("POST", "/api/v1/keys/roll");
-  ASSERT_EQ(again.status, 200);
-  ASSERT_TRUE(again.body.as_object().contains("skipped"));
-  EXPECT_TRUE(again.body.at("skipped").as_array().empty());
+// Two nodes each made the key: one entry, saying it has two secrets. A making
+// for another zone is not this zone's.
+TEST_F(AdminRoutes, AKeyWithTwoSecretsSaysSo) {
+  manannan::daemon::UpdateKey key{"acme.example.com.", "example.com.", "example.com.", 600, {}};
+  manannan::daemon::UpdateKey elsewhere{"acme.example.com.", "example.org.", "example.org.", 600, {}};
+  auto second = key;
+  second.id = "ab";
+  key.others = {elsewhere, second};
+  backend.keys["acme.example.com."] = key;
+  const auto got = call("GET", "/{zone}/keys/{name}", {{"zone", "example.com"}, {"name", "acme.example.com"}});
+  ASSERT_EQ(got.status, 200);
+  EXPECT_EQ(got.body.at("secrets").to_number<int>(), 2);
+  EXPECT_EQ(call("GET", "/{zone}/keys", {{"zone", "example.com"}}).body.at("items").as_array().size(), 1u);
 }
 
 TEST_F(AdminRoutes, TheClusterItsDnssecAndTheChangeLog) {

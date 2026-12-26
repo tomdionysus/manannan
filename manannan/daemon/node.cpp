@@ -2076,7 +2076,7 @@ class Serving {
     // Only the serving nodes hold them: a node that stops serving has its sealings dropped (Decision 74).
     if (_updates && _threshold) {
       try {
-        if (const auto sealed = _updates->reseal(serving_sealing_keys(), _zones->deadline_from(_time.now())))
+        if (const auto sealed = _updates->reseal(serving_sealing_keys()))
           log.info("sealed the update keys to the nodes that joined since they were made, or held them in an older form: " + std::to_string(sealed) +
                    " sealings");
       } catch (const std::exception& error) {
@@ -2089,7 +2089,7 @@ class Serving {
         for (const auto& [name, path] : _update_inis) kept.insert(name);
         keep_claims(*_zones, kept, _node_id);
         for (const auto& line : step_rolls(*_zones, _node_id, *_sealing, _secret_files, _update_inis, _threshold->retired(),
-                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings, _zones->deadline_from(_time.now())))
+                                           static_cast<std::uint64_t>(wall_seconds()), _roll_settings))
           log.info(line);
       } catch (const std::exception& error) {
         log.warn(std::string("the update keys' rolls could not take their step, and will again: ") + error.what());

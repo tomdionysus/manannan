@@ -2723,10 +2723,9 @@ TEST(Zones, AnUpdateWaitingForAReseedIsAnsweredServfailAtTheConfiguredChangeDead
   EXPECT_EQ(w.agreed_serial(), 3u);
 }
 
-// (e) The sealing drop has its own deadline: past it, while the reseed is
-// pending, nothing is dropped and ReseedPending is thrown; the next load
-// drops the sealing.
-TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
+// An update key is merged data of its own, not a part of its zone's agreed
+// serial: a sealing is dropped while the zone's reseed is still undecided.
+TEST(Zones, ASealingIsDroppedWhileAReseedIsUndecided) {
   Waiting w;
   manannan::daemon::DagdaStore on_a_store(w.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
@@ -2740,26 +2739,20 @@ TEST(Zones, ASealingDropWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   w.put_key(on_b, true);
   const std::map<std::string, manannan::daemon::Sealer::Octets> serving{{w.node, w.sealer.public_key()}};
 
-  bool waited = false;
-  bool answered = false;
+  bool dropped = false;
+  // Kept past the hook, so the test ends cleanly however the drop ends.
   std::future<std::size_t> resealed;
   w.agreed.before_change = [&] {
-    const auto deadline = w.time.now() + std::chrono::seconds(30);
-    resealed = std::async(std::launch::async, [&] { return manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving, deadline); });
-    waited = w.waiting();
-    w.time.advance(std::chrono::seconds(31));
-    answered = resealed.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    resealed = std::async(std::launch::async, [&] { return manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving); });
+    dropped = resealed.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
   };
   on_b.put_record_set("example.com", mail);
-  EXPECT_TRUE(waited);
-  EXPECT_TRUE(answered);
+  EXPECT_TRUE(dropped);
   ASSERT_TRUE(resealed.valid());
-  EXPECT_THROW(resealed.get(), manannan::daemon::ReseedPending);
-  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
-  EXPECT_TRUE(manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name).sealed.count(w.gone));
-  // The next load, the reseed decided, drops it.
-  EXPECT_EQ(manannan::daemon::reseal_update_keys(on_b, w.node, w.sealer, serving, w.time.now() + std::chrono::seconds(30)), 1u);
+  EXPECT_EQ(resealed.get(), 1u);
   EXPECT_FALSE(manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name).sealed.count(w.gone));
+  EXPECT_EQ(on_b.reseed_waits_refused(), 0u);
+  EXPECT_EQ(w.agreed_serial(), 3u);
 }
 
 // A change that waited for a reseed and takes the zone inside its landing
@@ -2812,10 +2805,9 @@ TEST(Zones, AZoneTakenInsideTheLandingWindowWritesNothing) {
   EXPECT_EQ(w.agreed_serial(), 3u);
 }
 
-// (e) A roll's step has its own deadline: past it, while the reseed is
-// pending, the key's step is left with a line naming the reseed; the next
-// load takes it.
-TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
+// A roll past its lifetime is aborted while the zone's reseed is still
+// undecided: a roll too is merged data of its own.
+TEST(Zones, ARollIsAbortedWhileAReseedIsUndecided) {
   Waiting w;
   manannan::daemon::DagdaStore on_a_store(w.a.api());
   Zones on_a(on_a_store, std::chrono::seconds(30), {}, {}, Zones::default_tries, w.journal());
@@ -2834,32 +2826,24 @@ TEST(Zones, ARollStepWaitingForAReseedPastItsDeadlineIsLeftForTheNextLoad) {
   const manannan::daemon::RollSettings settings;
   const auto later = w.now + static_cast<std::uint64_t>(settings.lifetime.count()) + 1;
 
-  bool waited = false;
-  bool answered = false;
+  bool aborted = false;
+  // Kept past the hook, so the test ends cleanly however the step ends.
   std::future<std::vector<std::string>> stepped;
   w.agreed.before_change = [&] {
-    const auto deadline = w.time.now() + std::chrono::seconds(30);
-    stepped = std::async(std::launch::async, [&] { return manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings, deadline); });
-    waited = w.waiting();
-    w.time.advance(std::chrono::seconds(31));
-    answered = stepped.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    stepped = std::async(std::launch::async, [&] { return manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings); });
+    aborted = stepped.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
   };
   on_b.put_record_set("example.com", mail);
-  EXPECT_TRUE(waited);
-  EXPECT_TRUE(answered);
+  EXPECT_TRUE(aborted);
   ASSERT_TRUE(stepped.valid());
   const auto lines = stepped.get();
   ASSERT_EQ(lines.size(), 1u);
-  EXPECT_NE(lines.front().find("the roll of the update key " + w.name + ": the zone example.com. has a reseed pending at serial "), std::string::npos);
-  EXPECT_EQ(on_b.reseed_waits_refused(), 1u);
-  auto held = manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name);
-  ASSERT_TRUE(held.next);
-  EXPECT_FALSE(held.next->aborting);
-  // The next load, the reseed decided, aborts it.
-  manannan::daemon::step_rolls(on_b, w.node, w.sealer, files, {}, {}, later, settings, w.time.now() + std::chrono::seconds(30));
-  held = manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name);
+  EXPECT_TRUE(lines.front().starts_with("the roll of the update key " + w.name + " outlived its ")) << lines.front();
+  const auto held = manannan::daemon::read_update_keys(on_b, Zones::Bound{}).at(w.name);
   ASSERT_TRUE(held.next);
   EXPECT_TRUE(held.next->aborting);
+  EXPECT_EQ(on_b.reseed_waits_refused(), 0u);
+  EXPECT_EQ(w.agreed_serial(), 3u);
 }
 
 // (e) A restart that keeps the agreed serial (a minority restarted, or a

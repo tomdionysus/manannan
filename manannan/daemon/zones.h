@@ -663,6 +663,9 @@ std::vector<std::string> owed_acknowledgements(const std::vector<std::string>& k
 // must not run on an io thread; each throws std::runtime_error with the
 // store's reason when it cannot be done, and std::invalid_argument for a
 // name, type or zone it cannot use.
+// Registers to be written together: each with its value, or none for its removal.
+using RegisterWrites = std::map<std::string, std::optional<std::string>>;
+
 class Zones {
  public:
   static constexpr const char* space = spaces::zones.name;
@@ -839,7 +842,11 @@ class Zones {
   std::map<std::string, std::string> values(const std::string& prefix, const Bound& bound);
   void put_value(const std::string& key, const std::string& value);
   // Registers written and removed (a value of none) in one commit.
-  void write_values(const std::map<std::string, std::optional<std::string>>& writes);
+  void write_values(const RegisterWrites& writes);
+  // What `make` reads and gives, written the same way: one such change at a
+  // time on this node, so none is made from what another is about to replace.
+  // Another node's, made at the same time, is merged register by register.
+  void change_values(const std::function<RegisterWrites(const Bound& bound)>& make);
   // A node's rollover state as it last saved it, and saving it.
   std::optional<std::string> rollover(const std::string& node);
   void save_rollover(const std::string& node, const std::string& state);
@@ -1083,6 +1090,7 @@ class Zones {
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
   // Held while a change is accepted: its guard, its time and its commit.
+  std::mutex _values_mutex;  // one change_values at a time
   std::mutex _accept_mutex;
   std::uint64_t _last_made = 0;
   // The serial mutex: a mutex that says when it is let go, so a change waiting

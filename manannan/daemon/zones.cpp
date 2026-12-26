@@ -2284,13 +2284,18 @@ void Zones::put_value(const std::string& key, const std::string& value) {
   if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + key + ": " + written.mutation.why);
 }
 
-void Zones::write_values(const std::map<std::string, std::optional<std::string>>& writes) {
+void Zones::write_values(const RegisterWrites& writes) {
   const Bound bound;  // outside any change
   std::vector<dagda::heads::RegisterOp> ops;
   for (const auto& [key, value] : writes) ops.push_back(value ? dagda::heads::RegisterOp::put(key, bytes(*value)) : dagda::heads::RegisterOp::remove(key));
   if (ops.empty()) return;
   const auto written = _store.commit(_space, std::move(ops), wait(bound));
   if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + writes.begin()->first + ": " + written.mutation.why);
+}
+
+void Zones::change_values(const std::function<RegisterWrites(const Bound& bound)>& make) {
+  std::lock_guard lock(_values_mutex);
+  write_values(make(Bound{}));  // outside any change
 }
 
 std::optional<std::string> Zones::rollover(const std::string& node) {

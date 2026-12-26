@@ -211,7 +211,7 @@
     },
     "/keys/roll": {
       "post": {
-        "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why, and a zone with a reseed pending is skipped and named",
+        "summary": "Stage a roll of every update key, as after a node is retired; never external, so no secret is given: a key refused is named with why",
         "x-scope": "manannan:admin",
         "responses": {
           "200": {"description": "Each key's outcome", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RollsStaged"}}}},
@@ -485,6 +485,7 @@
         "properties": {
           "name": {"type": "string"}, "zone": {"type": "string"}, "subtree": {"type": "string"}, "lifetime": {"type": "integer"},
           "algorithm": {"enum": ["hmac-sha256", "hmac-sha384", "hmac-sha512"]}, "update": {"type": "boolean"},
+          "secrets": {"type": "integer", "description": "How many secrets of this name sign in the zone: 1, or more when nodes cut off from each other each made or rolled the key. The other fields are of one of them; a roll leaves one"},
           "nodes": {"type": "array", "items": {"type": "string"}, "description": "The nodes its secret is sealed to"}
         }
       },
@@ -503,7 +504,7 @@
       "RollStaged": {
         "allOf": [{"$ref": "#/components/schemas/Roll"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "An external roll's next secret, as long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },
-      "RollsStaged": {"type": "object", "required": ["keys", "skipped"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}, "skipped": {"type": "array", "description": "Each zone whose keys were not rolled because its reseed is being decided on the node, so the call never stops halfway; roll again once it is decided", "items": {"type": "object", "required": ["zone", "reason", "reseed_pending"], "additionalProperties": false, "properties": {"zone": {"type": "string"}, "reason": {"type": "string", "enum": ["reseed pending"]}, "reseed_pending": {"type": "integer", "description": "The serial the zone's reseed proposes"}}}}}},
+      "RollsStaged": {"type": "object", "required": ["keys"], "properties": {"keys": {"type": "array", "items": {"type": "object", "required": ["key", "zone", "outcome"], "properties": {"key": {"type": "string"}, "zone": {"type": "string"}, "outcome": {"type": "string", "enum": ["staged", "refused"]}, "why": {"type": "string"}}}}}},
       "UpdateKeyMade": {
         "allOf": [{"$ref": "#/components/schemas/UpdateKey"}, {"type": "object", "properties": {"secret": {"type": "string", "description": "As long as the key's hash (32, 48 or 64 octets), base64: given once, never again"}}}]
       },

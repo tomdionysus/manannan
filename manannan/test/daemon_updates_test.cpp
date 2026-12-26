@@ -305,14 +305,15 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   EXPECT_FALSE(open_secret(sealer_first, sealed_to(sealer_first, first), update_key_context(name, second)));
   EXPECT_FALSE(open_secret(sealer_first, "zz", update_key_context(name, first)));
   EXPECT_FALSE(seal_secret(sealer_first, secret, std::vector<std::uint8_t>(3, 1), "x"));
-  create_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}});
+  create_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}, "01"});
   // A key that cannot be read is left out.
   zones.put_value("tsig/broken.example.com.", "[");
   ASSERT_EQ(read_update_keys(zones, Zones::Bound{}).size(), 1u);
 
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
   Updates joined(zones, second, sealer_second, ports.tsig);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now()))), dns::tsig_error::badkey);
+  // Held here and not opened: a fault of this node's, not of the client's key.
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now())).header.rcode, dns::rcode::servfail);
 
   // The second node cannot seal what it cannot open; the first can, once.
   const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
@@ -329,15 +330,16 @@ TEST(Updates, KeysAreSealedToNodesThatJoinLater) {
   EXPECT_EQ(stranger.reseal({{std::string(32, 'c'), sealer_third.public_key()}}), 0u);
 
   // Made again: the sealings added go, so the second node no longer opens it.
-  make_again(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}});
+  make_again(zones, {name, "example.com.", "example.com.", 600, {{first, sealed_to(sealer_first, first)}}, "02"});
   EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.size(), 1u);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now()))), dns::tsig_error::badkey);
+  // Held here and not opened: a fault of this node's, not of the client's key.
+  EXPECT_EQ(read(joined.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now())).header.rcode, dns::rcode::servfail);
   // Removed, with its sealings; a sealing left without its key is never read.
   EXPECT_EQ(sealer.reseal(sealers), 1u);
   remove_update_key(zones, "example.com.", name);
   EXPECT_TRUE(read_update_keys(zones, Zones::Bound{}).empty());
   EXPECT_TRUE(zones.values(update_seal_prefix, Zones::Bound{}).empty());
-  zones.put_value(std::string(update_seal_prefix) + name + "/" + second, sealed_to(sealer_second, second));
+  zones.put_value(std::string(update_seal_prefix) + "02/" + second, sealed_to(sealer_second, second));
   EXPECT_TRUE(read_update_keys(zones, Zones::Bound{}).empty());
   EXPECT_EQ(sealer.reseal(sealers), 0u);
 }
@@ -361,9 +363,12 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   const auto sealer_first = adapters.hybrid(1);
   const auto sealer_second = adapters.hybrid(2);
   const std::string name = key.name.to_text();
-  create_update_key(
-      zones,
-      {name, "example.com.", "example.com.", 600, {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))}}});
+  create_update_key(zones, {name,
+                            "example.com.",
+                            "example.com.",
+                            600,
+                            {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))}},
+                            "01"});
   Updates serving(zones, first, sealer_first, ports.tsig);
   Updates stopped(zones, second, sealer_second, ports.tsig);
   ASSERT_EQ(serving.reseal({{first, sealer_first.public_key()}, {second, sealer_second.public_key()}}), 1u);
@@ -372,8 +377,8 @@ TEST(Updates, ANodeThatStopsServingDropsItsUpdateKeys) {
   ASSERT_EQ(read(stopped.handle(add, clock.now())).header.rcode, dns::rcode::noerror);
   serving.reseal({{first, sealer_first.public_key()}});
   EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.size(), 1u);
-  EXPECT_TRUE(zones.values(std::string(update_seal_prefix) + name + "/" + second, Zones::Bound{}).empty());
-  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, clock.now()))), dns::tsig_error::badkey);
+  EXPECT_TRUE(zones.values(std::string(update_seal_prefix) + "01/" + second, Zones::Bound{}).empty());
+  EXPECT_EQ(read(stopped.handle(add, clock.now())).header.rcode, dns::rcode::servfail);
 }
 
 // A key made while the node served holds its sealing in the key's own
@@ -400,7 +405,8 @@ TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
                             "example.com.",
                             600,
                             {{first, *seal_secret(sealer_first, secret, sealer_first.public_key(), update_key_context(name, first))},
-                             {second, *seal_secret(sealer_first, secret, sealer_second.public_key(), update_key_context(name, second))}}});
+                             {second, *seal_secret(sealer_first, secret, sealer_second.public_key(), update_key_context(name, second))}},
+                            "01"});
   Updates serving(zones, first, sealer_first, ports.tsig);
   Updates stopped(zones, second, sealer_second, ports.tsig);
   const auto add = dns::append_tsig(update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}}), key, hmac,
@@ -408,13 +414,13 @@ TEST(Updates, AKeyMadeWhileANodeServedDropsItsSealingWhenItStops) {
   ASSERT_EQ(read(stopped.handle(add, clock.now())).header.rcode, dns::rcode::noerror);
   EXPECT_EQ(serving.reseal({{first, sealer_first.public_key()}}), 1u);
   EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.size(), 1u);
-  EXPECT_EQ(tsig_error_of(read(stopped.handle(add, clock.now()))), dns::tsig_error::badkey);
+  EXPECT_EQ(read(stopped.handle(add, clock.now())).header.rcode, dns::rcode::servfail);
   EXPECT_EQ(read(serving.handle(add, clock.now())).header.rcode, dns::rcode::noerror);
 }
 
-// A store older than a removal can bring a register back (docs/running.md). A
-// deleted key is kept as deleted, so that the old one never stands over it,
-// and an old key's sealing is never taken for that of a key made again.
+// A store older than a removal can bring a register back (docs/running.md).
+// What was removed is marked so by its id, so that it never stands again, and
+// an old making's sealing is never taken for that of a key made again.
 TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   const manannan::test::Sha256Ports ports;
   const auto& hmac = ports.hmac_sha256;
@@ -432,7 +438,7 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   const auto sealer_first = adapters.hybrid(1);
   const auto sealer_second = adapters.hybrid(2);
   const std::string name = key.name.to_text();
-  const std::string seal_key = std::string(update_seal_prefix) + name + "/" + second;
+  const std::string seal_key = std::string(update_seal_prefix) + "01/" + second;
   const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
   const auto made = [&](const std::vector<std::uint8_t>& of, const std::string& id) {
     UpdateKey k{
@@ -453,37 +459,66 @@ TEST(Updates, ADeletedKeyStaysDeletedAndItsSealingsWithIt) {
   const std::string old_sealing = zones.values(seal_key, Zones::Bound{}).at(seal_key);
   EXPECT_EQ(read(joined.handle(signed_add, clock.now())).header.rcode, dns::rcode::noerror);
 
-  // Deleted: the key's register is there and says so, and no key is read.
+  // Removed: its registers are gone, its id is marked, and no key is read.
   remove_update_key(zones, "example.com.", name);
-  const std::string register_key = update_key_prefix + name;
-  ASSERT_EQ(zones.values(register_key, Zones::Bound{}).count(register_key), 1u);
+  const std::string register_key = std::string(update_making_prefix) + "01";
+  const std::string gone_key = std::string(update_gone_prefix) + "01";
+  EXPECT_TRUE(zones.values(register_key, Zones::Bound{}).empty());
+  EXPECT_TRUE(zones.values(seal_key, Zones::Bound{}).empty());
+  ASSERT_EQ(zones.values(gone_key, Zones::Bound{}).count(gone_key), 1u);
   EXPECT_TRUE(read_update_keys(zones, Zones::Bound{}).empty());
   EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, clock.now()))), dns::tsig_error::badkey);
-  // Removing one that was never made leaves nothing.
+  // Brought back, sealing and all, it is still removed.
+  zones.put_value(register_key, encode_update_key(made(old_secret, "01")));
+  zones.put_value(seal_key, old_sealing);
+  EXPECT_TRUE(read_update_keys(zones, Zones::Bound{}).empty());
+  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, clock.now()))), dns::tsig_error::badkey);
+  // Removing one that was never made writes nothing.
+  const auto marks = zones.values(update_gone_prefix, Zones::Bound{});
   remove_update_key(zones, "example.com.", "never.example.com.");
-  EXPECT_TRUE(zones.values("tsig/never.example.com.", Zones::Bound{}).empty());
+  EXPECT_EQ(zones.values(update_gone_prefix, Zones::Bound{}), marks);
 
-  // Made again with another secret; the old sealing comes back and is not taken.
+  // Made again with another secret: the old sealing, still there, is not taken.
   std::vector<std::uint8_t> new_secret(32, 0x5a);
   create_update_key(zones, made(new_secret, "02"));
-  zones.put_value(seal_key, old_sealing);
   EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.count(second), 0u);
-  EXPECT_EQ(tsig_error_of(read(joined.handle(signed_add, clock.now()))), dns::tsig_error::badkey);
-  // The second node is sealed to again, over it, and opens the new secret.
+  EXPECT_EQ(read(joined.handle(signed_add, clock.now())).header.rcode, dns::rcode::servfail);
+  // The second node is sealed to, and opens the new secret.
   EXPECT_EQ(updates.reseal(sealers), 1u);
   const auto opened = open_secret(sealer_second, read_update_keys(zones, Zones::Bound{}).at(name).sealed.at(second), update_key_context(name, second));
   ASSERT_TRUE(opened);
   EXPECT_TRUE(std::equal(opened->reveal().begin(), opened->reveal().end(), new_secret.begin(), new_secret.end()));
+}
 
-  // A sealing with no id, 0.5's, is not taken for a key that has one, nor one with an id for a key with none.
-  const std::string bare = *seal_secret(sealer_first, old_secret, sealer_second.public_key(), update_key_context(name, second));
-  zones.put_value(seal_key, bare);
-  EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.count(second), 0u);
-  make_again(zones, made(old_secret, ""));
-  zones.put_value(seal_key, old_sealing);
-  EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.count(second), 0u);
-  zones.put_value(seal_key, bare);
-  EXPECT_EQ(read_update_keys(zones, Zones::Bound{}).at(name).sealed.at(second), bare);
+// A key in 0.5's form is one register for its name, made over when the key
+// was: an added sealing of its says which making it is for, by the id in
+// front, and one with no id is for a key with none.
+TEST(Updates, AnOlderKeysSealingIsTakenOnlyForTheMakingItNames) {
+  dagda::test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  manannan::daemon::DagdaStore zones_store(a.api());
+  Zones zones(zones_store);
+  zones.open();
+  const std::string first(32, 'a'), second(32, 'b');
+  const std::string name = key.name.to_text();
+  const auto older = [&](const std::string& id) {
+    UpdateKey k{name, "example.com.", "example.com.", 600, {{first, "00"}}};
+    k.id = id;
+    zones.put_value(update_key_prefix + name, encode_update_key(k));
+  };
+  const auto sealed = [&](const std::string& value) {
+    zones.put_value(std::string(update_seal_prefix) + name + "/" + second, value);
+    return read_update_keys(zones, Zones::Bound{}).at(name).sealed;
+  };
+  older("0a");
+  EXPECT_EQ(sealed("0a:11").at(second), "11");
+  EXPECT_EQ(sealed("0b:11").count(second), 0u);
+  EXPECT_EQ(sealed("11").count(second), 0u);
+  older("");
+  EXPECT_EQ(sealed("0a:11").count(second), 0u);
+  EXPECT_EQ(sealed("11").at(second), "11");
 }
 
 // A key 0.5 sealed in a box: opened under the relaxation and sealed again
@@ -516,7 +551,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   });
   const auto other = adapters.hybrid(2);
   const std::string name = key.name.to_text();
-  create_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, *seal_secret(box, secret, box.public_key(), "")}}});
+  create_update_key(zones, {name, "example.com.", "example.com.", 600, {{first, *seal_secret(box, secret, box.public_key(), "")}}, "01"});
   const std::map<std::string, Sealer::Octets> sealers{{first, sealing.public_key()}, {second, other.public_key()}};
   const auto add = update("example.com", {{dns_name("x.example.com"), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
 
@@ -527,7 +562,7 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   EXPECT_EQ(asked, 0);
   Updates updates(zones, first, sealing, ports.tsig);
   // Refused: the key signs nothing here, and nothing is sealed.
-  EXPECT_EQ(tsig_error_of(read(updates.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now()))), dns::tsig_error::badkey);
+  EXPECT_EQ(read(updates.handle(dns::append_tsig(add, key, hmac, clock.now(), 300, {}), clock.now())).header.rcode, dns::rcode::servfail);
   EXPECT_EQ(updates.reseal(sealers), 0u);
   EXPECT_GT(asked, 0);
 
@@ -552,7 +587,8 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
                      "example.com.",
                      "example.com.",
                      600,
-                     {{first, *seal_secret(hybrid, secret, previous.public_key(), update_key_context(name, first))}, {second, sealed.at(second)}}});
+                     {{first, *seal_secret(hybrid, secret, previous.public_key(), update_key_context(name, first))}, {second, sealed.at(second)}},
+                     "02"});
   manannan::daemon::OlderForms counts;
   count_forms(zones, first, sealing, counts);
   EXPECT_EQ(counts, (manannan::daemon::OlderForms{.custody_v1 = 1, .box = 0}));
@@ -564,6 +600,81 @@ TEST(Updates, KeysSealedInABoxAreSealedAgain) {
   EXPECT_EQ(counts, manannan::daemon::OlderForms{});
   EXPECT_TRUE(open_secret(hybrid, read_update_keys(zones, Zones::Bound{}).at(name).sealed.at(first), update_key_context(name, first)));
   EXPECT_EQ(asked, 0);
+}
+
+// Two makings of one key name, as two nodes cut off from each other leave
+// behind (Decision 172): each is kept in a register of its own.
+class TwoMakings : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    auto& store = cluster.add("a", clock.node());
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    port.emplace(store.api());
+    zones.emplace(*port);
+    zones->open();
+    zones->put_zone("example.com", ZoneSettings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}});
+  }
+  UpdateKey making(const std::string& id, const std::vector<std::uint8_t>& of, const std::string& subtree) {
+    UpdateKey made{name, "example.com.", subtree, 600, {{first, *seal_secret(sealer_first, of, sealer_first.public_key(), update_key_context(name, first))}}};
+    made.id = id;
+    return made;
+  }
+  // As it comes from the other side: written there, never seen here before.
+  void comes(const UpdateKey& made) { zones->put_value(update_making_prefix + made.id, encode_update_key(made)); }
+  dns::Message sent(const std::string& at, const std::vector<std::uint8_t>& with, const std::string& node, const Sealer& sealer) {
+    Updates updates(*zones, node, sealer, ports.tsig);
+    const auto add = update("example.com", {{dns_name(at), dns::rr_type::a, dns::rr_class::in, 60, a_rdata(5)}});
+    return read(updates.handle(dns::append_tsig(add, dns::TsigKey{key.name, with}, ports.hmac_sha256, clock.now(), 300, {}), clock.now()));
+  }
+
+  const manannan::test::Sha256Ports ports;
+  const manannan::test::SealingAdapters adapters;
+  const HybridSealer sealer_first = adapters.hybrid(1), sealer_second = adapters.hybrid(2);
+  const std::string first = std::string(32, 'a'), second = std::string(32, 'b');
+  const std::string name = key.name.to_text();
+  const std::vector<std::uint8_t> other_secret = std::vector<std::uint8_t>(32, 0x5a);
+  Clock clock;
+  dagda::test::Cluster cluster;
+  std::optional<manannan::daemon::DagdaStore> port;  // outlives the zones
+  std::optional<Zones> zones;
+};
+
+TEST_F(TwoMakings, BothSecretsSignEachWithItsOwnRightsDecision172) {
+  create_update_key(*zones, making("01", secret, "one.example.com."));
+  comes(making("02", other_secret, "two.example.com."));
+  EXPECT_EQ(read_makings(*zones, Zones::Bound{}).size(), 2u);
+  EXPECT_EQ(sent("x.one.example.com", secret, first, sealer_first).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(sent("x.two.example.com", other_secret, first, sealer_first).header.rcode, dns::rcode::noerror);
+  // Neither has the other's subtree.
+  EXPECT_EQ(sent("y.two.example.com", secret, first, sealer_first).header.rcode, dns::rcode::refused);
+  EXPECT_EQ(sent("y.one.example.com", other_secret, first, sealer_first).header.rcode, dns::rcode::refused);
+  // A secret that is neither's is still no secret.
+  EXPECT_EQ(tsig_error_of(sent("y.one.example.com", std::vector<std::uint8_t>(32, 1), first, sealer_first)), dns::tsig_error::badsig);
+}
+
+TEST_F(TwoMakings, EachIsSealedToANodeThatJoinsLater) {
+  create_update_key(*zones, making("01", secret, "example.com."));
+  comes(making("02", other_secret, "example.com."));
+  const std::map<std::string, Sealer::Octets> sealers{{first, sealer_first.public_key()}, {second, sealer_second.public_key()}};
+  EXPECT_EQ(reseal_update_keys(*zones, first, sealer_first, sealers), 2u);
+  EXPECT_EQ(reseal_update_keys(*zones, first, sealer_first, sealers), 0u);
+  EXPECT_EQ(sent("x.example.com", secret, second, sealer_second).header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(sent("y.example.com", other_secret, second, sealer_second).header.rcode, dns::rcode::noerror);
+}
+
+TEST_F(TwoMakings, ARemovalTakesWhatItSawAndALaterWriteDoesNotBringItBack) {
+  const auto seen = making("01", secret, "example.com.");
+  create_update_key(*zones, seen);
+  remove_update_key(*zones, "example.com.", name);
+  EXPECT_TRUE(read_makings(*zones, Zones::Bound{}).empty());
+  // The other side wrote the same making again, not knowing of the removal: it stays removed.
+  comes(seen);
+  EXPECT_TRUE(read_makings(*zones, Zones::Bound{}).empty());
+  EXPECT_EQ(tsig_error_of(sent("x.example.com", secret, first, sealer_first)), dns::tsig_error::badkey);
+  // And made another of the name, which the removal never saw: it stands.
+  comes(making("02", other_secret, "example.com."));
+  EXPECT_EQ(sent("x.example.com", other_secret, first, sealer_first).header.rcode, dns::rcode::noerror);
 }
 
 // A TXT RDATA of `escaped` octets that presentation form escapes, in
@@ -603,7 +714,8 @@ TEST(Updates, StoresAnyRecordSetAnUpdateCarries) {
   const auto sealer = adapters.hybrid(9);
   const std::string name = key.name.to_text();
   create_update_key(
-      zones, {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+      zones,
+      {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}, "01"});
   Updates updates(zones, node, sealer, ports.tsig);
 
   // 250 strings of 255 octets that presentation form escapes, four times
@@ -654,8 +766,8 @@ TEST(Updates, AnUpdateToASignedZoneChangesNoDnssecTypes) {
   const manannan::test::SealingAdapters adapters;
   const auto sealer = adapters.hybrid(9);
   const std::string name = key.name.to_text();
-  create_update_key(zones,
-                    {name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+  create_update_key(
+      zones, {name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}, "01"});
   Updates updates(zones, node, sealer, ports.tsig);
   const auto answer = [&](const std::vector<std::uint8_t>& request) {
     return read(updates.handle(dns::append_tsig(request, key, hmac, clock.now(), 300, {}), clock.now()));
@@ -715,7 +827,8 @@ TEST(Updates, ReadsAsManyRecordsAsAMessageHoldsAndNoMoreThanItIsToldRfc2136Secti
   const auto sealer = adapters.hybrid(9);
   const std::string name = key.name.to_text();
   create_update_key(
-      zones, {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}});
+      zones,
+      {name, "example.com.", "hosts.example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}, "01"});
 
   // The most a message of 65535 octets holds: twelve of header, and five for each root-named question.
   EXPECT_EQ(default_update_records, (65535u - 12u) / 5u);
@@ -750,7 +863,7 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   manannan::daemon::DagdaStore unopened_store(a.api());
   Zones unopened(unopened_store);
   EXPECT_THROW(read_update_keys(unopened, Zones::Bound{}), std::runtime_error);
-  EXPECT_THROW(create_update_key(unopened, {"k.example.com.", "example.com.", "example.com.", 600, {}}), std::runtime_error);
+  EXPECT_THROW(create_update_key(unopened, {"k.example.com.", "example.com.", "example.com.", 600, {}, "01"}), std::runtime_error);
 
   manannan::daemon::DagdaStore zones_store(a.api());
   Zones zones(zones_store);
@@ -759,9 +872,13 @@ TEST(Updates, AnswersWhatItCannotTakeAndSaysWhatItCannotRead) {
   const manannan::test::SealingAdapters adapters;
   const auto sealer = adapters.hybrid(9);
   const std::string name = key.name.to_text();
-  const UpdateKey left{name, "example.net.", "example.net.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}};
+  const UpdateKey left{name, "example.net.", "example.net.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}},
+                       "01"};
   // A key is made for a zone that is there, and only once.
   EXPECT_THROW(create_update_key(zones, left), NoZone);
+  // Its id is random and in hex, or it is not made.
+  EXPECT_THROW(create_update_key(zones, {name, "example.net.", "example.net.", 600, {}}), std::invalid_argument);
+  EXPECT_THROW(create_update_key(zones, {name, "example.net.", "example.net.", 600, {}, "a/b"}), std::invalid_argument);
   EXPECT_THROW(remove_update_key(zones, "example.net.", name), NoZone);
   zones.put_value(update_key_prefix + name, encode_update_key(left));
   Updates updates(zones, node, sealer, ports.tsig);
@@ -798,7 +915,7 @@ class OvertakenUpdate : public ::testing::Test {
     other.reset();
   }
   UpdateKey stored() const {
-    return {name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}};
+    return {name, "example.com.", "example.com.", 600, {{node, *seal_secret(sealer, secret, sealer.public_key(), update_key_context(name, node))}}, "01"};
   }
   // The answer to an update putting pc's A, `meanwhile` happening while its MAC is computed.
   dns::Message answer(const std::function<void()>& meanwhile) {
@@ -834,14 +951,16 @@ TEST_F(OvertakenUpdate, KeepsTheSettingsWrittenMeanwhile) {
   EXPECT_EQ(zones->record_sets("example.com", Zones::Bound{}).size(), 1u);
 }
 
-TEST_F(OvertakenUpdate, IsJudgedAgainWhenItsKeyChangedMeanwhile) {
+// A key is merged data (Decision 172): an update judged before its removal was
+// written stands, and the next is refused.
+TEST_F(OvertakenUpdate, JudgedBeforeItsKeyWasRemovedStandsAndTheNextIsRefused) {
   bool done = false;
   const auto m = answer([&] {
     if (!std::exchange(done, true)) remove_update_key(*other, "example.com.", name);
   });
-  EXPECT_EQ(m.header.rcode, dns::rcode::notauth);
-  EXPECT_EQ(tsig_error_of(m), dns::tsig_error::badkey);
-  EXPECT_TRUE(zones->record_sets("example.com", Zones::Bound{}).empty());
+  EXPECT_EQ(m.header.rcode, dns::rcode::noerror);
+  EXPECT_EQ(zones->record_sets("example.com", Zones::Bound{}).size(), 1u);
+  EXPECT_EQ(tsig_error_of(answer([] {})), dns::tsig_error::badkey);
 }
 
 TEST_F(OvertakenUpdate, IsServfailWhenEveryTryIsOvertaken) {
@@ -856,28 +975,20 @@ TEST_F(OvertakenUpdate, IsServfailWhenEveryTryIsOvertaken) {
   EXPECT_EQ(warnings.size(), 1u);
 }
 
-// A key's write goes with its zone's register: on the zone it was decided
-// from, the settings written meanwhile kept, and the zone's count as it was.
-TEST_F(OvertakenUpdate, AKeysWriteKeepsTheSettingsWrittenMeanwhile) {
-  UpdateKey second = stored();
-  second.name = "second.example.com.";
-  const auto creation = update_key_creation(*zones, second);
-  ZoneSettings changed = settings;
-  changed.ttl = 77;
-  int decided = 0;
-  zones->change("example.com", "the update key", [&](const std::optional<StoredRegister>& zone, const Zones::Bound& bound) {
-    auto change = creation(zone, bound);
-    if (++decided == 1) other->put_zone("example.com", changed);
-    return change;
-  });
-  EXPECT_EQ(decided, 2);
-  EXPECT_EQ(zones->zone("example.com")->settings, changed);
-  EXPECT_EQ(read_update_keys(*zones, Zones::Bound{}).size(), 2u);
-
+// A key's write is its own registers' alone: nothing of its zone moves, not
+// its settings, its stamp nor its count.
+TEST_F(OvertakenUpdate, AKeysWriteTouchesNothingOfItsZone) {
   const auto count = zones->values("serial/example.com.", Zones::Bound{});
   const auto stamp = zones->zone("example.com")->stamp;
-  remove_update_key(*zones, "example.com.", second.name);
-  EXPECT_GT(zones->zone("example.com")->stamp, stamp);
+  UpdateKey added = stored();
+  added.name = "second.example.com.";
+  added.id = "02";
+  create_update_key(*zones, added);
+  EXPECT_EQ(read_update_keys(*zones, Zones::Bound{}).size(), 2u);
+  remove_update_key(*zones, "example.com.", added.name);
+  EXPECT_EQ(read_update_keys(*zones, Zones::Bound{}).size(), 1u);
+  EXPECT_EQ(zones->zone("example.com")->settings, settings);
+  EXPECT_EQ(zones->zone("example.com")->stamp, stamp);
   EXPECT_EQ(zones->values("serial/example.com.", Zones::Bound{}), count);
   EXPECT_THROW(create_update_key(*zones, stored()), AlreadyExists);
 }
@@ -898,7 +1009,7 @@ TEST(Updates, AnUnfinishedKeyWriteMayYetLand) {
   const ZoneSettings settings{"ns1.example.com.", "h.example.com.", 3600, 600, 1209600, 300, 3600, {"ns1.example.com."}};
   zones.put_zone("example.com", settings);
   const std::string node(32, 'a');
-  const UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node, "00"}}};
+  const UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node, "00"}}, "01"};
   store.refuse = true;
   EXPECT_THROW(zones.put_zone("example.net", settings), OutcomeUnknown);
   EXPECT_THROW(create_update_key(zones, made), OutcomeUnknown);
