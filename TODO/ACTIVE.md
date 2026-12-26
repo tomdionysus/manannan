@@ -92,11 +92,20 @@ exist:
    F. BEING WRITTEN, outside the gate folders. Update keys keyed by their
       making (Decision 172). In the worktree, uncommitted and never compiled:
       updates, key_roll, Zones::change_values, the admin API's key calls,
-      keycheck, node.cpp and three tests (TwoMakings in
-      daemon_updates_test.cpp). Next: the existing tests that write the older
-      registers, new tests (SERVFAIL for a secret not opened yet, a roll
-      leaving one secret of two, keys made, rolled and removed with no
-      majority, an ini written back), the docs, the CHANGELOG.
+      keycheck, node.cpp, the docs, the CHANGELOG, and all of
+      daemon_updates_test.cpp (scratchpad f9.py, applied once), which has the
+      SERVFAIL for a secret not opened. Its test
+      JudgedBeforeItsKeyWasRemovedStandsAndTheNextIsRefused supposes that
+      Zones::change commits on the zone alone, not on the key: check that in
+      zones.cpp before the commit.
+      Next, the other tests: admin_store_test.cpp (UpdateKeysInTheStore: keys
+      made with a hex id, a new id for a key made again; with no majority they
+      are now made, rolled and removed, not refused); daemon_key_roll_test.cpp
+      line 155 (the next by encode_update_next and decode_update_next), and
+      new there: a roll leaving one secret of two, an ini written back after
+      a roll another side ended. daemon_zones, daemon_threshold and
+      daemon_transfers tests were read and stand as they are; so does the
+      admin tests' fake backend.
       Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
