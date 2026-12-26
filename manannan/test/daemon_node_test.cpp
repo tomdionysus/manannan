@@ -1006,7 +1006,7 @@ TEST(Daemon, ServesTheZonesInItsStore) {
 // One HTTPS request to loopback `port`, the certificate taken as it is: the answer's status line
 // and body, or the failure.
 std::string ask_https(int port, const std::string& target, const std::string& method = "GET", const std::string& body = {}, const std::string& bearer = {},
-                      const std::string& if_match = {}) {
+                      const std::string& if_held = {}) {
   namespace asio = boost::asio;
   try {
     asio::io_context io;
@@ -1018,7 +1018,7 @@ std::string ask_https(int port, const std::string& target, const std::string& me
     std::string request = method + " " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
     if (!body.empty()) request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
     if (!bearer.empty()) request += "Authorization: Bearer " + bearer + "\r\n";
-    if (!if_match.empty()) request += "If-Match: " + if_match + "\r\n";
+    if (!if_held.empty()) request += "If-Held: " + if_held + "\r\n";
     request += "\r\n" + body;
     asio::write(stream, asio::buffer(request));
     boost::beast::flat_buffer buffer;
@@ -1531,8 +1531,8 @@ class FaultyNode {
                                            (dnssec ? R"("dnssec":true})" : R"("dnssec":false})"));
   }
 
-  // A request to the admin API, signed in as the administrator, with `if_match` when it is given: the last answer.
-  std::string admin_ask(const std::string& method, const std::string& path, const std::string& body, const std::string& if_match) const {
+  // A request to the admin API, signed in as the administrator, with `if_held` when it is given: the last answer.
+  std::string admin_ask(const std::string& method, const std::string& path, const std::string& body, const std::string& if_held) const {
     const auto session = ask_https(_admin, "/session", "POST", R"({"username":"admin","password":"correct horse battery"})");
     const auto between = [&](const std::string& from, char to) {
       const auto at = session.find(from);
@@ -1542,7 +1542,7 @@ class FaultyNode {
     };
     const auto token = between(R"("token":")", '"');
     if (token.empty()) return session;
-    return ask_https(_admin, path, method, body, token, if_match);
+    return ask_https(_admin, path, method, body, token, if_held);
   }
 
   // A GET to the admin listener with no credential: the answer.

@@ -3,7 +3,7 @@
   "info": {
     "title": "Manannan admin API",
     "version": "1",
-    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. A change or removal needs If-Match with the zone's ETag: 428 without it, 412 when it is stale. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. The codes are the Tir admin contract's (not_found, duplicate, changed, if_match_required, forbidden, invalid, unauthorized, step_up_required, rate_limited, busy, unavailable, timed_out), no_majority, and Manannan's own as manannan.<code>. x-scope is the scope each route needs, none implying another; a caller held to some zones (admin.limits) reads any other as not_found and is refused the cluster's routes. Every credential is a bearer token: a configured token (admin.tokens) or a session's token from the kit's password sign-on (POST /session, outside /api/v1). The served description, generated, is GET /api/v1/openapi.json."
+    "description": "Zones, record sets and change batches, DNSSEC, nodes, cluster status and the change log (spec 11.2). Every failure answers {\"error\":{\"code\",\"message\"}}. A field or query parameter a route does not know is refused. Zones and record sets are merged between the nodes: a change or removal may carry If-Held with the zone's ETag, which holds it to the zone this node holds (412 manannan.not_held when that is another), and is refused with a tag in If-Match, which would promise a decision. The commit and abort of a key's roll are decided and need If-Match. A zone whose reseed is being decided on the node reads as its name and reseed_pending alone, with no ETag, and every other route of it, and creating it again, answers 409 reseed_pending, naming the serial, until the reseed is decided. The codes are the Tir admin contract's (not_found, duplicate, changed, if_match_required, forbidden, invalid, unauthorized, step_up_required, rate_limited, busy, unavailable, timed_out), no_majority, and Manannan's own as manannan.<code>. x-scope is the scope each route needs, none implying another; a caller held to some zones (admin.limits) reads any other as not_found and is refused the cluster's routes. Every credential is a bearer token: a configured token (admin.tokens) or a session's token from the kit's password sign-on (POST /session, outside /api/v1). The served description, generated, is GET /api/v1/openapi.json."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"bearer": []}],
@@ -41,7 +41,7 @@
       "patch": {
         "summary": "Change a zone's settings",
         "x-scope": "manannan:admin",
-        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "parameters": [{"$ref": "#/components/parameters/if_held"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
         "responses": {
           "200": {"description": "The zone as changed, with its new ETag", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}},
@@ -51,7 +51,7 @@
       "delete": {
         "summary": "Remove a zone, its record sets, its change batches and its update keys",
         "x-scope": "manannan:admin",
-        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "parameters": [{"$ref": "#/components/parameters/if_held"}],
         "responses": {
           "204": {"description": "Removed"},
           "default": {"$ref": "#/components/responses/Error"}
@@ -97,7 +97,7 @@
       "post": {
         "summary": "Submit a change batch: CREATE, UPSERT and DELETE actions applied whole or not at all",
         "x-scope": "manannan:records.write",
-        "parameters": [{"$ref": "#/components/parameters/if_match"}],
+        "parameters": [{"$ref": "#/components/parameters/if_held"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChangeRequest"}}}},
         "responses": {
           "201": {"description": "The batch, with the zone's new ETag and the batch's Location", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Batch"}}}},
@@ -442,7 +442,7 @@
       "cursor": {"name": "cursor", "in": "query", "description": "a page's next, made with the same sort, filters and q", "schema": {"type": "string"}},
       "sort": {"name": "sort", "in": "query", "description": "fields, comma-separated, -f descending; the item's id breaks the last tie", "schema": {"type": "string"}},
       "q": {"name": "q", "in": "query", "description": "keeps the items with a text field, marked (q) in the route's filter, that contains it, case ignored", "schema": {"type": "string"}},
-      "if_match": {"name": "If-Match", "in": "header", "required": true, "schema": {"type": "string"}}
+      "if_held": {"name": "If-Held", "in": "header", "description": "the ETag the change was made from: 412 manannan.not_held when this node holds another. Another node may accept its own change meanwhile, and both are merged", "schema": {"type": "string"}}
     },
     "responses": {
       "Error": {"description": "A failure", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}

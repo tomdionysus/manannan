@@ -78,10 +78,24 @@ daemon::ZoneState zone_or_404(Backend& backend, const std::string& origin) {
   return std::move(*zone);
 }
 
-// If-Match against the zone's ETag: 428 without it, 412 when stale.
-void check_match(const Call& call, const daemon::ZoneState& zone) {
-  if (!call.if_match) throw ApiError(428, "precondition_required", "a change needs If-Match with the zone's ETag");
-  if (*call.if_match != etag(zone.stamp)) throw ApiError(412, "precondition_failed", "the zone has changed since its ETag was read");
+// A change to merged data, made by `write` from the zone as this node holds
+// it. With If-Held, only while that is still the zone the caller saw; without
+// it, a write another overtook on this node is made again from what now stands.
+void change_zone(const Call& call, Backend& backend, const std::string& origin, const std::function<void(const daemon::ZoneState&)>& write) {
+  // "*" asks only that the zone is there, which every change does.
+  if (call.if_match && *call.if_match != "*")
+    throw ApiError(400, "invalid", "a zone is merged between the nodes, so no change to it is decided against a version: send If-Held, not If-Match");
+  constexpr int most_tries = 8;
+  for (int tries = 1;; ++tries) {
+    const auto zone = zone_or_404(backend, origin);
+    if (call.if_held && *call.if_held != etag(zone.stamp)) throw daemon::ZoneChanged(origin);
+    try {
+      return write(zone);
+    } catch (const daemon::ZoneChanged&) {
+      if (call.if_held) throw;
+      if (tries == most_tries) throw ApiError(503, "busy", "the zone " + origin + " kept changing under this change: try again shortly");
+    }
+  }
 }
 
 // A zone with a reseed pending is its name and the serial pending alone.
@@ -280,11 +294,11 @@ Reply get_zone(const Call& call, Backend& backend) {
 Reply patch_zone_route(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
-  const auto zone = zone_or_404(backend, origin);
-  check_match(call, zone);
-  const auto settings = patch_zone(body_of(call), zone.settings);
-  check_zone_keys(backend, origin, settings);
-  backend.put_zone(origin, settings, zone.stamp);
+  change_zone(call, backend, origin, [&](const daemon::ZoneState& zone) {
+    const auto settings = patch_zone(body_of(call), zone.settings);
+    check_zone_keys(backend, origin, settings);
+    backend.put_zone(origin, settings, zone.stamp);
+  });
   note(call, backend, "zone.update", origin);
   const auto changed = zone_or_404(backend, origin);
   return {200, zone_summary(origin, changed), etag(changed.stamp)};
@@ -293,9 +307,7 @@ Reply patch_zone_route(const Call& call, Backend& backend) {
 Reply delete_zone(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
-  const auto zone = zone_or_404(backend, origin);
-  check_match(call, zone);
-  backend.remove_zone(origin, zone.stamp);
+  change_zone(call, backend, origin, [&](const daemon::ZoneState& zone) { backend.remove_zone(origin, zone.stamp); });
   note(call, backend, "zone.delete", origin);
   return {204, nullptr};
 }
@@ -361,14 +373,15 @@ Reply get_record_set(const Call& call, Backend& backend) {
 Reply submit_changes(const Call& call, Backend& backend) {
   check_query(call, {});
   const auto origin = zone_parameter(call);
-  const auto zone = zone_or_404(backend, origin);
-  check_match(call, zone);
-  auto request = read_change_request(body_of(call));
-  if (zone.settings.dnssec) refuse_signer_types(request.changes);
-  const auto resolved = resolve(zone.sets, request.changes);
-  for (auto& change : request.changes) change.set = keyed(std::move(change.set));
-  Batch batch{backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
-  backend.submit(batch, resolved, zone.stamp);
+  Batch batch;
+  change_zone(call, backend, origin, [&](const daemon::ZoneState& zone) {
+    auto request = read_change_request(body_of(call));
+    if (zone.settings.dnssec) refuse_signer_types(request.changes);
+    const auto resolved = resolve(zone.sets, request.changes);
+    for (auto& change : request.changes) change.set = keyed(std::move(change.set));
+    batch = {backend.new_id(), origin, std::move(request.comment), std::move(request.changes), call.identity.subject, call.now_ns, BatchStatus::pending};
+    backend.submit(batch, resolved, zone.stamp);
+  });
   note(call, backend, "changes.submit", origin, batch.id);
   const auto changed = zone_or_404(backend, origin);
   // As the store holds it now, with the nodes still behind.
@@ -890,7 +903,7 @@ Reply dispatch(const Route& route, const Call& call, Backend& backend) {
   } catch (const daemon::NoZone& error) {
     return failed(404, "no_zone", error.what());
   } catch (const daemon::ZoneChanged& error) {
-    return failed(412, "precondition_failed", error.what());
+    return failed(412, "not_held", error.what());
   } catch (const daemon::AlreadyExists& error) {
     return failed(409, "exists", error.what());
   } catch (const daemon::ReseedPending& error) {

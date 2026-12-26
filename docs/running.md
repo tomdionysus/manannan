@@ -920,6 +920,16 @@ and Manannan's own as `manannan.CODE`, such as `manannan.invalid_record`;
 `no_majority` keeps its name. `GET /api/v1/openapi.json` describes every
 route.
 
+Zones and their record sets are merged between the nodes: a node cut off
+from the others takes a change, and the sides are merged item by item when
+they meet again. A change to a zone may carry `If-Held` with the ETag it was
+made from. The node refuses it (412 `manannan.not_held`) when it holds
+another version; it promises that this node held what the caller saw, never
+that nobody changed the zone elsewhere. Without it, the change is made to
+the zone as the node holds it. A version in `If-Match` is refused on a zone
+(400 `invalid`), because it would promise a decision. The commit and the
+abort of a key's roll are decided by the cluster and need `If-Match`.
+
 Every list (zones, record sets, update keys, nodes, the change log and the
 registry records) is the contract's: `{"items", "next"}`, `next` the cursor
 of the next page, `null` on the last. `limit` sets the page (1 to 1000,

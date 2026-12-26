@@ -25,6 +25,10 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
 - Errors carry the contract's codes (`not_found`, `duplicate`, `changed`,
   `if_match_required`, `unauthorized`, `rate_limited`, ...) and Manannan's
   own as `manannan.CODE`. A body that is not JSON is 400 `invalid`, not 415.
+- A change to a zone takes `If-Held` in place of `If-Match`, and only if the
+  caller wants the guard: 412 `manannan.not_held` when the node holds another
+  version. A version in `If-Match` on a zone is 400 `invalid`. The commit and
+  abort of a key's roll keep `If-Match`.
 - A node whose cluster is not yet founded waits: with a store from before it
   serves its zones and takes plain changes, without one it serves nothing,
   and its log, `/ready` and `founding` in `GET /api/v1/status` say so and

@@ -267,11 +267,21 @@ class AdminRoutes : public ::testing::Test {
  protected:
   // Calls the route `method` `pattern` with `parameters`.
   Reply call(const std::string& method, const std::string& pattern, std::map<std::string, std::string> parameters = {},
-             std::optional<std::string> body = std::nullopt, std::optional<std::string> if_match = std::nullopt, const Identity& who = admin,
+             std::optional<std::string> body = std::nullopt, std::optional<std::string> sent = std::nullopt, const Identity& who = admin,
              std::multimap<std::string, std::string> query = {}) {
     for (const auto& route : routes())
       if (route.method == method && route.pattern == (pattern.starts_with("/api/") ? pattern : "/api/v1/zones" + pattern)) {
-        Call c{method, std::move(parameters), std::move(query), std::move(if_match), body ? std::optional(parse(*body)) : std::nullopt, who, 42};
+        // A key's roll is decided and takes its tag in If-Match; a zone is merged and takes it in If-Held.
+        const bool decided = pattern.find("/roll") != std::string::npos;
+        Call c;
+        c.method = method;
+        c.parameters = std::move(parameters);
+        c.query = std::move(query);
+        (decided ? c.if_match : c.if_held) = std::move(sent);
+        if (match) c.if_match = match;
+        if (body) c.body = parse(*body);
+        c.identity = who;
+        c.now_ns = 42;
         return dispatch(route, c, backend);
       }
     ADD_FAILURE() << "no route " << method << " " << pattern;
@@ -287,6 +297,7 @@ class AdminRoutes : public ::testing::Test {
 
   MemoryBackend backend;
   std::string tag;
+  std::optional<std::string> match;  // an If-Match sent beside the tag
 };
 
 TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
@@ -301,9 +312,10 @@ TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
   EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "example.org"}})), "not_found");
   EXPECT_EQ(code(call("GET", "/{zone}", {{"zone", "a..b"}})), "not_found");
 
-  // A change needs the zone's ETag, and a fresh one.
-  EXPECT_EQ(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})").status, 428);
-  EXPECT_EQ(call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", "\"0\"").status, 412);
+  // A change made from another zone than this node holds is refused, where the caller says which it saw.
+  const auto stale = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", "\"0\"");
+  EXPECT_EQ(stale.status, 412);
+  EXPECT_EQ(code(stale), "manannan.not_held");
   const auto patched = call("PATCH", "/{zone}", {{"zone", "example.com"}}, R"({"ttl":60})", tag);
   EXPECT_EQ(patched.status, 200);
   EXPECT_EQ(patched.body.at("ttl").to_number<int>(), 60);
@@ -316,9 +328,37 @@ TEST_F(AdminRoutes, ZonesAreMadeReadChangedAndRemoved) {
   EXPECT_TRUE(backend.zones.empty());
 }
 
-// What is written between a request's read and its write: the request is
-// refused, and what was written stands.
-TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
+// A zone is merged data (the web standard, 1.5): no change needs a tag, and a tag in If-Match, which promises a
+// decision, is refused. "*" names no version.
+TEST_F(AdminRoutes, AZoneTakesNoDecidedCondition) {
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  match = tag;
+  const auto refused = call("PATCH", "/{zone}", zone, R"({"ttl":60})");
+  EXPECT_EQ(refused.status, 400);
+  EXPECT_EQ(code(refused), "invalid");
+  EXPECT_EQ(call("DELETE", "/{zone}", zone).status, 400);
+  match = "*";
+  EXPECT_EQ(call("PATCH", "/{zone}", zone, R"({"ttl":60})").status, 200);
+  match.reset();
+  const auto* batch = R"({"changes":[{"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}}]})";
+  EXPECT_EQ(call("POST", "/{zone}/changes", zone, batch).status, 201);
+  EXPECT_EQ(call("DELETE", "/{zone}", zone).status, 204);
+}
+
+// Without If-Held, a write another overtook on this node is made again from what then stands, so neither is lost.
+TEST_F(AdminRoutes, AnUnguardedChangeIsMadeAgainFromWhatOvertookIt) {
+  const std::map<std::string, std::string> zone{{"zone", "example.com"}};
+  ZoneSettings changed = backend.zones.at("example.com.").settings;
+  changed.ttl = 77;
+  backend.before_write = [&] { backend.store_zone("example.com.", changed); };
+  EXPECT_EQ(call("PATCH", "/{zone}", zone, R"({"minimum":60})").status, 200);
+  EXPECT_EQ(backend.zones.at("example.com.").settings.ttl, 77u);
+  EXPECT_EQ(backend.zones.at("example.com.").settings.minimum, 60u);
+}
+
+// What is written between a request's read and its write: a request that
+// said what it saw is refused, and what was written stands.
+TEST_F(AdminRoutes, AChangeHeldToAnOlderZoneIsRefused) {
   const std::map<std::string, std::string> zone{{"zone", "example.com"}};
   ZoneSettings changed = backend.zones.at("example.com.").settings;
   changed.ttl = 77;
@@ -328,7 +368,7 @@ TEST_F(AdminRoutes, AChangeDecidedFromAnOlderZoneIsRefused) {
   overtake();
   auto refused = call("PATCH", "/{zone}", zone, R"({"minimum":60})", tag_now());
   EXPECT_EQ(refused.status, 412);
-  EXPECT_EQ(code(refused), "changed");
+  EXPECT_EQ(code(refused), "manannan.not_held");
   overtake();
   EXPECT_EQ(call("DELETE", "/{zone}", zone, std::nullopt, tag_now()).status, 412);
   overtake();
@@ -660,7 +700,6 @@ TEST_F(AdminRoutes, ChangeBatchesAreAppliedWholeAndRead) {
       {"action":"CREATE","record_set":{"name":"www.example.com.","type":"A","ttl":60,"records":["192.0.2.1"]}},
       {"action":"CREATE","record_set":{"name":"mail.example.com.","type":"MX","records":["10 mx.example.net."]}}]})";
   const std::map<std::string, std::string> zone{{"zone", "example.com"}};
-  EXPECT_EQ(call("POST", "/{zone}/changes", zone, batch, std::nullopt, editor).status, 428);
   EXPECT_EQ(code(call("POST", "/{zone}/changes", zone, std::nullopt, tag, editor)), "manannan.missing_body");
   const auto made = call("POST", "/{zone}/changes", zone, batch, tag, editor);
   ASSERT_EQ(made.status, 201);
