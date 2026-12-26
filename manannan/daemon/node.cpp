@@ -1188,6 +1188,11 @@ class Serving {
     // The time and the executor a change waiting for a zone's reseed keeps its deadline by.
     journal.time = &_time;
     journal.executor = _program.io().get_executor();
+    // A plain change is accepted here whoever can be reached, and numbered by
+    // whichever node can have an agreement (Decision 168): this one tries only
+    // while it is a member of a founded cluster and hears a majority.
+    journal.entropy = &_entropy;
+    journal.may_decide = [this] { return _founding.standing() == Standing::member && majority().ok; };
     if (_journal_off.empty())
       _program.logger("manannan").info("zone changes are journalled under the serials the cluster agrees on");
     else

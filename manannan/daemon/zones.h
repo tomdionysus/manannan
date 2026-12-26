@@ -488,6 +488,9 @@ struct ZoneChange {
   // The stored signatures this change signs again (S4's refresh): a change
   // with these and no ops is journalled, its serial raised, all the same.
   std::set<std::string> resign{};
+  // Of changes accepted already, each held to the entry bound then: this
+  // entry, with their marks and signatures, is not refused by it.
+  bool accepted = false;
 };
 
 // The journal's text forms (Decision 100). A snapshot is a zone's whole
@@ -601,6 +604,12 @@ struct Journal {
   std::function<bool()> stored_sigs{};
   // The bound on one entry (journal_entry_max by default).
   std::uint64_t entry_octets = journal_entry_max;
+  // Names each accepted change (Decision 168). Without it a plain change is
+  // decided like any other, so a node cut off refuses it.
+  dannan::crypto::Entropy* entropy = nullptr;
+  // Whether an agreement can be had now, so that nothing waits out a deadline
+  // to number a change where none can be; none: it is always tried.
+  std::function<bool()> may_decide{};
 };
 // A version of a zone, for IXFR (Decision 109): its registers as they stood
 // at one serial (zone/, rrset/, keystate/, sig/ and denial/ of the zone,
@@ -656,6 +665,9 @@ class Zones {
     std::optional<dannan::contract::TimePoint> deadline;
     std::string deciding;
     std::optional<dannan::contract::TimePoint> landing;
+    // Reads the agreed zone alone, no accepted change laid over it: what a
+    // journalled change is decided from.
+    bool agreed = false;
   };
   // Decides a change from the zone's register as it is now, none when there is
   // no such zone; none: nothing is to be written. What else it goes by it reads
@@ -807,6 +819,13 @@ class Zones {
   // from (ZoneState::stamp): ZoneChanged is thrown when it has another by now,
   // or is gone. Without one, the change goes on the zone as it is.
   //
+  // A plain change of a journalled zone (its settings, its record sets, a
+  // batch) is accepted at once (Decisions 168 and 169): kept as a register of
+  // its own, pending/<zone>/<id>, and answered from, then numbered in the
+  // journal by any node that can have an agreement. `read` is then judged on
+  // the zone as this node holds it, the changes that wait included. Making a
+  // zone and removing one are decided.
+  //
   // Writes a zone's settings, creating it when it is new and `read` is none.
   void put_zone(const std::string& origin, const ZoneSettings& zone, std::optional<std::uint64_t> read = std::nullopt);
   // Removes a zone, every record set and change batch it holds, and what
@@ -851,11 +870,13 @@ class Zones {
   // Brings a journalled zone to its agreed serial: each entry the agreed
   // serial's chain names past the one applied is applied, in order, and the
   // entries at or below the agreed serial that it does not name are swept.
-  // Does nothing without an agreed serial. Throws std::runtime_error when the
-  // agreed serial cannot be read or an entry it names is not here.
+  // Then numbers the changes that wait. Without an agreed serial it does that
+  // alone. Throws std::runtime_error when the agreed serial cannot be read or
+  // an entry it names is not here.
   void settle(const std::string& origin);
-  // settle() for each zone whose journal holds an entry past the one
-  // applied: a look at this node's replica, the agreement read only then.
+  // settle() for each zone whose journal holds an entry past the one applied,
+  // or which has changes waiting while an agreement can be had
+  // (Journal::may_decide): a look at this node's replica, the agreement read only then.
   // Returns a line for each zone it could not settle.
   std::vector<std::string> settle_pending();
   // Calls `moved` on `executor` each time the space's head moves here. One
@@ -869,7 +890,8 @@ class Zones {
   // (`bound.deciding`), a zone a reseed is being decided on from the state it
   // is decided from (never for what is served). To any other caller that
   // zone holds nothing.
-  std::vector<StoredRegister> list(const Bound& bound, const std::string& prefix);
+  // `sign`: the zones' accepted changes are signed as they are laid over.
+  std::vector<StoredRegister> list(const Bound& bound, const std::string& prefix, bool sign = false);
   // The store's registers under `prefix`, as held.
   std::map<std::string, dagda::heads::Register> store_list(const Bound& bound, const std::string& prefix);
   // Whether this node has what journalling takes (a zone journalled once
@@ -883,6 +905,41 @@ class Zones {
   // false, with nothing written, when a condition does not hold. Called with
   // _serial_mutex held.
   bool commit_zone(const Bound& bound, const std::string& zone, const std::optional<dagda::heads::Register>& read, ZoneChange change, const std::string& what);
+  // An accepted change that waits for its number.
+  struct Waiting {
+    std::string key;  // pending/<zone>/<id>
+    std::string id;
+    std::uint64_t made = 0;  // wall milliseconds, past those of every change its node held then
+    JournalEntry entry;
+    std::size_t octets = 0;
+  };
+  // Waiting changes made one: `change` what they write, a later one's write of
+  // a register standing over an earlier's, and those already numbered left out.
+  struct Folded {
+    ZoneChange change;
+    std::map<std::string, std::string> marks;  // to put, by key: each change folded, its time and the registers it wrote
+    std::vector<std::string> done;             // the records (keys) of those numbered already
+    std::vector<std::string> passed_over;      // registers a change numbered already wrote later
+    bool whole = true;                         // none left out for want of room
+  };
+  // The changes that wait for `zone`, in the order made; one that cannot be read is left out.
+  std::vector<Waiting> waiting(const Bound& bound, const std::string& zone);
+  // `marks`: the zone's numbered/ registers. `most`: the octets taken, but always one change.
+  static Folded fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, std::string>& marks, std::uint64_t most);
+  // Lays the changes over `state`, whose serial and applied entry stay as they
+  // are. With `sign`, a zone whose signatures are stored is signed with them,
+  // or left as agreed when this node cannot sign it.
+  void lay_over(const Bound& bound, const std::string& zone, const std::vector<Waiting>& waiting, bool sign, Served& state);
+  // The stamp of the zone, `stamp` its register's: with changes waiting, one that no agreed serial is.
+  std::uint64_t held_stamp(const std::string& zone, std::uint64_t stamp, const std::vector<Waiting>& waiting) const;
+  // Whether a plain change of `zone` is accepted now, rather than decided.
+  bool accepts(const Bound& bound, const std::string& zone);
+  // A plain change: accepted where it can be, else decided.
+  void plain_change(const std::string& origin, const std::string& what, const Decide& decide);
+  // Numbers the changes that wait for `zone`, if any, in as few entries as the bound allows.
+  void number_waiting(const std::string& zone, const std::optional<dannan::contract::TimePoint>& deadline);
+  // change(), once what waits is numbered.
+  Made decide_change(const std::string& zone, const std::string& what, const Decide& decide, const std::optional<dannan::contract::TimePoint>& deadline);
   // Commits `ops` as a change to a zone that is there.
   void commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what);
   // Whether a change is journalled now.
@@ -962,15 +1019,16 @@ class Zones {
   // The registers this node serves for `zone`, with serial/<z> and
   // applied/<z>, expired sets left out; none when it has not built the zone.
   // To the change deciding it (`bound.deciding`), a zone not served whose
-  // reseed is being decided gives the state it is decided from.
-  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const Bound& bound, const std::string& zone) const;
+  // reseed is being decided gives the state it is decided from. The changes
+  // that wait are laid over it, but not for a change being decided (`bound.agreed`).
+  std::optional<std::map<std::string, dagda::heads::Register>> served_view(const Bound& bound, const std::string& zone, bool sign = false);
   // The newest state any chain in the journal builds, not proven; none when none does.
   std::optional<Served> build_newest(const Bound& bound, const std::string& zone);
   // This node's served state of `zone`, if it has built one.
   std::optional<Served> served(const std::string& zone) const;
   // The zone a register of a zone served from memory belongs to: zone/<z>,
-  // serial/<z>, applied/<z>, keystate/<z>, rrset/<z>/..., sig/<z>/... and
-  // denial/<z>/...; none for any other key.
+  // serial/<z>, applied/<z>, keystate/<z>, rrset/<z>/..., sig/<z>/...,
+  // denial/<z>/... and numbered/<z>/...; none for any other key.
   static std::optional<std::string> zone_of_key(const std::string& key);
   // The registers under journal/<zone>/ after `after` (none: from the
   // start), in key order, while `more` says so of each key.
@@ -985,6 +1043,9 @@ class Zones {
   Journal _journal;
   dagda::heads::SpaceId _space{};
   std::optional<std::uint64_t> _watch;
+  // Held while a change is accepted: its guard, its time and its commit.
+  std::mutex _accept_mutex;
+  std::uint64_t _last_made = 0;
   // The serial mutex: a mutex that says when it is let go, so a change waiting
   // for it while a reseed is decided can also be woken by the reseed's
   // decision or by its own deadline, and never blocks where neither reaches

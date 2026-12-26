@@ -167,6 +167,7 @@ struct Served {
   const manannan::test::Sha256Ports ports;
   Clock clock;
   manannan::test::FakeAgreedRegisters agreed;
+  manannan::test::CountingEntropy ids;
   dagda::test::Cluster cluster;
   dagda::test::ClusterNode& a = cluster.add("a", clock.node());
   std::optional<manannan::daemon::DagdaStore> store;  // over a's context, once it is started
@@ -185,6 +186,7 @@ struct Served {
     EXPECT_TRUE(cluster.converged());
     Journal journal;
     if (journalled) journal = Journal{&agreed, &ports.sha256, [] { return true; }, &clock.wall};
+    if (journalled) journal.entropy = &ids;
     store.emplace(a.api());
     zones.emplace(*store, std::chrono::seconds(30), std::function<void(const std::string&)>{}, std::function<bool()>{}, Zones::default_tries, journal);
     zones->open();

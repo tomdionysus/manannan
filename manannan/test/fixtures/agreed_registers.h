@@ -28,6 +28,7 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
  public:
   daemon::Agreed change(const std::string& name, const Fn& fn, std::chrono::milliseconds wait) override {
     waited(wait);
+    if (cut_off) return refused("no majority");
     // What another proposer does first, outside the lock: it may change a name itself.
     if (auto first = std::exchange(before_change, nullptr)) first();
     if (std::exchange(rerun_next, false)) {
@@ -60,6 +61,7 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
       std::lock_guard lock(_mutex);
       _last_read = wait;
     }
+    if (cut_off) return refused("no majority");
     // What happens before the read, outside the lock: it may change a name itself.
     if (auto first = std::exchange(before_read, nullptr)) first();
     std::lock_guard lock(_mutex);
@@ -87,6 +89,7 @@ class FakeAgreedRegisters final : public daemon::AgreedRegisters {
   }
 
   std::function<void()> before_change;  // run once, at the start of the next change
+  bool cut_off = false;                 // no majority in reach: every change and read is refused
   bool fail_next = false;               // the next change is not taken
   bool hold_next = false;               // the next change ends unknown, and lands at land()
   bool unknown_next = false;            // the next change takes effect and ends unknown

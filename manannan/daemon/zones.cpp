@@ -14,11 +14,13 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "manannan/dns/zone_file.h"
@@ -56,6 +58,14 @@ constexpr const char* entry_magic = "manannan-journal 1";
 // the NSEC or NSEC3 record at an owner.
 constexpr const char* sig_prefix = "sig/";
 constexpr const char* denial_prefix = "denial/";
+// A plain change accepted and not yet numbered (Decision 168):
+// pending/<origin>/<id>, "<made ms>\n" and its text as an entry's. Outside the
+// zone's own registers, since it is on no serial.
+constexpr const char* pending_prefix = "pending/";
+// The mark an entry puts for each accepted change it numbers (Decision 169):
+// numbered/<origin>/<id>, "<made ms>\n" and each register it wrote, one a line.
+constexpr const char* numbered_prefix = "numbered/";
+constexpr std::chrono::hours numbered_retention{24 * 30};
 
 std::string to_hex(std::span<const std::uint8_t> octets) {
   static constexpr char digits[] = "0123456789abcdef";
@@ -1445,7 +1455,10 @@ void Zones::open() {
   if (!read.finished) throw std::runtime_error(std::string("cannot read ") + space + ": " + read.why);  // LCOV_EXCL_LINE
 }
 
-std::vector<StoredRegister> Zones::list(const Bound& bound, const std::string& prefix) {
+std::vector<StoredRegister> Zones::list(const Bound& caller, const std::string& prefix, bool sign) {
+  // Where nothing waits at all, no zone is looked at for it.
+  Bound bound = caller;
+  if (!bound.agreed && journal_ports()) bound.agreed = store_list(bound, pending_prefix).empty();
   const auto stored = [](const std::string& key, const dagda::heads::Register& held) {
     return StoredRegister{key, text(held.value), held.stamp, dannan::identity::to_string(held.node)};
   };
@@ -1467,7 +1480,7 @@ std::vector<StoredRegister> Zones::list(const Bound& bound, const std::string& p
     }
   }
   for (const auto& zone : built)
-    if (auto view = served_view(bound, zone)) views[zone] = std::move(*view);
+    if (auto view = served_view(bound, zone, sign)) views[zone] = std::move(*view);
   std::map<std::string, StoredRegister> found;
   for (const auto& [key, held] : store_list(bound, prefix)) {
     if (const auto zone = zone_of_key(key); zone && (views.count(*zone) || hidden.count(*zone))) continue;
@@ -1498,7 +1511,7 @@ std::optional<std::string> Zones::zone_of_key(const std::string& key) {
   for (const char* prefix : {zone_prefix, serial_prefix, applied_prefix, keystate_prefix})
     if (key.starts_with(prefix)) return key.substr(std::char_traits<char>::length(prefix));
   const char* holder = nullptr;
-  for (const char* prefix : {set_prefix, sig_prefix, denial_prefix})
+  for (const char* prefix : {set_prefix, sig_prefix, denial_prefix, numbered_prefix})
     if (key.starts_with(prefix)) holder = prefix;
   if (!holder) return std::nullopt;
   const std::string rest = key.substr(std::char_traits<char>::length(holder));
@@ -1585,8 +1598,12 @@ std::optional<ZoneVersion> Zones::version(const std::string& origin, std::uint64
   }
 }
 
-std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const Bound& bound, const std::string& zone) const {
+std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(const Bound& bound, const std::string& zone, bool sign) {
+  // Read before the served state: a change numbered in between is then in
+  // both, and its mark says so, never in neither.
+  const auto changes = bound.agreed || !journal_ports() ? std::vector<Waiting>() : waiting(bound, zone);
   auto state = served(zone);
+  if (state && !changes.empty()) lay_over(bound, zone, changes, sign, *state);
   if (!state && bound.deciding == zone) {
     std::lock_guard lock(_served_mutex);
     if (const auto found = _deciding.find(zone); found != _deciding.end()) state = found->second;
@@ -1608,6 +1625,209 @@ std::optional<std::map<std::string, dagda::heads::Register>> Zones::served_view(
   return view;
 }
 
+std::vector<Zones::Waiting> Zones::waiting(const Bound& bound, const std::string& zone) {
+  const std::string prefix = pending_prefix + zone + "/";
+  std::vector<Waiting> found;
+  for (const auto& [key, held] : store_list(bound, prefix)) {
+    const std::string value = text(held.value);
+    const auto line = value.find('\n');
+    if (line == std::string::npos) continue;
+    Waiting change{.key = key, .id = key.substr(prefix.size()), .made = 0, .entry = {}, .octets = value.size() - line - 1};
+    const auto made = std::from_chars(value.data(), value.data() + line, change.made);
+    if (made.ec != std::errc() || made.ptr != value.data() + line) continue;
+    try {
+      change.entry = parse_entry(value.substr(line + 1));
+    } catch (const std::runtime_error&) {
+      continue;  // kept, and named by settle_pending
+    }
+    found.push_back(std::move(change));
+  }
+  std::sort(found.begin(), found.end(), [](const Waiting& a, const Waiting& b) { return std::tie(a.made, a.id) < std::tie(b.made, b.id); });
+  return found;
+}
+
+Zones::Folded Zones::fold(const std::string& zone, const std::vector<Waiting>& waiting, const std::map<std::string, std::string>& marks, std::uint64_t most) {
+  using dagda::heads::RegisterOp;
+  // When each register was last written by a change numbered already.
+  std::map<std::string, std::uint64_t> latest;
+  for (const auto& [key, value] : marks) {
+    std::uint64_t made = 0;
+    std::size_t at = value.find('\n');
+    if (at == std::string::npos) continue;
+    std::from_chars(value.data(), value.data() + at, made);
+    for (++at; at < value.size();) {
+      const auto end = std::min(value.find('\n', at), value.size());
+      auto& newest = latest[value.substr(at, end - at)];
+      newest = std::max(newest, made);
+      at = end + 1;
+    }
+  }
+  Folded folded;
+  folded.change.accepted = true;
+  std::map<std::string, RegisterOp> ops;
+  const std::string settings_key = zone_prefix + zone;
+  std::uint64_t taken = 0;
+  for (const auto& change : waiting) {
+    const std::string mark = numbered_prefix + zone + "/" + change.id;
+    if (marks.count(mark)) {
+      folded.done.push_back(change.key);
+      continue;
+    }
+    if (!folded.marks.empty() && taken + change.octets > most) {
+      folded.whole = false;
+      break;
+    }
+    taken += change.octets;
+    std::string wrote = std::to_string(change.made) + "\n";
+    const auto stands = [&](const std::string& key) {
+      wrote += key + "\n";
+      const auto later = latest.find(key);
+      if (later == latest.end() || later->second < change.made) return true;
+      folded.passed_over.push_back(key);
+      return false;
+    };
+    if (change.entry.zone == JournalEntry::Zone::put && stands(settings_key)) folded.change.settings = decode_zone(change.entry.settings);
+    for (const auto& op : change.entry.ops)
+      if (stands(op.key)) ops.insert_or_assign(op.key, op);
+    folded.marks.emplace(mark, std::move(wrote));
+  }
+  for (auto& [key, op] : ops) folded.change.ops.push_back(std::move(op));
+  return folded;
+}
+
+void Zones::lay_over(const Bound& bound, const std::string& zone, const std::vector<Waiting>& waiting, bool sign, Served& state) {
+  // A zone that is gone answers nothing: what waits for it is kept (settle_pending).
+  if (!state.registers.count(zone_prefix + zone)) return;
+  std::map<std::string, std::string> marks;
+  const std::string prefix = numbered_prefix + zone + "/";
+  for (auto at = state.registers.lower_bound(prefix); at != state.registers.end() && at->first.starts_with(prefix); ++at)
+    marks.emplace(at->first, text(at->second.value));
+  auto folded = fold(zone, waiting, marks, std::numeric_limits<std::uint64_t>::max());
+  if (folded.marks.empty()) return;
+  const auto unsigned_ops = folded.change.ops.size();
+  if (sign) {
+    Bound agreed = bound;
+    agreed.agreed = true;
+    sign_change(agreed, zone, state.serial, state.registers, state.applied, folded.change);
+  }
+  Served next = state;
+  // Under the applied entry's own name: the serial stays the agreed one.
+  apply_in_memory(zone, next, state.applied, entry_body(state.applied, folded.change));
+  // Its signatures are stored and this node could make none: the agreed zone
+  // is answered from, whole and signed, until the change is numbered.
+  if (sign && folded.change.ops.size() == unsigned_ops && signed_content(zone, next.registers) && state.registers.count(signature_key(zone, "", zone, "SOA")))
+    return;
+  state = std::move(next);
+}
+
+std::uint64_t Zones::held_stamp(const std::string& zone, std::uint64_t stamp, const std::vector<Waiting>& waiting) const {
+  if (waiting.empty()) return stamp;
+  std::string named = zone + "\n" + std::to_string(stamp) + "\n";
+  for (const auto& change : waiting) named += change.id + "\n";
+  const auto digest = _journal.sha256->digest(bytes(named));
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < 6; ++i) value = value << 8 | digest[i];
+  return std::uint64_t{1} << 52 | value;  // past every serial, and whole in a double
+}
+
+bool Zones::accepts(const Bound& bound, const std::string& zone) {
+  // Only a zone built here: one yet to be, or whose reseed is being decided, is decided on.
+  return _journal.entropy && journal_ports() && served(zone) && held(zone_prefix + zone, bound);
+}
+
+void Zones::plain_change(const std::string& origin, const std::string& what, const Decide& decide) {
+  using dagda::heads::RegisterOp;
+  const Bound bound;  // outside any decided change
+  const std::string zone = key_name(origin);
+  if (!accepts(bound, zone)) {
+    change(zone, what, decide);
+    return;
+  }
+  {
+    std::lock_guard lock(_accept_mutex);
+    const auto before = waiting(bound, zone);
+    auto stored = zone_register(bound, zone);
+    if (stored) stored->stamp = held_stamp(zone, stored->stamp, before);
+    auto decided = decide(stored, bound);
+    if (!decided) return;
+    // What it writes outside the zone (a batch's record) is on no serial: written with it.
+    std::vector<RegisterOp> writes;
+    std::vector<RegisterOp> inside;
+    for (auto& op : decided->ops) (zone_of_key(op.key) == zone ? inside : writes).push_back(std::move(op));
+    decided->ops = std::move(inside);
+    const std::string body = entry_body(std::nullopt, *decided);
+    if (body.size() > _journal.entry_octets) {
+      ++_entries_refused_too_large;
+      throw EntryTooLarge("cannot write " + what + ": its journal entry is " + std::to_string(body.size()) + " octets, past the bound of " +
+                          std::to_string(_journal.entry_octets));
+    }
+    // Made after everything this node holds of the zone, whatever the clocks say.
+    std::uint64_t made = std::max<std::uint64_t>(static_cast<std::uint64_t>(_journal.wall->unix_ms()), _last_made + 1);
+    if (!before.empty()) made = std::max(made, before.back().made + 1);
+    for (const auto& [key, value] : values(numbered_prefix + zone + "/", bound)) {
+      std::uint64_t at = 0;
+      std::from_chars(value.data(), value.data() + value.size(), at);
+      made = std::max(made, at + 1);
+    }
+    std::vector<std::uint8_t> id(16);
+    _journal.entropy->fill(id);
+    writes.push_back(RegisterOp::put(pending_prefix + zone + "/" + to_hex(id), bytes(std::to_string(made) + "\n" + body)));
+    const auto written = _store.commit(_space, std::move(writes), wait(bound));
+    if (!written.mutation.finished) throw OutcomeUnknown("cannot write " + what + ": " + written.mutation.why);
+    _last_made = made;
+  }
+  // Accepted. Numbering it now is a try: what stops it stops only the number.
+  if (_journal.may_decide && !_journal.may_decide()) return;
+  try {
+    number_waiting(zone, std::nullopt);
+  } catch (const std::exception& error) {
+    if (_warn) _warn(what + " is accepted, and not numbered yet: " + error.what());
+  }
+}
+
+void Zones::number_waiting(const std::string& zone, const std::optional<dannan::contract::TimePoint>& deadline) {
+  using dagda::heads::RegisterOp;
+  for (bool more = true; more;) {
+    more = false;
+    if (waiting(Bound{deadline, {}, deadline}, zone).empty()) return;
+    std::vector<std::string> done;
+    std::vector<std::string> passed_over;
+    decide_change(
+        zone, "the accepted changes of the zone " + zone,
+        [&](const std::optional<StoredRegister>& held, const Bound& bound) -> std::optional<ZoneChange> {
+          more = false;
+          done.clear();
+          passed_over.clear();
+          if (!held) return std::nullopt;  // gone: kept, and named by settle_pending
+          const auto changes = waiting(bound, zone);
+          auto folded = fold(zone, changes, values(numbered_prefix + zone + "/", bound), _journal.entry_octets);
+          done = std::move(folded.done);
+          if (folded.marks.empty()) return std::nullopt;
+          more = !folded.whole;
+          passed_over = std::move(folded.passed_over);
+          const std::int64_t now_ns = static_cast<std::int64_t>(_journal.wall->unix_ms()) * 1000000;
+          const std::int64_t expires = now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(numbered_retention).count();
+          auto& ops = folded.change.ops;
+          if (const auto state = served(zone))
+            for (const auto& [key, mark] : state->registers)
+              if (key.starts_with(numbered_prefix) && mark.expires_ns && *mark.expires_ns <= now_ns) ops.push_back(RegisterOp::remove(key));
+          for (auto& [key, value] : folded.marks) ops.push_back(RegisterOp::put(key, bytes(value), {}, expires));
+          // The records go once the entry is agreed; one left behind is known by its mark.
+          for (const auto& change : changes)
+            if (folded.marks.count(numbered_prefix + zone + "/" + change.id)) ops.push_back(RegisterOp::remove(change.key));
+          return std::move(folded.change);
+        },
+        deadline);
+    if (_warn)
+      for (const auto& key : passed_over) _warn("a change of " + key + " came after a later one was numbered: the later one stands");
+    if (done.empty()) continue;
+    std::vector<RegisterOp> removes;
+    for (const auto& key : done) removes.push_back(RegisterOp::remove(key));
+    const auto removed = _store.commit(_space, std::move(removes), wait(Bound{deadline, {}, deadline}));
+    if (!removed.mutation.finished) throw OutcomeUnknown("cannot remove the numbered changes of " + zone + ": " + removed.mutation.why);
+  }
+}
+
 void Zones::converge() { converge(Bound{}); }
 
 void Zones::converge(const Bound& bound) {
@@ -1619,7 +1839,7 @@ void Zones::converge(const Bound& bound) {
 Snapshot Zones::load(const Bindings& bindings, const SigningKeys& keys) {
   const Bound bound;
   converge(bound);
-  return build_snapshot(list(bound, ""), bindings, keys);
+  return build_snapshot(list(bound, "", true), bindings, keys);
 }
 
 void Zones::count_key_set_signatures(const Snapshot& served) {
@@ -1753,6 +1973,12 @@ std::chrono::milliseconds Zones::wait(const Bound& bound) const {
 
 Made Zones::change(const std::string& origin, const std::string& what, const Decide& decide, std::optional<dannan::contract::TimePoint> deadline) {
   const std::string zone = key_name(origin);
+  // What was accepted before this goes before it, or it would be made after it and undo it.
+  if (journal_ports()) number_waiting(zone, deadline);
+  return decide_change(zone, what, decide, deadline);
+}
+
+Made Zones::decide_change(const std::string& zone, const std::string& what, const Decide& decide, const std::optional<dannan::contract::TimePoint>& deadline) {
   // The deadline bounds every store and agreement call the change makes,
   // handed to each. Its span is split: what follows an agreed change here has
   // the last landing_share of it to itself, so an agreement that takes all
@@ -1999,7 +2225,7 @@ void Zones::create_zone(const std::string& origin, const ZoneSettings& zone) {
 void Zones::put_zone(const std::string& origin, const ZoneSettings& zone, std::optional<std::uint64_t> read) {
   const std::string key = key_name(origin);
   check_settings(origin, zone);
-  change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held, const Bound& bound) {
+  plain_change(key, "the zone " + key, [&](const std::optional<StoredRegister>& held, const Bound& bound) {
     check_read(key, held, read);
     ZoneChange put{.settings = zone};
     // A zone's DNSSEC turned off takes its key state with it (Decision 127).
@@ -2079,7 +2305,8 @@ std::optional<ZoneState> Zones::zone(const std::string& origin) {
   }
   const auto settings = zone_register(bound, zone);
   if (!settings) return std::nullopt;
-  ZoneState state{decode_zone(settings->value), settings->stamp, {}, std::nullopt};
+  const auto changes = journal_ports() ? waiting(bound, zone) : std::vector<Waiting>();
+  ZoneState state{decode_zone(settings->value), held_stamp(zone, settings->stamp, changes), {}, std::nullopt};
   for (const auto& stored : list(bound, set_prefix + zone + "/")) {
     const std::string rest = stored.key.substr(std::char_traits<char>::length(set_prefix) + zone.size() + 1);
     const auto slash = rest.rfind('/');
@@ -2106,7 +2333,7 @@ void Zones::apply_batch(const std::string& origin, const std::vector<RecordSet>&
   if (record)
     ops.push_back(dagda::heads::RegisterOp::put(batch_key(zone, record->id), bytes(record->value), {},
                                                 now_ns + std::chrono::duration_cast<std::chrono::nanoseconds>(batch_retention).count()));
-  change(zone, "the change batch", [&](const std::optional<StoredRegister>& held, const Bound& bound) {
+  plain_change(zone, "the change batch", [&](const std::optional<StoredRegister>& held, const Bound& bound) {
     check_read(zone, held, read);
     if (!held) throw NoZone(zone);
     std::vector<StoredRegister> registers{*held};
@@ -2140,7 +2367,7 @@ void Zones::remove_record_set(const std::string& origin, const std::string& owne
 }
 
 void Zones::commit_with_zone(const std::string& zone, const std::vector<dagda::heads::RegisterOp>& ops, const std::string& what) {
-  change(zone, what, [&](const std::optional<StoredRegister>& held, const Bound&) {
+  plain_change(zone, what, [&](const std::optional<StoredRegister>& held, const Bound&) {
     if (!held) throw NoZone(zone);
     return std::optional(ZoneChange{.ops = ops});
   });
@@ -2262,6 +2489,7 @@ void Zones::sign_change(const Bound& bound, const std::string& zone, std::uint64
 
 bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& decide, const std::string& what, bool& reseed, Made& made) {
   made = Made::no;
+  bound.agreed = true;
   // Decided from the zone as this node serves it, at the entry it has
   // applied; a change decided from a stale one is declined, and decided again
   // once settled. A node yet to build the zone builds it from the agreed
@@ -2400,7 +2628,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
   const std::string body = entry_body(prev, whole ? *whole : *decided);
   // One change's entry is bounded, and refused past it with nothing written;
   // a seed is not, for the zone is whole in it, and is written in parts.
-  if (!seeding && body.size() > _journal.entry_octets) {
+  if (!seeding && !decided->accepted && body.size() > _journal.entry_octets) {
     ++_entries_refused_too_large;
     throw EntryTooLarge("cannot write " + what + ": its journal entry is " + std::to_string(body.size()) + " octets, past the bound of " +
                         std::to_string(_journal.entry_octets));
@@ -2432,7 +2660,7 @@ bool Zones::journal_change(Bound bound, const std::string& zone, const Decide& d
 
   // What follows the agreement here runs in the window of its own the change
   // was given (landing_share), not in what the agreement left.
-  const Bound after{bound.landing, bound.deciding, bound.landing};
+  const Bound after{bound.landing, bound.deciding, bound.landing, true};
   // Once on the agreed chain: what it writes outside the zone (a batch's
   // record, what a removal takes with it) is written by this node, as before.
   const auto finish = [&] {
@@ -2542,18 +2770,22 @@ void Zones::settle(const std::string& origin) {
   const Bound bound;  // outside any change
   if (!journal_ports()) return;
   const std::string zone = key_name(origin);
-  std::lock_guard lock(*_serial_mutex);
-  const auto head = _journal.agreed->read(agreed_name(zone), wait(bound));
-  if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
-  if (!head.value) return;
-  try {
-    settle_to(bound, zone, *head.value);
-  } catch (const std::exception& error) {
-    // Journalled, and not whole here: not served from the store's older keys.
-    std::lock_guard served_lock(_served_mutex);
-    if (!_served.count(zone)) _unbuilt.insert_or_assign(zone, error.what());
-    throw;
+  {
+    std::lock_guard lock(*_serial_mutex);
+    const auto head = _journal.agreed->read(agreed_name(zone), wait(bound));
+    if (!head.committed) throw std::runtime_error("cannot read the agreed serial of " + zone + ": " + head.why);
+    if (head.value) {
+      try {
+        settle_to(bound, zone, *head.value);
+      } catch (const std::exception& error) {
+        // Journalled, and not whole here: not served from the store's older keys.
+        std::lock_guard served_lock(_served_mutex);
+        if (!_served.count(zone)) _unbuilt.insert_or_assign(zone, error.what());
+        throw;
+      }
+    }
   }
+  number_waiting(zone, std::nullopt);
 }
 
 std::map<std::string, std::string> Zones::unbuilt() const {
@@ -2566,7 +2798,13 @@ std::vector<std::string> Zones::settle_pending() {
   std::vector<std::string> failed;
   if (!journal_ports()) return failed;
   std::set<std::string> zones;
+  std::map<std::string, std::size_t> accepted;  // the changes that wait, by zone
   try {
+    for (const auto& [key, held] : store_list(bound, pending_prefix)) {
+      const std::string rest = key.substr(std::char_traits<char>::length(pending_prefix));
+      ++accepted[rest.substr(0, rest.find('/'))];
+    }
+    for (const auto& [zone, count] : accepted) zones.insert(zone);
     for (const auto& origin : origins()) zones.insert(origin);
     for (const auto& [key, held] : store_list(bound, journalled_prefix)) zones.insert(key.substr(std::char_traits<char>::length(journalled_prefix)));
     std::lock_guard lock(_served_mutex);
@@ -2574,15 +2812,21 @@ std::vector<std::string> Zones::settle_pending() {
   } catch (const std::exception& error) {
     failed.push_back(std::string("cannot settle the zones: ") + error.what());
   }
+  const bool may_number = !accepted.empty() && (!_journal.may_decide || _journal.may_decide());
   for (const auto& zone : zones) {
     try {
+      const bool number = may_number && accepted.count(zone);
       // Pending: an entry past the one applied, or any entry of a zone not
       // built here yet.
       const auto base = served(zone);
       const auto above = base ? std::optional(padded(base->serial) + "~") : std::nullopt;
       bool first = true;
-      if (journal_from(bound, zone, above, [&first](const std::string&) { return std::exchange(first, false); }).empty()) continue;
+      if (journal_from(bound, zone, above, [&first](const std::string&) { return std::exchange(first, false); }).empty() && !number) continue;
       settle(zone);
+      if (!number) continue;
+      if (const auto left = store_list(bound, pending_prefix + zone + "/").size())
+        failed.push_back(std::to_string(left) + " accepted changes of the zone " + zone +
+                         " are kept and cannot be numbered: " + (held(zone_prefix + zone, bound) ? "they cannot be read" : "there is no such zone"));
     } catch (const std::exception& error) {
       std::lock_guard lock(_served_mutex);
       failed.push_back(_unbuilt.count(zone) ? "the zone " + zone + " is not served here: its agreed serial does not build: " + error.what()
