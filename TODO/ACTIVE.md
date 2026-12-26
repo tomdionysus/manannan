@@ -160,7 +160,38 @@ exist:
         settle() does the numbering. To change with the code: AnEntryNoSerialNames...
         (daemon_zones_test.cpp) and others that expect a refused agreement to throw
         for a plain change. Commit D part 2 (its own files only) before E.
-      - Settled by the second reading (2026-12-26), all still to be written:
+      - CORRECTED 2026-12-26 (Decision 169); this wins over what is above:
+        - `read` on put_zone and apply_batch is If-Held, a node's own guard: the
+          change is ACCEPTED cut off, judged on the zone as this node holds it
+          with what waits laid over. Only creating a zone, removing one, key
+          states, refresh, materialise and UPDATE go the decided way. The test
+          RefusesAChangeHeldToAReadWhileCutOff turns round: accepted when the
+          zone is as read, ZoneChanged when a waiting change came since.
+        - With changes waiting, the stamp zone() gives and the guard judges is
+          one of its own (a digest over the applied entry and the waiting ids),
+          so it matches no agreed serial. Not put in the registers.
+        - change() numbers what waits BEFORE it decides (split: change() =
+          number_waiting() then decide_change(), the present body), or a
+          waiting change would undo the decided one after it.
+        - Time made = max(now, last made here + 1, newest waiting + 1, newest
+          mark + 1), under a mutex held over guard and commit. A mark
+          numbered/<zone>/<id> holds "<made ms>" and each key it wrote, one a
+          line; an op older than a mark naming its key is left out and warned
+          of (the later write stands). Marks expire after 30 days, and a
+          numbering entry removes the expired ones. remove_zone leaves them.
+        - A batch's ops outside the zone go in the same commit as the pending
+          record, not in its text.
+        - ZoneChange gains `accepted`: its entry is not refused by the bound.
+          Text past the bound is refused at acceptance.
+        - Journal gains entropy and `may_decide` (none: always tried): false
+          skips the try in accept() and settle_pending(), so neither waits.
+        - Bound gains `agreed`, set by journal_change: served_view() lays
+          nothing over. The overlay is apply_in_memory() under the applied
+          entry's own name; load() signs it with sign_change(), and serves the
+          agreed data where stored signatures exist and none could be made.
+          The waiting records are read before the served state.
+        - Waiting changes of a zone that is gone: kept, a settle_pending line.
+      - Settled by the second reading (2026-12-26), where not corrected above:
         - The entropy port is appended at the end of Journal, so the fixtures'
           positional Journal{...} still compiles; without it a plain change
           keeps the present path. node.cpp gives it, and node.cpp is left alone
@@ -200,11 +231,19 @@ Mapping: Came::founded in List says whether this node was in the founding;
 standing is NodeState not_founded, unfounded, member. Sent 2026-12-26, no answer
 yet: a late batch's register keys cannot be listed; how a host ends its own
 delay_retired and finds it again after a restart. reason.h needs no change; store.h is not ours.
+Q1 ANSWERED (Tom, 2026-12-26 16:00Z, through LDC): the 4f line replaces Dannan
+0.16.0 and Dagda 0.9.0 as releases. No 0.6.0 on the old line: our next release
+is on contract 2, its tag on his yes. The outgoing trust fix is to be built on
+its feature branch NOW; the second-pair run waits for contract-2 nodes. A
+found-over revert sets the writes made after the act aside, until Dagda's
+separate layout v20 move. Sections below that wait for a 0.6.0 cut on Dagda
+0.9.0 are superseded by this.
 Waits on LDC: G1 open with kind and rule and G2 keep-both (Dagda step 6), G3 and
-G4 decided spaces (step 10); Q1, whether Dagda 0.9.0 and Dannan 0.16.0 still
-come, with Tom in LDC's next batch. Until Q1: no 0.6.0 cut, no second-pair run,
-no trust fix run. LDC passes the If-Held gaps to Dannan and Tir Admin, and
-checks what depends on Manannan before the all-stop upgrade is put to Tom.
+G4 decided spaces (step 10); the late batch's key list (with Dagda); the end and
+listing of delay_retired (with Dannan); whether our 400 for a real tag on merged
+data is the standard's answer (with Tom). Dannan adds Call::if_held and the CORS
+header to the admin kit: drop our own If-Held reading once it is on develop.
+LDC checks what depends on Manannan before the all-stop upgrade is put to Tom.
 Feature branches, designs included, may be committed and pushed (Tom, through
 LDC, 2026-12-26); merges to develop, tags and releases need his yes.
 Production, later, each step on Tom's word: a proof on a copy, then all three
@@ -966,6 +1005,12 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+169. If-Held changes are accepted like plain ones, and a late change does not
+     beat a newer one (2026-12-26, correcting 168). If-Held is a node's own
+     guard (165, 4f 4.4, web standard 1.5), so refusing it cut off would break
+     rules 2 and 3. A decided change first numbers what waits, and each
+     numbered change leaves a mark with its time and keys, so that the merge
+     rule (the later write stands) holds whichever order they arrive in.
 168. A plain record change is accepted before its serial is agreed
      (2026-12-26). It is kept as a pending change in the merged space and
      answered from at once; any node that reaches a majority folds the waiting
