@@ -932,6 +932,12 @@ nobody in, and each node's log names it. Set the name's password again to
 keep one record. A record a node cannot read is left out and logged, and the
 other administrators still sign in.
 
+The administrator set under 0.5 is carried over once, by the node the cluster
+is founded from, which logs `the local administrator is carried from the store
+of before`; a name set again before that keeps its new password. Afterwards an
+old copy of that record, brought by a node that was away, signs nobody in, even
+if it is kept as late data: set the password again.
+
 A password given while the node waits for its cluster's founding is kept
 beside it as `admin-password.waiting.TIME`. The node the cluster is founded from
 takes it then. A node that joins instead leaves it and says so in its log:

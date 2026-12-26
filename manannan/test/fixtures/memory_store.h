@@ -4,7 +4,7 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The admin space's registers in memory, for the sessions' tests: what is
+// The administrators' registers in memory, for the sessions' tests: what is
 // put, with its expiry, and a switch that makes every call fail.
 #pragma once
 #include <dannan/crypto/ports.h>
@@ -59,7 +59,7 @@ struct MemoryStore {
   void local_administrator(const std::string& username, const std::string& password, const dannan::crypto::PasswordHash& passwords) {
     const auto phc = passwords.hash(dannan::crypto::Secret({reinterpret_cast<const std::uint8_t*>(password.data()), password.size()}), {64, 1, 1});
     std::lock_guard lock(mutex);
-    held[admin::local_administrator_key] = {admin::encode_local_administrator(username, phc), 0};
+    held[admin::local_administrators_prefix + std::string(32, '0')] = {admin::encode_local_administrator(username, phc), 0};
   }
 };
 

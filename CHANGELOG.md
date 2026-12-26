@@ -56,7 +56,7 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
 - There may be several local administrators, each with a password of its own.
   `manannan admin-password NAME` changes that name's or adds it, and no longer
   replaces another's; `manannan admin-remove NAME` removes one. The one set
-  before stays. Of two of one name set on nodes cut off from each other, the
+  before is carried over once, by the node the cluster is founded from. Of two of one name set on nodes cut off from each other, the
   first made signs in and the other is logged.
 - New settings: `admin.tokens` (configured bearer tokens, by SHA3-256),
   `admin.limits`, `admin.cors_origins`, `admin.step_up` and

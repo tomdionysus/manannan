@@ -1255,15 +1255,25 @@ class Serving {
     // Its change batches' acknowledgements count from now on (spec 11.1).
     if (_dns) _program.context().nodes().advertise(serves_advert, dannan::net::Bytes{'1'});
     _zone_thread = std::thread([this] {
-      while (_zone_reload->next()) load_zones();
+      while (_zone_reload->next()) {
+        load_zones();
+        check_administrators();
+      }
     });
   }
 
   // The administrators and the change log are the cluster's: every node opens
-  // and keeps their space, whether or not it serves the admin API.
+  // and keeps their spaces, whether or not it serves the admin API.
   void open_admin_log() {
-    _admin_log = std::make_unique<AdminLog>(*_port);
-    _admin_log->open();
+    auto administrators = std::make_unique<RegisterSpace>(*_port, spaces::administrators);
+    administrators->open();
+    auto changes = std::make_unique<AdminLog>(*_port);
+    changes->open();
+    {
+      const std::lock_guard lock(_administrator_mutex);  // the zone thread runs already (check_administrators)
+      _administrators = std::move(administrators);
+      _admin_log = std::move(changes);
+    }
     _program.logger("manannan").info(std::string("every space of the store is open, ") + AdminLog::space + " the last");
   }
 
@@ -1427,7 +1437,7 @@ class Serving {
       const dannan::sched::WorkContext context(dannan::sched::FrameType::foreground, {}, nullptr, "manannan admin API");
       return _program.context().workers().submit(context, [job = std::move(job)](dannan::sched::WorkerPool::Turn&) { job(); }).accepted;
     };
-    _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_admin_log));
+    _admin_store = std::make_unique<admin::KeyValue>(admin::key_value(*_administrators));
     _start_writes.make("the local administrator's password cannot be put in the store", [this] { take_local_administrator(); });
     if (!_admin_settings.local) log.info("the local administrator's sign-in is off (admin.local)");
 
@@ -1554,13 +1564,39 @@ class Serving {
     if (!_admin_store || waiting()) return;
     if (_password_held) keep_password_waiting();
     _password_held = false;
-    for (const auto& held : files_given(_admin_settings.state, waiting_password_file)) {
+    const auto waited = files_given(_admin_settings.state, waiting_password_file);
+    const auto given = files_given(_admin_settings.state, admin_password_file);
+    if (!waited.empty() || !given.empty()) carry_old_administrator();  // first, so that a password given now is the later
+    for (const auto& held : waited) {
       if (_founding.founded_here())
         take_password(held);
       else
         _program.logger("manannan").warn(held.string() + " is not taken: this node joined a cluster, which has its own administrators; remove the file");
     }
-    for (const auto& file : files_given(_admin_settings.state, admin_password_file)) take_password(file);
+    for (const auto& file : given) take_password(file);
+  }
+
+  // 0.5's administrator, into the space the administrators have now: by the node the cluster was
+  // founded from, once a run at most. With _administrator_mutex held.
+  void carry_old_administrator() {
+    if (_administrator_carried || !_administrators || waiting() || !_founding.founded_here()) return;
+    const auto log = _program.logger("manannan");
+    if (admin::carry_administrator(admin::key_value(*_admin_log), admin::key_value(*_administrators), _sha256,
+                                   [&](const std::string& line) { log.warn(line); })) {
+      log.info("the local administrator is carried from the store of before");
+      reload_sign_on();
+    }
+    _administrator_carried = true;
+  }
+  // After each load of the zones until it is done, on their thread: it may wait on the cluster's
+  // newest head, which the DNS must not.
+  void check_administrators() {
+    const std::lock_guard lock(_administrator_mutex);
+    try {
+      carry_old_administrator();
+    } catch (const std::exception& error) {
+      _program.logger("manannan").warn(std::string("cannot carry the local administrator from the store of before yet: ") + error.what());
+    }
   }
 
   // While the node waits: a password given is kept aside under its own name,
@@ -1633,7 +1669,7 @@ class Serving {
       if (!_admin_store || !_admin_serving) return;
       const bool was_readable = _admin_readable;
       if (!_admin_readable) try {
-          (void)_admin_store->list(admin::local_administrator_key, false);
+          (void)_admin_store->list(admin::local_administrators_prefix, false);
           _admin_readable = true;
         } catch (const std::exception& error) {
           why = std::string("the admin API cannot read its store yet: ") + error.what();
@@ -1665,8 +1701,9 @@ class Serving {
       const std::lock_guard lock(_administrator_mutex);
       _admin_store.reset();
       _admin_readable = false;
+      _administrators.reset();
+      _admin_log.reset();
     }
-    _admin_log.reset();
   }
 
   // The cluster's nodes as the API shows them: the roster's, with the
@@ -2471,7 +2508,9 @@ class Serving {
   KeySettings _key_settings;
   std::unique_ptr<AdminLog> _admin_log;
   std::unique_ptr<admin::StoreBackend> _admin_backend;
-  std::mutex _administrator_mutex;  // the password file, and _admin_store against a stop
+  std::mutex _administrator_mutex;  // the password file, and _admin_store and its spaces against a stop
+  std::unique_ptr<RegisterSpace> _administrators;
+  bool _administrator_carried = false;  // under _administrator_mutex: 0.5's administrator, or that there is none to carry
   std::unique_ptr<admin::KeyValue> _admin_store;
   bool _password_held = false;   // under _administrator_mutex: this run has waited, and not yet taken what it was given meanwhile
   bool _admin_readable = false;  // under _administrator_mutex: a read of _admin_store has succeeded

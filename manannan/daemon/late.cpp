@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <string_view>
 
+#include "manannan/admin/local_administrator.h"
 #include "manannan/daemon/spaces.h"
 #include "manannan/daemon/upstream.h"
 
@@ -69,6 +70,8 @@ LateVerdict judge_late(const LateWrite& write, const LateFacts& facts) {
   // Each node writes its own addresses again.
   if (write.space == spaces::nodes.name) return LateVerdict::drop;
   if (write.space == spaces::admin.name && write.key.starts_with("audit/")) return LateVerdict::keep;
+  // That the administrators were seeded, which gives nobody anything.
+  if (write.space == spaces::administrators.name && write.key == admin::local_seeded_key && !write.removal) return LateVerdict::keep;
   return LateVerdict::ask;
 }
 

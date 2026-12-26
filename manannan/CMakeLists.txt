@@ -27,6 +27,7 @@ add_library(manannan_core STATIC
   daemon/key_set.cpp
   daemon/migrate.cpp
   daemon/owed_writes.cpp
+  daemon/register_space.cpp
   daemon/keycheck.cpp
   daemon/late.cpp
   daemon/late_inbox.cpp

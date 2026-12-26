@@ -5,9 +5,9 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 // The local administrators (spec 11.4, Decisions 34 and 167): each a username
-// and an Argon2id form of its password, kept in the admin space of the store
-// so one password serves the cluster, and signed on through the kit's
-// password sign-on (dannan::admin::PasswordSignOn), whose sessions are the
+// and an Argon2id form of its password, kept in a space of their own in the
+// store (spaces::administrators), so one password serves the cluster, and
+// signed on through the kit's password sign-on (dannan::admin::PasswordSignOn), whose sessions are the
 // node's own. Each is a record under a random identity, its username an
 // attribute, so two made on two sides of a partition are both there after it.
 #pragma once
@@ -24,18 +24,19 @@
 #include "dannan/crypto/ports.h"
 
 namespace manannan::daemon {
-class AdminLog;
+class RegisterSpace;
 }
 
 namespace manannan::admin {
 
-// The one administrator's key before each had an identity: read as one more
-// record, the first made, and changed or removed where it is.
+// The one administrator's key up to 0.5, in the change log's space (spaces::admin).
 inline constexpr const char* local_administrator_key = "local/administrator";
 // Before the 32 hex digits of a record's identity.
 inline constexpr const char* local_administrators_prefix = "local/administrators/";
+// There once the administrators have been seeded, for good: nothing seeds them again.
+inline constexpr const char* local_seeded_key = "local/seeded";
 
-// The registers of the admin space: get, put (expiring at wall nanoseconds,
+// The registers of a space: get, put (expiring at wall nanoseconds,
 // 0 never), remove, and list, those under a prefix in the order of their
 // keys, from the cluster's newest head first when `newest`. Each may block
 // and may throw.
@@ -45,8 +46,8 @@ struct KeyValue {
   std::function<void(const std::string& key)> remove;
   std::function<std::vector<std::pair<std::string, std::string>>(const std::string& prefix, bool newest)> list;
 };
-// Over the admin space; `log` must outlive what is returned.
-KeyValue key_value(daemon::AdminLog& log);
+// `space` must outlive what is returned.
+KeyValue key_value(daemon::RegisterSpace& space);
 
 // What the local administrator's password is hashed at: Argon2id, 64 MiB,
 // three passes, four lanes. The sign-on checks an unknown username at the
@@ -78,6 +79,20 @@ void set_local_administrator(const KeyValue& store, const std::string& username,
 // Removes every record of that name; whether there was one.
 bool remove_local_administrator(const KeyValue& store, const std::string& username);
 
+// Carries 0.5's one administrator from `before`, the change log's space, to
+// `store`, the administrators' own, once for the cluster: under an identity
+// made from the record (`sha256`), so a carrying broken off and done again
+// makes no second one; not at all when `store` has that name already, set
+// since; and never again once the store says it was seeded, since a record
+// that came back late would sign in with a password long changed. The old
+// record is removed last. One that cannot be read is left there, and `warn`
+// told. With no such record nothing is written, the mark included: this node may
+// only not have it yet. Whether one was carried. Throws as the store does; done
+// again, it goes on from there. For the node that founded the cluster, before
+// it takes a password.
+bool carry_administrator(const KeyValue& before, const KeyValue& store, const dannan::crypto::Hash& sha256,
+                         const std::function<void(const std::string&)>& warn);
+
 // The local administrators as the kit's sign-on reads them: each record in
 // the store as a user, subject "local:<username>", with every scope
 // (roles.h). Of two records of one name, the first made (then the lower key)
@@ -85,7 +100,7 @@ bool remove_local_administrator(const KeyValue& store, const std::string& userna
 // sets or removes that name. A record that cannot be read is left out, the
 // rest still served. `warn` is told of either when it is first seen. No user
 // while admin.local is off, and none while the store has never yet been read
-// (a node listens before its admin space has a head).
+// (a node listens before their space has a head).
 //
 // users() reads the store, and so blocks. Not thread-safe: its caller
 // serialises the calls. `store` must outlive it.

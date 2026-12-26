@@ -48,10 +48,12 @@ TEST(Spaces, EachIsOpenedOnceWithTheTablesKindAndRule) {
   manannan::daemon::Threshold threshold(store, std::string(32, 'a'), sealer, frost, entropy, hashes.sha256, nullptr);
   manannan::daemon::Upstream upstream(store, hashes.sha256);
   manannan::daemon::AdminLog log(store);
+  manannan::daemon::RegisterSpace administrators(store, manannan::daemon::spaces::administrators);
   zones.open();
   threshold.open();
   upstream.open();
   log.open();
+  administrators.open();
 
   const auto opened = store.opened();
   EXPECT_EQ(opened.size(), manannan::daemon::spaces::all.size());

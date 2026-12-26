@@ -106,12 +106,15 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   manannan::daemon::Upstream upstream(upstream_store, hashes.sha256);
   manannan::daemon::DagdaStore log_store(a.api());
   manannan::daemon::AdminLog log(log_store);
+  manannan::daemon::DagdaStore administrators_store(a.api());
+  manannan::daemon::RegisterSpace administrators_space(administrators_store, manannan::daemon::spaces::administrators);
   a.context().hlc().set_out_of_bounds(true);
   zones.open();
   threshold.open();
   upstream.open();
   log.open();
-  const auto store = manannan::admin::key_value(log);
+  administrators_space.open();
+  const auto store = manannan::admin::key_value(administrators_space);
 
   std::vector<std::string> warnings;
   OwedWrites owed([&](const std::string& line) { warnings.push_back(line); });
@@ -127,7 +130,7 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   // Nothing half written, and the store still read.
   EXPECT_TRUE(threshold.sealing_keys().empty());
   EXPECT_TRUE(upstream.targets().empty());
-  EXPECT_TRUE(store.list(manannan::admin::local_administrator_key, true).empty());
+  EXPECT_TRUE(store.list(manannan::admin::local_administrators_prefix, true).empty());
 
   ASSERT_FALSE(a.context().hlc().issuing());
   a.context().hlc().set_out_of_bounds(false);
@@ -137,7 +140,7 @@ TEST(OwedWrites, TakesEachOfTheStartsWritesOnceTheStoreStampsAgain) {
   EXPECT_EQ(threshold.sealing_keys().count(node), 1u);
   EXPECT_EQ(upstream.targets().size(), 1u);
   // Through the store itself: under an identity of its own, listed by its prefix and found by its key.
-  const auto administrators = store.list(manannan::admin::local_administrator_key, false);
+  const auto administrators = store.list(manannan::admin::local_administrators_prefix, false);
   ASSERT_EQ(administrators.size(), 1u);
   EXPECT_TRUE(administrators[0].first.starts_with(manannan::admin::local_administrators_prefix)) << administrators[0].first;
   EXPECT_EQ(administrators[0].second, manannan::admin::encode_local_administrator("admin", "$argon2id$x", 7));

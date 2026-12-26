@@ -37,7 +37,8 @@ TEST(Late, AnOperatorsDataIsAskedNeverDropped) {
     EXPECT_EQ(judge_late(brought(spaces::zones, key), all(LateVerdict::drop)), LateVerdict::ask) << key;
   EXPECT_EQ(judge_late(brought(spaces::upstream, "target/aws_route53"), all(LateVerdict::keep)), LateVerdict::ask);
   EXPECT_EQ(judge_late(brought(spaces::upstream, "removed/aws_route53/1"), all(LateVerdict::keep)), LateVerdict::ask);
-  EXPECT_EQ(judge_late(brought(spaces::admin, "local/administrators/1"), all(LateVerdict::keep)), LateVerdict::ask);
+  EXPECT_EQ(judge_late(brought(spaces::administrators, "local/administrators/1"), all(LateVerdict::keep)), LateVerdict::ask);
+  EXPECT_EQ(judge_late(brought(spaces::admin, "local/administrator"), all(LateVerdict::keep)), LateVerdict::ask);  // 0.5's
 }
 
 TEST(Late, AKindNotKnownIsAsked) {
@@ -91,6 +92,7 @@ TEST(Late, ANodesOwnRegistryRecordIsKeptUnlessAnotherTookItOver) {
 
 TEST(Late, HistoryIsKeptAndWhatIsMadeAgainIsDropped) {
   EXPECT_EQ(judge_late(brought(spaces::admin, "audit/1"), all(LateVerdict::drop)), LateVerdict::keep);
+  EXPECT_EQ(judge_late(brought(spaces::administrators, "local/seeded"), all(LateVerdict::drop)), LateVerdict::keep);
   EXPECT_EQ(judge_late(brought(spaces::zones, "batch/example.com./1"), all(LateVerdict::drop)), LateVerdict::keep);
   EXPECT_EQ(judge_late(brought(spaces::zones, "tsig-gone/1"), all(LateVerdict::drop)), LateVerdict::keep);
   EXPECT_EQ(judge_late(brought(spaces::zones, "sig/example.com.//www.example.com./A"), all(LateVerdict::drop)), LateVerdict::drop);
@@ -102,7 +104,7 @@ TEST(Late, NoSecretIsShown) {
   for (const char* key : {"tsig-key/1", "tsig-seal/1/a", "tsig-next/1", "tsig/k.example.com.", "new-kind/1"})
     EXPECT_FALSE(manannan::daemon::late_value_shown(brought(spaces::zones, key))) << key;
   EXPECT_FALSE(manannan::daemon::late_value_shown(brought(spaces::keys, "held/a")));
-  EXPECT_FALSE(manannan::daemon::late_value_shown(brought(spaces::admin, "local/administrators/1")));
+  EXPECT_FALSE(manannan::daemon::late_value_shown(brought(spaces::administrators, "local/administrators/1")));
   EXPECT_FALSE(manannan::daemon::late_value_shown(brought(spaces::upstream, "target/aws_route53")));
   EXPECT_TRUE(manannan::daemon::late_value_shown(brought(spaces::zones, "rrset/example.com./www.example.com./A")));
   EXPECT_TRUE(manannan::daemon::late_value_shown(brought(spaces::upstream, "record/aws_route53/1")));

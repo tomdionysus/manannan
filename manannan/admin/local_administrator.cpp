@@ -16,7 +16,7 @@
 
 #include "manannan/admin/reader.h"
 #include "manannan/admin/roles.h"
-#include "manannan/daemon/admin_log.h"
+#include "manannan/daemon/register_space.h"
 
 namespace manannan::admin {
 namespace {
@@ -35,9 +35,7 @@ struct Held {
 };
 Held held_in(const KeyValue& store, bool newest) {
   Held held;
-  // The one key of before is the prefix of the others'.
-  for (const auto& [key, value] : store.list(local_administrator_key, newest)) {
-    if (key != local_administrator_key && !key.starts_with(local_administrators_prefix)) continue;
+  for (const auto& [key, value] : store.list(local_administrators_prefix, newest)) {
     if (auto administrator = decode_local_administrator(key, value))
       held.administrators.push_back(std::move(*administrator));
     else
@@ -49,10 +47,10 @@ Held held_in(const KeyValue& store, bool newest) {
 
 }  // namespace
 
-KeyValue key_value(daemon::AdminLog& log) {
-  return {[&log](const std::string& key) { return log.get(key); },
-          [&log](const std::string& key, const std::string& value, std::int64_t expires_ns) { log.put(key, value, expires_ns); },
-          [&log](const std::string& key) { log.remove(key); }, [&log](const std::string& prefix, bool newest) { return log.list(prefix, newest); }};
+KeyValue key_value(daemon::RegisterSpace& space) {
+  return {[&space](const std::string& key) { return space.get(key); },
+          [&space](const std::string& key, const std::string& value, std::int64_t expires_ns) { space.put(key, value, expires_ns); },
+          [&space](const std::string& key) { space.remove(key); }, [&space](const std::string& prefix, bool newest) { return space.list(prefix, newest); }};
 }
 
 std::string encode_local_administrator(const std::string& username, const std::string& phc, std::int64_t made_ns) {
@@ -97,6 +95,29 @@ bool remove_local_administrator(const KeyValue& store, const std::string& userna
     found = true;
   }
   return found;
+}
+
+bool carry_administrator(const KeyValue& before, const KeyValue& store, const dannan::crypto::Hash& sha256,
+                         const std::function<void(const std::string&)>& warn) {
+  if (store.get(local_seeded_key)) return false;
+  std::optional<std::string> record;
+  for (auto& [key, value] : before.list(local_administrator_key, true))
+    if (key == local_administrator_key) record = std::move(value);
+  if (!record) return false;
+  const auto old = decode_local_administrator(local_administrator_key, *record);
+  if (!old) {
+    warn("the local administrator's record of before cannot be read, and signs nobody in: set the password again with manannan admin-password");
+    return false;
+  }
+  const auto held = held_in(store, true).administrators;
+  const bool carried = std::ranges::none_of(held, [&](const StoredAdministrator& administrator) { return administrator.username == old->username; });
+  if (carried) {
+    const auto digest = sha256.digest({reinterpret_cast<const std::uint8_t*>(record->data()), record->size()});
+    store.put(local_administrators_prefix + dannan::encoding::hex(digest).substr(0, 32), *record, 0);
+  }
+  store.put(local_seeded_key, "{}", 0);
+  before.remove(local_administrator_key);
+  return carried;
 }
 
 LocalAdministrator::LocalAdministrator(KeyValue& store, bool enabled, std::function<void(const std::string&)> warn)

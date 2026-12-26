@@ -4,7 +4,7 @@
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
-// The local administrators (spec 11.4, Decisions 34, 148 and 167): each a
+// The local administrators (spec 11.4, Decisions 34, 148, 167 and 176): each a
 // record of its own in the store, and those records as the users of the kit's
 // password sign-on, with every scope; two of one name told apart; nobody
 // while admin.local is off, and nobody while the store has never been read.
@@ -75,19 +75,74 @@ TEST(AdminLocalAdministrator, OfTwoOfOneNameTheFirstMadeSignsInUntilTheNameIsSet
   EXPECT_EQ(signing_on(local), (Users{{"ana", "$argon2id$new"}}));
 }
 
-TEST(AdminLocalAdministrator, KeepsTheOneRecordOfBeforeWhereItIs) {
+TEST(AdminLocalAdministrator, TheOneOfBeforeIsCarriedOnceAndNeverAgain) {
+  MemoryStore old_space;
   MemoryStore store;
+  auto before = old_space.key_value();
   auto key_value = store.key_value();
+  const manannan::test::Sha256Ports hashes;
   manannan::test::CountingEntropy entropy;
   LocalAdministrator local(key_value, true, unsaid);
-  store.held[local_administrator_key] = {encode_local_administrator("admin", "$argon2id$old"), 0};
-  set_local_administrator(key_value, "ana", "$argon2id$1", 10, entropy);
-  EXPECT_EQ(signing_on(local), (Users{{"admin", "$argon2id$old"}, {"ana", "$argon2id$1"}}));
+  // Not here yet: nothing is written that would stop a later carrying.
+  EXPECT_FALSE(carry_administrator(before, key_value, hashes.sha256, unsaid));
+  EXPECT_TRUE(store.held.empty());
+  const std::string record = encode_local_administrator("admin", "$argon2id$old");
+  old_space.held["audit/1"] = {"{}", 0};
+  old_space.held[local_administrator_key] = {record, 0};
+  EXPECT_TRUE(carry_administrator(before, key_value, hashes.sha256, unsaid));
+  EXPECT_EQ(signing_on(local), (Users{{"admin", "$argon2id$old"}}));
+  EXPECT_FALSE(old_space.held.contains(local_administrator_key));
+  EXPECT_TRUE(old_space.held.contains("audit/1"));
+  // The password is changed, then the old record comes back with a node long away: it signs nobody in.
   set_local_administrator(key_value, "admin", "$argon2id$new", 20, entropy);
-  EXPECT_EQ(store.held.at(local_administrator_key).first, encode_local_administrator("admin", "$argon2id$new"));
-  EXPECT_EQ(store.held.size(), 2u);
-  EXPECT_TRUE(remove_local_administrator(key_value, "admin"));
-  EXPECT_FALSE(store.held.contains(local_administrator_key));
+  old_space.held[local_administrator_key] = {record, 0};
+  EXPECT_FALSE(carry_administrator(before, key_value, hashes.sha256, unsaid));
+  EXPECT_EQ(signing_on(local), (Users{{"admin", "$argon2id$new"}}));
+}
+
+TEST(AdminLocalAdministrator, ACarryingBrokenOffIsDoneAgainWithNoSecondRecord) {
+  MemoryStore old_space;
+  MemoryStore store;
+  auto before = old_space.key_value();
+  auto key_value = store.key_value();
+  const manannan::test::Sha256Ports hashes;
+  LocalAdministrator local(key_value, true, unsaid);
+  old_space.held[local_administrator_key] = {encode_local_administrator("admin", "$argon2id$old"), 0};
+  // Broken off after the record and before the mark.
+  auto broken = key_value;
+  broken.put = [&](const std::string& key, const std::string& value, std::int64_t expires_ns) {
+    if (key == local_seeded_key) throw std::runtime_error("the store is not answering");
+    key_value.put(key, value, expires_ns);
+  };
+  EXPECT_THROW(carry_administrator(before, broken, hashes.sha256, unsaid), std::runtime_error);
+  EXPECT_TRUE(old_space.held.contains(local_administrator_key));
+  EXPECT_FALSE(carry_administrator(before, key_value, hashes.sha256, unsaid));
+  EXPECT_EQ(signing_on(local), (Users{{"admin", "$argon2id$old"}}));
+  EXPECT_TRUE(store.held.contains(local_seeded_key));
+  EXPECT_FALSE(old_space.held.contains(local_administrator_key));
+}
+
+TEST(AdminLocalAdministrator, ANameSetSinceIsNotCarriedAndAnUnreadableRecordIsToldOf) {
+  MemoryStore old_space;
+  MemoryStore store;
+  auto before = old_space.key_value();
+  auto key_value = store.key_value();
+  const manannan::test::Sha256Ports hashes;
+  manannan::test::CountingEntropy entropy;
+  LocalAdministrator local(key_value, true, unsaid);
+  std::vector<std::string> warnings;
+  const auto warn = [&](const std::string& line) { warnings.push_back(line); };
+  old_space.held[local_administrator_key] = {"not json", 0};
+  EXPECT_FALSE(carry_administrator(before, key_value, hashes.sha256, warn));
+  EXPECT_EQ(warnings.size(), 1u);
+  EXPECT_TRUE(old_space.held.contains(local_administrator_key));
+  EXPECT_TRUE(store.held.empty());
+  // The old password, with no time of its own, would sort first and win.
+  set_local_administrator(key_value, "admin", "$argon2id$new", 20, entropy);
+  old_space.held[local_administrator_key] = {encode_local_administrator("admin", "$argon2id$old"), 0};
+  EXPECT_FALSE(carry_administrator(before, key_value, hashes.sha256, warn));
+  EXPECT_EQ(signing_on(local), (Users{{"admin", "$argon2id$new"}}));
+  EXPECT_EQ(warnings.size(), 1u);
 }
 
 TEST(AdminLocalAdministrator, IsTheStoresRecordAsOneUserWithEveryScope) {

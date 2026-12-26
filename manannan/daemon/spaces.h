@@ -46,14 +46,16 @@ inline constexpr Space keys{"manannan/keys", MergeRule::keep_both, true};
 inline constexpr Space upstream{"manannan/upstream", MergeRule::keep_both, false};
 // Each node's own addresses (upstream.h): one writer a key.
 inline constexpr Space nodes{"manannan/nodes", MergeRule::later_write, false};
-// Administrators and the change log (admin_log.h). Each administrator is a
-// record under a random identity: of two edits of one the later stands, a
-// removed one never comes back, and the same person added again is a new
-// record. A change log entry has an id of its own and is never removed: it
-// expires.
-inline constexpr Space admin{"manannan/admin", MergeRule::later_write, false, true};
+// The change log (admin_log.h): an entry has an id of its own and expires. Up
+// to 0.5 the local administrator was here too.
+inline constexpr Space admin{"manannan/admin", MergeRule::later_write, false};
+// The administrators (admin/local_administrator.h), each a record under a
+// random identity: of two edits of one the later stands, a removed one never
+// comes back, and the same person added again is a new record. A space of
+// their own, since a space's rules are fixed where it was founded.
+inline constexpr Space administrators{"manannan/administrators", MergeRule::later_write, false, true};
 
-inline constexpr std::array all{zones, keys, upstream, nodes, admin};
+inline constexpr std::array all{zones, keys, upstream, nodes, admin, administrators};
 
 }  // namespace spaces
 
