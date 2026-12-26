@@ -197,18 +197,32 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 125 (text bd7fcb47e89810c1): no objection. Sent 18:27Z, with the
-question in L; no answer yet. HOLD from Dannan
-(2026-12-26): nothing over several keys or several sets is built until LDC says so.
-L. NEXT AFTER I: 3.8 lets the administrators' space hold nothing else that expires,
-so the change log moves out of manannan/admin to a space of its own. Asked of Dagda
-through LDC: may 0.5's entries stay there until they expire? If not, the
-administrators go to a new space instead and the log stays. manannan/admin needs
-tombstone_wins and TombstonePolicy::never from Dagda's step 6, manannan/nodes neither.
-M. At the founding: the administrators' seed written once, under ids derived from the
-founding's id and the entry's sign-in name (3.8, entry 128, text ded9142444be5229);
-only ids with neither record nor marker; then a "seeded" mark, kept for good; no seed
-at a founding over old stores that had an administrators' space (0.5's have one).
+Entries 120 to 131 (last text f3dba9e4e561105e): no objection. HOLD from Dannan stands
+(2026-12-26): no one decided change over several keys or several sets is built until
+LDC says so.
+L. NEXT AFTER I (Decision 176): the administrators go to a new space,
+"manannan/administrators": later write, removal_final. manannan/admin keeps the
+change log, its 0.5 entries included, and loses removal_final in spaces.h. Code:
+spaces.h and Spaces.EachIsOpenedOnce..., LocalAdministrator and its KeyValue
+(node.cpp 1407-1427, _admin_store), late.cpp (local/administrators/ is judged by
+the new space), running.md. The new space is founded with tombstone_wins,
+TombstonePolicy::never and ConcurrentRule::later_write_wins, all three named, once
+Dagda's open takes them (step 6).
+   Carrying 0.5's administrator over: once, by the node that ran the founding act,
+   after it has caught up; its id derived from the old record; put only where the
+   key is absent; then the old record is removed. Never by another node or later: a
+   late copy would carry an old password under a new stamp.
+   ASKED of Dagda through LDC: which ConcurrentRule a space founded by Dagda 0.8.2
+   on its defaults carries (0.5.0 to 0.5.5 founded all five so), as manannan/admin
+   and manannan/nodes are declared later_write and a keep-both space opened so is
+   refused.
+M. At the founding (3.8, entry 128, text f3dba9e4e561105e): the administrators' seed
+written once, by the node that ran the act and no other, ids derived from the
+founding's id and the entry's sign-in name; only ids with neither record nor marker;
+then a "seeded" mark, kept for good; a restored node never seeds of itself. A
+founding over old stores: judged once, before anything is written, from every named
+node's copy, the answer written first ("seeding" or "nothing to seed"); 0.5's stores
+have an administrators' space, so there L's carrying is done and no seed.
 N. On set_reformed for a serial's set opened with no store (4.9, entry 127): the next
 serial is taken from what the zones' journals and served serials show, never from an
 empty register. With G.
@@ -980,6 +994,13 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+176. The administrators move to a new space, manannan/administrators, and the
+     change log stays in manannan/admin (2026-12-26, mine, on Dagda's answer).
+     Reason: a space's options are fixed at its founding, so manannan/admin,
+     founded by every 0.5 on Dagda's defaults (admin_log.cpp, the same from
+     0.5.0 to 0.5.5: no tombstone option), can never be opened with
+     tombstone_wins and TombstonePolicy::never, not even empty. Supersedes the
+     part of 174 that names manannan/admin; its rule stands.
 175. What becomes of each kind of late write that CLUSTER-MERGE.md does not name
      (2026-12-26). Asked: views, registry settings, removals owed at a registry,
      accepted changes not yet numbered, administrators, and any kind not known.
