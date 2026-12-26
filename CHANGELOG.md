@@ -151,9 +151,10 @@ is no longer retired by itself: an operator asks for it (docs/running.md).
   fewer than the holders (1 of 2, 2 of 3, 3 of 5), so losing one node never
   stops signing. No node retires a holder by itself: an operator asks any
   node to (`POST /api/v1/nodes/<node>/retire`), and the coordinator retires
-  it, from the key and the cluster's roster under its lease, only once more
+  it, from the key and the cluster's roster, only once more
   than half of the holders answer that they have not heard from it for
-  `dnssec.retire_after` (24 hours); neither side of an even split retires
+  `dnssec.retire_after` (24 hours) and the cluster's majority agrees the
+  record of it; neither side of an even split retires
   the other, and one that returns joins as new. A live 2 of 2 key is
   re-shared to 1 of 2. Shares of a past generation are
   deleted from every node. A node keeps the share before a re-share beside

@@ -58,7 +58,7 @@ int keycheck(Store& store, const std::string& node, const Sealer& sealing, const
              const dannan::crypto::Hash& sha256, const std::vector<std::pair<Sealing::Form, std::string>>& admitted, std::ostream& out, std::ostream& err,
              std::chrono::milliseconds deadline) {
   int result = 0;
-  Threshold threshold(store, node, sealing, scheme, entropy, sha256, deadline);
+  Threshold threshold(store, node, sealing, scheme, entropy, sha256, nullptr, deadline);
   threshold.open();
   if (!list_keys(store, threshold.space_id(), out, err, deadline)) return 1;
   const auto key = threshold.key();
@@ -75,8 +75,6 @@ int keycheck(Store& store, const std::string& node, const Sealer& sealing, const
   std::vector<std::string> signed_zones;
   for (const auto& [zone, set] : threshold.signed_sets()) signed_zones.push_back(zone);
   out << "signed\t" << joined(signed_zones) << "\n";
-  const auto retired = threshold.retired();
-  out << "retired\t" << joined(std::vector<std::string>(retired.begin(), retired.end())) << "\n";
 
   Zones zones(store, deadline, [&out](const std::string& line) { out << "zones-warning\t" << line << "\n"; });
   zones.open();

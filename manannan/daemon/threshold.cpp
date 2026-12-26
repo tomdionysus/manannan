@@ -325,8 +325,8 @@ bool KeySetFollowUp::after(const KeySets& now) {
 std::vector<std::string> KeySetFollowUp::unsettled() { return std::exchange(_unsettled, {}); }
 
 Threshold::Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
-                     const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline)
-    : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _sha256(sha256), _deadline(deadline) {}
+                     const dannan::crypto::Hash& sha256, AgreedRegisters* agreed, std::chrono::milliseconds deadline)
+    : _store(store), _node(std::move(node)), _sealer(sealer), _scheme(scheme), _entropy(entropy), _sha256(sha256), _agreed(agreed), _deadline(deadline) {}
 
 std::optional<ThresholdKey> Threshold::decode_key(const std::string& value) const {
   const auto k = readable([&] {
@@ -560,32 +560,24 @@ bool Threshold::holds_share() {
 
 namespace {
 
-constexpr const char* fence_key = "fence/retire";
+// How long a step or a reader waits for the agreement on the retirements.
+constexpr std::chrono::seconds agreed_wait{5};
 
-dagda::store::Bytes encode_lease(const dagda::lease::Lease& lease) {
-  dannan::net::Writer out;
-  dagda::lease::encode(out, lease);
-  return out.take();
+std::string encode_retirements(const Threshold::Retirements& retirements) {
+  YAML::Node n;
+  n["epoch"] = retirements.epoch;
+  n["nodes"] = retirements.nodes;
+  return emit(n);
 }
 
-std::optional<dagda::lease::Lease> fence_lease(const std::optional<dagda::heads::Register>& fence) {
-  if (!fence || fence->tombstone) return std::nullopt;
+// One that cannot be read holds no epoch and retires nobody.
+Threshold::Retirements decode_retirements(const std::optional<std::string>& value) {
+  if (!value) return {};
   try {
-    dannan::net::Reader in(fence->value);
-    auto lease = dagda::lease::decode_lease(in);
-    in.finish();
-    return lease;
+    const auto n = load(*value);
+    return {n["epoch"].as<std::uint64_t>(), n["nodes"].as<std::map<std::string, std::uint64_t>>()};
   } catch (const std::exception&) {
-    return std::nullopt;
-  }
-}
-
-// The epoch a retirement was written under; none when it cannot be read.
-std::optional<std::uint64_t> retired_epoch(const std::string& value) {
-  try {
-    return load(value)["epoch"].as<std::uint64_t>();
-  } catch (const std::exception&) {
-    return std::nullopt;
+    return {};
   }
 }
 
@@ -686,29 +678,44 @@ void Threshold::forgettable(const std::string& node, const RosterView& view) {
 
 bool Threshold::retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes) {
   if (nodes.empty()) return false;
-  // Dagda's fenced write: the lease still stands, the fence holds no later epoch, and the fence and the retirements go in one commit.
   if (!_store.standing(lease_scope, lease_name, mine).holds) return false;
-  const auto read = _store.get_register(_space, fence_key, _deadline);
-  if (!read.finished) return false;
-  if (!dagda::lease::fence(fence_lease(read.value), mine.epoch).admitted) return false;
-  const auto expect = read.value ? dagda::heads::RegisterExpect::at(read.value->version()) : dagda::heads::RegisterExpect::absent();
-  std::vector<dagda::heads::RegisterOp> ops{dagda::heads::RegisterOp::put(fence_key, encode_lease(mine), {}, {}, expect)};
-  for (const auto& node : nodes) {
-    YAML::Node n;
-    n["epoch"] = mine.epoch;
-    ops.push_back(dagda::heads::RegisterOp::put("retired/" + node, bytes(emit(n))));
-  }
-  return _store.commit(_space, std::move(ops), _deadline).mutation.finished;
+  return change_retirements(mine.epoch, [&](Retirements& retirements) {
+    for (const auto& node : nodes) retirements.nodes[node] = mine.epoch;
+  });
+}
+
+bool Threshold::change_retirements(std::uint64_t epoch, const std::function<void(Retirements&)>& edit) {
+  if (_agreed == nullptr) return false;
+  // The fence and the retirements are one value, so a later coordinator's is never written over.
+  const auto agreed = _agreed->change(
+      retired_name,
+      [&](const std::optional<std::string>& current) -> std::optional<std::string> {
+        auto next = decode_retirements(current);
+        if (next.epoch > epoch) return std::nullopt;
+        next.epoch = epoch;
+        edit(next);
+        return encode_retirements(next);
+      },
+      std::min<std::chrono::milliseconds>(_deadline, agreed_wait));
+  if (!agreed.committed) return false;
+  const std::lock_guard lock(_retirements_mutex);
+  _retirements = decode_retirements(agreed.value);
+  return true;
+}
+
+Threshold::Retirements Threshold::read_retirements() {
+  if (_agreed == nullptr) return {};
+  const auto agreed = _agreed->read(retired_name, std::min<std::chrono::milliseconds>(_deadline, agreed_wait));
+  const std::lock_guard lock(_retirements_mutex);
+  if (agreed.committed) _retirements = decode_retirements(agreed.value);
+  return _retirements;
 }
 
 std::set<std::string> Threshold::retired() {
   const auto lease = _store.read_lease(lease_scope, lease_name);
   std::set<std::string> nodes;
-  for (const auto& [key, stored] : read_all()) {
-    if (!key.starts_with("retired/")) continue;
-    const auto epoch = retired_epoch(stored.value);
-    if (epoch && dagda::lease::fence(lease, *epoch).admitted) nodes.insert(key.substr(8));
-  }
+  for (const auto& [node, epoch] : read_retirements().nodes)
+    if (dagda::lease::fence(lease, epoch).admitted) nodes.insert(node);
   return nodes;
 }
 
@@ -810,22 +817,20 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
   // weighed again, as new.
   if (coordinating && wanted.lease) {
     std::set<std::string> standing;
-    std::vector<dagda::heads::RegisterOp> lifted;
-    for (const auto& [register_key, stored] : all) {
-      if (!register_key.starts_with("retired/")) continue;
-      const std::string node = register_key.substr(8);
-      const auto epoch = retired_epoch(stored.value);
-      const bool admitted = epoch && *epoch >= wanted.lease->epoch;
+    std::map<std::string, std::uint64_t> lifted;
+    for (const auto& [node, epoch] : read_retirements().nodes) {
       const bool back = std::binary_search(wanted_holders.begin(), wanted_holders.end(), node) && present(node);
-      if (admitted && !back)
+      if (epoch >= wanted.lease->epoch && !back)
         standing.insert(node);
       else
-        lifted.push_back(dagda::heads::RegisterOp::remove(register_key));
+        lifted.emplace(node, epoch);
     }
-    if (!lifted.empty()) {
-      write(std::move(lifted), "a retirement's end");
+    // Only as they were read: one retired again meanwhile stays.
+    if (!lifted.empty() && change_retirements(wanted.lease->epoch, [&](Retirements& retirements) {
+          for (const auto& [node, epoch] : lifted)
+            if (const auto at = retirements.nodes.find(node); at != retirements.nodes.end() && at->second == epoch) retirements.nodes.erase(at);
+        }))
       lines.push_back("retirements lifted: a node retired is back, or its retirement is weighed again under this lease");
-    }
     // The operator's asks (Decisions 132, 134): lifted past their time, once
     // the holder is heard here, or once it is retired; retired on yes answers
     // to the ask's id from more than half of the key's holders, each written
@@ -863,7 +868,7 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
         lift("it is retired for good, answered yes by more than half of the key's holders");
       } else {
         open_ids.insert(asked->id);
-        lines.push_back("not retired, the lease no longer standing: " + target);
+        lines.push_back("not retired, the lease no longer standing or no majority agreeing: " + target);
       }
     }
     // Answers to no ask standing count for nothing, and go.
@@ -876,11 +881,8 @@ std::vector<std::string> Threshold::step(const Wanted& wanted) {
     all = read_all();
   }
   std::set<std::string> retired_now;
-  for (const auto& [register_key, stored] : all) {
-    if (!register_key.starts_with("retired/")) continue;
-    const auto epoch = retired_epoch(stored.value);
-    if (epoch && *epoch >= floor) retired_now.insert(register_key.substr(8));
-  }
+  for (const auto& [node, epoch] : read_retirements().nodes)
+    if (epoch >= floor) retired_now.insert(node);
   std::vector<std::string> holders;
   for (const auto& h : wanted_holders)
     if (!retired_now.count(h)) holders.push_back(h);

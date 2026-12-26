@@ -30,10 +30,11 @@
 //   left to rebuild the key with.
 // - gone/<node>: the holders a node has not heard from for longer than the
 //   retirement window, its own report.
-// - retired/<node>: a holder retired for good, with the coordinator's epoch;
-//   fence/retire beside it holds the lease it was written under (Dagda's
-//   fenced register write). A node retired that comes back is a holder again,
-//   by a re-sharing, as a new one.
+// The holders retired for good are not in this space, which takes a write on
+// any side of a split: they are one register the cluster agrees on
+// (retired_name), each with the coordinator's epoch, and the latest epoch any
+// was written under, so a coordinator another has followed retires nobody. A
+// node retired that comes back is a holder again, by a re-sharing, as a new one.
 // - sign/<zone>: the coordinator's request to sign a DNSKEY set, with the
 //   RRSIG's fields; round1/<zone>/<node> and round2/<zone>/<node>: the
 //   commitments and signature parts of the holders the coordinator chose,
@@ -63,6 +64,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -71,6 +73,7 @@
 
 #include "dagda/lease/lease.h"
 #include "dannan/crypto/ports.h"
+#include "manannan/daemon/agreed_registers.h"
 #include "manannan/daemon/key_set.h"
 #include "manannan/daemon/sealing.h"
 #include "manannan/daemon/store.h"
@@ -105,13 +108,15 @@ class Threshold {
   static constexpr const char* space = spaces::keys.name;
   static constexpr const char* lease_scope = "manannan/dnssec";
   static constexpr const char* lease_name = "coordinator";
+  static constexpr const char* retired_name = "dnssec/retired";
 
   // `sealer`: this node's, that seals the shares. `scheme`: the threshold
   // signature scheme the key is made and signed with. `entropy`: the
-  // root's, for each signing request's ID. `sha256`: the CDS digest. All
-  // four outlive this.
+  // root's, for each signing request's ID. `sha256`: the CDS digest.
+  // `agreed`: where the retirements are agreed on; none (manannan-keycheck,
+  // which has only a store): nobody is retired. All outlive this.
   Threshold(Store& store, std::string node, const Sealer& sealer, const ThresholdScheme& scheme, dannan::crypto::Entropy& entropy,
-            const dannan::crypto::Hash& sha256, std::chrono::milliseconds deadline = std::chrono::seconds(30));
+            const dannan::crypto::Hash& sha256, AgreedRegisters* agreed, std::chrono::milliseconds deadline = std::chrono::seconds(30));
 
   // Opens the space; it writes nothing.
   void open();
@@ -154,10 +159,17 @@ class Threshold {
   // what it did and what it waits for, a line each, for the log.
   std::vector<std::string> step(const Wanted& wanted);
 
-  // Retires `nodes` under the coordinator's lease `mine`: written only if
-  // the lease still stands and the fence holds no later epoch. Whether it was.
+  // The holders retired, each with the epoch it was retired under, and the
+  // latest epoch any change to them was made under.
+  struct Retirements {
+    std::uint64_t epoch = 0;
+    std::map<std::string, std::uint64_t> nodes;
+  };
+  // Retires `nodes` under the coordinator's lease `mine`: agreed only if the
+  // lease still stands and none was retired under a later epoch. Whether it was.
   bool retire(const dagda::lease::Lease& mine, const std::vector<std::string>& nodes);
-  // The nodes retired under an epoch the lease record admits.
+  // The nodes retired under an epoch the lease record admits; where no
+  // majority is reached, as this node last read them.
   std::set<std::string> retired();
 
   // An operator's ask to retire a holder (Decisions 132, 134): the
@@ -222,13 +234,21 @@ class Threshold {
   RetireAsk ask_state(const std::map<std::string, Stored>& all, const std::string& node, const std::string& id, std::uint32_t expires,
                       const std::vector<std::string>& holders) const;
 
+  // Changes the retirements under `epoch`, unless a later one has changed them. Whether it did.
+  bool change_retirements(std::uint64_t epoch, const std::function<void(Retirements&)>& edit);
+  // The retirements a majority holds; none reached, those last read here.
+  Retirements read_retirements();
+
   Store& _store;
   std::string _node;
   const Sealer& _sealer;
   const ThresholdScheme& _scheme;
   dannan::crypto::Entropy& _entropy;
   const dannan::crypto::Hash& _sha256;
+  AgreedRegisters* _agreed;
   std::chrono::milliseconds _deadline;
+  std::mutex _retirements_mutex;  // steps and the admin API's readers
+  Retirements _retirements;       // as last read or changed here
   dagda::heads::SpaceId _space{};
   // Round one's nonces, by zone and request id, one for each RRset signed:
   // in memory only, and none once they have signed.

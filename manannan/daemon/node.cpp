@@ -1222,7 +1222,7 @@ class Serving {
       _previous_sealer.emplace(_suite.exchange, _suite.kdf, _suite.frames, _derive_v1(HybridSealer::custody_label));
       _box_sealer.emplace(BoxKeys::from_seed(_derive_v1(SodiumBoxSealer::custody_label).reveal().first(32)));
       _sealing.emplace(*_hybrid_sealer, *_previous_sealer, *_box_sealer, admit_under(_sealing_custody_v1, _sealing_x25519, _program.logger("manannan")));
-      _threshold = std::make_unique<Threshold>(*_port, _node_id, *_sealing, _frost, _entropy, _sha256);
+      _threshold = std::make_unique<Threshold>(*_port, _node_id, *_sealing, _frost, _entropy, _sha256, _agreed ? &*_agreed : nullptr);
       // Signed dynamic updates, whose keys are sealed to the same sealing key: only where they are taken.
       if (_dns) _updates = std::make_unique<Updates>(*_zones, _node_id, *_sealing, _tsig, _dns_settings.update_records);
       // Transfers out, whose TSIG keys are the zones' keys sealed alike.
