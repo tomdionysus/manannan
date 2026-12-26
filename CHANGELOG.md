@@ -40,6 +40,14 @@ The admin API speaks the Tir admin contract, through Dannan's admin kit
   `journal.waiting` in `GET /api/v1/status` counts what waits. Two nodes'
   updates to one record set both stand. Making or removing a zone, and an
   UPDATE with a prerequisite, still need a majority.
+- An update key is made, removed and rolled with no majority, and no longer
+  moves its zone's ETag or serial. When two nodes cut off from each other each
+  make or roll a key of one name, both secrets sign, `secrets` in the key's
+  entry counts them, and a roll leaves one. A signed request whose key's
+  secret the node cannot open yet is answered SERVFAIL (was BADKEY).
+  `POST /api/v1/keys/roll` rolls the keys of every zone, a pending reseed or
+  not, and its answer has no `skipped`. A certbot file left with a secret that
+  no longer signs is given the current one.
 - A signed zone whose signatures are stored is transferred as its serial names
   it, without changes that wait to be numbered.
 - There may be several local administrators, each with a password of its own.

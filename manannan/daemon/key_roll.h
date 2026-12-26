@@ -8,19 +8,27 @@
 // suspected: nothing rolls by itself.
 //
 // 1 Stage: a new secret and id, sealed only to the serving nodes, is the
-//   key's "next" in its register; while it stands both secrets sign.
+//   "next" of one making of the key, "tsig-next/<its id>" (updates.h); while
+//   it stands both secrets sign.
 // 2 Rewrite: a node configured with a certbot ini for the key claims it,
 //   "tsig-ini/<key>/<node>". Seeing a next for a key it claims, it opens the
 //   next secret, rewrites the ini's dns_rfc2136_secret line alone through
 //   SecretFiles, reads it back, and says "tsig-roll/<key>/<node>" =
 //   "<next id>: done" or "<next id>: failed: <why>".
 // 3 Commit: once every claimant not retired has said done for that id, the
-//   next becomes the only secret and the old sealings go. A failure, or a
-//   claimant silent for claimant_window: no commit, and the report names each
-//   node and why; both secrets still sign.
+//   next becomes a making of its own and every other making of the name in
+//   that zone is removed, so one secret signs. A failure, or a claimant silent
+//   for claimant_window: no commit, and the report names each node and why;
+//   both secrets still sign.
 // 4 Abort: claimants write the current secret back and say "<id>: restored";
 //   the next is dropped once every claimant that took it has. A staged roll
 //   older than its lifetime aborts by itself.
+//
+// Any node stages, commits or aborts, with no agreement waited for. Two sides
+// cut off from each other can each roll a key: each next that commits is a
+// making, and both sign. What a node last said stays after a roll, so one
+// whose ini was left with a secret that no longer signs writes the current one
+// into it at its next step.
 //
 // A key no node claims rolls only when staged as external: the next secret is
 // then given once, to the caller, and the roll commits only on commit_roll.
@@ -132,11 +140,10 @@ RollReport roll_report(Zones& zones, const std::string& name, const std::set<std
 // claims (`inis`, key name to path) to the next secret, or back when
 // aborting, and says so; commits a roll every claimant has taken; aborts one
 // past its lifetime; drops the next once an abort is done. Returns what to log.
-// A step waits for a reseed of its zone no later than `deadline`
-// (Zones::change): past it, that key's step is left, with a line saying so,
-// for the next load.
+// Outside a roll, an ini left with a secret that no longer signs is given the
+// current one.
 std::vector<std::string> step_rolls(Zones& zones, const std::string& node, const Sealer& sealer, SecretFiles& files,
                                     const std::map<std::string, std::filesystem::path>& inis, const std::set<std::string>& retired, std::uint64_t now,
-                                    const RollSettings& settings, std::optional<dannan::contract::TimePoint> deadline = std::nullopt);
+                                    const RollSettings& settings);
 
 }  // namespace manannan::daemon

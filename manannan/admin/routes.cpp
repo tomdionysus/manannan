@@ -259,7 +259,7 @@ void check_zone_keys(Backend& backend, const std::string& origin, const daemon::
   const auto keys = backend.update_keys();
   for (const auto& name : daemon::named_keys(settings)) {
     const auto key = keys.find(name);
-    if (key == keys.end() || key->second.zone != origin) throw ApiError(400, "unknown_key", "the zone has no key " + name);
+    if (key == keys.end() || !daemon::key_of_zone(key->second, origin)) throw ApiError(400, "unknown_key", "the zone has no key " + name);
   }
 }
 
@@ -614,16 +614,17 @@ daemon::UpdateKey update_key_or_404(const Call& call, Backend& backend, const st
   }
   const auto keys = backend.update_keys();
   const auto found = keys.find(name);
-  if (found == keys.end() || found->second.zone != origin) throw ApiError(404, "no_key", "no key " + asked + " in the zone " + origin);
-  return found->second;
+  auto key = found == keys.end() ? std::nullopt : daemon::key_of_zone(found->second, origin);
+  if (!key) throw ApiError(404, "no_key", "no key " + asked + " in the zone " + origin);
+  return std::move(*key);
 }
 
 Reply list_update_keys(const Call& call, Backend& backend) {
   const auto origin = zone_parameter(call);
   zone_or_404(backend, origin);
   std::vector<daemon::UpdateKey> keys;
-  for (auto& [name, key] : backend.update_keys())
-    if (key.zone == origin) keys.push_back(std::move(key));
+  for (const auto& [name, key] : backend.update_keys())
+    if (auto here = daemon::key_of_zone(key, origin)) keys.push_back(std::move(*here));
   return list_reply(call, update_key_list, std::move(keys));
 }
 
@@ -643,7 +644,7 @@ Reply create_update_key(const Call& call, Backend& backend) {
   key.algorithm = request.algorithm;
   key.update = request.update;
   auto secret = backend.random_octets(daemon::update_key_secret_size(key));
-  key.id = dannan::encoding::base64(backend.random_octets(16));
+  key.id = backend.new_id();
   for (const auto& [node, public_key] : sealers)
     if (auto sealed = backend.seal(secret, public_key, daemon::update_key_context(key.name, node))) key.sealed[node] = std::move(*sealed);
   if (key.sealed.empty()) {
@@ -772,27 +773,17 @@ Reply abort_roll(const Call& call, Backend& backend) {
 
 // Every key's roll staged, as after a node is retired; never external, so no
 // secret is given: a key refused (one staged already, or no node keeps its
-// ini) is named with why, and the others are staged. A zone with a reseed
-// pending is passed over, its keys unstaged, and named under "skipped" with
-// the serial pending, so the call never stops halfway (Decision 114).
+// ini) is named with why, and the others are staged. A key change touches no
+// serial, so a zone with a reseed pending is rolled as any other (Decision 172).
 Reply roll_every_key(const Call& call, Backend& backend) {
   check_query(call, {});
   no_body(call);
   json::array keys;
-  json::array skipped;
-  std::map<std::string, std::optional<std::uint64_t>> pending;  // zone to its reseed's serial, read once each
   // Once a key is staged, a failure no longer means nothing was written: it
   // is answered as an outcome unknown (Decision 140), and the keys read again.
   std::size_t staged = 0;
   try {
     for (const auto& [name, key] : backend.update_keys()) {
-      auto found = pending.find(key.zone);
-      if (found == pending.end()) {
-        const auto zone = backend.zone(key.zone);
-        found = pending.emplace(key.zone, zone ? zone->reseed_pending : std::nullopt).first;
-        if (found->second) skipped.emplace_back(json::object{{"zone", key.zone}, {"reason", "reseed pending"}, {"reseed_pending", *found->second}});
-      }
-      if (found->second) continue;
       json::object one{{"key", name}, {"zone", key.zone}};
       try {
         backend.stage_roll(key.zone, name, false);
@@ -811,7 +802,7 @@ Reply roll_every_key(const Call& call, Backend& backend) {
     if (staged == 0) throw;
     throw daemon::OutcomeUnknown("the roll of every key stopped with " + std::to_string(staged) + " staged: " + error.what());
   }
-  return {200, json::object{{"keys", std::move(keys)}, {"skipped", std::move(skipped)}}};
+  return {200, json::object{{"keys", std::move(keys)}}};
 }
 
 std::vector<Route> make_routes() {

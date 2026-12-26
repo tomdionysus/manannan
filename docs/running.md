@@ -473,8 +473,13 @@ beside the other's, and each delete removes only its own, whichever nodes
 take them. An update with a prerequisite is decided by a majority: a node cut
 off from it answers SERVFAIL.
 
-Making or removing a key counts as a change to its zone: the zone's ETag in
-the admin API moves with it, and its SOA serial may rise.
+Making, removing or rolling a key needs no majority, and changes neither its
+zone's ETag nor its SOA serial. Two nodes cut off from each other may
+each make or roll a key of one name: both secrets then sign, each with the
+zone, subtree and lifetime it was made with, and `secrets` in the key's entry
+says how many there are. Rolling the key leaves one; removing it removes all
+the node holds. An update signed with a key whose secret this node cannot
+open yet is answered SERVFAIL, so that the client tries again.
 
 An administrator makes a key through the admin API, for a zone and
 optionally a subtree of it, with the lifetime its records get (an hour by
@@ -551,11 +556,11 @@ If-Match: <the ETag of the roll's report>
 ```
 
 `POST /api/v1/keys/roll` stages a roll of every key, as after a node is
-retired; it is never external, and names each key it refused, and why. A
-zone whose reseed is being decided on the node is skipped, its keys not
-rolled, so the call never stops halfway: the response lists it under
-`"skipped"` as `{"zone", "reason": "reseed pending", "reseed_pending": N}`.
-Roll again once the reseed is decided.
+retired; it is never external, and names each key it refused, and why.
+
+A roll made final or dropped while a node was cut off can leave that node's
+file with a secret that no longer signs. Once it sees what happened it writes
+the current secret into the file, and logs it.
 
 While a roll is staged the old secret still signs, and a node that stopped
 serving before the roll may still know the old secret until it commits.
@@ -601,7 +606,8 @@ nothing: the status lists it under `dangling` and the node warns once.
 
 A signed request is checked before the rules (RFC 8945 5.2): a key the
 zone does not hold, a signature that does not verify, or a time outside
-the fudge is answered NOTAUTH, and an unreadable TSIG FORMERR. A request
+the fudge is answered NOTAUTH, an unreadable TSIG FORMERR, and a key whose
+secret this node cannot open yet SERVFAIL. A request
 the rules let in gets the zone as the client's view serves it outside its
 internal networks, SOA first and last, over as many messages as it needs,
 each signed when the request was. Internal record sets are never

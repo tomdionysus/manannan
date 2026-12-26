@@ -8,7 +8,11 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
+#include <iterator>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 #include "manannan/dns/tsig.h"
 #include "manannan/dns/update.h"
@@ -17,7 +21,6 @@
 namespace manannan::daemon {
 namespace {
 
-using dagda::heads::RegisterExpect;
 using dagda::heads::RegisterOp;
 
 // Whether `owner` is an ACME DNS-01 challenge's name: "_acme-challenge" first.
@@ -64,6 +67,7 @@ std::vector<std::uint8_t> response(const dns::Message& request, std::uint16_t rc
 
 std::string encode_update_key(const UpdateKey& key) {
   YAML::Node n;
+  if (!key.name.empty()) n["name"] = key.name;
   n["zone"] = key.zone;
   n["subtree"] = key.subtree;
   n["lifetime"] = key.lifetime;
@@ -71,19 +75,40 @@ std::string encode_update_key(const UpdateKey& key) {
   if (!key.algorithm.empty()) n["algorithm"] = key.algorithm;
   if (!key.update) n["update"] = false;
   for (const auto& [node, sealed] : key.sealed) n["sealed"][node] = sealed;
-  if (key.next) {
-    YAML::Node next;
-    next["id"] = key.next->id;
-    next["staged"] = key.next->staged;
-    if (key.next->external) next["external"] = true;
-    if (key.next->aborting) next["aborting"] = true;
-    for (const auto& [node, sealed] : key.next->sealed) next["sealed"][node] = sealed;
-    for (const auto& node : key.next->restoring) next["restoring"].push_back(node);
-    n["next"] = next;
-  }
   YAML::Emitter out;
   out << YAML::Flow << n;
   return out.c_str();
+}
+
+std::string encode_update_next(const UpdateKeyNext& next) {
+  YAML::Node n;
+  n["id"] = next.id;
+  n["staged"] = next.staged;
+  if (next.external) n["external"] = true;
+  if (next.aborting) n["aborting"] = true;
+  for (const auto& [node, sealed] : next.sealed) n["sealed"][node] = sealed;
+  for (const auto& node : next.restoring) n["restoring"].push_back(node);
+  YAML::Emitter out;
+  out << YAML::Flow << n;
+  return out.c_str();
+}
+
+UpdateKeyNext decode_update_next(const std::string& text) {
+  try {
+    const YAML::Node n = YAML::Load(text);
+    if (!n.IsMap()) throw std::runtime_error("a key's next is a map");
+    UpdateKeyNext next;
+    next.id = n["id"].as<std::string>();
+    if (next.id.empty()) throw std::runtime_error("a key's next has no id");
+    next.staged = n["staged"].as<std::uint64_t>();
+    next.external = n["external"].as<bool>(false);
+    next.aborting = n["aborting"].as<bool>(false);
+    for (const auto& entry : n["sealed"]) next.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
+    for (const auto& node : n["restoring"]) next.restoring.insert(node.as<std::string>());
+    return next;
+  } catch (const YAML::Exception& error) {
+    throw std::runtime_error(std::string("not a key's next: ") + error.what());
+  }
 }
 
 UpdateKey decode_update_key(const std::string& text) {
@@ -91,6 +116,7 @@ UpdateKey decode_update_key(const std::string& text) {
     const YAML::Node n = YAML::Load(text);
     if (!n.IsMap()) throw std::runtime_error("an update key is a map");
     UpdateKey key;
+    key.name = n["name"].as<std::string>("");
     key.zone = n["zone"].as<std::string>();
     key.subtree = n["subtree"].as<std::string>();
     key.lifetime = n["lifetime"].as<std::uint32_t>();
@@ -102,18 +128,6 @@ UpdateKey decode_update_key(const std::string& text) {
       key.algorithm = stored_algorithm(*named);
     }
     for (const auto& entry : n["sealed"]) key.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
-    if (const auto next = n["next"]; next) {
-      if (!next.IsMap()) throw std::runtime_error("an update key's next is a map");
-      UpdateKeyNext staged;
-      staged.id = next["id"].as<std::string>();
-      if (staged.id.empty()) throw std::runtime_error("an update key's next has no id");
-      staged.staged = next["staged"].as<std::uint64_t>();
-      staged.external = next["external"].as<bool>(false);
-      staged.aborting = next["aborting"].as<bool>(false);
-      for (const auto& entry : next["sealed"]) staged.sealed[entry.first.as<std::string>()] = entry.second.as<std::string>();
-      for (const auto& node : next["restoring"]) staged.restoring.insert(node.as<std::string>());
-      key.next = std::move(staged);
-    }
     return key;
   } catch (const YAML::Exception& error) {
     throw std::runtime_error(std::string("not an update key: ") + error.what());
@@ -160,121 +174,150 @@ bool settled(const Sealer& sealer, const std::string& sealed, bool own, std::str
   return octets && (own ? sealer.fresh(*octets, context) : sealer.current(*octets));
 }
 
-// What stands at a deleted key's name: it has no zone, so it is never read as a key.
-constexpr const char* deleted_key = "{deleted: true}";
+// What an added sealing's register holds in front of the sealing for one of
+// 0.5's keys: the id of the key it was made for; nothing for a key with none.
+std::string seal_mark(const UpdateKey& key) { return !key.older || key.id.empty() ? "" : key.id + ":"; }
 
-// What an added sealing's register holds in front of the sealing: the id of the key it was made for; nothing for a key with none.
-std::string seal_mark(const UpdateKey& key) { return key.id.empty() ? "" : key.id + ":"; }
+// Where the sealings added to a making are kept, a register for each node id.
+std::string added_sealings(const UpdateKey& key) { return update_seal_prefix + (key.older ? key.name : key.id) + "/"; }
+
+bool random_id(const std::string& id) { return !id.empty() && id.find_first_not_of("0123456789abcdef") == std::string::npos; }
+
+dagda::store::Bytes bytes(const std::string& text) { return dagda::store::Bytes(text.begin(), text.end()); }
+
+void require_zone(Zones& zones, const std::string& zone) {
+  const auto origins = zones.origins();
+  if (std::find(origins.begin(), origins.end(), zone) == origins.end()) throw NoZone(zone);
+}
 
 }  // namespace
 
-std::map<std::string, UpdateKey> read_update_keys(Zones& zones, const Zones::Bound& bound) {
-  const std::size_t prefix = std::char_traits<char>::length(update_key_prefix);
-  std::map<std::string, UpdateKey> keys;
-  for (const auto& [register_key, value] : zones.values(update_key_prefix, bound)) {
-    try {
-      UpdateKey key = decode_update_key(value);
-      key.name = register_key.substr(prefix);
-      keys[key.name] = std::move(key);
-    } catch (const std::exception&) {
-      // A key that cannot be read signs nothing; nor does a deleted one.
+std::string update_key_id(const UpdateKey& key) { return key.id.empty() ? key.name : key.id; }
+
+std::string update_key_register(const UpdateKey& key) { return key.older ? update_key_prefix + key.name : update_making_prefix + key.id; }
+
+std::vector<UpdateKey> read_makings(Zones& zones, const Zones::Bound& bound) {
+  const auto gone = zones.values(update_gone_prefix, bound);
+  std::vector<UpdateKey> makings;
+  for (const char* prefix : {update_key_prefix, update_making_prefix}) {
+    const bool older = prefix == update_key_prefix;
+    for (const auto& [register_key, value] : zones.values(prefix, bound)) {
+      UpdateKey key;
+      try {
+        key = decode_update_key(value);
+      } catch (const std::exception&) {
+        continue;  // one that cannot be read signs nothing; nor does one 0.5 deleted, which says only that
+      }
+      key.older = older;
+      (older ? key.name : key.id) = register_key.substr(std::string_view(prefix).size());
+      if (key.name.empty() || gone.count(update_gone_prefix + update_key_id(key))) continue;
+      makings.push_back(std::move(key));
     }
   }
-  // "tsig-seal/<key name>/<node id>": node ids hold no '/'. One made for this
-  // key was written after it, so it stands over the key's own sealing to that
-  // node; one made for another key of the name is none.
-  const std::size_t seal_prefix = std::char_traits<char>::length(update_seal_prefix);
-  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix, bound)) {
-    const auto slash = register_key.rfind('/');
-    if (slash < seal_prefix) continue;  // LCOV_EXCL_LINE: the prefix ends in one
-    const auto key = keys.find(register_key.substr(seal_prefix, slash - seal_prefix));
-    if (key == keys.end()) continue;
-    const auto mark = seal_mark(key->second);
-    if (!sealed.starts_with(mark) || sealed.find(':', mark.size()) != std::string::npos) continue;
-    key->second.sealed[register_key.substr(slash + 1)] = sealed.substr(mark.size());
+  const auto nexts = zones.values(update_next_prefix, bound);
+  const auto seals = zones.values(update_seal_prefix, bound);
+  for (auto& key : makings) {
+    if (const auto next = nexts.find(update_next_prefix + update_key_id(key)); next != nexts.end()) try {
+        key.next = decode_update_next(next->second);
+      } catch (const std::exception&) {
+        // One that cannot be read is no roll.
+      }
+    // Written after the making, so it stands over the making's own sealing to
+    // that node; one made for another of 0.5's keys of the name is none.
+    const auto within = added_sealings(key);
+    const auto mark = seal_mark(key);
+    for (auto at = seals.lower_bound(within); at != seals.end() && at->first.starts_with(within); ++at) {
+      const auto& sealed = at->second;
+      if (!sealed.starts_with(mark) || sealed.find(':', mark.size()) != std::string::npos) continue;
+      key.sealed[at->first.substr(within.size())] = sealed.substr(mark.size());
+    }
+  }
+  return makings;
+}
+
+std::map<std::string, UpdateKey> read_update_keys(Zones& zones, const Zones::Bound& bound) {
+  std::map<std::string, UpdateKey> keys;
+  for (auto& making : read_makings(zones, bound)) {
+    const auto [at, first] = keys.try_emplace(making.name, making);
+    if (first) continue;
+    auto& key = at->second;
+    if (making.next && !key.next) {
+      making.others = std::move(key.others);
+      key.others.clear();
+      std::swap(key, making);
+    }
+    key.others.push_back(std::move(making));
   }
   return keys;
 }
 
-namespace {
-
-dagda::store::Bytes bytes(const std::string& text) { return dagda::store::Bytes(text.begin(), text.end()); }
-
-// The removal of each sealing added to the key `name`.
-std::vector<RegisterOp> added_sealing_removals(Zones& zones, const std::string& name, const Zones::Bound& bound) {
-  std::vector<RegisterOp> ops;
-  for (const auto& [register_key, sealed] : zones.values(update_seal_prefix + name + "/", bound)) ops.push_back(RegisterOp::remove(register_key));
-  return ops;
-}
-
-// The key a register holds: none when it is not there, is a deleted key's, or cannot be read.
-std::optional<UpdateKey> key_held(const std::optional<dagda::heads::Register>& held) {
-  if (!held) return std::nullopt;
-  try {
-    return decode_update_key(std::string(held->value.begin(), held->value.end()));
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
-}
-
-// What removes the key `name`. Its register is kept, as a deleted key's, and
-// not removed: a removal is forgotten in time, and a store older than it would
-// bring the key back.
-std::vector<RegisterOp> key_removal(Zones& zones, const std::string& name, const Zones::Bound& bound) {
-  auto ops = added_sealing_removals(zones, name, bound);
-  ops.push_back(RegisterOp::put(update_key_prefix + name, bytes(deleted_key)));
-  return ops;
-}
-
-}  // namespace
-
-Zones::Decide update_key_creation(Zones& zones, UpdateKey key) {
-  return [&zones, key = std::move(key)](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) {
-    if (!zone_now) throw NoZone(key_name(key.zone));
-    const std::string register_key = update_key_prefix + key.name;
-    // On its own register too: a key of this name made meanwhile may be another zone's.
-    const auto held = zones.held(register_key, bound);
-    if (key_held(held)) throw AlreadyExists("the update key " + key.name + " exists");
-    auto ops = added_sealing_removals(zones, key.name, bound);
-    ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(key)), {}, {}, held ? RegisterExpect::at(held->version()) : RegisterExpect::absent()));
-    return std::optional(ZoneChange{.ops = std::move(ops), .counted = false});
+std::optional<UpdateKey> key_of_zone(const UpdateKey& key, const std::string& zone) {
+  std::optional<UpdateKey> found;
+  std::vector<UpdateKey> others;
+  const auto take = [&](const UpdateKey& making) {
+    if (making.zone != zone) return;
+    UpdateKey one = making;
+    one.others.clear();
+    if (!found)
+      found = std::move(one);
+    else
+      others.push_back(std::move(one));
   };
+  take(key);
+  for (const auto& other : key.others) take(other);
+  if (found) found->others = std::move(others);
+  return found;
+}
+
+void add_making_removal(Zones& zones, const UpdateKey& key, const Zones::Bound& bound, RegisterWrites& writes) {
+  writes[update_gone_prefix + update_key_id(key)] = "1";
+  writes[update_key_register(key)] = std::nullopt;
+  if (key.next) writes[update_next_prefix + update_key_id(key)] = std::nullopt;
+  for (const auto& [register_key, sealed] : zones.values(added_sealings(key), bound)) writes[register_key] = std::nullopt;
 }
 
 std::map<std::string, std::vector<std::string>> dangling_keys(Zones& zones) {
-  const auto keys = read_update_keys(zones, Zones::Bound{});  // outside any change
+  std::set<std::pair<std::string, std::string>> keys;                                            // zone and name
+  for (const auto& key : read_makings(zones, Zones::Bound{})) keys.emplace(key.zone, key.name);  // outside any change
   std::map<std::string, std::vector<std::string>> dangling;
   for (const auto& origin : zones.origins()) {
     const auto zone = zones.zone(origin);
     if (!zone) continue;  // LCOV_EXCL_LINE: removed between the two reads
-    for (const auto& name : named_keys(zone->settings)) {
-      const auto key = keys.find(name);
-      if (key == keys.end() || key->second.zone != origin) dangling[origin].push_back(name);
-    }
+    for (const auto& name : named_keys(zone->settings))
+      if (!keys.count({origin, name})) dangling[origin].push_back(name);
   }
   return dangling;
 }
 
-void create_update_key(Zones& zones, const UpdateKey& key) { zones.change(key.zone, "the update key " + key.name, update_key_creation(zones, key)); }
+void create_update_key(Zones& zones, const UpdateKey& key) {
+  if (!random_id(key.id)) throw std::invalid_argument("an update key is made with a random id, in hex");
+  require_zone(zones, key_name(key.zone));
+  zones.change_values([&](const Zones::Bound& bound) {
+    if (read_update_keys(zones, bound).count(key.name)) throw AlreadyExists("the update key " + key.name + " exists");
+    UpdateKey made = key;
+    made.older = false;
+    return RegisterWrites{{update_key_register(made), encode_update_key(made)}};
+  });
+}
 
 void remove_update_key(Zones& zones, const std::string& origin, const std::string& name) {
   const std::string zone = key_name(origin);
-  zones.change(zone, "the removal of the update key " + name,
-               [&](const std::optional<StoredRegister>& zone_now, const Zones::Bound& bound) -> std::optional<ZoneChange> {
-                 if (!zone_now) throw NoZone(zone);
-                 const auto key = key_held(zones.held(update_key_prefix + name, bound));
-                 if (!key || key->zone != zone) return std::nullopt;
-                 return ZoneChange{.ops = key_removal(zones, name, bound), .counted = false};
-               });
+  require_zone(zones, zone);
+  zones.change_values([&](const Zones::Bound& bound) {
+    RegisterWrites writes;
+    for (const auto& key : read_makings(zones, bound))
+      if (key.name == name && key.zone == zone) add_making_removal(zones, key, bound, writes);
+    return writes;
+  });
 }
 
 std::vector<RegisterOp> update_key_removals(Zones& zones, const std::string& origin, const Zones::Bound& bound) {
   const std::string zone = key_name(origin);
+  RegisterWrites writes;
+  for (const auto& key : read_makings(zones, bound))
+    if (key.zone == zone) add_making_removal(zones, key, bound, writes);
   std::vector<RegisterOp> ops;
-  for (const auto& [name, key] : read_update_keys(zones, bound)) {
-    if (key.zone != zone) continue;
-    for (auto& op : key_removal(zones, name, bound)) ops.push_back(std::move(op));
-  }
+  for (const auto& [register_key, value] : writes) ops.push_back(value ? RegisterOp::put(register_key, bytes(*value)) : RegisterOp::remove(register_key));
   return ops;
 }
 
@@ -284,126 +327,112 @@ void count_forms(Zones& zones, const std::string& node, const Sealing& sealing, 
     if (mine == sealed.end()) return;
     if (const auto octets = from_hex(mine->second)) counts.add(sealing.form(*octets, context));
   };
-  for (const auto& [name, key] : read_update_keys(zones, Zones::Bound{})) {  // outside any change
-    count(key.sealed, update_key_context(name, node));
-    if (key.next) count(key.next->sealed, update_key_context(name, node));
+  for (const auto& key : read_makings(zones, Zones::Bound{})) {  // outside any change
+    count(key.sealed, update_key_context(key.name, node));
+    if (key.next) count(key.next->sealed, update_key_context(key.name, node));
   }
 }
 
-std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers,
-                               std::optional<dannan::contract::TimePoint> deadline) {
-  std::map<std::string, std::optional<std::string>> writes;
-  std::size_t dropped_count = 0;
-  // A drop refused for a reseed waited on past the deadline: the other keys go on, and it is thrown once they have.
-  std::optional<ReseedPending> pending;
-  for (const auto& [name, key] : read_update_keys(zones, Zones::Bound{})) {  // outside any change
-    const auto mine = key.sealed.find(node);
-    if (mine == key.sealed.end()) continue;
-    std::optional<Sealer::Secret> secret;
-    const auto opens = [&] {
-      if (!secret) secret = open_secret(sealer, mine->second, update_key_context(name, node));
-      return secret.has_value();
-    };
-    for (const auto& [other, public_key] : sealers) {
-      const auto held = key.sealed.find(other);
-      if (held != key.sealed.end() && settled(sealer, held->second, other == node, update_key_context(name, other))) continue;
-      if (!opens()) break;  // sealed to this node under another key, or refused: it cannot help
-      if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(name, other)))
-        writes[update_seal_prefix + name + "/" + other] = seal_mark(key) + *sealed;
-    }
-    // A node no longer among `sealers` (it stopped serving: Decision 74) has
-    // its sealings dropped, its own register and the key's, by one among them
-    // that opens the key: never this node's own, so the key always keeps one.
-    if (!sealers.count(node)) continue;
-    std::set<std::string> dropped;
-    for (const auto& [other, sealed] : key.sealed)
-      if (other != node && !sealers.count(other)) dropped.insert(other);
-    if (key.next)
-      for (const auto& [other, sealed] : key.next->sealed)
+std::size_t reseal_update_keys(Zones& zones, const std::string& node, const Sealer& sealer, const std::map<std::string, Sealer::Octets>& sealers) {
+  std::size_t count = 0;
+  zones.change_values([&](const Zones::Bound& bound) {
+    RegisterWrites writes;
+    for (auto& key : read_makings(zones, bound)) {
+      const auto mine = key.sealed.find(node);
+      if (mine == key.sealed.end()) continue;
+      std::optional<Sealer::Secret> secret;
+      const auto opens = [&] {
+        if (!secret) secret = open_secret(sealer, mine->second, update_key_context(key.name, node));
+        return secret.has_value();
+      };
+      const auto within = added_sealings(key);
+      for (const auto& [other, public_key] : sealers) {
+        const auto held = key.sealed.find(other);
+        if (held != key.sealed.end() && settled(sealer, held->second, other == node, update_key_context(key.name, other))) continue;
+        if (!opens()) break;  // sealed to this node under another key, or refused: it cannot help
+        if (auto sealed = seal_secret(sealer, secret->reveal(), public_key, update_key_context(key.name, other))) {
+          writes[within + other] = seal_mark(key) + *sealed;
+          ++count;
+        }
+      }
+      // A node no longer among `sealers` (it stopped serving: Decision 74) has
+      // its sealings dropped, its own register and the making's, by one among
+      // them that opens the key: never this node's own, so the key always keeps
+      // one. A making removed meanwhile elsewhere stays removed, whatever is
+      // written here.
+      if (!sealers.count(node)) continue;
+      std::set<std::string> dropped;
+      for (const auto& [other, sealed] : key.sealed)
         if (other != node && !sealers.count(other)) dropped.insert(other);
-    if (dropped.empty() || !opens()) continue;
-    const std::string register_key = update_key_prefix + name;
-    try {
-      zones.change(
-          key.zone, "the sealings of the update key " + name + " to nodes that no longer serve",
-          [&zones, &dropped, &name, &register_key, id = key.id](const std::optional<StoredRegister>&, const Zones::Bound& bound) -> std::optional<ZoneChange> {
-            const auto held = zones.held(register_key, bound);
-            auto now = key_held(held);
-            if (!now || now->id != id) return std::nullopt;  // removed or made again meanwhile: the next load reads it anew
-            std::vector<RegisterOp> ops;
-            for (const auto& [added, sealed] : zones.values(update_seal_prefix + name + "/", bound))
-              if (dropped.count(added.substr(added.rfind('/') + 1))) ops.push_back(RegisterOp::remove(added));
-            const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
-            const bool next_dropped = now->next && std::erase_if(now->next->sealed, gone) > 0;
-            if (std::erase_if(now->sealed, gone) > 0 || next_dropped) {
-              now->name = name;
-              ops.push_back(RegisterOp::put(register_key, bytes(encode_update_key(*now)), {}, {}, RegisterExpect::at(held->version())));
-            }
-            if (ops.empty()) return std::nullopt;  // LCOV_EXCL_LINE: what was read a moment before is gone
-            return ZoneChange{.ops = std::move(ops), .counted = false};
-          },
-          deadline);
-    } catch (const ReseedPending& refused) {
-      if (!pending) pending.emplace(refused);
-      continue;
+      if (key.next)
+        for (const auto& [other, sealed] : key.next->sealed)
+          if (other != node && !sealers.count(other)) dropped.insert(other);
+      if (dropped.empty() || !opens()) continue;
+      count += dropped.size();
+      for (const auto& [added, sealed] : zones.values(within, bound))
+        if (dropped.count(added.substr(within.size()))) writes[added] = std::nullopt;
+      const auto gone = [&](const auto& entry) { return dropped.count(entry.first) > 0; };
+      if (key.next && std::erase_if(key.next->sealed, gone) > 0) writes[update_next_prefix + update_key_id(key)] = encode_update_next(*key.next);
+      if (std::erase_if(key.sealed, gone) > 0) writes[update_key_register(key)] = encode_update_key(key);
     }
-    dropped_count += dropped.size();
-  }
-  zones.write_values(writes);
-  if (pending) throw *pending;
-  return writes.size() + dropped_count;
+    return writes;
+  });
+  return count;
 }
 
 CheckedRequest check_request(std::span<const std::uint8_t> message, Zones& zones, const std::string& node, const Sealer& sealer, std::uint64_t now,
                              const dns::TsigMacs& macs, const Zones::Bound& bound) {
-  // The keys this node can open: each one's secret, sealed to this node.
-  std::map<std::string, std::pair<UpdateKey, dns::TsigKey>> keys;
-  // And while a roll is staged (key_roll.h), its next secret, when sealed to this node.
-  std::map<std::string, dns::TsigKey> nexts;
-  for (auto& [register_name, key] : read_update_keys(zones, bound)) {
-    const auto sealed = key.sealed.find(node);
-    const auto name = dns::Name::from_text(key.name);
-    if (sealed == key.sealed.end() || !name) continue;
-    const auto secret = open_secret(sealer, sealed->second, update_key_context(key.name, node));
-    if (!secret) continue;
-    const auto algorithm = update_key_algorithm(key);
-    if (key.next) {
-      const auto next_sealed = key.next->sealed.find(node);
-      const auto next = next_sealed == key.next->sealed.end() ? std::nullopt : open_secret(sealer, next_sealed->second, update_key_context(key.name, node));
-      if (next)
-        nexts.emplace(name->lowered().to_text(), dns::TsigKey{*name, std::vector<std::uint8_t>(next->reveal().begin(), next->reveal().end()), algorithm});
-    }
-    keys[name->lowered().to_text()] = {std::move(key),
-                                       dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end()), algorithm}};
-  }
-  auto check = dns::check_tsig(
+  // The key it names, if it is signed and can be read so far.
+  std::optional<dns::Name> asked;
+  CheckedRequest checked;
+  checked.check = dns::check_tsig(
       message,
       [&](const dns::Name& name) -> const dns::TsigKey* {
-        const auto found = keys.find(name.lowered().to_text());
-        return found == keys.end() ? nullptr : &found->second.second;
+        asked = name.lowered();
+        return nullptr;
       },
       now, macs);
-  if (check.outcome == dns::TsigCheck::Outcome::refused && check.error == dns::tsig_error::badsig && !nexts.empty()) {
-    auto again = dns::check_tsig(
-        message,
-        [&](const dns::Name& name) -> const dns::TsigKey* {
-          const auto found = nexts.find(name.lowered().to_text());
-          return found == nexts.end() ? nullptr : &found->second;
-        },
-        now, macs);
-    if (again.outcome == dns::TsigCheck::Outcome::verified) check = std::move(again);
+  if (!asked) return checked;
+  // Each secret of that name this node opens, those staged by a roll last, and the making it is of.
+  std::vector<std::pair<dns::TsigKey, std::size_t>> current, nexts;
+  bool unopened = false;
+  const auto makings = read_makings(zones, bound);
+  for (std::size_t i = 0; i < makings.size(); ++i) {
+    const auto& key = makings[i];
+    const auto name = dns::Name::from_text(key.name);
+    if (!name || !(name->lowered() == *asked)) continue;
+    const auto take = [&](const std::map<std::string, std::string>& sealed, std::vector<std::pair<dns::TsigKey, std::size_t>>& into) {
+      const auto mine = sealed.find(node);
+      const auto secret = mine == sealed.end() ? std::nullopt : open_secret(sealer, mine->second, update_key_context(key.name, node));
+      if (secret)
+        into.emplace_back(dns::TsigKey{*name, std::vector<std::uint8_t>(secret->reveal().begin(), secret->reveal().end()), update_key_algorithm(key)}, i);
+      else
+        unopened = true;
+    };
+    take(key.sealed, current);
+    if (key.next) take(key.next->sealed, nexts);
   }
-  CheckedRequest checked;
-  if (check.key) checked.key = *check.key;
-  if (check.outcome == dns::TsigCheck::Outcome::verified) checked.stored = keys.at(check.key->name.lowered().to_text()).first;
-  check.key = nullptr;  // it points into `keys`
-  checked.check = std::move(check);
+  std::move(nexts.begin(), nexts.end(), std::back_inserter(current));
+  for (const auto& [secret, making] : current) {
+    auto check = dns::check_tsig(message, [&](const dns::Name&) -> const dns::TsigKey* { return &secret; }, now, macs);
+    check.key = nullptr;
+    const bool refused = check.outcome == dns::TsigCheck::Outcome::refused;
+    // Another algorithm than this one's: it may be another's, or the name's with a wrong secret.
+    if (refused && check.error == dns::tsig_error::badkey) continue;
+    const bool verified = check.outcome == dns::TsigCheck::Outcome::verified;
+    checked.check = std::move(check);
+    checked.key = secret;
+    if (verified) checked.stored = makings[making];
+    if (!refused || checked.check.error != dns::tsig_error::badsig) return checked;  // it is this secret's, good or not
+  }
+  checked.unopened = unopened && checked.check.outcome == dns::TsigCheck::Outcome::refused;
   return checked;
 }
 
 std::vector<std::uint8_t> tsig_failure_answer(const CheckedRequest& checked, const std::function<std::vector<std::uint8_t>(std::uint16_t)>& response,
                                               std::uint64_t now, const dns::TsigMacs& macs) {
   if (checked.check.outcome == dns::TsigCheck::Outcome::malformed) return response(dns::rcode::formerr);
+  if (checked.unopened) return response(dns::rcode::servfail);
   if (checked.check.error == dns::tsig_error::badtime) {
     // RFC 8945 5.2.3: signed, the client's time, the server's in Other Data.
     std::vector<std::uint8_t> server_time;
@@ -417,9 +446,7 @@ std::vector<std::uint8_t> tsig_failure_answer(const CheckedRequest& checked, con
 Updates::Updates(Zones& zones, std::string node, const Sealer& sealer, const dns::TsigMacs& macs, std::size_t max_records)
     : _zones(zones), _node(std::move(node)), _sealer(sealer), _macs(macs), _max_records(max_records) {}
 
-std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers, std::optional<dannan::contract::TimePoint> deadline) {
-  return reseal_update_keys(_zones, _node, _sealer, sealers, deadline);
-}
+std::size_t Updates::reseal(const std::map<std::string, Sealer::Octets>& sealers) { return reseal_update_keys(_zones, _node, _sealer, sealers); }
 
 std::vector<std::uint8_t> Updates::handle(std::span<const std::uint8_t> message, std::uint64_t now, std::optional<dannan::contract::TimePoint> deadline) {
   dns::Message request;

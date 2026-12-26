@@ -469,6 +469,7 @@ json::object update_key_json(const daemon::UpdateKey& key) {
           {"lifetime", key.lifetime},
           {"algorithm", algorithm.substr(0, algorithm.size() - 1)},
           {"update", key.update},
+          {"secrets", 1 + key.others.size()},
           {"nodes", std::move(nodes)}};
 }
 

@@ -80,9 +80,10 @@ int keycheck(Store& store, const std::string& node, const Sealer& sealing, const
 
   Zones zones(store, deadline, [&out](const std::string& line) { out << "zones-warning\t" << line << "\n"; });
   zones.open();
-  const auto keys = read_update_keys(zones, Zones::Bound{});
+  const auto keys = read_makings(zones, Zones::Bound{});
   int opened = 0;
-  for (const auto& [name, update] : keys) {
+  for (const auto& update : keys) {
+    const auto& name = update.name;
     const auto mine = update.sealed.find(node);
     std::string verdict;
     if (mine == update.sealed.end()) {
@@ -96,8 +97,8 @@ int keycheck(Store& store, const std::string& node, const Sealer& sealing, const
     }
     std::vector<std::string> to;
     for (const auto& [sealed_to, sealed] : update.sealed) to.push_back(sealed_to);
-    out << "update-key\t" << name << "\tzone " << update.zone << "\t" << (update.id.empty() ? "0.5's" : "0.6's") << "\tsealed to " << joined(to) << "\t"
-        << verdict << "\n";
+    out << "update-key\t" << name << "\tzone " << update.zone << "\t" << (update.older ? "0.5's" : "0.6's") << "\tsealed to " << joined(to) << "\t" << verdict
+        << "\n";
   }
   out << "update-keys\t" << keys.size() << ", " << opened << " open here\n";
   for (const auto& [form, relaxation] :

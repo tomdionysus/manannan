@@ -328,7 +328,7 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   EXPECT_EQ(secret.size(), 32u);
   EXPECT_NE(secret, backend.random_octets(32));
   backend.create_zone("example.com", example);
-  const manannan::daemon::UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}};
+  const manannan::daemon::UpdateKey made{"k.example.com.", "example.com.", "example.com.", 600, {{node_a, "00"}}, "01"};
   backend.create_update_key(made);
   EXPECT_THROW(backend.create_update_key(made), manannan::daemon::AlreadyExists);
   ASSERT_EQ(backend.update_keys().size(), 1u);
@@ -345,24 +345,26 @@ TEST(AdminStore, UpdateKeysInTheStore) {
   EXPECT_TRUE(backend.update_keys().empty());
   // A zone removed takes its update keys with it, and leaves another zone's.
   backend.create_zone("example.org", example);
-  backend.create_update_key(made);
-  backend.create_update_key({"k.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}});
+  auto again = made;
+  again.id = "02";  // a key made again is another making
+  backend.create_update_key(again);
+  backend.create_update_key({"k.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}, "03"});
   ASSERT_EQ(backend.update_keys().size(), 2u);
   backend.remove_zone("example.com", backend.zone("example.com")->stamp);
   const auto left = backend.update_keys();
   ASSERT_EQ(left.size(), 1u);
   EXPECT_EQ(left.begin()->first, "k.example.org.");
-  // Off the majority side (Decision 139): no key made or removed, no roll
-  // staged, committed or aborted.
+  // Keys are merged data (Decision 172): with no majority one is made and
+  // removed all the same, and a roll is asked for as ever.
   on_majority = false;
-  using manannan::daemon::NoMajority;
-  EXPECT_THROW(backend.create_update_key({"k2.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}}), NoMajority);
-  EXPECT_THROW(backend.remove_update_key("example.org.", "k.example.org."), NoMajority);
-  EXPECT_THROW(backend.stage_roll("example.org.", "k.example.org.", false), NoMajority);
-  EXPECT_THROW(backend.commit_roll("example.org.", "k.example.org."), NoMajority);
-  EXPECT_THROW(backend.abort_roll("example.org.", "k.example.org."), NoMajority);
+  backend.create_update_key({"k2.example.org.", "example.org.", "example.org.", 600, {{node_a, "00"}}, "04"});
+  EXPECT_EQ(backend.update_keys().size(), 2u);
+  backend.remove_update_key("example.org.", "k.example.org.");
   EXPECT_EQ(backend.update_keys().size(), 1u);
-  EXPECT_EQ(staged.size(), 1u);
+  EXPECT_FALSE(backend.stage_roll("example.org.", "k2.example.org.", false));
+  EXPECT_EQ(staged.size(), 2u);
+  EXPECT_THROW(backend.commit_roll("example.org.", "k2.example.org."), manannan::daemon::RollRefused);
+  EXPECT_THROW(backend.abort_roll("example.org.", "k2.example.org."), manannan::daemon::RollRefused);
 }
 
 TEST(AdminStore, StatusDnssecAndTheChangeLogFromTheStores) {

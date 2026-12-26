@@ -152,7 +152,7 @@ TEST_F(Roll, ARollSealsTheNextSecretOnlyToServingNodes) {
   EXPECT_FALSE(k.next->id.empty());
   EXPECT_NE(k.next->id, k.id);
   EXPECT_EQ(k.next->staged, now);
-  EXPECT_EQ(decode_update_key(encode_update_key(k)).next, k.next);
+  EXPECT_EQ(decode_update_next(encode_update_next(*k.next)), *k.next);
   const auto next = next_secret();
   EXPECT_EQ(next.size(), 32u);
   EXPECT_NE(next, current);
@@ -299,6 +299,46 @@ TEST_F(Roll, ACommittedRollLeavesTheOldSecretSigningNothing) {
   const auto k = key();
   EXPECT_EQ(k.sealed.size(), 2u);
   EXPECT_FALSE(k.sealed.count(c));
+}
+
+// Two sides of a partition each made the key: both secrets sign, and a roll,
+// committed, leaves the name one again (Decision 172).
+TEST_F(Roll, ACommittedRollLeavesOneSecretOfTwo) {
+  const std::vector<std::uint8_t> theirs(32, 0x66);
+  UpdateKey other{name, "example.com.", "example.com.", 600, {}, "00aa"};
+  for (const auto& n : {a, b}) other.sealed[n] = *seal_secret(sealer(n), theirs, sealer(n).public_key(), update_key_context(name, n));
+  zones->put_value(std::string(update_making_prefix) + other.id, encode_update_key(other));
+  ASSERT_EQ(read_makings(*zones, Zones::Bound{}).size(), 2u);
+  ASSERT_EQ(signs(current), 0);
+  ASSERT_EQ(signs(theirs), 0);
+  stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, true);
+  const auto next = next_secret();
+  commit_roll(*zones, "example.com", name);
+  EXPECT_EQ(read_makings(*zones, Zones::Bound{}).size(), 1u);
+  EXPECT_EQ(signs(next), 0);
+  EXPECT_EQ(signs(current), dns::tsig_error::badsig);
+  EXPECT_EQ(signs(theirs), dns::tsig_error::badsig);
+}
+
+// A roll another side ended, its end arriving whole: this node's ini holds a
+// secret that signs nothing, and is given the current one, said once.
+TEST_F(Roll, AnIniLeftWithADeadSecretIsWrittenBack) {
+  claim_ini(*zones, name, a);
+  claim_ini(*zones, name, b);
+  stage_roll(*zones, "example.com", name, sealer_a, serving(), entropy, now, false);
+  const auto next = next_secret();
+  step(a);
+  ASSERT_EQ(ini(a), ini_with(next));
+  zones->write_values({{std::string(update_next_prefix) + key().id, std::nullopt}});
+  ASSERT_FALSE(key().next);
+  files.refuse_writes.insert("/a.ini");
+  EXPECT_EQ(step(a).size(), 1u);
+  EXPECT_TRUE(step(a).empty());  // the same failure is not said again
+  EXPECT_EQ(ini(a), ini_with(next));
+  files.refuse_writes.clear();
+  EXPECT_EQ(step(a).size(), 1u);
+  EXPECT_EQ(ini(a), ini_with(current));
+  EXPECT_TRUE(step(a).empty());
 }
 
 TEST_F(Roll, AKeyNoNodeClaimsIsRolledOnlyAsExternal) {
