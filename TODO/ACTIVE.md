@@ -114,9 +114,13 @@ exist:
       until then it alone turns the journal on.
    I. IN PROGRESS: late data, against a fake. WRITTEN, committed on 7c52978,
       never compiled: the verdicts, daemon/late.h (judge_late) with
-      daemon_late_test.cpp (Decision 175). Left: the port and its fake, the facts
-      from Threshold, Zones and Upstream, the worker that reads batches, the
-      operator's list in the admin API with keep and drop, and the docs.
+      daemon_late_test.cpp (Decision 175); and the port, its fake and the worker
+      (late_inbox.h, daemon_late_inbox_test.cpp). Left: node.cpp's root
+      building it on NoLateData and stepping it; the facts from Threshold, Zones
+      and Upstream, each throwing while its space has not caught up; the
+      operator's list in the admin API with keep and drop (each node lists its
+      own); the docs; the real adapter on contract 2, with a batch that names
+      no space, and what keeping a journal entry means (its changes made anew).
       Dagda's LateDataPort, read whole on 2026-12-26
       (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
       and watch() give batches (token, why, space); keys() pages a batch's keys,
