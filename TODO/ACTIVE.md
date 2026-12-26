@@ -31,12 +31,8 @@ exist:
       Its standing comes from a port (daemon/founding.h) whose real adapter
       says "member" until Dannan's D1 exists. Turning the journal on at the
       founding is G's.
-   C. The admin API takes If-Held in place of If-Match on zones and record
-      changes (Decision 165). WRITTEN, committed locally on f12c4d6, not built.
-      Tests: AdminRoutes.AZoneTakesNoDecidedCondition,
-      .AnUnguardedChangeIsMadeAgainFromWhatOvertookIt,
-      .AChangeHeldToAnOlderZoneIsRefused, AdminMount.AnswersTheRoutesWithTheirHeaders. Gate: scratchpad cmc/, after
-      B's, in the same way.
+   C. The admin API takes If-Held (Decision 165): DONE, 411c049, pushed; in
+      COMPLETED.md.
       Gaps, sent to LDC 2026-12-26: Dannan's admin kit allows a page of another origin
       only Authorization, Content-Type and If-Match, so If-Held needs adding;
       the Tir Admin library's client sends the tag as If-Match only. Until
@@ -112,38 +108,23 @@ exist:
       engine use. Nothing more is built on feature/serials-founding.
       Order: cluster.genesis goes only when Dannan's founding act exists, since
       until then it alone turns the journal on.
-   I. IN PROGRESS: late data, against a fake. WRITTEN, committed on 7c52978,
-      never compiled: the verdicts, daemon/late.h (judge_late) with
-      daemon_late_test.cpp (Decision 175); and the port, its fake and the worker
-      (late_inbox.h, daemon_late_inbox_test.cpp). Left: node.cpp's root
-      building it on NoLateData and stepping it; the facts from Threshold, Zones
-      and Upstream, each throwing while its space has not caught up; the
-      operator's list in the admin API with keep and drop (each node lists its
-      own); the docs; the real adapter on contract 2, with a batch that names
-      no space, and what keeping a journal entry means (its changes made anew).
-      Commits 965c78b and c69dda3, local, never compiled. The verdicts below are
-      now written in late.h, late.cpp and their two tests (uncompiled); the share
-      fact in Threshold, the entry fact in Zones, the wiring and the API are not.
-      Read for the next step
-      (node.cpp at c69dda3): the port comes in by NodePorts as Founding does
-      (run_node, line 2579, NoLateData by default); step it in load_zones after
-      `_zone_writes.retry()` (line 1946), members only. The facts:
-      LateFacts becomes {share(key, value) -> verdict, entry(key) -> verdict, node}:
-      - share, in Threshold (held_generation and share_of, threshold.cpp ~400):
-        no key readable, or the share is of a later generation than the key: ask;
-        its node retired or no holder: drop; of the generation in use: keep;
-        older: drop, since enough old shares rebuild the key.
-      - entry, in Zones (entry_of_key, zones.cpp 483): the very entry the agreed
-        serial names, its body missing here: KEEP, not drop as c69dda3 has it;
-        of a serial below the oldest entry held (in a snapshot by now): drop;
-        any other: ask.
-      - record: no outside fact. decode_record (upstream.h) of both values: bound to
-        this node, and nothing held or held bound to this node too: keep; else ask.
-        record_unclaimed goes. A late batch is kept on the node that brought it.
-      Each needs its space caught up, and throws until it is.
-      Then the admin API: GET /api/v1/late-data (paged; values only where
-      late_value_shown) and POST /api/v1/late-data/answers {token, space, key,
-      answer}, superseded and not asked told apart.
+   I. IN PROGRESS: late data, against a fake. WRITTEN, local on 7c52978, never
+      compiled: 965c78b (verdicts, Decision 175), c69dda3 (late_inbox.h: port,
+      fake, worker), ffff6d9 (the facts: Threshold::late_share, Zones::late_entry,
+      and a registry record judged by its two values; tests
+      Laws.ALateShareIsKeptOnlyOfTheKeyInUse, Immutable.ALateEntryGoesByTheAgreedSerial,
+      Late.*). LEFT, in order:
+      1. node.cpp's root: the port by NodePorts as Founding does (run_node, line
+         2579 at c69dda3; NoLateData by default), a LateInbox on LateFacts{node id,
+         late_share, late_entry}, stepped in load_zones after _zone_writes.retry()
+         (line 1946), members only.
+      2. The admin API: GET /api/v1/late-data (paged; values only where
+         late_value_shown) and POST /api/v1/late-data/answers {token, space, key,
+         answer}, superseded and not asked told apart; each node lists its own;
+         openapi.json, running.md.
+      3. Compile with 7c52978 (K); red once, green, suite.
+      4. On contract 2: the real adapter, a batch that names no space, and what
+         keeping a journal entry means (its changes made anew).
       Dagda's LateDataPort, read whole on 2026-12-26
       (dagda/build/wt-contract/dagda/context_v10.h, from line 220): pending()
       and watch() give batches (token, why, space); keys() pages a batch's keys,
@@ -173,8 +154,8 @@ GATES (2026-12-26). RUNNING on jupiter since 18:03Z: claim "main", 2 cores, to
 so it will run past 21:03Z; move the claim's "until" before then. It
 stops with "STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix: DONE, ffff44d, pushed; in COMPLETED.md.
-2. In /root/mn-cm: 1fd0a89 compiled (18:08Z). Now folders cmc to cmj in turn, C
-   411c049, D1 4d0aa17, D2 14e6814, E 5b1be9f and ca2b2e1, F 250257f and 72e0ec7,
+2. In /root/mn-cm: 1fd0a89 compiled (18:08Z), C 411c049 passed and pushed. Now
+   folders cmd to cmj in turn, D1 4d0aa17, D2 14e6814, E 5b1be9f and ca2b2e1, F 250257f and 72e0ec7,
    J 1fd0a89: red, green, suite, push each. It holds the commit ids: after a
    rebase of those, export the folders again and change them there. At the end
    release the claim, move the items to COMPLETED.md with their counts, and delete
@@ -200,7 +181,7 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 131 (last text f3dba9e4e561105e): no objection. HOLD from Dannan stands
+Entries 120 to 131 (last text f3dba9e4e561105e): no objection. Sent, counted by LDC. HOLD from Dannan stands
 (2026-12-26): no one decided change over several keys or several sets is built until
 LDC says so.
 L. NEXT AFTER I (Decision 176): the administrators go to a new space,
@@ -215,8 +196,12 @@ Dagda's open takes them (step 6).
    after it has caught up; its id derived from the old record; put only where the
    key is absent; then the old record is removed. Never by another node or later: a
    late copy would carry an old password under a new stamp.
-   TO ASK Dagda through LDC (sent twice 2026-12-26 18:32Z with the answer to 128-131
-   and the 0.5 confirmation, neither send confirmed: send again): which ConcurrentRule a space founded by Dagda 0.8.2
+   From Dagda (lir-develop-cluster/build/dagda-put-vs-removal-1905.txt): a put on a
+   key this node holds as removed is refused, its whole commit too (conflict set and
+   found->tombstone); a removal made elsewhere and not yet here is not seen, so an
+   edit is "saved here" and may be lost later. The adapter must say so, watch the
+   space, and report an edit lost to a removal.
+   WAITS on Dagda (LDC passed it on; the carrying rule went to Dannan for 3.8): which ConcurrentRule a space founded by Dagda 0.8.2
    on its defaults carries (0.5.0 to 0.5.5 founded all five so), as manannan/admin
    and manannan/nodes are declared later_write and a keep-both space opened so is
    refused.

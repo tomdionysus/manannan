@@ -1,5 +1,11 @@
 # Manannan: the record
 
+- The admin API takes If-Held, never If-Match, on zones and record changes
+  (Decision 165), 411c049 on feature/cluster-model (2026-12-26), jupiter, each run
+  once: red as expected; green 4 of 4; whole suite 717 passed, 0 failed, 1
+  disabled. Pushed. Tests: AdminRoutes.AZoneTakesNoDecidedCondition,
+  .AnUnguardedChangeIsMadeAgainFromWhatOvertookIt,
+  .AChangeHeldToAnOlderZoneIsRefused, AdminMount.AnswersTheRoutesWithTheirHeaders.
 - The daemon's outgoing HTTPS trusts the system's roots, f0630d6 with the
   test's order in ffff44d on feature/lugh-verifier (2026-12-26), jupiter: red 1
   of 1 failed; green 1 of 1; whole suite 712 passed, 0 failed, 1 disabled.
