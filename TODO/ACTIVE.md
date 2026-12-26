@@ -117,7 +117,9 @@ exist:
       default, stepped in load_zones on a member) and the admin API's
       /late-data and /late-data/answers (Decision 177; test
       AdminRoutes.ALateWriteIsListedAndAnswered). LEFT, in order:
-      1. Compile with 7c52978 (K); red once, green, suite.
+      1. Its gate, with 7c52978 (K): head 9ca200d, folder cml, scratchpad
+         "chain10.sh HOST-IP" (red, green, suite, push), once chain9 has ended;
+         both use /root/mn-cm, so never side by side.
       2. On contract 2: the real adapter, a batch that names no space, and what
          keeping a journal entry means (its changes made anew).
       Dagda's LateDataPort, read whole on 2026-12-26
