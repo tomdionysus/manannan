@@ -137,8 +137,10 @@ Small and owed:
      Dannan and Dagda (LDC).
    - The outgoing trust fix (v-a) is local commit f0630d6 on
      feature/lugh-verifier, whose worktree is now
-     ~/devroot/manannan-lugh-verifier; not built, tested or pushed. NEXT to
-     build (LDC: now), when cores are free: red first, IoC check, push.
+     ~/devroot/manannan-lugh-verifier; not built, tested or pushed. In line
+     for 2 cores on any machine since 16:40Z. On the grant: rsync scratchpad
+     trust-0160c/ to that Pi's /root/mn-trust, run run.sh there (red, green,
+     suite with the IoC check), record the counts, push f0630d6, release.
    - Tir Admin's trial, 2026-12-25: our plugin works with a real Lugh token,
      every screen opens and a deep reload works; no change was tried. The You
      screen shows the subject twice.
