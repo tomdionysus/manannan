@@ -19,7 +19,8 @@ main checkout, uncommitted (the designs are committed only when Tom says). The
 design is dannan/build/cluster-design-draft4g-2026-12-26.md; the rulings
 (dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
 answered every draft. On 4g (2026-12-26): no objection, two conditions, no reply
-yet. (1) Late data is told by whether the node stands behind the space's dropped
+yet: both conditions are with Dannan, and Dagda is asked to confirm the first
+(LDC, 2026-12-26). The text that counts is dannan 6cbc000e. (1) Late data is told by whether the node stands behind the space's dropped
 frontier, not by time away, since 3.10 may now drop a delete marker early (else a
 removed record returns); Dagda is to confirm. (2) A delay holds back only
 retired(X, stood down), never retired(X, silent).
@@ -43,12 +44,12 @@ exist:
       the Tir Admin library's client sends the tag as If-Match only. Until
       both, our page cannot change a zone against this API.
    D. Part 1, registry writes are not refused by a partition (Decision 166):
-      WRITTEN, committed locally as 4c91f6f on C (964f62d), not built. Test:
+      WRITTEN, committed locally as 61e1994 on C (411c049), not built. Test:
       Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
       for the majority as before. Gate: scratchpad cmd/, run
       as the others, after C's.
       Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN, committed locally as 536aba9, not built. Code: admin/local_administrator, KeyValue and AdminLog
+      (Decision 167): WRITTEN, committed locally as dbd97f6, not built. Code: admin/local_administrator, KeyValue and AdminLog
       list(prefix, newest), node.cpp (files_given, leave_for_node, the
       admin-remove command, take_password). Each command leaves a file of its
       own, admin-password.<ms>, so none replaces another's and there is no
@@ -60,7 +61,7 @@ exist:
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided (Decisions 168 and 169). WRITTEN,
-      committed locally as 0329e5b (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
+      committed locally as 52eead0 (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
       node.cpp (the entropy, may_decide), the transfer and zone tests, the
       agreed_registers fixture, running.md, CHANGELOG. How it works is in
       running.md ("A plain change ... is accepted at once") and in the code:
@@ -73,7 +74,7 @@ exist:
       default; tests that make the agreement fail set accepts = false.
       If it needs a fix, mend the worktree and export cmf/ and cmg/ again.
       The second step is WRITTEN with its tests and docs, committed locally as
-      a75aeba on 0329e5b, never compiled: a plain UPDATE taken record by record
+      4106e18 on 52eead0, never compiled: a plain UPDATE taken record by record
       (Decision 170), journal.waiting in the status, and a signed zone's AXFR
       by its stored version (Decision 171). An UPDATE with a prerequisite still
       goes through change(): that is item H, not touched. Tests, in
@@ -88,16 +89,16 @@ exist:
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. IN PROGRESS. First part, update keys kept by their making (Decision
-      172): committed locally as 6779bd4 on a75aeba, code, tests, docs and
+      172): committed locally as ef49e99 on 4106e18, code, tests, docs and
       CHANGELOG, never compiled when this was written; gate folder cmh/ (its
       red copies carry one fault for each new behaviour). zones.cpp was read:
       Zones::change commits on the zone's register, not on the key, so an
       update judged before its key's removal stands.
       Second part, first piece: who is retired is agreed, not merged (Decision
       173). WRITTEN with tests, docs and CHANGELOG, committed locally as
-      f3c1006 on 8e0d6b9 (the test's order, below) on 6779bd4, never compiled
+      c3f1bf4 on ef49e99, never compiled
       when this was written. Gate folder cmi/, its red copy with one fault for
-      each test; scratchpad chain6.sh runs it, after chain5.sh. Tests:
+      each test. Tests:
       Laws.OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead,
       Laws.ALaterCoordinatorsRetirementsAreNotWrittenOver,
       Decode.UnreadableRetirementsHoldNoEpoch.
@@ -114,25 +115,30 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26). Jupiter, claim "main", 2 cores (until 18:08Z; move it):
+GATES (2026-12-26). Jupiter, claim "main", 2 cores, to 21:31Z. One task runs
+them all, scratchpad chain7.sh (do not start the older chains). It stops with
+"STOP: ..." at the first surprise and ends "ALL DONE".
 1. The outgoing HTTPS trust fix, f0630d6 on feature/lugh-verifier: red 1 of 1
    failed, green passed; the whole suite 711 passed, 1 failed, 1 disabled. The
    failure, Immutable.ADamagedEntryIsNeverServed, was the test's own order: B
    could read the whole entry before the damage reached it, build it, and
-   rightly go on serving. The test now waits until B holds the damage. RUNNING
-   in /root/mn-trust: that test once (task bjw1wfqns, its first lines). When
-   good: commit, push to origin and forge, tell LDC.
-2. THEN, in the same task: scratchpad chain5.sh in /root/mn-cm (do not start
-   the older chains). It compiles 6779bd4 first, then takes C 964f62d, D1
-   4c91f6f, D2 536aba9, E 0329e5b, a75aeba and F 6779bd4: red, green, suite,
-   push each. It stops with "STOP: ..." at the first surprise and ends "ALL
-   DONE". Its trees have the test above in its old order, so that one test may
-   stop it: read the log before anything else. Claim to 21:18Z.
-3. THEN scratchpad chain6.sh on the same cores: f3c1006, red, green, suite,
-   push. Then release the claim, and move the items to COMPLETED.md.
+   rightly go on serving. The test now waits until B holds the damage. That wait
+   first timed out: it read the state B had already decoded and never asked for
+   a newer one. With converge() in it the test passes (445 ms). RUNNING: the
+   whole suite once more (/root/mn-trust/suite2.log). When good: commit the test
+   (uncommitted in that worktree), push to origin and forge, tell LDC.
+2. THEN, in /root/mn-cm: c3f1bf4 compiles, then folders cmc to cmi: C 411c049,
+   D1 61e1994, D2 dbd97f6, E 52eead0 and 4106e18, F ef49e99 and c3f1bf4: red,
+   green, suite, push each. Then release the claim, and move the items to
+   COMPLETED.md. The first compile found zones.h naming Served before its
+   declaration; mended in 52eead0. The commits after f12c4d6 were rewritten for
+   that before any was pushed, with the test's order (2f8f4db) now first; the
+   old ones are the local branch saved/cluster-model-f3c1006, to be deleted
+   once all are pushed.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
-~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
-data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
+~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
+data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (2bd42dd22 on
+feature/cluster-contract; it now has LateDataPort::keys and keep_as_written).
 Mapping: Came::founded in List says whether this node was in the founding;
 standing is NodeState not_founded, unfounded, member. Sent 2026-12-26, no answer
 yet: a late batch's register keys cannot be listed; how a host ends its own
