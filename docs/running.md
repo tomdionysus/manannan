@@ -775,8 +775,11 @@ with `no_key` when there is no key, `not_a_holder` for a node that holds
 no share, `this_node` for the node answering the call, and `asked` while
 an ask for that holder stands.
 
-The retirement is written under the coordinator's lease, so a coordinator
-that lost its lease cannot retire anyone. A retired node leaves the key and
+Who is retired is agreed by the cluster, in one register that also holds
+the coordinator's lease number: a retirement needs a majority to agree it,
+and a coordinator that lost its lease cannot retire anyone, nor write over
+what a later one retired. A node cut off from the majority keeps what it
+last read. A retired node leaves the key and
 the cluster's roster; if it comes back, it joins as a new member and is
 dealt a new share, never its old one.
 

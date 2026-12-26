@@ -41,6 +41,7 @@
 #include "manannan/dns/dnssec.h"
 #include "manannan/frost/frost.h"
 #include "manannan/frost/frost_ed25519.h"
+#include "manannan/test/fixtures/agreed_registers.h"
 #include "manannan/test/fixtures/crypto.h"
 #include "manannan/test/fixtures/refused_commits.h"
 
@@ -82,9 +83,9 @@ struct Member {
 
 // Node `id` on `on`, its sealer's custody filled with `fill`, its space open.
 Member member(const manannan::test::SealingAdapters& adapters, dagda::test::ClusterNode& on, const std::string& id, std::uint8_t fill,
-              const manannan::daemon::ThresholdScheme& frost, dannan::crypto::Entropy& entropy) {
+              const manannan::daemon::ThresholdScheme& frost, dannan::crypto::Entropy& entropy, manannan::daemon::AgreedRegisters* agreed = nullptr) {
   Member m{id, std::make_unique<HybridSealer>(adapters.hybrid(fill)), std::make_unique<manannan::daemon::DagdaStore>(on.api()), nullptr};
-  m.threshold = std::make_unique<Threshold>(*m.store, id, *m.sealer, frost, entropy, adapters.sha256);
+  m.threshold = std::make_unique<Threshold>(*m.store, id, *m.sealer, frost, entropy, adapters.sha256, agreed);
   m.threshold->open();
   m.threshold->publish_sealing_key();
   return m;
@@ -295,7 +296,7 @@ TEST(Threshold, PassesOverWhatItCannotUse) {
   EXPECT_THROW(unopened.signed_sets(), std::runtime_error);
 
   manannan::daemon::DagdaStore threshold_store(a.api());
-  Threshold threshold(threshold_store, node, sealing, frost, entropy, adapters.sha256);
+  Threshold threshold(threshold_store, node, sealing, frost, entropy, adapters.sha256, nullptr);
   threshold.open();
   threshold.publish_sealing_key();
   const manannan::frost::Scalar one{1};
@@ -390,7 +391,7 @@ TEST(Threshold, SaysWhyACeremonyCannotGoOn) {
   const manannan::test::SealingAdapters adapters;
   const auto sealer = adapters.hybrid(1);
   manannan::daemon::DagdaStore threshold_store(a.api());
-  Threshold threshold(threshold_store, node, sealer, frost, entropy, adapters.sha256);
+  Threshold threshold(threshold_store, node, sealer, frost, entropy, adapters.sha256, nullptr);
   threshold.open();
   threshold.publish_sealing_key();
   Threshold::Wanted wanted;
@@ -710,7 +711,7 @@ class Laws : public ::testing::Test {
     ASSERT_TRUE(cluster.converged());
     for (std::size_t i = 0; i < count; ++i)
       members.push_back(member(adapters, *nodes[i], dannan::identity::to_string(nodes[i]->id()), static_cast<std::uint8_t>(40 + i),
-                               other && i == other_at ? *other : static_cast<const manannan::daemon::ThresholdScheme&>(frost), entropy));
+                               other && i == other_at ? *other : static_cast<const manannan::daemon::ThresholdScheme&>(frost), entropy, &agreed));
     const auto acquired = nodes[0]->api().leases().acquire(Threshold::lease_scope, Threshold::lease_name, std::chrono::seconds(10));
     ASSERT_TRUE(acquired.lease);
     lease = *acquired.lease;
@@ -810,7 +811,7 @@ class Laws : public ::testing::Test {
   // Its node starts again, and the member opens the keys space, as a daemon does at start.
   void start_member(std::size_t i) {
     nodes[i]->start();
-    members[i] = member(adapters, *nodes[i], members[i].node, static_cast<std::uint8_t>(40 + i), frost, entropy);
+    members[i] = member(adapters, *nodes[i], members[i].node, static_cast<std::uint8_t>(40 + i), frost, entropy, &agreed);
   }
   std::optional<std::string> held(std::size_t on, const std::string& node) { return reg(on, "held/" + node); }
   std::optional<std::string> reg(std::size_t on, const std::string& name) {
@@ -828,6 +829,11 @@ class Laws : public ::testing::Test {
   std::unique_ptr<manannan::daemon::ThresholdScheme> other;
   std::size_t other_at = 0;
   std::vector<dagda::test::ClusterNode*> nodes;
+  // Puts `value` where the retirements are agreed on, as another coordinator would.
+  void agree(const std::string& value) {
+    agreed.change(Threshold::retired_name, [&](const std::optional<std::string>&) { return std::optional(value); }, std::chrono::seconds(1));
+  }
+  manannan::test::FakeAgreedRegisters agreed;  // outlives the members
   std::vector<Member> members;
   dagda::lease::Lease lease;
 };
@@ -1546,8 +1552,36 @@ TEST_F(Laws, ALostLeaseRetiresNobody) {
   EXPECT_TRUE(members[1].threshold->retire(*taken.lease, {members[0].node}));
   EXPECT_EQ(members[1].threshold->retired(), (std::set<std::string>{members[0].node}));
   // One that says an older epoch is not.
-  put_raw(*nodes[1], {{"retired/" + std::string(32, 'z'), "{epoch: " + std::to_string(lease.epoch) + "}"}});
+  const auto epoch = std::to_string(taken.lease->epoch), older = std::to_string(lease.epoch);
+  agree("{epoch: " + epoch + ", nodes: {" + members[0].node + ": " + epoch + ", " + std::string(32, 'z') + ": " + older + "}}");
   EXPECT_EQ(members[1].threshold->retired(), (std::set<std::string>{members[0].node}));
+}
+
+// A holder is retired only where a majority agrees; a node that reaches none
+// goes on with the retirements it last read, and nothing it does fails.
+TEST_F(Laws, OnlyAMajorityRetiresAndACutOffNodeKeepsWhatItRead) {
+  start(3);
+  make_key();
+  agreed.cut_off = true;
+  EXPECT_FALSE(members[0].threshold->retire(lease, {members[2].node}));
+  EXPECT_TRUE(members[0].threshold->retired().empty());
+  agreed.cut_off = false;
+  EXPECT_TRUE(members[0].threshold->retired().empty()) << "the refused retirement took effect";
+  EXPECT_TRUE(members[0].threshold->retire(lease, {members[2].node}));
+  EXPECT_EQ(members[1].threshold->retired(), std::set<std::string>{members[2].node});
+  agreed.cut_off = true;
+  EXPECT_EQ(members[1].threshold->retired(), std::set<std::string>{members[2].node});
+}
+
+// A coordinator whose lease still reads as standing here, when a later one has
+// already changed the retirements, retires nobody.
+TEST_F(Laws, ALaterCoordinatorsRetirementsAreNotWrittenOver) {
+  start(3);
+  make_key();
+  const auto later = "{epoch: " + std::to_string(lease.epoch + 1) + ", nodes: {}}";
+  agree(later);
+  EXPECT_FALSE(members[0].threshold->retire(lease, {members[2].node}));
+  EXPECT_EQ(agreed.value(Threshold::retired_name), later);
 }
 
 // The live key made before Decision 67, 2 of 2, is re-shared to 1 of 2, its
@@ -1749,7 +1783,8 @@ TEST_F(Decode, AnUnreadableKeyIsSaidOnceAPassAndNothingIsSigned) {
 TEST_F(Decode, AnUnreadableAskIsLiftedAndAnUnreadableRetirementRetiresNobody) {
   start(3);
   make_key();
-  put_raw(*nodes[0], {{"retire-asked/" + members[2].node, "["}, {"retired/" + members[1].node, "["}});
+  put_raw(*nodes[0], {{"retire-asked/" + members[2].node, "["}});
+  agree("{epoch: 1, nodes: [" + members[1].node + "]}");
   EXPECT_TRUE(members[0].threshold->retired().empty());
   const auto lines = steps(1);
   EXPECT_TRUE(says(lines, "the ask to retire " + members[2].node + " is lifted: it cannot be read"));
@@ -1770,11 +1805,11 @@ TEST_F(Decode, AnUnreadableReportOfTheGoneIsWrittenAgain) {
   EXPECT_NE(report.find(members[2].node), std::string::npos) << report;
 }
 
-// A fence that cannot be read holds no epoch: a retirement under the lease passes it.
-TEST_F(Decode, AnUnreadableFenceHoldsNoEpoch) {
+// Retirements that cannot be read hold no epoch: one under the lease passes them.
+TEST_F(Decode, UnreadableRetirementsHoldNoEpoch) {
   start(3);
   make_key();
-  put_raw(*nodes[0], {{"fence/retire", "["}});
+  agree("[");
   EXPECT_TRUE(members[0].threshold->retire(lease, {members[2].node}));
   EXPECT_EQ(members[0].threshold->retired(), std::set<std::string>{members[2].node});
 }
@@ -1784,7 +1819,8 @@ TEST_F(Laws, AnAskForAHolderRetiredIsLiftedAsRetired) {
   start(3);
   make_key();
   ask(0, 2);
-  put_raw(*nodes[0], {{"retired/" + members[2].node, "{epoch: " + std::to_string(lease.epoch) + "}"}});
+  const auto epoch = std::to_string(lease.epoch);
+  agree("{epoch: " + epoch + ", nodes: {" + members[2].node + ": " + epoch + "}}");
   Threshold::Wanted w = whole();
   w.absent = {members[2].node};
   w.coordinator_epoch = lease.epoch;
@@ -1816,7 +1852,7 @@ TEST_F(Laws, AnAskAnsweredUnderALeaseNoLongerStandingIsNotRetired) {
       const auto said = members[i].threshold->step(w);
       lines.insert(lines.end(), said.begin(), said.end());
     }
-  EXPECT_TRUE(says(lines, "not retired, the lease no longer standing: " + members[2].node));
+  EXPECT_TRUE(says(lines, "not retired, the lease no longer standing or no majority agreeing: " + members[2].node));
   EXPECT_TRUE(members[0].threshold->retired().empty());
   EXPECT_EQ(members[0].threshold->retire_asks().size(), 1u);
 }
