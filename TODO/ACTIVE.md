@@ -89,10 +89,13 @@ exist:
       renewed.
       Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
-   F. NEXT to write, red tests first, outside the gate folders. Update keys
-      keyed by their making (Decision 172): updates.h/.cpp, key_roll.cpp, the
-      five require_majority gates in admin/store_backend.cpp, admin/routes.cpp
-      (list, get, create, roll), keycheck.cpp, transfers.cpp. Tests written in
+   F. BEING WRITTEN, outside the gate folders. Update keys keyed by their
+      making (Decision 172). In the worktree, uncommitted and never compiled:
+      updates.h/.cpp and three tests (TwoMakings in daemon_updates_test.cpp).
+      Next: key_roll.cpp and .h, the five require_majority gates in
+      admin/store_backend.cpp, admin/routes.cpp (list, get, create, roll),
+      keycheck.cpp, node.cpp's deadline arguments, transfers.cpp, then the
+      existing tests that write the older registers. Tests written in
       the worktree, uncommitted (TwoMakings, daemon_updates_test.cpp); the
       code is next.
       Our own majority count (majority.h), the "every member" checks and the
@@ -916,10 +919,20 @@ D. Docs: running.md's retirement passage, configuration.md's
      a register of its own so that no write made at the same time on another
      side brings it back. The older tsig/<name> and tsig-seal/<name>/<node>
      are read as before. read_makings gives every live making;
-     read_update_keys gives one a name (the older form first, then the lowest
-     id) with the rest in it. A roll is staged on that one, and its commit
-     removes every making of the name it sees in that zone. Key changes no
-     longer go through Zones::change: they touch no serial.
+     read_update_keys gives one a name (the one a roll is staged for, else the
+     older form first, then the lowest id) with the rest in it. A roll is
+     staged on that one, and its commit removes every making of the name it
+     sees in that zone. Key changes no longer go through Zones::change: they
+     touch no serial.
+     A staged roll is a register of its own too, tsig-next/<id>: kept in the
+     making's register, a sealing dropped on one side and a roll staged on the
+     other would overwrite each other, and a certbot ini could be left holding
+     a secret that no longer signs. No release staged a roll in the making's
+     register (0.5.5 has no roll), so that older form is not read. A node whose
+     ini took a secret that is no longer any making's or staged roll's writes
+     the current making's secret back into it.
+     A key's making asks no agreement, so a create is refused as existing only
+     by what this node holds.
 
 171. A signed zone's AXFR goes by its stored version only where that version is
      fixed (2026-12-26, designed, not built). Today it is sent from the live
