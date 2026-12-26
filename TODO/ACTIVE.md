@@ -167,8 +167,8 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26): A red as meant, both tests. One background run on jupiter
-now takes A green and suite, then B, C and D part 1 each red, green, suite,
+GATES (2026-12-26): A red as meant and green, 2 of 2 each way. One background
+run on jupiter now takes A's suite, then B, C and D part 1 each red, green, suite,
 pushing each commit when its suite passes and stopping at the first surprise
 (claim until 17:56Z; part 2's folder is scratchpad cme/).
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
@@ -944,6 +944,15 @@ D. Docs: running.md's retirement passage, configuration.md's
 
 ## Decisions
 
+168. A plain record change is accepted before its serial is agreed
+     (2026-12-26). It is kept as a pending change in the merged space and
+     answered from at once; any node that reaches a majority folds the waiting
+     changes into one journal entry and numbers it. SOA, AXFR, IXFR and NOTIFY
+     stay on the agreed chain. Why: Tom's rules 2, 3 and 5 (a cut-off node
+     takes writes that can be merged later) and his ruling on serials, accept
+     now and number when decided; and one serial must still name one content
+     on every node. A change held to a read (If-Match), a key roll and an
+     UPDATE with a prerequisite stay decided. The design is mine, under item E.
 167. Each local administrator is a record of its own (2026-12-26), at
     local/administrators/<32 random hex>, holding the username, the Argon2id
     hash and when it was made. One fixed key let two nodes cut off from each
