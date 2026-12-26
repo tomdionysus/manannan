@@ -137,6 +137,14 @@ exist:
         without a read stamp. put_key_state, refresh of signatures and any
         change with a read stamp keep the decided path. create_zone is to be
         looked at: its "exists" check is on what this node holds.
+      - Red tests written, uncommitted in the worktree, never compiled:
+        daemon_zones_test.cpp AcceptsAPlainChangeCutOffAndNumbersItOnceAMajorityIsReached,
+        AnyNodeNumbersAnAcceptedChangeAndNoneNumbersItTwice,
+        RefusesAChangeHeldToAReadWhileCutOff (guards what stays decided; passes on
+        the old code), and cut_off in fixtures/agreed_registers.h. They fix that
+        settle() does the numbering. To change with the code: AnEntryNoSerialNames...
+        (daemon_zones_test.cpp) and others that expect a refused agreement to throw
+        for a plain change. Commit D part 2 (its own files only) before E.
       - Order: red tests on the fakes first (a change accepted with the
         agreement port unable to decide, answered from, then numbered once when
         it can; two nodes folding at once; a crash between entry and removal),
