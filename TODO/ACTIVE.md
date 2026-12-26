@@ -104,6 +104,30 @@ exist:
       AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided.
+      DESIGN, mine, drafted 2026-12-26 after reading journal_change
+      (zones.cpp 2263-2539 in the worktree), no code yet:
+      - Today Zones::journal_change decides, signs, writes the entry's parts
+        and then needs the agreed serial to move, or the change fails. So a
+        cut-off node refuses every record change: rules 2, 3 and 5 broken.
+      - Accept: the decided ops of a plain change go in one merged-space commit
+        as a record of its own, pending/<zone>/<random id>, with when it was
+        made. That commit is the acceptance; the caller is answered then, told
+        the serial if it is agreed within the bound and "not numbered yet" if not.
+      - Serve: queries answer from the agreed zone with the pending changes laid
+        over it in stamp order, signed as served by a node that holds the zone
+        key. The SOA serial, AXFR, IXFR and NOTIFY stay on the agreed chain, so
+        no two contents ever go out to a secondary under one serial.
+      - Number: any node that can reach a majority folds every pending change of
+        a zone into one entry, naming the ids folded, on the agreed chain by the
+        present path. An id named by an applied entry is skipped by the overlay
+        and by later folds; its record is removed after. So a crash between the
+        two, or two nodes folding at once, applies each change once.
+      - Still decided, refused by name when cut off: a real If-Match, a key
+        roll's steps, an UPDATE with a prerequisite (item H).
+      - TO SETTLE before code: a node with no zone key serving a pending change
+        in a signed zone (likely: serve the agreed data until it is numbered,
+        and say so); a pending change made against a zone removed meanwhile;
+        the bound on pending changes; callers that use the returned serial.
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
       manannan/keys; our own stand-down is delayed until the key is re-shared.
