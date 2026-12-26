@@ -73,47 +73,21 @@ exist:
       .ADecidedChangeGoesAfter..., .AnAcceptedChangeArrivingLate...,
       .ASignedZoneAnswersAnAccepted.... The Journalled fixture accepts by
       default; tests that make the agreement fail set accepts = false.
-      Next, after its gate: push. If it needs a fix, mend the worktree, commit,
-      and export cmf/ again (compare worktree/manannan with cmf/manannan/manannan).
-      Then the second step:
-      - a plain UPDATE (no prerequisite), accepted record by record (Decision
-        170). CODE WRITTEN, uncommitted in the worktree on 4ac3e6d, never
-        compiled, no test yet: zones.h (RecordChange, ZoneChange::items,
-        update_items, plain_change public with a deadline), zones.cpp
-        (update_items, record_line and read_record_line, waiting(), fold()),
-        updates.cpp (decide gives ops and items; plain_change when the request
-        has no prerequisite, else change(), which is item H and not touched).
-        A waiting change is "<made> <count>", one line an item ("+|- ttl
-        expiry rdata-hex key"), then the journal entry; a numbered/ mark holds
-        the same lines beside whole keys. The journal's form does not change.
-        TESTS TO WRITE, each seen red: answered NOERROR cut off and numbered
-        later; two nodes' adds at one name both stand; a removal spares what it
-        did not see; a late removal does not undo a later add; one with a
-        prerequisite is still refused cut off. Fixtures: Journalled in
-        daemon_zones_test.cpp (agreed.cut_off, may_decide), update(), key and
-        sealer in daemon_updates_test.cpp. Then running.md (331, "Making or
-        removing a zone, an UPDATE") and the CHANGELOG's sentence.
-        A gap from before, not changed here: an UPDATE that sends again a
-        record held with the same TTL writes nothing, so its lease is not
-        renewed;
-      - the status says how many changes wait for each zone: CODE WRITTEN,
-        uncommitted, never compiled: Zones::waiting_changes(),
-        ClusterStatus::waiting, status_json journal.waiting {zone: count},
-        node.cpp sources.status. Left: openapi.json line 590 (a `waiting`
-        object of integers in "journal"), a check in admin_test.cpp's
-        TheClusterItsDnssecAndTheChangeLog, one on waiting_changes() in
-        Zones.AcceptsAPlainChangeCutOff...;
-      - an AXFR of a SIGNED zone (Decision 171): CODE WRITTEN, uncommitted,
-        never compiled: Zones::served_fixed() and signing_keys(); transfers.cpp
-        sends stored_records(), now given the keys and the time, wherever
-        served_fixed() holds, whatever the settings say. Left: a test in
-        daemon_zones_test.cpp with SignedJournalled and a Transfers over it
-        (SealingAdapters hybrid(9), j.hashes.tsig, a zone with acl
-        AclRule{"transfer", {}, {}, false}): cut off, change www, AXFR gives
-        the agreed serial, the old www and signatures that verify. Red: the
-        settings->dnssec test put back;
-      - the UPDATE tests go in daemon_zones_test.cpp too (Journalled is there;
-        it includes updates.h, crypto.h and writer.h), signed at j.wall's time;
+      If it needs a fix, mend the worktree and export cmf/ and cmg/ again.
+      The second step is WRITTEN with its tests and docs, committed locally as
+      c66b563 on 4ac3e6d, never compiled: a plain UPDATE taken record by record
+      (Decision 170), journal.waiting in the status, and a signed zone's AXFR
+      by its stored version (Decision 171). An UPDATE with a prerequisite still
+      goes through change(): that is item H, not touched. Tests, in
+      daemon_zones_test.cpp: Zones.AnUpdateWithNoPrerequisite...,
+      .WhatTwoNodesAdd..., .ADeleteTakesOnly..., .ALateDeleteDoesNot...,
+      .ASignedZoneIsTransferred...; in admin_test.cpp
+      AdminRoutes.TheClusterItsDnssec.... The red copy (cmg/red) has one fault
+      for each.
+      A gap from before, not changed here: an UPDATE that sends again a
+      record held with the same TTL writes nothing, so its lease is not
+      renewed.
+      Left:
       - making a zone, and a zone not yet journalled, on a cut-off node (with G).
    F. Our own majority count (majority.h), the "every member" checks and the
       merged-space fence on retiring a key holder go. A hold names
@@ -126,9 +100,10 @@ exist:
 GATES (2026-12-26): A and B done, C running from 16:30Z. On jupiter in /root/mn-cm (claim until 20:07Z,
 release when both end): scratchpad chain.sh (task bk1psqxyi) takes B, C and D
 part 1, red, green, suite, and pushes each; then chain2.sh (task bzkhn8fdg)
-takes D part 2 (cme/, 8614226, committed locally) and pushes it, then E (cmf/),
-not pushed by the script: push 4ac3e6d by hand once it passes. Each stops with "STOP: ..." at the first
-surprise. chain2 also stops if chain.sh did.
+takes D part 2 (cme/, 8614226) and pushes it, then E (cmf/); then chain3.sh
+(task bf61ixkfl) pushes 4ac3e6d, then takes the second step (cmg/, c66b563)
+and pushes it. Each stops with "STOP: ..." at the first
+surprise. A later one stops if the one before it did.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (ce92a524), Dagda's late
 data (G5) in ~/devroot/dagda/build/wt-contract/dagda/context_v10.h (6ed22b571).
@@ -162,7 +137,8 @@ Small and owed:
      Dannan and Dagda (LDC).
    - The outgoing trust fix (v-a) is local commit f0630d6 on
      feature/lugh-verifier, whose worktree is now
-     ~/devroot/manannan-lugh-verifier; not built, tested or pushed.
+     ~/devroot/manannan-lugh-verifier; not built, tested or pushed. NEXT to
+     build (LDC: now), when cores are free: red first, IoC check, push.
    - Tir Admin's trial, 2026-12-25: our plugin works with a real Lugh token,
      every screen opens and a deep reload works; no change was tried. The You
      screen shows the subject twice.
