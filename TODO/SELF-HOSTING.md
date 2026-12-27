@@ -50,8 +50,8 @@ From the coordinator, to cross-check Ilmarinen's list:
 | --- | --- | --- | --- | --- |
 | Build cluster: the claim board, its scheduler and dashboard, Mimir | the four build machines, lab network only | none public | none | LDC (board), Lir, Mimir |
 | Web front end | macnessa, inverbeg, dunfaire | tomcully.com apex, www, cv | Route 53 holds the names; whether CloudFront, S3 or EC2 sits behind them is unknown | unknown (Ilmarinen to say) |
-| Authoritative DNS | macnessa, inverbeg, ramaroja | dns1-3 | Route 53 for dns1-3 and the delegations | Manannan |
-| The forge | the live nodes | git.tomcully.com, delegated to dns1-3 | Route 53 for the delegation | Ilmarinen |
+| Authoritative DNS | macnessa, inverbeg, ramaroja | <node>.macha.network | Route 53 for macha.network | Manannan |
+| The forge | the live nodes | git.tomcully.com | none | Ilmarinen |
 | Mail for athenasip.org | macnessa only | mail.athenasip.org (web), mx.athenasip.org (port 25); the zone is served by Manannan already | none known | Anghammarad; Lugh is its identity provider |
 | Mail for tomcully.com | Anghammarad on macnessa, since 2026-12-24 | MX 10 mx.tomcully.com, in our zone | none for incoming mail; Google stays in SPF until step 3 | a second mail node; the web client's name (Decision 152) |
 
@@ -66,7 +66,7 @@ AWS or registrar account used):
 | --- | --- | --- | --- |
 | tomcully.com | Amazon Registrar | Route 53; git and the ACME names delegated to Manannan | works |
 | athenasip.com | Amazon Registrar | the registry names two Route 53 servers, which refuse it; Manannan holds the zone and answers it on all three DNS nodes | FAULT: does not resolve publicly (confirmed by Manannan, 2026-12-24: public resolvers answer SERVFAIL). The mend is the registrar's NS records, Tom's. |
-| athenasip.org | Amazon Registrar | Manannan (the registrar names dns1-3) | works; its apex answers four addresses in an outside range, owner to confirm what serves it |
+| athenasip.org | Amazon Registrar | Manannan (the registrar names <node>.macha.network) | works; its apex answers four addresses in an outside range, owner to confirm what serves it |
 | macha.network | GoDaddy | Route 53 | the anchor; all four node names are in it |
 | others | unknown | unknown | Tom to say |
 
@@ -200,8 +200,8 @@ domain, one at a time.
 
 ## Order
 
-1. After 2026-12-27, on Tom's go: retire dns1-3, clean the nodes' updater
-   configs, then delete Route 53's tomcully.com zone (Tom's).
+1. dns1-3 are retired (2026-12-27; ACTIVE.md says what is left in the updater).
+   Route 53's tomcully.com zone is Tom's to delete.
 2. 0.6.0 out and on every node.
 3. G4 is answered; apex, www and cv become sets bound to the web nodes.
 4. Per-node AWS keys narrowed to each node's own record.

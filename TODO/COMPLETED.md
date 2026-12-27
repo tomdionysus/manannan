@@ -1,5 +1,26 @@
 # Manannan: the record
 
+- dns1, dns2 and dns3.tomcully.com retired (Tom's "yes do it", 2026-12-27). Read
+  first: no zone of ours, and none of the registries' delegations for
+  tomcully.com, athenasip.com and athenasip.org, named them. The three A records
+  went in one change under If-Match (18 record sets to 15, nothing else
+  changed; serial 1798337574); all three name servers answer NXDOMAIN and the
+  apex, git and mail as before. The four updater lines went from config.yaml on
+  inverbeg (Manannan restarted, DNS back in about a second), macnessa and
+  ramaroja (no restart). That did NOT stop the updater: with the store open
+  0.5.5 reads its records from the store, and the file only lends secrets. Of
+  the four, three are in the store and stay until the registries API is in
+  production; ramaroja's dns3 never was one. Undo: /root/retire-dns-20261227 on
+  macnessa; config.yaml.bak-20261227 on each node.
+- One record for each administrator under a random identity (Decision 167),
+  14e6814 on feature/cluster-model (2026-12-26), saturn, each run once: red as
+  expected, 6 of 12 failed; green 12 of 12; whole suite 720 passed, 0 failed, 1
+  disabled. Pushed. Each command leaves a file of its own, admin-password.<ms>,
+  so none replaces another's; the waiting ones are admin-password.waiting.<ms>.
+- Registry writes are not refused by a partition (Decision 166), 4d0aa17 on
+  feature/cluster-model (2026-12-26), saturn: green 1 of 1; whole suite 717
+  passed, 0 failed, 1 disabled. Pushed. Test:
+  Upstream.WritesAllTheSameWhenItsPeerIsGone.
 - The admin API takes If-Held, never If-Match, on zones and record changes
   (Decision 165), 411c049 on feature/cluster-model (2026-12-26), jupiter, each run
   once: red as expected; green 4 of 4; whole suite 717 passed, 0 failed, 1

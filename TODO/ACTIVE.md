@@ -7,7 +7,7 @@ History note: on 2026-12-14 every commit and tag was rewritten to Tom Cully <mai
 
 ## Resume here
 
-State, 2026-12-26. Older plan text and the finished designs (S3, S4, F3 to
+State, 2026-12-27. Older plan text and the finished designs (S3, S4, F3 to
 F5, R1, the ramaroja join, the athenasip zones) are in COMPLETED.md and in
 this file's git history before this date.
 
@@ -15,6 +15,11 @@ STOOD DOWN (Tom, 2026-12-26 19:40Z, through LDC): "Everyone is to finish up thei
 current task and stand down, except: Dannan, Dagda, TirML and Forestquest. You
 must fix the Ilmarinen fault first." Start nothing, no run, branch or design
 question, until LDC says work begins again. No cores are claimed, nothing runs.
+Tom, about 20:45Z: the forge comes first ("work on exclusively with dannan,
+dagda, and ilmarinen until we have a stable, working, long term forge"). Every
+branch and release tag was pushed to GitHub and the forge (40 of 40 on each;
+the 12 rewrite tags left out, LDC's ruling), and LDC was told CLEAR. What Tom
+asks us himself is still done.
 
 THE WORK WHEN IT BEGINS AGAIN (Tom, 2026-12-26, through LDC): conform to the stack's
 new cluster design, draft 4g. Every development was stopped from 2026-12-25 and
@@ -24,7 +29,7 @@ main checkout, uncommitted (the designs are committed only when Tom says). The
 design is dannan/build/cluster-design-draft4g-2026-12-26.md; the rulings
 (dannan's TODO/2026-12-25-cluster-model.md, to round 31) win over it. We
 answered every draft. On 4g (2026-12-26): no objection, no conditions, to entry
-114; both our conditions are in its text (3.9: late by position behind the
+134; both our conditions are in its text (3.9: late by position behind the
 dropped frontier, never by time away; 4.5: a delay holds back only
 retired(X, stood down)).
 
@@ -42,22 +47,8 @@ exist:
       only Authorization, Content-Type and If-Match, so If-Held needs adding;
       the Tir Admin library's client sends the tag as If-Match only. Until
       both, our page cannot change a zone against this API.
-   D. Part 1, registry writes are not refused by a partition (Decision 166):
-      DONE, 4d0aa17: whole suite 717 passed, 0 failed, 1 disabled (saturn, 19:24Z), pushed. Test:
-      Upstream.WritesAllTheSameWhenItsPeerIsGone; its red is Upstream asking
-      for the majority as before. Gate: scratchpad cmd/, run
-      as the others, after C's.
-      Part 2, one record for each administrator under a random identity
-      (Decision 167): WRITTEN, DONE, 14e6814: whole suite 720 passed, 0 failed, 1 disabled (saturn, 19:40Z), pushed to GitHub. Code: admin/local_administrator, KeyValue and AdminLog
-      list(prefix, newest), node.cpp (files_given, leave_for_node, the
-      admin-remove command, take_password). Each command leaves a file of its
-      own, admin-password.<ms>, so none replaces another's and there is no
-      half-read file to race on; the waiting ones are
-      admin-password.waiting.<ms>. Docs and CHANGELOG done. Red gate: the new
-      tests cannot compile on the old code (new functions), so red is by a
-      copy of local_administrator.cpp that always writes the one old key,
-      with the filter
-      AdminLocalAdministrator.*:Daemon.ServesTheAdminApiOnlyWhereItIsToldTo:Daemon.HoldsItsOwnWritesUntilItsClusterIsFounded:Daemon.CarriesNoPasswordIntoAClusterItJoins:OwedWrites.*
+   D. Both parts (Decisions 166 and 167): DONE, 4d0aa17 and 14e6814, pushed; in
+      COMPLETED.md.
    E. A record change comes apart from its journal entry: accepted at once,
       numbered when decided (Decisions 168 and 169). WRITTEN,
       committed locally as 5b1be9f (the same files as cmf/), never compiled when this was written: zones.h, zones.cpp,
@@ -150,20 +141,18 @@ exist:
    H. NOT built until Dannan's model of the several-keys rule (4.7) passes: an
       UPDATE with a prerequisite. Released versions accept one, so the
       conforming release waits for it.
-GATES (2026-12-26), stopped at the stand-down. Passed and on GitHub: C 411c049
+GATES (2026-12-26), stopped at the stand-down. Passed: C 411c049
 (717 passed, 0 failed, 1 disabled), D1 4d0aa17 (717, 0, 1), D2 14e6814 (720, 0, 1).
-Left, in this order, committed locally only and never compiled unless their item
-says so: E 5b1be9f, E2 ca2b2e1, F1 250257f, F2 72e0ec7, J 1fd0a89, K to I 9ca200d,
+Left, in this order, on both remotes (Tom's "get everyone to push") but never
+compiled or run: E 5b1be9f, E2 ca2b2e1, F1 250257f, F2 72e0ec7, J 1fd0a89, K to I 9ca200d,
 L 9bb4b38. To go on: claim 2 cores, then "chain12.sh HOST-IP cmf" (cmf E, cmg E2,
 cmh F1, cmi F2, cmj J, cml K to I, cmm L), each red, green, suite and a push to
 GitHub only. It says "STOP: ..." at the first surprise and "ALL DONE" at its end;
 do not use chain9 to chain11. It is in the session's scratchpad, and with its
 folders in the main checkout's build/saved-gates-20261226: run from there, set S
 in the script to that directory. After a STOP and a fix, export the folders again.
-The forge refuses most pushes: a node's control store there is full, and the cure
-is Ilmarinen's 0.1.2. Do not retry. When LDC says it is mended, push
-feature/cluster-model and feature/dannan-0.15-tip there once. At the end:
-move D to F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
+The forge takes pushes again (Ilmarinen 0.1.2): push there too after a gate. At the end:
+move E, F, I and J to COMPLETED.md with their counts, tell LDC that the 404 fix
 passed, delete the local branch saved/cluster-model-f3c1006, release the claim.
 Headers, declarations only, corrections to LDC: Dannan D1 to D5 in
 ~/devroot/dannan/build/wt-contract2/dannan/cluster (e34cf0bb), Dagda's late
@@ -186,7 +175,7 @@ next item's gate. Finality is the store's work (Dagda); until it is there,
 running.md does not promise it. Dagda builds the shared adapter after its
 step 6; five hosts, we among them, will use it, and our own store then goes.
 Draft 4g entries 115 to 119 (text cbe832b10d8a115f): no objection.
-Entries 120 to 134 (last text dac7293271f004d0): no objection. The answer on 132 to 134 is NOT delivered yet (LDC's session timed out twice, 19:37Z): send it again. HOLD from Dannan stands
+Entries 120 to 134 (last text dac7293271f004d0): no objection. Delivered to LDC. HOLD from Dannan stands
 (2026-12-26): no one decided change over several keys or several sets is built until
 LDC says so.
 L. NEXT AFTER I (Decision 176): the administrators go to a new space,
@@ -456,7 +445,7 @@ macnessa 78.149.248.154, inverbeg 31.108.8.20, dunfaire 80.5.51.143,
 ramaroja 79.117.35.241. No AAAA is published. Backups on the nodes stay
 until 0.6 is live. One node at a time, never two restarted at once.
 - STATIC until 0.6.0 is on every node (F3: 0.5.5 refuses node-bound sets):
-  apex, www, cv, dns1-3, mx and forestquest in tomcully.com, the A records
+  apex, www, cv, mx and forestquest in tomcully.com, the A records
   in athenasip.org and .com. A site address change needs a hand edit.
 - Until 2026-12-27 any tomcully.com change goes in both our zone and Route
   53's copy, the latter only on Tom's explicit word for that change.
@@ -470,11 +459,21 @@ policy body needs a new TXT id); step 3 (Google out of SPF). Keep
 /root/mail-step1-20261224 and /root/mail-mx-20261224 on macnessa until
 step 3. Google's existing mail must be copied before Workspace closes.
 
-REMIND TOM from 2026-12-27 (cron in the session for 2026-12-28 09:07, and
-memory remind-retire-dns-names). On his go: delete dns1-3 A from our zone;
-take dns1 (macnessa), dns3 (ramaroja) and the failing athenasip.com lines
-(macnessa, inverbeg) out of config.yaml, one node at a time; the Route 53
-zone is his to delete.
+dns1-3 RETIRED (Tom's "yes do it", 2026-12-27; in COMPLETED). LEFT:
+- Tom deletes the Route 53 tomcully.com zone. macnessa's updater still keeps
+  dns1 in it, and only in it; once the zone is gone that entry fails and parks.
+- dns1.tomcully.com and athenasip.com (macnessa) and inverbeg.athenasip.com
+  (inverbeg) are still in the cluster's store, which 0.5.5 reads instead of
+  config.yaml and gives no way to change. Remove them through the registries
+  API of the next release, once it is on every node. Harmless until then.
+
+NIGHTCAP (asked by the Nightcap session; waits on Tom's yes to us):
+nightcap.tomcully.com A 80.5.51.143, 31.108.8.20 and 78.149.248.154; the zone
+_acme-challenge.nightcap.tomcully.com; TSIG keys <node>.acme.nightcap.tomcully.com
+for macnessa, inverbeg and dunfaire, each in that node's
+/root/nightcap.tomcully.com-rfc2136.ini (0600). dunfaire serves no DNS, so its
+file names another node's server. The web server, HAProxy and certbot are the
+tomcully.com session's. Tell it and Nightcap when it is in place.
 
 WAITING
 - LDC: Dagda 0.9.0's tag; id.tomcully.com's targets (staged, not applied;
