@@ -445,7 +445,7 @@ macnessa 78.149.248.154, inverbeg 31.108.8.20, dunfaire 80.5.51.143,
 ramaroja 79.117.35.241. No AAAA is published. Backups on the nodes stay
 until 0.6 is live. One node at a time, never two restarted at once.
 - STATIC until 0.6.0 is on every node (F3: 0.5.5 refuses node-bound sets):
-  apex, www, cv, mx and forestquest in tomcully.com, the A records
+  apex, www, cv, mx, nightcap and forestquest in tomcully.com, the A records
   in athenasip.org and .com. A site address change needs a hand edit.
 - Until 2026-12-27 any tomcully.com change goes in both our zone and Route
   53's copy, the latter only on Tom's explicit word for that change.
@@ -466,14 +466,6 @@ dns1-3 RETIRED (Tom's "yes do it", 2026-12-27; in COMPLETED). LEFT:
   (inverbeg) are still in the cluster's store, which 0.5.5 reads instead of
   config.yaml and gives no way to change. Remove them through the registries
   API of the next release, once it is on every node. Harmless until then.
-
-NIGHTCAP (asked by the Nightcap session; waits on Tom's yes to us):
-nightcap.tomcully.com A 80.5.51.143, 31.108.8.20 and 78.149.248.154; the zone
-_acme-challenge.nightcap.tomcully.com; TSIG keys <node>.acme.nightcap.tomcully.com
-for macnessa, inverbeg and dunfaire, each in that node's
-/root/nightcap.tomcully.com-rfc2136.ini (0600). dunfaire serves no DNS, so its
-file names another node's server. The web server, HAProxy and certbot are the
-tomcully.com session's. Tell it and Nightcap when it is in place.
 
 WAITING
 - LDC: Dagda 0.9.0's tag; id.tomcully.com's targets (staged, not applied;

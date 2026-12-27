@@ -1,5 +1,14 @@
 # Manannan: the record
 
+- nightcap.tomcully.com's DNS (Tom's yes to us, 2026-12-27, asked by the Nightcap
+  session): A to the three web sites, TTL 300, as cv; the zone
+  _acme-challenge.nightcap.tomcully.com; keys <node>.acme.nightcap.tomcully.com
+  for macnessa, inverbeg and dunfaire, each only in its node's
+  /root/nightcap.tomcully.com-rfc2136.ini (0600). Each key wrote and removed a
+  test TXT from its own node, seen at all three name servers. tomcully.com went
+  from 15 record sets to 16, nothing else changed. Undo and the state before:
+  /root/nightcap-dns-20261227 on macnessa. The web server, HAProxy and certbot
+  are the tomcully.com session's.
 - dns1, dns2 and dns3.tomcully.com retired (Tom's "yes do it", 2026-12-27). Read
   first: no zone of ours, and none of the registries' delegations for
   tomcully.com, athenasip.com and athenasip.org, named them. The three A records
